@@ -5,6 +5,7 @@ import {
   isDtrDateScheduledByOfficialTime,
   isDtrHalfDayLateUndertimePending,
 } from '../../utils/dtrLateUndertimeFromOverall';
+import { personnelScopeFromEmployment } from '../../utils/earningsEmpCatRules';
 import {
   MODULE_TYPES,
   getRowHalfDayUiStatus,
@@ -22,10 +23,12 @@ import {
   DTR_NON_WORKING_DAY_LABEL,
   DTR_ABSENT_LABEL,
   isDtrNonWorkingDayRow,
-  getDtrUnscheduledWeekdayBanner,
+  isDtrIndicatorEnabled,
+  visibleDtrDateIndicator,
   formatDtrLeaveLabel,
   findApprovedLeaveForDate,
   isDtrCalendarBannerRow,
+  hasDtrPunches,
   toPhCalendarYmd,
   recordMatchesDay,
   formatTime as defaultFormatTime,
@@ -252,13 +255,10 @@ const scopeForModuleType = (mod) => {
   return null;
 };
 
-const scopeForEmploymentCategory = (cat) => {
-  if (cat == null || cat === '') return null;
-  const n = Number(cat);
-  if (n === 3 || n === 4) return 'academic';
-  if (n === 0 || n === 1 || n === 2) return 'non_teaching';
-  return null;
-};
+const scopeForEmploymentCategory = (cat) =>
+  personnelScopeFromEmployment(
+    cat != null && typeof cat === 'object' ? cat : null,
+  );
 
 const suspensionAppliesToScope = (susp, employeeScope) => {
   if (!susp) return false;
@@ -285,7 +285,12 @@ const pickSuspensionForEmployee = (list, employeeScope) => {
   return matches[0];
 };
 
-const expectedYmdForDay = (dayPadded, startDate, selectedYear, selectedMonth) => {
+const expectedYmdForDay = (
+  dayPadded,
+  startDate,
+  selectedYear,
+  selectedMonth,
+) => {
   if (startDate && /^\d{4}-\d{2}/.test(String(startDate))) {
     const [y, m] = String(startDate).split('-');
     if (y && m) return `${y}-${m}-${dayPadded}`;
@@ -306,6 +311,13 @@ export default function DTRTemplate({
   records = [],
   officialTime = {},
   showOfficialTimeOnDtr = false,
+  /** Which on-form marks to paint. Omit to keep every indicator on. */
+  indicatorVisibility = null,
+  /**
+   * Show the Late / U-time deduction values. Display only — the computation is
+   * unchanged and the columns themselves always stay so the grid never shifts.
+   */
+  showDeductions = true,
   startDate = '',
   endDate = '',
   selectedYear,
@@ -434,25 +446,27 @@ export default function DTRTemplate({
     return null;
   };
 
-  const needsWideDayCol = (() => {
-    for (let i = 0; i < daysInSelectedMonth; i++) {
-      const day = String(i + 1).padStart(2, '0');
-      const ymd = expectedYmdForDay(
-        day,
-        startDate,
-        selectedYear,
-        selectedMonth,
-      );
-      const ind = getDateIndicator(ymd);
-      if (
-        ind?.type === 'suspension' &&
-        ind?.suspensionType === 'partial_day'
-      ) {
-        return true;
+  const needsWideDayCol =
+    isDtrIndicatorEnabled(indicatorVisibility, 'suspension') &&
+    (() => {
+      for (let i = 0; i < daysInSelectedMonth; i++) {
+        const day = String(i + 1).padStart(2, '0');
+        const ymd = expectedYmdForDay(
+          day,
+          startDate,
+          selectedYear,
+          selectedMonth,
+        );
+        const ind = getDateIndicator(ymd);
+        if (
+          ind?.type === 'suspension' &&
+          ind?.suspensionType === 'partial_day'
+        ) {
+          return true;
+        }
       }
-    }
-    return false;
-  })();
+      return false;
+    })();
 
   const getDtrHeaderData = () => {
     const regularDaysLines = showOfficialTimeOnDtr
@@ -473,11 +487,8 @@ export default function DTRTemplate({
   };
 
   const renderHeader = () => {
-    const {
-      regularDaysLines,
-      saturdayOfficialText,
-      regularBlockMinH,
-    } = getDtrHeaderData();
+    const { regularDaysLines, saturdayOfficialText, regularBlockMinH } =
+      getDtrHeaderData();
     return (
       <thead style={{ textAlign: 'center' }}>
         <tr>
@@ -936,7 +947,11 @@ export default function DTRTemplate({
         indicator.type === 'holiday' ||
         (indicator.type === 'suspension' &&
           indicator.suspensionType !== 'partial_day'));
-    const showWm = Boolean(calendarWm || (indicator && dtrRawEmpty(rawVal)));
+    const hasPunch = !dtrRawEmpty(rawVal);
+    // Indicator is a note behind the punch; only fill empty cells with the label.
+    const showWm = Boolean(
+      (calendarWm && indicator?.label) || (indicator?.label && !hasPunch),
+    );
     return (
       <td
         key={colKey}
@@ -965,6 +980,8 @@ export default function DTRTemplate({
               justifyContent: 'center',
               pointerEvents: 'none',
               zIndex: 0,
+              // Keep the note readable under punches without covering them.
+              opacity: hasPunch ? 0.45 : 1,
             }}
           >
             <span style={dtrWmSpanStyle}>{indicator.label}</span>
@@ -975,10 +992,10 @@ export default function DTRTemplate({
           style={{
             position: 'relative',
             zIndex: 1,
-            visibility: calendarWm ? 'hidden' : 'visible',
+            visibility: 'visible',
           }}
         >
-          {calendarWm ? '' : displayText}
+          {hasPunch ? displayText : ''}
         </span>
       </td>
     );
@@ -1119,23 +1136,44 @@ export default function DTRTemplate({
           : null;
       const halfDayIndicator = halfUi ? getDtrHalfDayIndicator(halfUi) : null;
       const absentIndicator = rowIsAbsent ? getDtrAbsentIndicator() : null;
-      const indicator = isPartialSuspensionRow
+      // Display filter only. Punch times and late/undertime still use the
+      // original calendar / absent / half-day facts above.
+      const displayDateIndicator = visibleDtrDateIndicator(
+        dateIndicator,
+        indicatorVisibility,
+      );
+      const displayAbsent = isDtrIndicatorEnabled(indicatorVisibility, 'absent')
+        ? absentIndicator
+        : null;
+      const displayHalf = (() => {
+        if (!halfDayIndicator) return null;
+        // "Not half day" was removed from the indicators panel — never paint it.
+        if (halfDayIndicator.type === 'halfDayRejected') return null;
+        return isDtrIndicatorEnabled(indicatorVisibility, 'halfDay')
+          ? halfDayIndicator
+          : null;
+      })();
+      const showPartialSuspension =
+        isPartialSuspensionRow &&
+        isDtrIndicatorEnabled(indicatorVisibility, 'suspension');
+      const indicator = showPartialSuspension
         ? null
-        : resolveDtrRowIndicator(dateIndicator, {
-            absentIndicator,
-            halfDayIndicator,
+        : resolveDtrRowIndicator(displayDateIndicator, {
+            absentIndicator: displayAbsent,
+            halfDayIndicator: displayHalf,
           });
-      let rowTint = resolveDtrRowTint(dateIndicator, {
-        absentIndicator,
-        halfDayIndicator,
+      let rowTint = resolveDtrRowTint(displayDateIndicator, {
+        absentIndicator: displayAbsent,
+        halfDayIndicator: displayHalf,
         suggestedHalfDay:
           halfUi === 'suggested' ||
           Boolean(fullDate && suggestedHalfDayDatesSet.has(fullDate)),
       });
-      if (isPartialSuspensionRow) {
+      if (showPartialSuspension) {
         rowTint = 'rgba(211,47,47,0.06)';
       }
       const isNonWorkingDayRow =
+        isDtrIndicatorEnabled(indicatorVisibility, 'nonWorkingDay') &&
         !isPartialSuspensionRow &&
         !suppressScheduleBanners &&
         isDtrNonWorkingDayRow({
@@ -1146,25 +1184,21 @@ export default function DTRTemplate({
           fullDate,
           dayName,
         });
-      const unscheduledWeekdayLabel =
-        isPartialSuspensionRow || suppressScheduleBanners
-          ? ''
-          : getDtrUnscheduledWeekdayBanner({
-              isNotScheduledDay,
-              indicator: dateIndicator,
-              timeFields,
-              hasPeriodRecords,
-              fullDate,
-              dayName,
-            });
+      // Unscheduled weekday banners removed from indicators — never show them.
+      const unscheduledWeekdayLabel = '';
       const nonWorkingRowTint =
         isNonWorkingDayRow || unscheduledWeekdayLabel
           ? 'rgba(128, 128, 128, 0.06)'
           : rowTint;
 
-      // Shared by regular + honorarium / service-credit / overtime:
-      // HOLIDAY, ON LEAVE / leave type, SUSPENSION, NON-WORKING DAY, weekday banners.
-      if (isDtrCalendarBannerRow(dateIndicator) && !isPartialSuspensionRow) {
+      // HOLIDAY / ON LEAVE / SUSPENSION banner only when the day has no punches.
+      // If the employee punched that day, keep the time grid and note the mark
+      // as a watermark — toggling indicators must never hide punch times.
+      if (
+        isDtrCalendarBannerRow(displayDateIndicator) &&
+        !isPartialSuspensionRow &&
+        !hasDtrPunches(timeFields)
+      ) {
         return (
           <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
             <td
@@ -1189,7 +1223,7 @@ export default function DTRTemplate({
                 printColorAdjust: 'exact',
               }}
             >
-              <span style={dtrWmSpanStyle}>{dateIndicator.label}</span>
+              <span style={dtrWmSpanStyle}>{displayDateIndicator.label}</span>
             </td>
           </tr>
         );
@@ -1254,7 +1288,7 @@ export default function DTRTemplate({
           </tr>
         );
       }
-      if (rowIsAbsent) {
+      if (rowIsAbsent && displayAbsent) {
         return (
           <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
             <td
@@ -1287,26 +1321,28 @@ export default function DTRTemplate({
 
       // Honorarium / Service Credits / Overtime: specialTimeIN/OUT + hours/minutes.
       if (isSpecialDtr) {
+        // These sit in the same Late / U-time columns, so the deductions toggle
+        // blanks them as well — the columns themselves always stay.
+        const showDeductionValues = showDeductions !== false;
         const hoursVal =
-          record?.hours != null && record.hours !== ''
+          showDeductionValues &&
+          record?.hours != null &&
+          record.hours !== ''
             ? String(record.hours)
             : '';
         const minutesVal =
-          record?.minutes != null && record.minutes !== ''
+          showDeductionValues &&
+          record?.minutes != null &&
+          record.minutes !== ''
             ? String(record.minutes)
             : '';
-        const cellIndicator = isPartialSuspensionRow ? null : indicator;
-        const partialSuspLabel = isPartialSuspensionRow
+        const cellIndicator = showPartialSuspension ? null : indicator;
+        const partialSuspLabel = showPartialSuspension
           ? dateIndicator.label
           : null;
         return (
           <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
-            {renderDayNumberCell(
-              dayLabel,
-              styleObj,
-              rowTint,
-              partialSuspLabel,
-            )}
+            {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel)}
             {renderDtrAmPmWatermarkCell(
               record?.specialTimeIN,
               formatTime(record?.specialTimeIN || ''),
@@ -1363,12 +1399,13 @@ export default function DTRTemplate({
         );
       }
 
-      const cellIndicator = isPartialSuspensionRow ? null : indicator;
-      const partialSuspLabel = isPartialSuspensionRow
+      const cellIndicator = showPartialSuspension ? null : indicator;
+      const partialSuspLabel = showPartialSuspension
         ? `SUSP ${formatSuspensionEffectiveTime(dateIndicator.effectiveTime)}`
         : null;
       const computed = outsideRange ? undefined : computedLateByDate[fullDate];
       const isExcludedDay =
+        rowIsAbsent ||
         dateIndicator?.type === 'holiday' ||
         (dateIndicator?.type === 'suspension' && !isPartialSuspensionRow) ||
         dateIndicator?.type === 'leave';
@@ -1391,14 +1428,15 @@ export default function DTRTemplate({
         isNotScheduledDay,
         isPendingHalfDay,
       });
+      // Hiding deductions blanks the values only. The Late / U-time columns,
+      // their headers, and every punch time stay exactly as they print, so the
+      // grid never shifts and the anti-tamper restore still has its anchors.
+      const showDeductionValues = showDeductions !== false;
+      const lateCellValue = showDeductionValues ? lateDisplay : '';
+      const undertimeCellValue = showDeductionValues ? undertimeDisplay : '';
       return (
         <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
-          {renderDayNumberCell(
-            dayLabel,
-            styleObj,
-            rowTint,
-            partialSuspLabel,
-          )}
+          {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel)}
           {renderDtrAmPmWatermarkCell(
             record?.timeIN,
             formatTime(record?.timeIN || ''),
@@ -1439,7 +1477,7 @@ export default function DTRTemplate({
               printColorAdjust: 'exact',
             }}
           >
-            <span className="dtr-computed-late">{lateDisplay}</span>
+            <span className="dtr-computed-late">{lateCellValue}</span>
           </td>
           <td
             style={{
@@ -1449,7 +1487,7 @@ export default function DTRTemplate({
               printColorAdjust: 'exact',
             }}
           >
-            <span className="dtr-computed-undertime">{undertimeDisplay}</span>
+            <span className="dtr-computed-undertime">{undertimeCellValue}</span>
           </td>
         </tr>
       );
@@ -1458,7 +1496,9 @@ export default function DTRTemplate({
   const renderTableFooter = () => (
     <tr className="dtr-footer-row">
       <td colSpan="7" style={{ padding: '10px 6px 8px 6px' }}>
-        <hr style={{ borderTop: '2px solid black', width: '100%', margin: 0 }} />
+        <hr
+          style={{ borderTop: '2px solid black', width: '100%', margin: 0 }}
+        />
         <p
           style={{
             textAlign: 'justify',

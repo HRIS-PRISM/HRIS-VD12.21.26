@@ -690,61 +690,43 @@ const RowBtn = ({ icon, label, onClick, color, hoverBg, disabled = false }) => (
 const NO_TIME_IN_LABEL = 'No TimeIN';
 const NO_TIME_OUT_LABEL = 'No TimeOUT';
 
-const MissingTimeBadge = ({ label, compact = false }) => (
+const MissingTimeBadge = ({ label }) => (
   <Box
     sx={{
       display: 'inline-flex',
       alignItems: 'center',
-      gap: compact ? 0.3 : 0.5,
-      px: compact ? 0.55 : 1.25,
-      py: compact ? 0.15 : 0.3,
+      gap: 0.5,
+      px: 1.25,
+      py: 0.3,
       borderRadius: '12px',
       bgcolor: 'rgba(244,67,54,0.10)',
       border: '1px solid rgba(244,67,54,0.28)',
-      maxWidth: '100%',
     }}
   >
-    <Cancel sx={{ fontSize: compact ? 9 : 11, color: '#f44336', flexShrink: 0 }} />
-    <Typography
-      sx={{
-        fontSize: compact ? '0.58rem' : '0.62rem',
-        fontWeight: 700,
-        color: '#f44336',
-        lineHeight: 1.2,
-        whiteSpace: 'nowrap',
-      }}
-    >
+    <Cancel sx={{ fontSize: 11, color: '#f44336' }} />
+    <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#f44336', lineHeight: 1.2 }}>
       {label}
     </Typography>
   </Box>
 );
 
 // ─── Time cell renderer ────────────────────────────────────────────────────
-const TimeCell = ({ time, isUncategorized, missingLabel, compact = false }) => {
-  const formatted = formatTime(time, compact);
+const TimeCell = ({ time, isUncategorized, missingLabel }) => {
+  const formatted = formatTime(time);
   if (formatted)
     return (
-      <Typography
-        sx={{
-          fontSize: compact ? '0.66rem' : '0.78rem',
-          color: '#1a1a1a',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          minWidth: 0,
-        }}
-      >
+      <Typography sx={{ fontSize: '0.78rem', color: '#1a1a1a' }}>
         {formatted}
       </Typography>
     );
-  if (isUncategorized) return <MissingTimeBadge label={missingLabel} compact={compact} />;
+  if (isUncategorized) return <MissingTimeBadge label={missingLabel} />;
   return (
-    <Typography sx={{ fontSize: compact ? '0.66rem' : '0.75rem', color: '#a0a0a0' }}>—</Typography>
+    <Typography sx={{ fontSize: '0.75rem', color: '#a0a0a0' }}>—</Typography>
   );
 };
 
 // ─── Utility functions ─────────────────────────────────────────────────────
-const formatTime = (time, compact = false) => {
+const formatTime = (time) => {
   if (!time) return null;
   const str = String(time).trim();
   if (/am|pm/i.test(str)) {
@@ -753,20 +735,16 @@ const formatTime = (time, compact = false) => {
     const minute = parts[1] || '00';
     const second = (parts[2] || '00').replace(/am|pm/i, '') || '00';
     const ampm = /pm/i.test(str) ? 'PM' : 'AM';
-    return compact
-      ? `${hour.padStart(2, '0')}:${minute} ${ampm}`
-      : `${hour.padStart(2, '0')}:${minute}:${second} ${ampm}`;
+    return `${hour.padStart(2, '0')}:${minute}:${second} ${ampm}`;
   }
   const [hour, minute, second] = str.split(':');
   const hour24 = parseInt(hour, 10);
   const hour12 = hour24 % 12 || 12;
-  const hh = String(hour12).padStart(2, '0');
-  const ampm = hour24 < 12 ? 'AM' : 'PM';
-  return compact ? `${hh}:${minute} ${ampm}` : `${hh}:${minute}:${second || '00'} ${ampm}`;
+  return `${String(hour12).padStart(2, '0')}:${minute}:${second || '00'} ${hour24 < 12 ? 'AM' : 'PM'}`;
 };
 
-const getDayShort = (dateString) =>
-  new Date(dateString).toLocaleDateString('en-US', { weekday: 'short' });
+const getDayOfWeek = (dateString) =>
+  new Date(dateString).toLocaleDateString('en-US', { weekday: 'long' });
 
 const formatModifiedAt = (value) => {
   if (!value) return '';
@@ -792,11 +770,9 @@ const parseRecordKey = (key) => {
   return { personID: key.slice(0, sep), date: key.slice(sep + 2) };
 };
 
-/** Fits the device panel without a horizontal scrollbar. */
-const RECORD_COLS =
-  'minmax(0,0.82fr) minmax(0,0.95fr) minmax(0,0.42fr) minmax(0,0.72fr) minmax(0,0.48fr) minmax(0,0.55fr) minmax(0,0.72fr) minmax(0,0.58fr) minmax(0,0.62fr) minmax(0,0.5fr)';
-const RECORDS_GRID_COLS = `26px ${RECORD_COLS}`;
-const RECORD_HEADERS = ['ID', 'DATE', 'DAY', 'IN', 'BRK IN', 'BRK OUT', 'OUT', 'TYPE', 'SP IN', 'SP OUT'];
+/** Grid columns: checkbox + data columns */
+const RECORDS_GRID_COLS =
+  '32px 0.8fr 1fr 1fr 1.1fr 1.1fr 1.1fr 1.1fr 1fr 1fr 1fr';
 
 const formatModifierLabel = (modifiedBy, modifiedByName) => {
   const num = String(modifiedBy || '').trim();
@@ -956,6 +932,23 @@ const RestoredStatusChip = () => {
       </Collapse>
     </Box>
   );
+};
+
+/** /users row -> the fields the All Users list needs (name as "First Middle Last Ext"). */
+const toRegisteredUser = (u) => {
+  const employeeNumber = String(u?.employeeNumber ?? '').trim();
+  if (!employeeNumber) return null;
+  const name = [u.firstName, u.middleName, u.lastName, u.nameExtension]
+    .map((p) => String(p || '').trim())
+    .filter(Boolean)
+    .join(' ');
+  return {
+    employeeNumber,
+    name,
+    firstName: String(u.firstName || '').trim(),
+    lastName: String(u.lastName || '').trim(),
+    status: u.status || 'Default',
+  };
 };
 
 const formatFullName = (fullName) => {
@@ -1255,6 +1248,8 @@ const ViewAttendanceRecord = () => {
   const [departmentAssignmentsMap, setDepartmentAssignmentsMap] = useState({});
   const [departmentCodeFilter, setDepartmentCodeFilter] = useState('');
   const [loadingDepartments, setLoadingDepartments] = useState(false);
+  // All Users: employment category filter (labels come from empCatMap)
+  const [empCatFilter, setEmpCatFilter] = useState('');
 
   const [rowsPerPage, setRowsPerPage] = useState(20);
   const [currentPage, setCurrentPage] = useState(1);
@@ -1282,6 +1277,16 @@ const ViewAttendanceRecord = () => {
   const [selectedLockedRows, setSelectedLockedRows] = useState(() => new Set());
   const [bulkRestoring, setBulkRestoring] = useState(false);
   const [registeredEmployeeSet, setRegisteredEmployeeSet] = useState(() => new Set());
+  // Registered users with name + status (from /users) — the All Users list is
+  // built from these, Active employees first.
+  const [registeredUsers, setRegisteredUsers] = useState([]);
+  // All Users: 'Active' (default) | '' (everyone) | '__NOT_ACTIVE__'
+  const [userStatusFilter, setUserStatusFilter] = useState('Active');
+  // True while the non-active employees are still being added in the background
+  const [loadingOtherUsers, setLoadingOtherUsers] = useState(false);
+  const allUsersLoadIdRef = useRef(0);
+  // Filters the current All Users list was loaded with ({dept, cat, status})
+  const [loadedUserScope, setLoadedUserScope] = useState(null);
   // Top-level page tabs: "device" (Device Record — filter + table/insights) vs "facial" (Facial Live list only)
   const [topTab, setTopTab] = useState('device');
   // Sub-tab within the Device Record tab
@@ -1454,6 +1459,7 @@ const ViewAttendanceRecord = () => {
             if (num) next.add(num);
           });
           setRegisteredEmployeeSet(next);
+          setRegisteredUsers(list.map(toRegisteredUser).filter(Boolean));
         }
       } catch (err) {
         console.error('Error loading employee reference data:', err);
@@ -1543,6 +1549,15 @@ const ViewAttendanceRecord = () => {
         return dc === departmentCodeFilter;
       });
     }
+    if (userStatusFilter === 'Active') f = f.filter((u) => u.status === 'Active');
+    else if (userStatusFilter === '__NOT_ACTIVE__') f = f.filter((u) => u.status !== 'Active');
+    if (empCatFilter) {
+      f = f.filter((u) => {
+        const label = empCatMap?.[String(u.employeeNumber)]?.label || '';
+        if (empCatFilter === '__UNASSIGNED__') return !label;
+        return label === empCatFilter;
+      });
+    }
     if (!trimmedSearch) return f;
     const q = trimmedSearch.toLowerCase();
     return f.filter((u) => u._searchText.includes(q));
@@ -1551,8 +1566,22 @@ const ViewAttendanceRecord = () => {
     recordFilter,
     departmentCodeFilter,
     departmentAssignmentsMap,
+    empCatFilter,
+    empCatMap,
+    userStatusFilter,
     trimmedSearch,
   ]);
+
+  // Employment categories in use, for the All Users category picker
+  const empCatOptions = useMemo(() => {
+    const seen = new Map();
+    Object.values(empCatMap || {}).forEach((c) => {
+      if (c?.label && !seen.has(c.label)) seen.set(c.label, c.colorHex || '#757575');
+    });
+    return [...seen.entries()]
+      .map(([label, colorHex]) => ({ label, colorHex }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [empCatMap]);
 
   const selectedCountInFiltered = useMemo(() => {
     let c = 0;
@@ -1828,99 +1857,153 @@ const ViewAttendanceRecord = () => {
       showSnackbar('Please select a month first', 'warning');
       return;
     }
+    // A newer load (or a realtime refresh) makes this one's late results stale
+    const loadId = ++allUsersLoadIdRef.current;
+    const isCurrent = () => allUsersLoadIdRef.current === loadId;
+
     setLoadingAllUsers(true);
-    if (syncDevice) {
-      setLoadPhase('Syncing device records to database…');
-    } else {
-      setLoadPhase('Refreshing employee list…');
-    }
+    setLoadingOtherUsers(false);
+    setLoadPhase('Loading employees…');
+
+    const toRow = (u, recordsCount, deviceName = '') => {
+      const dn = u.name || deviceName || u.employeeNumber || 'Unknown';
+      return {
+        employeeNumber: u.employeeNumber,
+        firstName: u.firstName || dn.split(' ')[0],
+        lastName: u.lastName || dn.split(' ').slice(1).join(' '),
+        fullName: dn,
+        status: u.status || 'Default',
+        recordsCount,
+        hasRecords: recordsCount > 0,
+      };
+    };
+
+    // The Department / Employment Category / Employee Status chosen before
+    // clicking Load decide WHO is loaded — only they are counted, shown and synced.
+    const scope = { dept: departmentCodeFilter, cat: empCatFilter, status: userStatusFilter };
+
+    let countByPerson = new Map();
+    let scoped = [];
     try {
-      if (syncDevice) {
-        const bulkRes = await axios.post(
-          `${API_BASE_URL}/attendance/api/bulk-auto-save`,
-          { startDate, endDate },
-          getAuthHeaders(),
-        );
-        const bulkMsg = bulkRes.data?.message;
-        if (bulkMsg) showSnackbar(bulkMsg, 'success');
-      }
-      setLoadPhase('Loading employee list…');
-      const [usersRes, summaryRes] = await Promise.all([
-        axios.get(
-          `${API_BASE_URL}/attendance/api/all-device-users`,
-          getAuthHeaders(),
-        ),
-        axios.post(
-          `${API_BASE_URL}/attendance/api/device-attendance-summary`,
-          { startDate, endDate },
-          getAuthHeaders(),
-        ),
-      ]);
-
-      let users = usersRes.data || [];
-      if (registeredEmployeeSet.size > 0) {
-        users = users.filter((u) =>
-          registeredEmployeeSet.has(String(u?.PersonID ?? '').trim()),
-        );
-      }
-      const summaryRows = Array.isArray(summaryRes.data)
-        ? summaryRes.data
-        : [];
-
+      // 1. Registered users (already loaded with the page; fetched here only if
+      //    that has not finished yet) and, for a department filter, the assignments.
+      let users = registeredUsers;
       let dm = departmentAssignmentsMap || {};
-      if (
-        departmentCodeFilter &&
-        Object.keys(dm).length === 0 &&
-        !loadingDepartments
-      ) {
-        dm = await fetchDepartmentsAndAssignments();
+      const [usersRes, deptMap] = await Promise.all([
+        users.length ? Promise.resolve(null) : axios.get(`${API_BASE_URL}/users`, getAuthHeaders()),
+        scope.dept && Object.keys(dm).length === 0 && !loadingDepartments
+          ? fetchDepartmentsAndAssignments()
+          : Promise.resolve(null),
+      ]);
+      if (!isCurrent()) return;
+      if (usersRes) {
+        const list = Array.isArray(usersRes.data) ? usersRes.data : usersRes.data?.data || [];
+        users = list.map(toRegisteredUser).filter(Boolean);
+        setRegisteredUsers(users);
       }
-      if (departmentCodeFilter) {
-        users = users.filter((u) => {
-          const dc = dm[String(u?.PersonID ?? '')] || '';
-          if (departmentCodeFilter === '__UNASSIGNED__') return !dc;
-          return dc === departmentCodeFilter;
-        });
-      }
+      if (deptMap) dm = deptMap;
 
-      const countByPerson = new Map();
-      for (const row of summaryRows) {
-        const pid = row?.PersonID;
-        if (pid == null || pid === '') continue;
-        const pidStr = String(pid).trim();
-        if (registeredEmployeeSet.size > 0 && !registeredEmployeeSet.has(pidStr)) continue;
-        countByPerson.set(pidStr, Number(row.recordsCount) || 0);
-      }
-
-      const all = users.map((user) => {
-        const empNo = user?.PersonID;
-        const dn = user?.PersonName || empNo || 'Unknown';
-        const n = countByPerson.get(String(empNo)) ?? 0;
-        return {
-          employeeNumber: empNo,
-          firstName: dn.split(' ')[0],
-          lastName: dn.split(' ').slice(1).join(' '),
-          fullName: dn,
-          recordsCount: n,
-          hasRecords: n > 0,
-        };
+      scoped = users.filter((u) => {
+        if (scope.status === 'Active' && u.status !== 'Active') return false;
+        if (scope.status === '__NOT_ACTIVE__' && u.status === 'Active') return false;
+        if (scope.dept) {
+          const dc = dm[u.employeeNumber] || '';
+          if (scope.dept === '__UNASSIGNED__' ? dc : dc !== scope.dept) return false;
+        }
+        if (scope.cat) {
+          const label = empCatMap?.[u.employeeNumber]?.label || '';
+          if (scope.cat === '__UNASSIGNED__' ? label : label !== scope.cat) return false;
+        }
+        return true;
       });
+      setLoadedUserScope(scope);
 
-      setAllUsersDTR(sortEmployeesByLastName(all));
-      const withRecs = all.filter((u) => u.hasRecords).length;
-      showSnackbar(
-        `Loaded ${all.length} registered users (${withRecs} with device records in this period)`,
-        'success',
+      // 2. Record counts for the period — only for those employees.
+      setLoadPhase(`Counting device records for ${scoped.length} employee${scoped.length === 1 ? '' : 's'}…`);
+      const summaryRes = await axios.post(
+        `${API_BASE_URL}/attendance/api/device-attendance-summary`,
+        { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
+        getAuthHeaders(),
       );
+      if (!isCurrent()) return;
+      countByPerson = new Map(
+        (Array.isArray(summaryRes.data) ? summaryRes.data : [])
+          .filter((row) => row?.PersonID != null && row.PersonID !== '')
+          .map((row) => [String(row.PersonID).trim(), Number(row.recordsCount) || 0]),
+      );
+
+      // 3. Active employees in scope — shown straight away.
+      const active = scoped
+        .filter((u) => u.status === 'Active')
+        .map((u) => toRow(u, countByPerson.get(u.employeeNumber) ?? 0));
+      setAllUsersDTR(sortEmployeesByLastName(active));
+      if (syncDevice) setCurrentPage(1); // not on the automatic realtime refresh
+      if (scope.status === 'Active') {
+        const withRecs = active.filter((u) => u.hasRecords).length;
+        showSnackbar(
+          `Loaded ${active.length} active employees (${withRecs} with device records in this period)`,
+          'success',
+        );
+      }
     } catch (err) {
       console.error('Error fetching all users DTR:', err);
       showSnackbar(
         'Error fetching users: ' + (err.response?.data?.error || err.message),
         'error',
       );
-    } finally {
-      setLoadingAllUsers(false);
-      setLoadPhase('');
+      if (isCurrent()) { setLoadingAllUsers(false); setLoadPhase(''); }
+      return;
+    }
+    setLoadingAllUsers(false);
+    setLoadPhase('');
+
+    // 4. Background, only when the status filter asks for them: the non-active
+    //    employees in scope who use the device. The all-history device list is
+    //    the slow part, so it never blocks the page.
+    const nonActive = scoped.filter((u) => u.status !== 'Active');
+    if (scope.status !== 'Active' && nonActive.length) {
+      setLoadingOtherUsers(true);
+      axios.get(`${API_BASE_URL}/attendance/api/all-device-users`, getAuthHeaders())
+        .then((res) => {
+          if (!isCurrent()) return;
+          const deviceNames = new Map(
+            (Array.isArray(res.data) ? res.data : [])
+              .map((d) => [String(d?.PersonID ?? '').trim(), d?.PersonName || '']),
+          );
+          const others = nonActive
+            .filter((u) => deviceNames.has(u.employeeNumber))
+            .map((u) => toRow(u, countByPerson.get(u.employeeNumber) ?? 0, deviceNames.get(u.employeeNumber)));
+          let total = 0;
+          setAllUsersDTR((prev) => {
+            const have = new Set(prev.map((p) => String(p.employeeNumber)));
+            const next = sortEmployeesByLastName([...prev, ...others.filter((o) => !have.has(o.employeeNumber))]);
+            total = next.length;
+            return next;
+          });
+          showSnackbar(`Loaded ${total || others.length} employees for the selected filters`, 'success');
+        })
+        .catch((err) => console.error('Error loading non-active device users:', err))
+        .finally(() => { if (isCurrent()) setLoadingOtherUsers(false); });
+    }
+
+    // 5. Background: copy the period's device records into the attendance table —
+    //    only for the employees in scope. Counts above come straight from the
+    //    device table, so nothing waits on this; if it changes anything, the
+    //    realtime refresh reloads the list.
+    if (syncDevice && scoped.length) {
+      axios.post(
+        `${API_BASE_URL}/attendance/api/bulk-auto-save`,
+        { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
+        getAuthHeaders(),
+      )
+        .then((bulkRes) => {
+          const bulkMsg = bulkRes.data?.message;
+          if (bulkMsg && isCurrent()) showSnackbar(bulkMsg, 'success');
+        })
+        .catch((err) => {
+          console.error('Error syncing device records:', err);
+          if (isCurrent()) showSnackbar('Device records could not be synced: ' + (err.response?.data?.error || err.message), 'warning');
+        });
     }
   };
 
@@ -2172,9 +2255,13 @@ const goToComputationModule = async (selectedComputationType) => {
       }, getAuthHeaders());
       const targetModuleId =
         COMPUTATION_TYPE_TO_MODULE_ID[selectedComputationType] || 'non_teaching';
+      // Open the computation module's own page (Non-teaching → /attendance_module,
+      // Faculty 30 hrs → /attendance_module_faculty, Faculty designated →
+      // /attendance_module_faculty_40hrs) — not DTR Overall with a drawer. The
+      // page loads this employee and period from the workflow state.
       navigateAttendanceWorkflow(
         navigate,
-        'dtr',
+        targetModuleId,
         {
           employeeNumber: personID,
           fullName: personName,
@@ -2182,7 +2269,7 @@ const goToComputationModule = async (selectedComputationType) => {
           endDate,
         },
         {
-          openComputationModule: targetModuleId,
+          openComputationModule: null,
           fromDevice: true,
         },
       );
@@ -2638,6 +2725,47 @@ const goToComputationModule = async (selectedComputationType) => {
               </Select>
             </FormControl>
           </Box>
+          <FormSectionLabel icon={FilterList}>Employment Category</FormSectionLabel>
+          <Box sx={{ mb: 0.75 }}>
+            <FormControl fullWidth size="small">
+              <Select
+                value={empCatFilter}
+                onChange={(e) => { setEmpCatFilter(e.target.value); setCurrentPage(1); }}
+                displayEmpty
+                sx={compactSelectSx}
+              >
+                <MenuItem value="" sx={{ fontSize: '0.76rem' }}>All Employment Categories</MenuItem>
+                <MenuItem value="__UNASSIGNED__" sx={{ fontSize: '0.76rem' }}>Unassigned</MenuItem>
+                {empCatOptions.map((c) => (
+                  <MenuItem key={c.label} value={c.label} sx={{ fontSize: '0.76rem', gap: 0.75 }}>
+                    <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: c.colorHex, flexShrink: 0, display: 'inline-block' }} />
+                    {c.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Box>
+          <FormSectionLabel icon={FilterList}>Employee Status</FormSectionLabel>
+          <Box sx={{ mb: 0.75 }}>
+            <FormControl fullWidth size="small">
+              <Select
+                value={userStatusFilter}
+                onChange={(e) => { setUserStatusFilter(e.target.value); setCurrentPage(1); }}
+                displayEmpty
+                sx={compactSelectSx}
+              >
+                <MenuItem value="Active" sx={{ fontSize: '0.76rem' }}>Active employees</MenuItem>
+                <MenuItem value="" sx={{ fontSize: '0.76rem' }}>All employees</MenuItem>
+                <MenuItem value="__NOT_ACTIVE__" sx={{ fontSize: '0.76rem' }}>Not active</MenuItem>
+              </Select>
+            </FormControl>
+            {loadingOtherUsers && userStatusFilter !== 'Active' && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.5, ml: 0.25 }}>
+                <CircularProgress size={10} sx={{ color: T.accent }} />
+                <Typography sx={{ fontSize: '0.66rem', color: T.muted }}>Loading non-active employees…</Typography>
+              </Box>
+            )}
+          </Box>
           <Button
             variant="contained"
             fullWidth
@@ -2664,6 +2792,14 @@ const goToComputationModule = async (selectedComputationType) => {
           >
             {loadingAllUsers ? 'Loading…' : 'Load All Users'}
           </Button>
+          {loadedUserScope && !loadingAllUsers
+            && (loadedUserScope.dept !== departmentCodeFilter
+              || loadedUserScope.cat !== empCatFilter
+              || loadedUserScope.status !== userStatusFilter) && (
+            <Typography sx={{ fontSize: '0.66rem', color: '#b45309', mt: -0.25, mb: 0.75, ml: 0.25, lineHeight: 1.4 }}>
+              Filters changed — click <b>Load All Users</b> to load those employees.
+            </Typography>
+          )}
 
           {/* Batch summary — compact */}
           <Box sx={{ px: 1.25, py: 1, borderRadius: 1.5, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
@@ -2871,17 +3007,21 @@ const goToComputationModule = async (selectedComputationType) => {
               </Grid>
             )}
 
-            {/* RIGHT: Content — expands to full width when the sidebar is hidden */}
-            <Grid item xs={12} lg={topTab === 'facial' ? 12 : 9}>
+            {/* RIGHT: Content + punch status rail (individual device view) */}
+            <Grid item xs={12} lg={topTab === 'facial' ? 12 : 9} sx={{ minWidth: 0 }}>
               <Box
                 sx={{
                   display: 'flex',
                   gap: 2,
+                  width: '100%',
+                  maxWidth: '100%',
+                  minWidth: 0,
                   ...attendanceMainPanelHeightSx,
                   flexDirection: { xs: 'column', lg: 'row' },
                   minHeight: 0,
                   alignItems: 'stretch',
                   overflow: 'hidden',
+                  boxSizing: 'border-box',
                 }}
               >
               <SectionCard
@@ -2892,6 +3032,7 @@ const goToComputationModule = async (selectedComputationType) => {
                   display: 'flex',
                   flexDirection: 'column',
                   position: 'relative',
+                  overflow: 'hidden',
                 }}
               >
                 {/* ── Top-level page tabs: Device Record | Facial (Live) ── */}
@@ -3077,204 +3218,95 @@ const goToComputationModule = async (selectedComputationType) => {
                     {/* Toolbar */}
                     <Box
                       sx={{
-                        px: 2,
-                        py: 1.15,
+                        px: 3,
+                        py: 2,
                         borderBottom: `1px solid ${T.divider}`,
-                        bgcolor: '#fff',
+                        bgcolor: T.accentFaint,
                         flexShrink: 0,
                       }}
                     >
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 1.25,
-                        }}
-                      >
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-                          <Box
-                            sx={{
-                              width: 28,
-                              height: 28,
-                              borderRadius: '8px',
-                              bgcolor: T.accentFaint,
-                              border: `1px solid ${T.accentBorder}`,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Assignment sx={{ fontSize: 15, color: T.accent }} />
-                          </Box>
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography
-                              sx={{
-                                fontSize: '0.82rem',
-                                fontWeight: 800,
-                                color: T.text,
-                                lineHeight: 1.15,
-                              }}
-                            >
-                              Attendance Records
-                            </Typography>
-                            {records.length > 0 && (
-                              <Typography sx={{ fontSize: '0.64rem', color: T.faint, fontWeight: 600, mt: 0.15 }}>
-                                {records.length} {records.length === 1 ? 'row' : 'rows'} in this period
-                              </Typography>
-                            )}
-                          </Box>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                          <Assignment sx={{ fontSize: 15, color: T.accent }} />
+                          <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: T.text }}>
+                            Attendance Records
+                          </Typography>
                         </Box>
-
                         {records.length > 0 && (
-                          <Box
-                            sx={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 0.6,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <Tooltip title="Open the full Attendance State page">
-                              <Button
-                                variant="outlined"
-                                size="small"
-                                startIcon={<Assignment sx={{ fontSize: '14px !important' }} />}
-                                onClick={handleGoToState}
-                                sx={{
-                                  textTransform: 'none',
-                                  fontWeight: 700,
-                                  fontSize: '0.72rem',
-                                  height: 32,
-                                  px: 1.2,
-                                  borderRadius: '8px',
-                                  whiteSpace: 'nowrap',
-                                  color: T.accent,
-                                  borderColor: alpha(T.accent, 0.28),
-                                  bgcolor: '#fff',
-                                  boxShadow: 'none',
-                                  '&:hover': {
-                                    borderColor: T.accent,
-                                    bgcolor: T.accentFaint,
-                                    boxShadow: 'none',
-                                  },
-                                }}
-                              >
-                                View State
-                              </Button>
-                            </Tooltip>
-                            <Tooltip title="Open this period in the DTR module">
-                              <Button
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            {missingTimeInCount > 0 && (
+                              <Box sx={{ px: 1.5, py: 0.3, borderRadius: 5, bgcolor: 'rgba(244,67,54,0.10)', border: '1px solid rgba(244,67,54,0.28)', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                <Cancel sx={{ fontSize: 11, color: '#f44336' }} />
+                                <Typography sx={{ fontSize: '0.72rem', color: '#f44336', fontWeight: 700 }}>
+                                  {missingTimeInCount} {NO_TIME_IN_LABEL}
+                                </Typography>
+                              </Box>
+                            )}
+                            {missingTimeOutCount > 0 && (
+                              <Box sx={{ px: 1.5, py: 0.3, borderRadius: 5, bgcolor: 'rgba(244,67,54,0.10)', border: '1px solid rgba(244,67,54,0.28)', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                <Cancel sx={{ fontSize: 11, color: '#f44336' }} />
+                                <Typography sx={{ fontSize: '0.72rem', color: '#f44336', fontWeight: 700 }}>
+                                  {missingTimeOutCount} {NO_TIME_OUT_LABEL}
+                                </Typography>
+                              </Box>
+                            )}
+                            {lockedRowCount > 0 && (
+                              <Box sx={{ px: 1.5, py: 0.3, borderRadius: 5, bgcolor: 'rgba(33,150,243,0.10)', border: '1px solid rgba(33,150,243,0.28)', display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                <Lock sx={{ fontSize: 11, color: '#1976d2' }} />
+                                <Typography sx={{ fontSize: '0.72rem', color: '#1976d2', fontWeight: 700 }}>
+                                  {lockedRowCount} Admin Modified
+                                </Typography>
+                              </Box>
+                            )}
+                            {selectedLockedRows.size > 0 && (
+                              <AccentButton
                                 variant="contained"
                                 size="small"
-                                onClick={handleSendToDTR}
+                                startIcon={
+                                  bulkRestoring ? (
+                                    <CircularProgress size={13} sx={{ color: '#fff' }} />
+                                  ) : (
+                                    <Sync sx={{ fontSize: '13px !important' }} />
+                                  )
+                                }
+                                disabled={bulkRestoring || restoringKey !== null}
+                                onClick={handleBulkForceSync}
                                 sx={{
-                                  textTransform: 'none',
-                                  fontWeight: 700,
-                                  fontSize: '0.72rem',
-                                  height: 32,
-                                  px: 1.35,
-                                  borderRadius: '8px',
-                                  whiteSpace: 'nowrap',
-                                  bgcolor: T.accent,
+                                  fontSize: '0.78rem',
+                                  bgcolor: '#1976d2',
                                   color: '#fff',
-                                  boxShadow: 'none',
-                                  '&:hover': { bgcolor: T.accentDark, boxShadow: 'none' },
+                                  boxShadow: '0 2px 8px rgba(25,118,210,0.3)',
+                                  '&:hover': { bgcolor: '#1565c0' },
                                 }}
                               >
-                                View DTR
-                              </Button>
-                            </Tooltip>
+                                Restore Selected ({selectedLockedRows.size})
+                              </AccentButton>
+                            )}
+                            <AccentButton
+                              variant="contained"
+                              size="small"
+                              startIcon={<Assignment sx={{ fontSize: '13px !important' }} />}
+                              onClick={handleGoToState}
+                              sx={{ fontSize: '0.78rem', bgcolor: T.accent, color: '#fff', boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`, '&:hover': { bgcolor: T.accentDark } }}
+                            >
+                              Go to Attendance State
+                            </AccentButton>
+                            <AccentButton
+                              variant="contained"
+                              size="small"
+                              startIcon={<Send sx={{ fontSize: '13px !important' }} />}
+                              onClick={handleSendToDTR}
+                              sx={{ fontSize: '0.78rem', bgcolor: '#2e7d32', color: '#fff', boxShadow: `0 2px 8px rgba(46,125,50,0.3)`, '&:hover': { bgcolor: '#1b5e20' } }}
+                            >
+                              View in DTR Module
+                            </AccentButton>
                           </Box>
                         )}
                       </Box>
-
-                      {records.length > 0 && (missingTimeInCount > 0 || missingTimeOutCount > 0 || lockedRowCount > 0) && (
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 0.6,
-                            mt: 1,
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          {missingTimeInCount > 0 && (
-                            <Box
-                              sx={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 0.55,
-                                height: 24,
-                                px: 0.8,
-                                borderRadius: '999px',
-                                bgcolor: alpha('#c62828', 0.07),
-                                border: `1px solid ${alpha('#c62828', 0.16)}`,
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              <Cancel sx={{ fontSize: 12, color: '#c62828' }} />
-                              <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#c62828', lineHeight: 1 }}>
-                                {missingTimeInCount}
-                              </Typography>
-                              <Typography sx={{ fontSize: '0.64rem', fontWeight: 600, color: alpha('#c62828', 0.85) }}>
-                                No time in
-                              </Typography>
-                            </Box>
-                          )}
-                          {missingTimeOutCount > 0 && (
-                            <Box
-                              sx={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 0.55,
-                                height: 24,
-                                px: 0.8,
-                                borderRadius: '999px',
-                                bgcolor: alpha('#c62828', 0.07),
-                                border: `1px solid ${alpha('#c62828', 0.16)}`,
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              <Cancel sx={{ fontSize: 12, color: '#c62828' }} />
-                              <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#c62828', lineHeight: 1 }}>
-                                {missingTimeOutCount}
-                              </Typography>
-                              <Typography sx={{ fontSize: '0.64rem', fontWeight: 600, color: alpha('#c62828', 0.85) }}>
-                                No time out
-                              </Typography>
-                            </Box>
-                          )}
-                          {lockedRowCount > 0 && (
-                            <Box
-                              sx={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 0.55,
-                                height: 24,
-                                px: 0.8,
-                                borderRadius: '999px',
-                                bgcolor: alpha('#1565c0', 0.08),
-                                border: `1px solid ${alpha('#1565c0', 0.18)}`,
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              <Lock sx={{ fontSize: 12, color: '#1565c0' }} />
-                              <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#1565c0', lineHeight: 1 }}>
-                                {lockedRowCount}
-                              </Typography>
-                              <Typography sx={{ fontSize: '0.64rem', fontWeight: 600, color: alpha('#1565c0', 0.9) }}>
-                                Admin modified
-                              </Typography>
-                            </Box>
-                          )}
-                        </Box>
-                      )}
                     </Box>
 
                     {/* Records area */}
-                    <Box sx={{ flexGrow: 1, overflowY: 'auto', overflowX: 'hidden', position: 'relative', ...scrollbarSx }}>
+                    <Box sx={{ flexGrow: 1, overflowY: 'auto', position: 'relative', ...scrollbarSx }}>
                       {!hasSearchedSingle || !personID ? (
                         <Box sx={{ py: 10, textAlign: 'center' }}>
                           <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
@@ -3308,17 +3340,16 @@ const goToComputationModule = async (selectedComputationType) => {
                             <Box
                               sx={{
                                 display: 'grid',
-                                gridTemplateColumns: lockedRowCount > 0 ? RECORDS_GRID_COLS : RECORD_COLS,
-                                px: 1.25,
-                                py: 0.7,
+                                gridTemplateColumns: lockedRowCount > 0 ? RECORDS_GRID_COLS : '0.8fr 1fr 1fr 1.1fr 1.1fr 1.1fr 1.1fr 1fr 1fr 1fr',
+                                px: 2.5,
+                                py: 1.25,
                                 bgcolor: T.accent,
-                                gap: 0.5,
+                                gap: 1,
                                 position: 'sticky',
                                 top: 0,
                                 zIndex: 2,
-                                width: '100%',
+                                minWidth: lockedRowCount > 0 ? 932 : 900,
                                 alignItems: 'center',
-                                '& > *': { minWidth: 0 },
                               }}
                             >
                               {lockedRowCount > 0 && (
@@ -3337,56 +3368,42 @@ const goToComputationModule = async (selectedComputationType) => {
                                   sx={{
                                     color: 'rgba(255,255,255,0.7)',
                                     p: 0,
-                                    transform: 'scale(0.8)',
                                     '&.Mui-checked': { color: '#fff' },
                                     '&.MuiCheckbox-indeterminate': { color: '#fff' },
                                   }}
                                 />
                               )}
-                              {RECORD_HEADERS.map((h) => (
-                                <Typography
-                                  key={h}
-                                  sx={{
-                                    color: '#fff',
-                                    fontSize: '0.55rem',
-                                    fontWeight: 700,
-                                    letterSpacing: '0.04em',
-                                    whiteSpace: 'nowrap',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    minWidth: 0,
-                                  }}
-                                >
+                              {['EMP ID', 'DATE', 'DAY', 'TIME IN', 'BREAK IN', 'BREAK OUT', 'TIME OUT', 'SPECIAL TYPE', 'SP. IN', 'SP. OUT'].map((h) => (
+                                <Typography key={h} sx={{ color: '#fff', fontSize: '0.6rem', fontWeight: 700, letterSpacing: '0.07em' }}>
                                   {h}
                                 </Typography>
                               ))}
                             </Box>
                             <Box
                               sx={{
-                                px: 1.25,
-                                py: 0.45,
+                                px: 2.5,
+                                py: 0.75,
                                 display: 'flex',
                                 alignItems: 'center',
-                                gap: 0.75,
-                                flexWrap: 'nowrap',
+                                flexWrap: 'wrap',
+                                gap: 1,
                                 borderBottom: `1px solid ${T.divider}`,
-                                bgcolor: '#fff',
-                                overflow: 'visible',
+                                bgcolor: alpha(T.accent, 0.02),
                               }}
                             >
-                              <Typography sx={{ fontSize: '0.68rem', color: T.muted, flex: '1 1 auto', minWidth: 0 }}>
+                              <Typography sx={{ fontSize: '0.72rem', color: T.muted, mr: 'auto' }}>
                                 {records.length > recordsRowsPerPage
                                   ? `Showing ${(recordsPage - 1) * recordsRowsPerPage + 1}–${Math.min(records.length, recordsPage * recordsRowsPerPage)} of ${records.length}`
                                   : `${records.length} row${records.length === 1 ? '' : 's'}`}
                               </Typography>
                               {lockedRowCount > 0 && (
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexShrink: 0 }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
                                   <Typography
                                     component="button"
                                     type="button"
                                     onClick={handleSelectAllLockedInPeriod}
                                     sx={{
-                                      fontSize: '0.66rem',
+                                      fontSize: '0.68rem',
                                       fontWeight: 700,
                                       color: '#1976d2',
                                       bgcolor: 'transparent',
@@ -3394,7 +3411,6 @@ const goToComputationModule = async (selectedComputationType) => {
                                       cursor: 'pointer',
                                       p: 0,
                                       fontFamily: 'inherit',
-                                      whiteSpace: 'nowrap',
                                       '&:hover': { textDecoration: 'underline' },
                                     }}
                                   >
@@ -3402,13 +3418,13 @@ const goToComputationModule = async (selectedComputationType) => {
                                   </Typography>
                                   {selectedLockedRows.size > 0 && (
                                     <>
-                                      <Typography sx={{ fontSize: '0.66rem', color: T.faint }}>·</Typography>
+                                      <Typography sx={{ fontSize: '0.68rem', color: T.faint }}>·</Typography>
                                       <Typography
                                         component="button"
                                         type="button"
                                         onClick={handleClearLockedSelection}
                                         sx={{
-                                          fontSize: '0.66rem',
+                                          fontSize: '0.68rem',
                                           fontWeight: 600,
                                           color: T.muted,
                                           bgcolor: 'transparent',
@@ -3416,7 +3432,6 @@ const goToComputationModule = async (selectedComputationType) => {
                                           cursor: 'pointer',
                                           p: 0,
                                           fontFamily: 'inherit',
-                                          whiteSpace: 'nowrap',
                                           '&:hover': { textDecoration: 'underline' },
                                         }}
                                       >
@@ -3424,40 +3439,6 @@ const goToComputationModule = async (selectedComputationType) => {
                                       </Typography>
                                     </>
                                   )}
-                                  <Box
-                                    component="button"
-                                    type="button"
-                                    disabled={selectedLockedRows.size === 0 || bulkRestoring || restoringKey !== null}
-                                    onClick={handleBulkForceSync}
-                                    sx={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 0.4,
-                                      height: 24,
-                                      px: 1,
-                                      border: 'none',
-                                      borderRadius: '6px',
-                                      bgcolor: '#1976d2',
-                                      color: '#fff',
-                                      fontSize: '0.66rem',
-                                      fontWeight: 800,
-                                      fontFamily: 'inherit',
-                                      whiteSpace: 'nowrap',
-                                      cursor: selectedLockedRows.size === 0 ? 'default' : 'pointer',
-                                      flexShrink: 0,
-                                      opacity: selectedLockedRows.size === 0 ? 0.45 : 1,
-                                      '&:hover': {
-                                        bgcolor: selectedLockedRows.size === 0 ? '#1976d2' : '#1565c0',
-                                      },
-                                    }}
-                                  >
-                                    {bulkRestoring ? (
-                                      <CircularProgress size={10} sx={{ color: '#fff' }} />
-                                    ) : (
-                                      <Sync sx={{ fontSize: 12, color: '#fff' }} />
-                                    )}
-                                    Restore{selectedLockedRows.size > 0 ? ` (${selectedLockedRows.size})` : ''}
-                                  </Box>
                                 </Box>
                               )}
                               <FormControl size="small" sx={{ minWidth: 92 }}>
@@ -3492,7 +3473,7 @@ const goToComputationModule = async (selectedComputationType) => {
                                 </Box>
                               )}
                             </Box>
-                            <Box>
+                            <Box sx={{ overflowX: 'auto' }}>
                               {paginatedRecords.map((record, index) => {
                                 const globalIndex = (recordsPage - 1) * recordsRowsPerPage + index;
                                 const hasTimeIn = !!record.Time1;
@@ -3511,32 +3492,13 @@ const goToComputationModule = async (selectedComputationType) => {
                                 let specialTypeBadge = null;
                                 if (record.Time5 || record.Time6) {
                                   const type = record.specialType || 'UNCATEGORIZED';
+                                  const typeLabels = { HONORARIUM: 'Honorarium', SERVICE: 'Service Credit', OVERTIME: 'Overtime', UNCATEGORIZED: 'Uncategorized' };
                                   const colors = { HONORARIUM: '#4CAF50', SERVICE: '#2196F3', OVERTIME: '#FF9800', UNCATEGORIZED: '#9E9E9E' };
                                   const bc = colors[type] || colors.UNCATEGORIZED;
                                   specialTypeBadge = (
-                                    <Box
-                                      sx={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        maxWidth: '100%',
-                                        px: 0.55,
-                                        py: 0.1,
-                                        borderRadius: '8px',
-                                        bgcolor: alpha(bc, 0.12),
-                                        border: `1px solid ${alpha(bc, 0.3)}`,
-                                      }}
-                                    >
-                                      <Typography
-                                        sx={{
-                                          fontSize: '0.56rem',
-                                          fontWeight: 700,
-                                          color: bc,
-                                          whiteSpace: 'nowrap',
-                                          overflow: 'hidden',
-                                          textOverflow: 'ellipsis',
-                                        }}
-                                      >
-                                        {type === 'HONORARIUM' ? 'Honor' : type === 'SERVICE' ? 'Service' : type === 'OVERTIME' ? 'OT' : 'Unset'}
+                                    <Box sx={{ display: 'inline-flex', alignItems: 'center', px: 1, py: 0.3, borderRadius: '10px', bgcolor: alpha(bc, 0.12), border: `1px solid ${alpha(bc, 0.3)}` }}>
+                                      <Typography sx={{ fontSize: '0.65rem', fontWeight: 700, color: bc }}>
+                                        {typeLabels[type] || 'Uncategorized'}
                                       </Typography>
                                     </Box>
                                   );
@@ -3564,14 +3526,12 @@ const goToComputationModule = async (selectedComputationType) => {
                                     key={`${record.PersonID}-${record.Date}-${globalIndex}`}
                                     sx={{
                                       display: 'grid',
-                                      gridTemplateColumns: lockedRowCount > 0 ? RECORDS_GRID_COLS : RECORD_COLS,
-                                      px: 1.25,
-                                      py: 0.55,
-                                      gap: 0.5,
+                                      gridTemplateColumns: lockedRowCount > 0 ? RECORDS_GRID_COLS : '0.8fr 1fr 1fr 1.1fr 1.1fr 1.1fr 1.1fr 1fr 1fr 1fr',
+                                      px: 2.5,
+                                      py: 1.5,
+                                      gap: 1,
                                       alignItems: 'center',
-                                      width: '100%',
-                                      minWidth: 0,
-                                      '& > *': { minWidth: 0 },
+                                      minWidth: lockedRowCount > 0 ? 932 : 900,
                                       bgcolor: rowBg,
                                       borderBottom: isLocked
                                         ? '1px solid rgba(33,150,243,0.18)'
@@ -3597,7 +3557,6 @@ const goToComputationModule = async (selectedComputationType) => {
                                             }
                                             sx={{
                                               p: 0,
-                                              transform: 'scale(0.8)',
                                               color: '#1976d2',
                                               '&.Mui-checked': { color: '#1976d2' },
                                             }}
@@ -3605,9 +3564,9 @@ const goToComputationModule = async (selectedComputationType) => {
                                         ) : null}
                                       </Box>
                                     )}
-                                    <Typography sx={{ fontSize: '0.66rem', color: T.muted, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{record.PersonID}</Typography>
-                                    <Box sx={{ minWidth: 0 }}>
-                                      <Typography sx={{ fontSize: '0.66rem', fontWeight: 700, color: T.text, whiteSpace: 'nowrap' }}>{record.Date}</Typography>
+                                    <Typography sx={{ fontSize: '0.78rem', color: T.muted, fontWeight: 500 }}>{record.PersonID}</Typography>
+                                    <Box>
+                                      <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: T.text }}>{record.Date}</Typography>
                                       {isLocked && (
                                         <LockStatusChip
                                           modifiedBy={record.modified_by}
@@ -3617,36 +3576,29 @@ const goToComputationModule = async (selectedComputationType) => {
                                       )}
                                       {!isLocked && wasRecentlyRestored && <RestoredStatusChip />}
                                     </Box>
-                                    <Typography sx={{ fontSize: '0.64rem', color: T.muted, minWidth: 0 }}>{getDayShort(record.Date)}</Typography>
-                                    <TimeCell compact time={record.Time1} isUncategorized={timeInUncategorized} missingLabel="No in" />
-                                    <TimeCell compact time={record.Time3} isUncategorized={false} />
-                                    <TimeCell compact time={record.Time2} isUncategorized={false} />
-                                    <TimeCell compact time={record.Time4} isUncategorized={timeOutUncategorized} missingLabel="No out" />
-                                    <Box sx={{ minWidth: 0 }}>{specialTypeBadge || <Typography sx={{ fontSize: '0.66rem', color: T.faint }}>—</Typography>}</Box>
-                                    <Typography sx={{ fontSize: '0.66rem', color: T.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{record.Time5 ? formatTime(record.Time5, true) : '—'}</Typography>
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.35, minWidth: 0 }}>
-                                      <Typography sx={{ fontSize: '0.66rem', color: T.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{record.Time6 ? formatTime(record.Time6, true) : '—'}</Typography>
+                                    <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>{getDayOfWeek(record.Date)}</Typography>
+                                    <TimeCell time={record.Time1} isUncategorized={timeInUncategorized} missingLabel={NO_TIME_IN_LABEL} />
+                                    <TimeCell time={record.Time3} isUncategorized={false} />
+                                    <TimeCell time={record.Time2} isUncategorized={false} />
+                                    <TimeCell time={record.Time4} isUncategorized={timeOutUncategorized} missingLabel={NO_TIME_OUT_LABEL} />
+                                    <Box>{specialTypeBadge || <Typography sx={{ fontSize: '0.75rem', color: T.faint }}>—</Typography>}</Box>
+                                    <Typography sx={{ fontSize: '0.78rem', color: T.text }}>{record.Time5 ? formatTime(record.Time5) : '—'}</Typography>
+                                    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.35 }}>
+                                      <Typography sx={{ fontSize: '0.78rem', color: T.text }}>{record.Time6 ? formatTime(record.Time6) : '—'}</Typography>
                                       {isLocked && (
                                         <Tooltip title="Restore raw device data for this day" placement="left" arrow>
                                           <span>
-                                            <IconButton
-                                              size="small"
-                                              disabled={bulkRestoring || restoringKey === rowRestoreKey}
+                                            <RowBtn
+                                              icon={<Sync sx={{ fontSize: 11 }} />}
+                                              label="Restore"
+                                              color="#1976d2"
+                                              hoverBg="rgba(33,150,243,0.08)"
+                                              disabled={
+                                                bulkRestoring ||
+                                                restoringKey === rowRestoreKey
+                                              }
                                               onClick={() => handleForceSync(record.PersonID, record.Date)}
-                                              sx={{
-                                                width: 18,
-                                                height: 18,
-                                                color: '#1976d2',
-                                                p: 0,
-                                                '&:hover': { bgcolor: 'rgba(33,150,243,0.08)' },
-                                              }}
-                                            >
-                                              {restoringKey === rowRestoreKey ? (
-                                                <CircularProgress size={10} sx={{ color: '#1976d2' }} />
-                                              ) : (
-                                                <Sync sx={{ fontSize: 12 }} />
-                                              )}
-                                            </IconButton>
+                                            />
                                           </span>
                                         </Tooltip>
                                       )}
@@ -4050,12 +4002,28 @@ const goToComputationModule = async (selectedComputationType) => {
                   />
                 )}
               </SectionCard>
-                {topTab === 'device' && viewMode === 'single' && (
+              {topTab === 'device' && viewMode === 'single' && (
+                <Box
+                  className="no-print"
+                  sx={{
+                    display: 'flex',
+                    flex: { lg: '0 0 320px' },
+                    width: { xs: '100%', lg: 320 },
+                    maxWidth: '100%',
+                    minWidth: 0,
+                    minHeight: 0,
+                    alignSelf: 'stretch',
+                    boxSizing: 'border-box',
+                    overflow: 'hidden',
+                  }}
+                >
                   <AttendancePunchStatusSidebar
                     personID={personID}
                     startDate={startDate}
                     endDate={endDate}
-                    enabled={Boolean(hasSearchedSingle && personID && startDate && endDate)}
+                    enabled={Boolean(
+                      hasSearchedSingle && personID && startDate && endDate,
+                    )}
                     targetUsername={
                       selectedEmployee?.username || personName || personID || ''
                     }
@@ -4078,7 +4046,8 @@ const goToComputationModule = async (selectedComputationType) => {
                       }
                     }}
                   />
-                )}
+                </Box>
+              )}
               </Box>
             </Grid>
           </Grid>

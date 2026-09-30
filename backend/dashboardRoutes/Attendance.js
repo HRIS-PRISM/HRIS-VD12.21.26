@@ -55,6 +55,28 @@
     };
   }
 
+  /**
+   * Campus a biometric device belongs to, in users.branch codes (0 = Manila,
+   * 1 = Cavite). Devices are identified by name: the Cavite campus device is
+   * "ETIVAC"; every other device (Back Gate, HR, MIS - MANILA, …) is in Manila.
+   * Add a keyword here when a new campus device is installed.
+   */
+  const CAVITE_DEVICE_PATTERN = /cavite|etivac/i;
+  function deviceBranchCode(deviceName) {
+    const name = String(deviceName || '').trim();
+    if (!name) return null;
+    return CAVITE_DEVICE_PATTERN.test(name) ? 1 : 0;
+  }
+
+  /**
+   * Optional employee filter from a request body: null when not given (= everyone),
+   * otherwise the de-duplicated, trimmed IDs (an empty array means "nobody").
+   */
+  function normalizePersonIds(value) {
+    if (!Array.isArray(value)) return null;
+    return [...new Set(value.map((v) => String(v ?? '').trim()).filter(Boolean))];
+  }
+
   /** Manila YYYY-MM-DD from a millis column — session-TZ independent (epoch + 8h). */
   function manilaYmdSql(column = 'AttendanceDateTime') {
     return `DATE_FORMAT(DATE_ADD('1970-01-01 00:00:00', INTERVAL FLOOR(${column}/1000) + 28800 SECOND), '%Y-%m-%d')`;
@@ -242,6 +264,7 @@
 
   const attendanceStateLabel = (state) => {
     switch (Number(state)) {
+      case 0: return 'Uncategorized';
       case 1: return 'Time IN';
       case 2: return 'Breaktime OUT';
       case 3: return 'Breaktime IN';
@@ -723,16 +746,41 @@
   router.post('/api/attendance', authenticateToken, (req, res) => {
     const { personID, startDate, endDate } = req.body;
 
+    // Optional paging: send { page, pageSize, sort } to get one page back as
+    // { data, total, page, pageSize }. Paged requests use the exact Manila days
+    // of startDate..endDate; without `page` the old behaviour (plain array,
+    // caller-widened range) is unchanged.
+    const paged = req.body?.page != null;
+    const pageSize = Math.min(Math.max(parseInt(req.body?.pageSize, 10) || 25, 1), 200);
+    const page = Math.max(parseInt(req.body?.page, 10) || 1, 1);
+    const sortDir = String(req.body?.sort || '').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+
+    const { startTimestamp, endTimestamp } = paged
+      ? manilaDayRangeMs(startDate, endDate)
+      : { startTimestamp: new Date(startDate).getTime(), endTimestamp: new Date(endDate).getTime() };
+
+    const where = 'WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?';
     const query = `
-      SELECT PersonID, AttendanceDateTime, AttendanceState
+      SELECT PersonID, AttendanceDateTime, AttendanceState, DeviceName
       FROM AttendanceRecordInfo
-      WHERE PersonID = ?
-      AND AttendanceDateTime BETWEEN ? AND ?`;
+      ${where}${paged ? ` ORDER BY AttendanceDateTime ${sortDir} LIMIT ? OFFSET ?` : ''}`;
+    const params = paged
+      ? [personID, startTimestamp, endTimestamp, pageSize, (page - 1) * pageSize]
+      : [personID, startTimestamp, endTimestamp];
 
-    const startTimestamp = new Date(startDate).getTime();
-    const endTimestamp = new Date(endDate).getTime();
+    // Paged: count the whole range at the same time as the page is read
+    const countPromise = paged
+      ? new Promise((resolve, reject) => {
+        db.query(
+          `SELECT COUNT(*) AS total FROM AttendanceRecordInfo ${where}`,
+          [personID, startTimestamp, endTimestamp],
+          (countErr, countRows) => (countErr ? reject(countErr) : resolve(Number(countRows?.[0]?.total || 0))),
+        );
+      })
+      : null;
+    if (countPromise) countPromise.catch(() => {}); // handled below; avoid an unhandled rejection
 
-    db.query(query, [personID, startTimestamp, endTimestamp], (err, results) => {
+    db.query(query, params, (err, results) => {
       if (err) {
         return res.status(500).json({ error: err.message });
       }
@@ -756,10 +804,17 @@
           Time: manilaDate.split(',')[1].trim(),
           AttendanceState: record.AttendanceState,
           AttendanceDateTime: record.AttendanceDateTime,
+          // Where the punch was recorded — lets the employee check it is theirs
+          DeviceName: record.DeviceName || null,
+          Branch: deviceBranchCode(record.DeviceName),
         };
       });
 
-      res.json(records);
+      if (!paged) return res.json(records);
+
+      countPromise
+        .then((total) => res.json({ data: records, total, page, pageSize }))
+        .catch((countErr) => res.status(500).json({ error: countErr.message }));
     });
   });
 
@@ -874,29 +929,38 @@
     }
 
     try {
-      const results = [];
+      // Single grouped query instead of one COUNT per selected user (N+1 loop).
+      const placeholders = userIDs.map(() => '?').join(',');
+      const countSql = `
+        SELECT personID, COUNT(*) AS count
+        FROM attendancerecord
+        WHERE personID IN (${placeholders}) AND date BETWEEN ? AND ?
+        GROUP BY personID
+      `;
 
-      for (const personID of userIDs) {
-        const checkQuery = `
-          SELECT COUNT(*) as count
-          FROM attendancerecord
-          WHERE personID = ? AND date BETWEEN ? AND ?
-        `;
-
-        const recordCount = await new Promise((resolve, reject) => {
-          db.query(checkQuery, [personID, startDate, endDate], (err, result) => {
+      const countRows = await new Promise((resolve, reject) => {
+        db.query(
+          countSql,
+          [...userIDs, startDate, endDate],
+          (err, rows) => {
             if (err) reject(err);
-            else resolve(result[0].count);
-          });
-        });
+            else resolve(rows || []);
+          },
+        );
+      });
 
-        results.push({
+      const countMap = new Map(
+        countRows.map((r) => [String(r.personID).trim(), Number(r.count) || 0]),
+      );
+
+      const results = userIDs.map((personID) => {
+        const recordCount = countMap.get(String(personID).trim()) || 0;
+        return {
           personID,
           recordCount,
           success: recordCount > 0,
-        });
-
-      }
+        };
+      });
 
       const successCount = results.filter((r) => r.success).length;
       const totalRecords = results.reduce((sum, r) => sum + r.recordCount, 0);
@@ -925,61 +989,83 @@
   });
 
   // Endpoint to save attendance records
+  // Batched: one SELECT to find existing rows, then one INSERT for the missing
+  // ones (was 2 queries per record — an N+1 loop).
   router.post('/api/save-attendance', authenticateToken, (req, res) => {
     const { records } = req.body;
 
-    const promises = records.map((record) => {
-      return new Promise((resolve, reject) => {
-        const checkSql = `SELECT EXISTS(SELECT * FROM attendancerecord WHERE personID = ? AND date = ?) AS recordExists`;
-        db.query(checkSql, [record.personID, record.date], (err, checkResult) => {
-          if (err) return reject(err);
+    if (!Array.isArray(records) || records.length === 0) {
+      return res.json([]);
+    }
 
-          const exists = checkResult[0].recordExists;
-          if (exists) {
-            resolve({
-              status: 'exists',
-              personID: record.personID,
-              date: record.date,
-            });
-          } else {
-            const insertSql = `INSERT INTO attendancerecord (personID, date, day, timeIN, breaktimeIN, breaktimeOUT, timeOUT) VALUES (?, ?, ?, ?, ?, ?, ?)`;
-            db.query(
-              insertSql,
-              [
-                record.personID,
-                record.date,
-                record.Day,
-                record.timeIN,
-                record.breaktimeIN,
-                record.breaktimeOUT,
-                record.timeOUT,
-              ],
-              (err) => {
-                if (err) return reject(err);
-                logAudit(
-                  req.user,
-                  'create',
-                  'Attendance Management',
-                  record.date,
-                  record.personID,
-                );
-                resolve({
-                  status: 'saved',
-                  personID: record.personID,
-                  date: record.date,
-                });
-              },
-            );
-          }
-        });
+    const runQuery = (sql, params) =>
+      new Promise((resolve, reject) => {
+        db.query(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || [])));
       });
-    });
 
-    Promise.all(promises)
-      .then((results) => {
-        const saved = Array.isArray(results)
-          ? results.filter((r) => r && r.status === 'saved')
-          : [];
+    // 1) Find which (personID, date) pairs already exist — one query.
+    const tuplePlaceholders = records.map(() => '(?, ?)').join(', ');
+    const checkParams = records.flatMap((r) => [r.personID, r.date]);
+
+    runQuery(
+      `SELECT personID, date FROM attendancerecord WHERE (personID, date) IN (${tuplePlaceholders})`,
+      checkParams,
+    )
+      .then((existingRows) => {
+        const existingKeys = new Set(
+          existingRows.map((r) => `${r.personID}|${r.date}`),
+        );
+
+        const results = records.map((record) => ({
+          status: existingKeys.has(`${record.personID}|${record.date}`)
+            ? 'exists'
+            : 'pending',
+          personID: record.personID,
+          date: record.date,
+        }));
+
+        const toInsert = records.filter(
+          (record, idx) => results[idx].status === 'pending',
+        );
+
+        if (toInsert.length === 0) {
+          return { results, saved: [] };
+        }
+
+        // 2) Insert all missing rows in a single statement.
+        const values = toInsert.map((record) => [
+          record.personID,
+          record.date,
+          record.Day,
+          record.timeIN,
+          record.breaktimeIN,
+          record.breaktimeOUT,
+          record.timeOUT,
+        ]);
+
+        return runQuery(
+          `INSERT INTO attendancerecord (personID, date, day, timeIN, breaktimeIN, breaktimeOUT, timeOUT) VALUES ?`,
+          [values],
+        ).then(() => {
+          toInsert.forEach((record) => {
+            results.find(
+              (r) => r.personID === record.personID && r.date === record.date,
+            ).status = 'saved';
+            logAudit(
+              req.user,
+              'create',
+              'Attendance Management',
+              record.date,
+              record.personID,
+            );
+          });
+          return { results, saved: toInsert };
+        });
+      })
+      .then((outcome) => {
+        if (!outcome) return;
+
+        const { results, saved } = outcome;
 
         if (saved.length > 0) {
           notifyAttendanceChanged('created', {
@@ -2054,6 +2140,135 @@
     });
   });
 
+  // ─── Bulk fetch: every summary overlapping a period ────────────────────────
+  //
+  // The single-employee GET above requires personID, which forces the UI to
+  // be driven one person at a time. This returns every summary whose period
+  // overlaps [startDate, endDate] in one round trip so Attendance Summary can
+  // list a whole department / month and filter client-side.
+  //
+  // Visibility matches /officialtime/month-coverage: admins see everyone,
+  // supervisors see only their own departments. The department / person_table
+  // joins are pre-aggregated so a person with several assignment rows still
+  // yields exactly one row per summary record.
+  router.get(
+    '/api/overall_attendance_record/bulk',
+    authenticateToken,
+    (req, res) => {
+      const startDate = normalizeYmd(req.query.startDate);
+      const endDate = normalizeYmd(req.query.endDate);
+      if (!startDate || !endDate) {
+        return res
+          .status(400)
+          .json({ message: 'startDate and endDate are required.' });
+      }
+      if (startDate > endDate) {
+        return res
+          .status(400)
+          .json({ message: 'startDate must be on or before endDate.' });
+      }
+
+      const personFilter = String(req.query.personID ?? '').trim();
+      // Accepts either a department code or its description, because the roster
+      // that feeds the picker exposes the human-readable name (month-coverage
+      // returns department_table.description).
+      const departmentFilter = String(req.query.department ?? '').trim();
+
+      const query = `
+        SELECT
+          oar.*,
+          da.code AS code,
+          dt.description AS departmentName,
+          pt.firstName,
+          pt.middleName,
+          pt.lastName,
+          pt.nameExtension
+        FROM
+          overall_attendance_record oar
+        LEFT JOIN (
+          SELECT employeeNumber, MAX(code) AS code
+          FROM department_assignment
+          WHERE employeeNumber IS NOT NULL AND employeeNumber != ''
+          GROUP BY employeeNumber
+        ) da
+          ON da.employeeNumber = oar.personID
+        LEFT JOIN department_table dt
+          ON dt.code = da.code
+        LEFT JOIN (
+          SELECT
+            agencyEmployeeNum,
+            MAX(firstName)      AS firstName,
+            MAX(middleName)     AS middleName,
+            MAX(lastName)       AS lastName,
+            MAX(nameExtension)  AS nameExtension
+          FROM person_table
+          WHERE agencyEmployeeNum IS NOT NULL AND agencyEmployeeNum != ''
+          GROUP BY agencyEmployeeNum
+        ) pt
+          ON pt.agencyEmployeeNum = oar.personID
+        WHERE
+          oar.startDate <= ?
+          AND oar.endDate >= ?
+          AND (? = '' OR oar.personID = ?)
+          AND (? = '' OR da.code = ? OR dt.description = ?)
+          AND (
+            EXISTS (
+              SELECT 1
+              FROM users currentUser
+              WHERE currentUser.employeeNumber = ?
+                AND LOWER(currentUser.role) IN (
+                  'superadmin',
+                  'technical',
+                  'administrator',
+                  'admin'
+                )
+            )
+            OR
+            EXISTS (
+              SELECT 1
+              FROM supervisor_assignment sa
+              JOIN department_assignment supervisorScope
+                ON supervisorScope.employeeNumber = oar.personID
+              WHERE sa.supervisorEmployeeNumber = ?
+                AND sa.departmentCode = supervisorScope.code
+            )
+          )
+        ORDER BY
+          oar.personID ASC,
+          oar.endDate DESC
+        LIMIT 2000
+      `;
+
+      const loggedInEmployeeNumber =
+        req.user?.employeeNumber || req.user?.username || '';
+
+      db.query(
+        query,
+        [
+          endDate,
+          startDate,
+          personFilter,
+          personFilter,
+          departmentFilter,
+          departmentFilter,
+          departmentFilter,
+          loggedInEmployeeNumber,
+          loggedInEmployeeNumber,
+        ],
+        (error, results) => {
+          if (error) {
+            console.error('Error fetching bulk overall attendance records:', error);
+            return res.status(500).json({ message: 'Database error', error });
+          }
+          res.status(200).json({
+            message: 'Overall attendance records fetched successfully',
+            data: results || [],
+          });
+        },
+      );
+    },
+  );
+
   // List absent dates across employees (for Absences Report)
   router.get('/api/overall_attendance_absences', authenticateToken, (req, res) => {
     const { from, to, limitDays } = req.query;
@@ -2403,9 +2618,15 @@
     }
   });
 
+  // Get unique PersonIDs from AttendanceRecordInfo (optionally scoped to a date range)
+  // Cached briefly — Facial Compare and Device Insights hit this on large tables.
+  const allDeviceUsersCache = new Map();
+  const ALL_DEVICE_USERS_TTL_MS = 90_000;
+
   router.get('/api/all-device-users', authenticateToken, (req, res) => {
-    const { startDate, endDate } = req.query || {};
+    const { startDate, endDate, mode } = req.query || {};
     const hasRange = Boolean(startDate && endDate);
+    const lean = String(mode || '') === 'compare';
     let startTimestamp;
     let endTimestamp;
     if (hasRange) {
@@ -2414,8 +2635,38 @@
       endTimestamp = range.endTimestamp;
     }
 
+    const cacheKey = hasRange
+      ? `range:${startTimestamp}:${endTimestamp}:${lean ? 'lean' : 'full'}`
+      : `all:${lean ? 'lean' : 'full'}`;
+    const cached = allDeviceUsersCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.set('X-Device-Users-Cache', 'HIT');
+      return res.json(cached.data);
+    }
+    if (cached?.inflight) {
+      return cached.inflight
+        .then((data) => {
+          res.set('X-Device-Users-Cache', 'WAIT');
+          res.json(data);
+        })
+        .catch((err) => {
+          res.status(500).json({ error: err.message });
+        });
+    }
+
+    // Lean compare mode skips firstSeen + ORDER BY (sort client-side if needed).
     const query = hasRange
-      ? `
+      ? lean
+        ? `
+      SELECT
+        PersonID,
+        MAX(PersonName) AS PersonName,
+        MAX(AttendanceDateTime) AS lastSeen
+      FROM AttendanceRecordInfo
+      WHERE AttendanceDateTime BETWEEN ? AND ?
+      GROUP BY PersonID
+    `
+        : `
       SELECT
         PersonID,
         MAX(PersonName) AS PersonName,
@@ -2426,7 +2677,16 @@
       GROUP BY PersonID
       ORDER BY PersonName ASC
     `
-      : `
+      : lean
+        ? `
+      SELECT
+        PersonID,
+        MAX(PersonName) AS PersonName,
+        MAX(AttendanceDateTime) AS lastSeen
+      FROM AttendanceRecordInfo
+      GROUP BY PersonID
+    `
+        : `
       SELECT
         PersonID,
         MAX(PersonName) AS PersonName,
@@ -2438,13 +2698,34 @@
     `;
 
     const params = hasRange ? [startTimestamp, endTimestamp] : [];
-    db.query(query, params, (err, results) => {
-      if (err) {
-        console.error('Error fetching device users:', err);
-        return res.status(500).json({ error: err.message });
-      }
-      res.json(results);
+    const inflight = new Promise((resolve, reject) => {
+      db.query(query, params, (err, results) => {
+        if (err) reject(err);
+        else resolve(results || []);
+      });
     });
+
+    allDeviceUsersCache.set(cacheKey, {
+      data: null,
+      expiresAt: 0,
+      inflight,
+    });
+
+    inflight
+      .then((results) => {
+        allDeviceUsersCache.set(cacheKey, {
+          data: results,
+          expiresAt: Date.now() + ALL_DEVICE_USERS_TTL_MS,
+          inflight: null,
+        });
+        res.set('X-Device-Users-Cache', 'MISS');
+        res.json(results);
+      })
+      .catch((err) => {
+        allDeviceUsersCache.delete(cacheKey);
+        console.error('Error fetching device users:', err);
+        res.status(500).json({ error: err.message });
+      });
   });
 
   // One round-trip for Device Insights section (date-scoped)
@@ -2554,6 +2835,10 @@
     }
 
     const { startTimestamp, endTimestamp } = manilaDayRangeMs(startDate, endDate);
+    // Optional: only these employees (the All Users filters chosen before loading)
+    const personIds = normalizePersonIds(req.body?.personIds);
+    if (personIds && personIds.length === 0) return res.json([]);
+    const personSql = personIds ? ' AND PersonID IN (?)' : '';
 
     const sql = `
       SELECT
@@ -2565,19 +2850,22 @@
           PersonID,
           ${manilaYmdSql()} AS dt
         FROM AttendanceRecordInfo
-        WHERE AttendanceDateTime BETWEEN ? AND ?
+        WHERE AttendanceDateTime BETWEEN ? AND ?${personSql}
         GROUP BY PersonID, dt
       ) daily
       LEFT JOIN (
         SELECT PersonID, COUNT(*) AS rawRecordCount
         FROM AttendanceRecordInfo
-        WHERE AttendanceDateTime BETWEEN ? AND ?
+        WHERE AttendanceDateTime BETWEEN ? AND ?${personSql}
         GROUP BY PersonID
       ) raw ON daily.PersonID = raw.PersonID
       GROUP BY daily.PersonID, raw.rawRecordCount
     `;
+    const params = personIds
+      ? [startTimestamp, endTimestamp, personIds, startTimestamp, endTimestamp, personIds]
+      : [startTimestamp, endTimestamp, startTimestamp, endTimestamp];
 
-    db.query(sql, [startTimestamp, endTimestamp, startTimestamp, endTimestamp], (err, results) => {
+    db.query(sql, params, (err, results) => {
       if (err) {
         console.error('Error fetching device attendance summary:', err);
         return res.status(500).json({ error: err.message });
@@ -2987,6 +3275,15 @@
 
     try {
       const { startTimestamp, endTimestamp } = manilaDayRangeMs(startDate, endDate);
+      // Optional: sync only these employees (the All Users filters chosen before loading)
+      const personIds = normalizePersonIds(req.body?.personIds);
+      if (personIds && personIds.length === 0) {
+        return res.json({
+          success: true,
+          message: 'No employees to sync for the selected filters',
+          stats: { totalUsers: 0, dayRows: 0, saved: 0, updated: 0, errors: 0, skipped: 0 },
+        });
+      }
 
       const records = await new Promise((resolve, reject) => {
         db.query(
@@ -3001,11 +3298,13 @@
               MIN(CASE WHEN AttendanceState = 5 THEN AttendanceDateTime END) AS Time5,
               MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
             FROM AttendanceRecordInfo
-            WHERE AttendanceDateTime BETWEEN ? AND ?
+            WHERE AttendanceDateTime BETWEEN ? AND ?${personIds ? ' AND PersonID IN (?)' : ''}
             GROUP BY Date, PersonID, PersonName
             HAVING Date BETWEEN ? AND ?
           `,
-          [startTimestamp, endTimestamp, startDate, endDate],
+          personIds
+            ? [startTimestamp, endTimestamp, personIds, startDate, endDate]
+            : [startTimestamp, endTimestamp, startDate, endDate],
           (err, result) => {
             if (err) reject(err);
             else resolve(result || []);
@@ -3078,12 +3377,17 @@
     }
 
     const query = `
-      SELECT employee_number, year, month, printed_at, printed_by
+      SELECT CAST(employee_number AS CHAR) AS employee_number,
+             year, month, printed_at, printed_by
       FROM dtr_print_history
       WHERE employee_number IN (?) AND year = ? AND month = ?
     `;
 
-    db.query(query, [employeeNumbers, year, month], (err, results) => {
+    const empNums = employeeNumbers.map((n) => String(n).trim()).filter(Boolean);
+    const yearNum = Number(year);
+    const monthNum = Number(month);
+
+    db.query(query, [empNums, yearNum, monthNum], (err, results) => {
       if (err) {
         console.error('Error fetching print status:', err);
         return res.status(500).json({ error: err.message });
@@ -3105,9 +3409,12 @@
     }
 
     const printedBy = req.user.employeeNumber || req.user.username;
+    const yearNum = Number(year);
+    const monthNum = Number(month);
+    const empNums = employeeNumbers.map((n) => String(n).trim()).filter(Boolean);
 
-    const values = employeeNumbers.map((empNum) => [
-      empNum, year, month, startDate, endDate, printedBy,
+    const values = empNums.map((empNum) => [
+      empNum, yearNum, monthNum, startDate, endDate, printedBy,
     ]);
 
     const query = `
@@ -3132,18 +3439,23 @@
         `Printed DTR Records`,
         'Daily Time Record Overall',
         `${startDate} to ${endDate}`,
-        employeeNumbers.join(', '),
+        empNums.join(', '),
       );
 
       notifyAttendanceChanged('dtr-printed', {
         scope: 'dtr_print_history',
-        employeeNumbers, year, month, startDate, endDate, printedBy,
+        employeeNumbers: empNums,
+        year: yearNum,
+        month: monthNum,
+        startDate,
+        endDate,
+        printedBy,
       });
 
       res.json({
         success: true,
         count: result.affectedRows,
-        message: `Successfully marked ${employeeNumbers.length} DTR(s) as printed`,
+        message: `Successfully marked ${empNums.length} DTR(s) as printed`,
       });
     });
   });
@@ -3974,11 +4286,11 @@
       !personKey ||
       !Number.isFinite(ts) ||
       !Number.isInteger(newState) ||
-      newState < 1 ||
+      newState < 0 ||
       newState > 6
     ) {
       return res.status(400).json({
-        error: 'personID, attendanceDateTime, and attendanceState (1–6) are required',
+        error: 'personID, attendanceDateTime, and attendanceState (0–6) are required',
       });
     }
 

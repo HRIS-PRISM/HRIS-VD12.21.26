@@ -20,6 +20,68 @@ export const DTR_NON_WORKING_DAY_LABEL = 'NON-WORKING DAY';
 
 export const DTR_ABSENT_LABEL = 'ABSENT';
 
+/**
+ * On-form marks admins can show or hide. Display only — late / undertime
+ * math is unchanged. `key` matches indicator.type where that exists.
+ */
+export const DTR_INDICATOR_OPTIONS = [
+  { key: 'absent', label: 'Absent', color: '#b71c1c', bg: 'rgba(183, 28, 28, 0.2)' },
+  { key: 'nonWorkingDay', label: 'Non-working day', color: '#757575', bg: 'rgba(128, 128, 128, 0.18)' },
+  { key: 'halfDay', label: 'Half day', color: '#6a1b9a', bg: 'rgba(106, 27, 154, 0.2)' },
+  { key: 'holiday', label: 'Holiday', color: '#ed6c02', bg: 'rgba(237,108,2,0.25)' },
+  { key: 'leave', label: 'On leave', color: '#2e7d32', bg: 'rgba(46,125,50,0.2)' },
+  { key: 'suspension', label: 'Suspension', color: '#d32f2f', bg: 'rgba(211,47,47,0.2)' },
+];
+
+export const defaultDtrIndicatorVisibility = () =>
+  Object.fromEntries(DTR_INDICATOR_OPTIONS.map((opt) => [opt.key, true]));
+
+/* ── Late / U-time deduction columns ────────────────────────────────────────
+ * Display only — the late / undertime math is never touched. Mirrors the
+ * indicator visibility pattern: persisted per browser, shared by the screen
+ * preview and the print / PDF output.
+ */
+export const DTR_DEDUCTIONS_STORAGE_KEY = 'hris-dtr-deductions-visible';
+
+export const defaultDtrDeductionsVisible = () => true;
+
+/** Bad/missing value → deductions stay visible (same default as the marks). */
+export const loadDtrDeductionsVisible = () => {
+  try {
+    const raw = localStorage.getItem(DTR_DEDUCTIONS_STORAGE_KEY);
+    if (raw === null) return defaultDtrDeductionsVisible();
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'boolean'
+      ? parsed
+      : defaultDtrDeductionsVisible();
+  } catch {
+    /* ignore private mode / bad JSON */
+    return defaultDtrDeductionsVisible();
+  }
+};
+
+export const persistDtrDeductionsVisible = (visible) => {
+  try {
+    localStorage.setItem(
+      DTR_DEDUCTIONS_STORAGE_KEY,
+      JSON.stringify(Boolean(visible)),
+    );
+  } catch {
+    /* ignore private mode / quota */
+  }
+};
+
+/** Missing map means all marks stay on (pages that do not pass the setting). */
+export const isDtrIndicatorEnabled = (visibility, key) =>
+  visibility == null || visibility[key] !== false;
+
+/** Drop a holiday / leave / suspension banner when that mark is turned off. */
+export const visibleDtrDateIndicator = (indicator, visibility) => {
+  if (!indicator?.type) return indicator || null;
+  if (!isDtrIndicatorEnabled(visibility, indicator.type)) return null;
+  return indicator;
+};
+
 export const DTR_CELL_WATERMARK_LABELS = [
   'HOLIDAY',
   'ON LEAVE',
@@ -94,7 +156,8 @@ export const isDtrWeekdayName = (fullDate, dayName) => {
   );
 };
 
-const hasNoDtrPunches = (timeFields) => {
+/** True when the day has no AM/PM punch values. */
+export const hasNoDtrPunches = (timeFields) => {
   const { timeIN, breaktimeIN, breaktimeOUT, timeOUT } = timeFields || {};
   return (
     dtrTimeValueEmpty(timeIN) &&
@@ -103,6 +166,9 @@ const hasNoDtrPunches = (timeFields) => {
     dtrTimeValueEmpty(timeOUT)
   );
 };
+
+/** True when the employee has at least one punch on that day. */
+export const hasDtrPunches = (timeFields) => !hasNoDtrPunches(timeFields);
 
 /**
  * Saturday/Sunday with no official schedule and no punches → NON-WORKING DAY.
@@ -145,15 +211,7 @@ export const getDtrUnscheduledWeekdayBanner = ({
 };
 
 export const resolveDtrAmPmCellText = (rawVal, displayText, indicator) => {
-  // Leave / holiday / suspension always win — do not show official-time autofill punches
-  if (
-    indicator?.label &&
-    (indicator.type === 'leave' ||
-      indicator.type === 'holiday' ||
-      indicator.type === 'suspension')
-  ) {
-    return { text: indicator.label, isWatermark: true };
-  }
+  // Real punches always stay visible; calendar labels are notes/watermarks only.
   if (!dtrTimeValueEmpty(rawVal)) {
     return { text: displayText, isWatermark: false };
   }

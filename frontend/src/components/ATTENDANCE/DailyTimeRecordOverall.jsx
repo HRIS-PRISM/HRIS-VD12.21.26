@@ -14,13 +14,16 @@ import {
   AccessTime,
   CalendarToday,
   SearchOutlined,
+  Tune,
   ArrowBack,
   ArrowForward,
   Close,
   Refresh,
   Edit,
   Schedule,
-  Assignment,
+  ExpandMore,
+  CheckCircle,
+  Timelapse,
 } from '@mui/icons-material';
 import PrintIcon from '@mui/icons-material/Print';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -32,6 +35,7 @@ import {
   Card,
   Checkbox,
   Chip,
+  Collapse,
   Dialog,
   DialogContent,
   Drawer,
@@ -42,8 +46,10 @@ import {
   InputAdornment,
   MenuItem,
   Paper,
+  Popover,
   Select,
   Snackbar,
+  Switch,
   styled,
   Table,
   TableBody,
@@ -102,8 +108,9 @@ import DtrSavedSummaryPanel from './DtrSavedSummaryPanel';
 import AttendanceComputationDrawer from './AttendanceComputationDrawer';
 import { readAttendanceWorkflow } from '../../utils/attendanceWorkflow';
 import { sortEmployeesByLastName } from '../../utils/sortEmployeesByLastName';
-import {
-  resolveDrawerFromComputationModule,
+import { resolveDrawerFromComputationModule,
+  resolveDrawerFromLateType,
+  mismatchComputationSnackbar,
   HUB_COMPUTATION_BUTTONS,
 } from '../../utils/attendanceHubFlow';
 import {
@@ -114,17 +121,28 @@ import {
   DTR_COMPUTED_LATE_STORAGE_KEY,
 } from '../../utils/dtrLateUndertimeFromOverall';
 import { fetchOfficialTimesBatch } from '../../utils/fetchOfficialTimesBatch';
+import { fetchEmploymentCategoryRow } from '../../utils/regularPayrollFromAttendance';
+import {
+  personnelScopeFromEmployment,
+  resolveAttendanceModuleFromEmployment,
+} from '../../utils/earningsEmpCatRules';
+import { computeAndApplyModuleLateUndertime } from '../../utils/computeModuleLateUndertimeForDtr';
 import {
   buildReviewByDate,
   parseHalfDayReviewJson,
   MODULE_TYPES,
 } from '../../utils/halfDayReview';
 import {
+  DTR_INDICATOR_OPTIONS,
+  defaultDtrIndicatorVisibility,
   isDtrCellWatermarkText,
+  loadDtrDeductionsVisible,
+  persistDtrDeductionsVisible,
   formatDtrPdfFileName,
   formatDtrBulkPdfFileName,
 } from '../../utils/dtrFormatHelpers';
 import DTRTemplate from './DTRTemplate';
+import DtrFitPreview from './DtrFitPreview';
 import {
   DTRPrintStyles,
   printDtrPdfPages,
@@ -161,15 +179,6 @@ const T = {
   divider: 'rgba(0,0,0,0.08)',
 };
 
-const EMPLOYMENT_CATEGORY_OPTIONS = [
-  { value: 0, label: 'JO Graduate', color: '#F57C00', shortLabel: 'JO Graduate' },
-  { value: 1, label: 'JO UnderGrad', color: '#E64A19', shortLabel: 'JO UnderGrad' },
-  { value: 2, label: 'Regular Non-Teaching', color: '#2E7D32', shortLabel: 'Non-Teaching' },
-  { value: 3, label: 'Regular Teaching (30Hrs)', color: '#1565C0', shortLabel: 'Teaching' },
-  { value: 4, label: 'Regular Designated (40Hrs)', color: '#7B1FA2', shortLabel: 'Designated' },
-  { value: 5, label: 'Other', color: '#00796B', shortLabel: 'Other' },
-];
-
 /**
  * Map an employee's computed attendance module type to the same coarse
  * "personnel scope" bucket used on suspension records (personnel_scope).
@@ -188,26 +197,40 @@ const scopeForModuleType = (mod) => {
 };
 
 /**
- * Employment category → personnel_scope when computation_module_type is not
- * yet loaded for this employee/period (common before Save-to-Summary).
- * 3 = Teaching 30hrs, 4 = Designated 40hrs → academic;
- * 0/1 JO + 2 Regular Non-Teaching → non_teaching.
+ * Employment classification → personnel_scope when the saved computation
+ * module is not loaded yet.
+ * Non-Academic → non_teaching. Academic 30/40 Hours → academic.
+ * Numeric 0–4 is legacy only; new type-config ids are not 30hrs/designated.
  */
-const scopeForEmploymentCategory = (cat) => {
-  if (cat == null || cat === '') return null;
-  const n = Number(cat);
-  if (n === 3 || n === 4) return 'academic';
-  if (n === 0 || n === 1 || n === 2) return 'non_teaching';
-  return null;
-};
+const scopeForEmploymentCategory = (cat, meta = null) =>
+  personnelScopeFromEmployment(
+    meta || (cat != null && typeof cat === 'object' ? cat : null),
+  );
 
-const resolveEmployeeSuspensionScope = (moduleType, employmentCategory) => {
-  // Prefer the attendance module actually applied on this DTR (badge:
-  // "Academic | 40 Hours") over employment category — category can be stale
-  // or wrong and was letting Non-Teaching-only suspensions paint on Academic DTRs.
+const resolveEmployeeSuspensionScope = (moduleType, employmentCategory, meta = null) => {
+  // Prefer the attendance module already saved on this DTR over category,
+  // so a stale category cannot paint the wrong suspension scope.
   const fromMod = scopeForModuleType(moduleType);
   if (fromMod) return fromMod;
-  return scopeForEmploymentCategory(employmentCategory);
+  return scopeForEmploymentCategory(employmentCategory, meta);
+};
+
+const DTR_INDICATOR_STORAGE_KEY = 'hris-dtr-indicator-visibility';
+
+const loadDtrIndicatorVisibility = () => {
+  const base = defaultDtrIndicatorVisibility();
+  try {
+    const raw = localStorage.getItem(DTR_INDICATOR_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return base;
+    DTR_INDICATOR_OPTIONS.forEach(({ key }) => {
+      if (typeof parsed[key] === 'boolean') base[key] = parsed[key];
+    });
+  } catch {
+    /* ignore private mode / bad JSON */
+  }
+  return base;
 };
 
 // ─── Styled components ────────────────────────────────────────────────────
@@ -465,10 +488,36 @@ const getAuthHeaders = () => {
   };
 };
 
+const mapEmploymentCategoryRow = (item) => {
+  if (!item) return null;
+  const label =
+    item.parentGroup && item.typeName
+      ? `${item.parentGroup} | ${item.typeName}`
+      : item.categoryLabel || '';
+  const employmentCategory =
+    item.employmentCategory != null && item.employmentCategory !== ''
+      ? item.employmentCategory
+      : null;
+  if (!label && employmentCategory == null) return null;
+  return {
+    label: label || '',
+    colorHex: item.colorHex || '#757575',
+    employmentCategory,
+    typeName: item.typeName || '',
+    parentGroup: item.parentGroup || '',
+  };
+};
+
+/** Bulk print / PDF download — raised with faster chunked capture. */
+const BULK_DTR_LIMIT = 100;
 /** Employees per attendance API request (by employeeNumbers — no SQL re-rank). */
-const ATTENDANCE_CHUNK = 80;
+const ATTENDANCE_CHUNK = 25;
 /** Parallel attendance chunk requests while hydrating the table. */
-const ATTENDANCE_CONCURRENCY = 8;
+const ATTENDANCE_CONCURRENCY = 3;
+/** Background rounds between React flushes — fewer full-list re-renders. */
+const BACKGROUND_FLUSH_EVERY = 3;
+/** Yield to the browser between background rounds so the table stays clickable. */
+const BACKGROUND_YIELD_MS = 16;
 /** Quincena / custom range. Filters cell data only; day rows stay 1–31. */
 const pad2 = (n) => String(n).padStart(2, '0');
 const toYmd = (year, monthIndex, day) =>
@@ -478,6 +527,19 @@ const parseYmd = (value) => {
   if (!m) return null;
   return { y: Number(m[1]), mo: Number(m[2]), d: Number(m[3]) };
 };
+
+/** Calendar year/month from YYYY-MM-DD — avoids UTC skew from `new Date('YYYY-MM-DD')`. */
+const yearMonthFromYmd = (value) => {
+  const p = parseYmd(value);
+  if (p) return { year: p.y, month: p.mo };
+  const m = String(value || '').match(/^(\d{4})-(\d{2})/);
+  if (m) return { year: Number(m[1]), month: Number(m[2]) };
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() + 1 };
+};
+
+/** Always string keys so print status survives reload / DB round-trips. */
+const printStatusKey = (empNum) => String(empNum ?? '').trim();
 
 const inferPrintPeriodPreset = (start, end, year, monthIndex) => {
   const last = new Date(year, monthIndex + 1, 0).getDate();
@@ -573,6 +635,15 @@ const DailyTimeRecordFaculty = ({
   const [computationModuleTypeByEmployee, setComputationModuleTypeByEmployee] =
     useState({});
   const [showOfficialTimeOnDtr, setShowOfficialTimeOnDtr] = useState(false);
+  const [indicatorVisibility, setIndicatorVisibility] = useState(
+    loadDtrIndicatorVisibility,
+  );
+  const [indicatorMenuAnchor, setIndicatorMenuAnchor] = useState(null);
+  /** Late / U-time deduction values on the form. Display only, persisted. */
+  const [showDeductions, setShowDeductions] = useState(
+    loadDtrDeductionsVisible,
+  );
+  const [computationMenuAnchor, setComputationMenuAnchor] = useState(null);
   const dtrRef = useRef(null);
 
   const fetchRecordsRef = useRef(null);
@@ -600,6 +671,13 @@ const DailyTimeRecordFaculty = ({
   const isRestoringRef = useRef(false);
   const formatTimeRef = useRef(null);
   const abortControllerRef = useRef(null);
+  /** Monotonic id so aborted batch fetches do not leave loading flags stuck. */
+  const batchFetchGenRef = useRef(0);
+  /** Finished batches per (period + load scope) — see "Batch cache" below. */
+  const batchCacheRef = useRef(new Map());
+  const currentBatchKeyRef = useRef('');
+  /** Last time batch/single data was fully loaded — used to skip tab-focus spam. */
+  const lastDataFreshAtRef = useRef(0);
 
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(null);
@@ -632,16 +710,35 @@ const DailyTimeRecordFaculty = ({
     title: '',
     message: '',
   });
-  const [confirmModal, setConfirmModal] = useState({ open: false, user: null });
+  const [confirmModal, setConfirmModal] = useState({
+    open: false,
+    user: null,
+    bulkUsers: null,
+    alreadyPrintedCount: 0,
+    alreadyPrintedUsers: [],
+  });
   const [railPunchReview, setRailPunchReview] = useState({ issues: [], ready: false });
   const railPunchReviewRef = useRef({ issues: [], ready: false });
   railPunchReviewRef.current = railPunchReview;
   const [reviewFocusToken, setReviewFocusToken] = useState(0);
+  const [reviewFocusDate, setReviewFocusDate] = useState('');
+  const [reviewFocusRowKey, setReviewFocusRowKey] = useState('');
   const [unmountedPrintDialog, setUnmountedPrintDialog] = useState({
     open: false,
     issues: [],
     pending: null,
   });
+  /** Expanded keys: employee `id` or day `id::date`. */
+  const [unmountedExpandedIds, setUnmountedExpandedIds] = useState(() => new Set());
+
+  const toggleUnmountedExpand = useCallback((key) => {
+    setUnmountedExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
   const handlePunchIssuesChange = useCallback((payload) => {
     setRailPunchReview(payload || { issues: [], ready: false });
   }, []);
@@ -649,8 +746,32 @@ const DailyTimeRecordFaculty = ({
     setAlertModal({ open: true, title, message });
   const closeAlert = () =>
     setAlertModal({ open: false, title: '', message: '' });
-  const showReprintConfirm = (user) => setConfirmModal({ open: true, user });
-  const closeConfirm = () => setConfirmModal({ open: false, user: null });
+  const showReprintConfirm = (user) =>
+    setConfirmModal({
+      open: true,
+      user,
+      bulkUsers: null,
+      alreadyPrintedCount: printStatusMap.has(printStatusKey(user?.employeeNumber))
+        ? 1
+        : 0,
+      alreadyPrintedUsers: printStatusMap.has(printStatusKey(user?.employeeNumber))
+        ? [user]
+        : [],
+    });
+  const closeConfirm = () =>
+    setConfirmModal({
+      open: false,
+      user: null,
+      bulkUsers: null,
+      alreadyPrintedCount: 0,
+      alreadyPrintedUsers: [],
+    });
+
+  const openBulkPreview = (users) => {
+    setPreviewUsers(users);
+    setCurrentPreviewIndex(0);
+    setPreviewModalOpen(true);
+  };
 
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [employmentCategoryFilter, setEmploymentCategoryFilter] = useState('');
@@ -662,12 +783,21 @@ const DailyTimeRecordFaculty = ({
   const [singlePrintStatus, setSinglePrintStatus] = useState('');
   const [employeeSearchLoading, setEmployeeSearchLoading] = useState(false);
   const [departmentAssignmentsMap, setDepartmentAssignmentsMap] = useState({});
+  // Batch Printing load scope — chosen before a month is loaded, so only these
+  // employees are fetched and hydrated (same filters as Attendance Device → All Users).
+  const [batchScopeDept, setBatchScopeDept] = useState('');
+  const [batchScopeCat, setBatchScopeCat] = useState('');
+  const [batchScopeStatus, setBatchScopeStatus] = useState('Active'); // 'Active' | '' | '__NOT_ACTIVE__'
+  // employeeNumber -> users.status ('Active', 'Inactive', 'Default', …)
+  const [userStatusMap, setUserStatusMap] = useState(null);
   const [empCatMap, setEmpCatMap] = useState({});
   const [sexMap, setSexMap] = useState({});
 
-  const [rowsPerPage, setRowsPerPage] = useState(20);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
   const [hasSearchedSingle, setHasSearchedSingle] = useState(false);
+  /** Bumped on each person search so that employee's category is refetched. */
+  const [empCatFreshNonce, setEmpCatFreshNonce] = useState(0);
   /** Sliding hub drawer: officialTime | modification | computation modules */
   const [moduleDrawer, setModuleDrawer] = useState(null);
   /** Last opened computation module — kept after drawer closes so Save to Summary stays enabled */
@@ -684,12 +814,26 @@ const DailyTimeRecordFaculty = ({
     let cancelled = false;
     (async () => {
       try {
-        const [assignRes, empCatRes, personsRes] = await Promise.allSettled([
+        const [assignRes, empCatRes, personsRes, usersRes] = await Promise.allSettled([
           axios.get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders()),
           axios.get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category`, getAuthHeaders()),
           axios.get(`${API_BASE_URL}/personalinfo/person_table`, getAuthHeaders()),
+          axios.get(`${API_BASE_URL}/users`, getAuthHeaders()),
         ]);
         if (cancelled) return;
+        // Employee status for the Batch Printing "Employee Status" scope; {} on
+        // failure so the batch never waits on it forever.
+        {
+          const statusMap = {};
+          if (usersRes.status === 'fulfilled') {
+            const list = Array.isArray(usersRes.value.data) ? usersRes.value.data : usersRes.value.data?.data || [];
+            list.forEach((u) => {
+              const num = String(u?.employeeNumber ?? '').trim();
+              if (num) statusMap[num] = u.status || 'Default';
+            });
+          }
+          setUserStatusMap(statusMap);
+        }
         if (assignRes.status === 'fulfilled') {
           const map = {};
           (Array.isArray(assignRes.value.data) ? assignRes.value.data : []).forEach((a) => {
@@ -702,22 +846,9 @@ const DailyTimeRecordFaculty = ({
           const map = {};
           (Array.isArray(empCatRes.value.data) ? empCatRes.value.data : []).forEach((item) => {
             if (!item.employeeNumber) return;
-            const label =
-              item.parentGroup && item.typeName
-                ? `${item.parentGroup} | ${item.typeName}`
-                : item.categoryLabel || '';
-            const employmentCategory =
-              item.employmentCategory != null && item.employmentCategory !== ''
-                ? item.employmentCategory
-                : null;
-            if (!label && employmentCategory == null) return;
-            map[String(item.employeeNumber)] = {
-              label: label || '',
-              colorHex: item.colorHex || '#757575',
-              employmentCategory,
-              typeName: item.typeName || '',
-              parentGroup: item.parentGroup || '',
-            };
+            const mapped = mapEmploymentCategoryRow(item);
+            if (!mapped) return;
+            map[String(item.employeeNumber)] = mapped;
           });
           setEmpCatMap(map);
         }
@@ -972,8 +1103,12 @@ const DailyTimeRecordFaculty = ({
       tbody.querySelectorAll('tr').forEach((row) => {
         const dayCell = row.querySelector('td:first-child');
         if (!dayCell) return;
-        const dayText = dayCell.textContent.trim();
-        if (!/^\d{1,2}$/.test(dayText)) return;
+        // Prefer the day-number label node so partial-suspension captions do not break matching.
+        const dayLabelNode = dayCell.querySelector('div');
+        const dayText = (dayLabelNode?.textContent || dayCell.textContent || '')
+          .trim()
+          .match(/^\d{1,2}/)?.[0];
+        if (!dayText) return;
         const dayPadded = dayText.padStart(2, '0');
         const record = original.find((r) =>
           String(r?.date || '').includes(`-${dayPadded}`),
@@ -1062,6 +1197,21 @@ const DailyTimeRecordFaculty = ({
     } else stopObserver();
   }, [originalRecords, startObserver, stopObserver]);
 
+  // Pause anti-tamper restore while React intentionally re-renders the DTR
+  // (official-time / indicator toggles). Otherwise MutationObserver fights
+  // React and punch times flicker on holiday/leave/suspension rows.
+  useEffect(() => {
+    isRestoringRef.current = true;
+    if (restoreTimerRef.current) {
+      clearTimeout(restoreTimerRef.current);
+      restoreTimerRef.current = null;
+    }
+    const t = setTimeout(() => {
+      isRestoringRef.current = false;
+    }, 350);
+    return () => clearTimeout(t);
+  }, [showOfficialTimeOnDtr, dtrType, printQuincena, printRangeStart, printRangeEnd, indicatorVisibility, showDeductions]);
+
   useEffect(() => () => stopObserver(), [stopObserver]);
 
   // ─── Integrity verification ────────────────────────────────────────────
@@ -1145,14 +1295,21 @@ const DailyTimeRecordFaculty = ({
           periodEnd,
           getAuthHeaders,
         );
-        setBatchOfficialTimesMap(timesMap);
+        // Merge — page-first OT loads must not wipe later employees.
+        setBatchOfficialTimesMap((prev) => ({ ...prev, ...timesMap }));
       } catch (error) {
         console.error('Error in fetchBatchOfficialTimes:', error);
-        setBatchOfficialTimesMap({});
       }
     },
     [],
   );
+
+  const autoLateAttemptedRef = useRef(new Set());
+  const lateLoadSettledRef = useRef('');
+  const computedLateRef = useRef({});
+  const applyingLateRef = useRef(false);
+  const lastAutoOpenKeyRef = useRef('');
+  const applyLateFromEmploymentCategoryRef = useRef(null);
 
   const loadComputedLateForEmployee = useCallback(
     async (employeeNumber) => {
@@ -1164,7 +1321,19 @@ const DailyTimeRecordFaculty = ({
         computation_module_type,
       } = await fetchDailyLateUndertime(employeeNumber, startDate, endDate);
       const key = String(employeeNumber);
-      setComputedLateByEmployee((prev) => ({ ...prev, [key]: byDate }));
+      const incoming = byDate || {};
+      const existing = computedLateRef.current[key];
+      if (
+        Object.keys(incoming).length === 0 &&
+        existing &&
+        Object.keys(existing).length > 0
+      ) {
+        lateLoadSettledRef.current = `${key}|${startDate}|${endDate}`;
+        return;
+      }
+      computedLateRef.current = { ...computedLateRef.current, [key]: incoming };
+      lateLoadSettledRef.current = `${key}|${startDate}|${endDate}`;
+      setComputedLateByEmployee((prev) => ({ ...prev, [key]: incoming }));
       setHalfDayDatesByEmployee((prev) => ({
         ...prev,
         [key]: parseHalfDayDatesSet(halfDayDates),
@@ -1186,6 +1355,84 @@ const DailyTimeRecordFaculty = ({
     [startDate, endDate],
   );
 
+  const applyLateFromEmploymentCategory = useCallback(
+    async (employeeNumber, { force = false, meta: metaOverride } = {}) => {
+      if (!employeeNumber || !startDate || !endDate || dtrType !== 'regular') return;
+      const key = String(employeeNumber);
+      const attemptKey = `${key}|${startDate}|${endDate}`;
+      if (!force && autoLateAttemptedRef.current.has(attemptKey)) return;
+      const meta = metaOverride || empCatMap[key];
+      const moduleType = resolveAttendanceModuleFromEmployment(meta);
+      if (!moduleType) return;
+      autoLateAttemptedRef.current.add(attemptKey);
+      applyingLateRef.current = true;
+      try {
+        const applied = await computeAndApplyModuleLateUndertime({
+          personID: key,
+          startDate,
+          endDate,
+          moduleType,
+        });
+        if (!applied?.byDate) return;
+        computedLateRef.current = { ...computedLateRef.current, [key]: applied.byDate };
+        setComputedLateByEmployee((prev) => ({ ...prev, [key]: applied.byDate }));
+        setHalfDayDatesByEmployee((prev) => ({
+          ...prev,
+          [key]: parseHalfDayDatesSet(applied.halfDayDates),
+        }));
+        setHalfDayReviewByEmployee((prev) => ({
+          ...prev,
+          [key]: buildReviewByDate(parseHalfDayReviewJson(applied.half_day_review)),
+        }));
+        if (applied.computation_module_type) {
+          setComputationModuleTypeByEmployee((prev) => ({
+            ...prev,
+            [key]: applied.computation_module_type,
+          }));
+        }
+      } catch (err) {
+        console.warn(
+          'Could not fill DTR late/undertime from employment category:',
+          err?.message || err,
+        );
+      } finally {
+        applyingLateRef.current = false;
+      }
+    },
+    [startDate, endDate, dtrType, empCatMap],
+  );
+
+  applyLateFromEmploymentCategoryRef.current = applyLateFromEmploymentCategory;
+
+  useEffect(() => {
+    if (
+      viewMode !== 'single' ||
+      dtrType !== 'regular' ||
+      !hasSearchedSingle ||
+      !personID ||
+      !startDate ||
+      !endDate
+    ) {
+      return;
+    }
+    const key = String(personID);
+    if (lateLoadSettledRef.current !== `${key}|${startDate}|${endDate}`) return;
+    const byDate = computedLateByEmployee[key];
+    if (byDate && Object.keys(byDate).length > 0) return;
+    if (!empCatMap[key]) return;
+    applyLateFromEmploymentCategory(personID);
+  }, [
+    viewMode,
+    dtrType,
+    hasSearchedSingle,
+    personID,
+    startDate,
+    endDate,
+    computedLateByEmployee,
+    empCatMap,
+    applyLateFromEmploymentCategory,
+  ]);
+
   const hasOfficialTimeSchedule = useMemo(() => {
     const ot = officialTimes || {};
     return Object.values(ot).some(
@@ -1197,6 +1444,11 @@ const DailyTimeRecordFaculty = ({
     );
   }, [officialTimes]);
 
+  const expectedModuleType = useMemo(() => {
+    if (!hasSearchedSingle || !personID) return null;
+    return resolveAttendanceModuleFromEmployment(empCatMap[String(personID)]) || null;
+  }, [hasSearchedSingle, personID, empCatMap]);
+
   const appliedLateUtModuleType = useMemo(() => {
     if (!personID) return null;
     const key = String(personID);
@@ -1204,22 +1456,6 @@ const DailyTimeRecordFaculty = ({
     if (!byDate || Object.keys(byDate).length === 0) return null;
     return computationModuleTypeByEmployee[key] || null;
   }, [personID, computedLateByEmployee, computationModuleTypeByEmployee]);
-
-  const appliedLateUtLabel = useMemo(() => {
-    if (!appliedLateUtModuleType) return null;
-    return (
-      HUB_COMPUTATION_BUTTONS.find((b) => b.moduleType === appliedLateUtModuleType)
-        ?.label || null
-    );
-  }, [appliedLateUtModuleType]);
-
-  const appliedLateUtColor = useMemo(() => {
-    if (!appliedLateUtModuleType) return T.accent;
-    return (
-      HUB_COMPUTATION_BUTTONS.find((b) => b.moduleType === appliedLateUtModuleType)
-        ?.categoryColor || T.accent
-    );
-  }, [appliedLateUtModuleType]);
 
   const hubDrawerInitialContext = useMemo(
     () => ({
@@ -1249,7 +1485,7 @@ const DailyTimeRecordFaculty = ({
   );
 
   const openComputationDrawer = useCallback(
-    (drawerKey) => {
+    (drawerKey, { silent = false } = {}) => {
       if (!drawerKey || !COMPUTATION_DRAWER_KEYS.has(drawerKey)) return;
       if (!hasOfficialTimeSchedule) {
         setSnackbar({
@@ -1261,11 +1497,94 @@ const DailyTimeRecordFaculty = ({
         setModuleDrawer('officialTime');
         return;
       }
+      if (!silent) {
+        const clicked = HUB_COMPUTATION_BUTTONS.find((b) => b.drawer === drawerKey);
+        if (clicked) {
+          const expected = expectedModuleType;
+          if (!expected || clicked.moduleType !== expected) {
+            setSnackbar({
+              open: true,
+              message: mismatchComputationSnackbar({
+                expectedModuleType: expected,
+                clickedLabel: clicked.label,
+              }),
+              severity: 'warning',
+            });
+          }
+        }
+      }
       setActiveComputationDrawer(drawerKey);
       setModuleDrawer(drawerKey);
     },
-    [hasOfficialTimeSchedule],
+    [hasOfficialTimeSchedule, expectedModuleType],
   );
+
+  useEffect(() => {
+    if (viewMode !== 'single' || !hasSearchedSingle || !personID) return;
+    let cancelled = false;
+    const key = String(personID);
+    (async () => {
+      const row = await fetchEmploymentCategoryRow(key, getAuthHeaders);
+      if (cancelled) return;
+      const mapped = mapEmploymentCategoryRow(row);
+      let moduleChanged = false;
+      setEmpCatMap((prev) => {
+        const prevModule = resolveAttendanceModuleFromEmployment(prev[key]);
+        const nextModule = resolveAttendanceModuleFromEmployment(mapped);
+        moduleChanged = Boolean(prevModule && nextModule && prevModule !== nextModule);
+        if (moduleChanged) {
+          autoLateAttemptedRef.current.delete(`${key}|${startDate}|${endDate}`);
+        }
+        if (!mapped) {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        return { ...prev, [key]: mapped };
+      });
+      if (moduleChanged && mapped) {
+        void applyLateFromEmploymentCategoryRef.current?.(key, {
+          force: true,
+          meta: mapped,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    viewMode,
+    hasSearchedSingle,
+    personID,
+    empCatFreshNonce,
+    startDate,
+    endDate,
+  ]);
+
+  useEffect(() => {
+    if (viewMode !== 'single' || !hasSearchedSingle || !personID || !startDate || !endDate) {
+      return;
+    }
+    if (dtrType !== 'regular') return;
+    if (!hasOfficialTimeSchedule || !expectedModuleType) return;
+    const drawer = resolveDrawerFromLateType(expectedModuleType);
+    if (!drawer) return;
+    const openKey = `${personID}|${startDate}|${endDate}|${expectedModuleType}`;
+    if (lastAutoOpenKeyRef.current === openKey) return;
+    lastAutoOpenKeyRef.current = openKey;
+    openComputationDrawer(drawer, { silent: true });
+  }, [
+    viewMode,
+    hasSearchedSingle,
+    personID,
+    startDate,
+    endDate,
+    dtrType,
+    hasOfficialTimeSchedule,
+    expectedModuleType,
+    openComputationDrawer,
+  ]);
 
   const handleSavedToSummary = useCallback(async () => {
     setSummaryRefreshKey((k) => k + 1);
@@ -1436,10 +1755,14 @@ const DailyTimeRecordFaculty = ({
   };
 
   // ─── Single user fetch ─────────────────────────────────────────────────
-  const fetchRecords = useCallback(async () => {
-    setMonthLoading(true);
-    // Avoid showing the previous employee's schedule while this fetch is in flight.
-    setOfficialTimes({});
+  /** @param {{ quiet?: boolean }} [opts] quiet = no overlay / keep current schedule while refreshing */
+  const fetchRecords = useCallback(async (opts = {}) => {
+    const quiet = opts?.quiet === true;
+    if (!quiet) {
+      setMonthLoading(true);
+      // Avoid showing the previous employee's schedule while this fetch is in flight.
+      setOfficialTimes({});
+    }
     try {
       // Always re-pull calendar overlays — suspensions added in Announcements
       // while this page stayed mounted would otherwise stay missing.
@@ -1473,19 +1796,20 @@ const DailyTimeRecordFaculty = ({
         setEmployeeName(formatFullName({ firstName, lastName, middleName }));
         fetchOfficialTimes(personID, startDate, endDate);
         fetchApprovedLeaves(personID).catch(() => {});
-      } else {
+      } else if (!quiet) {
         setEmployeeName('No records found');
         setOfficialTimes({});
       }
       if (dtrType === 'regular' && personID && startDate && endDate) {
         loadComputedLateForEmployee(personID);
       }
+      lastDataFreshAtRef.current = Date.now();
       return filtered.length;
     } catch (err) {
       console.error('Error fetching records:', err);
       return null;
     } finally {
-      setMonthLoading(false);
+      if (!quiet) setMonthLoading(false);
     }
   }, [
     personID,
@@ -1556,6 +1880,7 @@ const DailyTimeRecordFaculty = ({
       setSummaryRefreshKey((k) => k + 1);
     };
     const handleComputedLateUpdated = () => {
+      if (applyingLateRef.current) return;
       if (!personID || !startDate || !endDate) return;
       loadComputedLateForEmployeeRef.current?.(personID);
       setSummaryRefreshKey((k) => k + 1);
@@ -1645,7 +1970,7 @@ const DailyTimeRecordFaculty = ({
                 : new Date().toISOString();
             const by = payload?.printedBy || payload?.printed_by || 'system';
             printed.forEach((emp) =>
-              next.set(emp, { printed_at: at, printed_by: by }),
+              next.set(printStatusKey(emp), { printed_at: at, printed_by: by }),
             );
             return next;
           });
@@ -1665,8 +1990,14 @@ const DailyTimeRecordFaculty = ({
         )
           return;
         if (hasSearchedSingle && personID && startDate && endDate)
-          fetchRecordsRef.current?.();
+          fetchRecordsRef.current?.({ quiet: true });
         return;
+      }
+      // Attendance changed: cached batches for other months/scopes may be stale.
+      if (changedIDs.length > 0 || isBulk) {
+        const keep = batchCacheRef.current.get(currentBatchKeyRef.current);
+        batchCacheRef.current.clear();
+        if (keep) batchCacheRef.current.set(currentBatchKeyRef.current, keep);
       }
       if (!startDate || !endDate || allUsersDTR.length === 0) return;
       if (changedIDs.length === 0 && !isBulk) return;
@@ -1703,27 +2034,31 @@ const DailyTimeRecordFaculty = ({
     refreshHolidaysAndSuspensions,
   ]);
 
-  // Refetch when user returns to this tab (missed socket while elsewhere)
+  // Soft refresh when returning to this tab — never block UI with Processing overlay.
+  // Full reloads on every focus were the "always loading" bug (esp. after abort left flags stuck).
   useEffect(() => {
     let hiddenAt = 0;
+    const TAB_AWAY_MS = 8000;
+    const DATA_FRESH_MS = 60 * 1000;
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         hiddenAt = Date.now();
         return;
       }
-      // Ignore quick alt-tab flicker; only refresh after being away briefly
-      if (!hiddenAt || Date.now() - hiddenAt < 2000) return;
+      if (!hiddenAt || Date.now() - hiddenAt < TAB_AWAY_MS) return;
+      const dataIsFresh =
+        lastDataFreshAtRef.current > 0 &&
+        Date.now() - lastDataFreshAtRef.current < DATA_FRESH_MS;
+      // Calendar overlays only on tab return — full quiet rehydrate was the
+      // bulk lag/glitch (re-fetched every employee and re-rendered the table).
       refreshHolidaysAndSuspensions();
+      if (dataIsFresh) return;
       if (viewMode === 'single') {
         if (hasSearchedSingle && personID && startDate && endDate) {
-          fetchRecordsRef.current?.();
+          fetchRecordsRef.current?.({ quiet: true });
         }
-        return;
       }
-      if (startDate && endDate && allUsersDTR.length > 0) {
-        // Keep the table visible — background refresh only
-        fetchAllUsersDTRRef.current?.({ quiet: true });
-      }
+      // Batch mode: keep the loaded table; socket + manual reload handle updates.
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
@@ -1738,7 +2073,7 @@ const DailyTimeRecordFaculty = ({
   ]);
 
   // ─── Batch fetch ───────────────────────────────────────────────────────
-  /** @param {{ quiet?: boolean }} [opts] quiet = refresh without clearing the table / selection */
+  /** @param {{ quiet?: boolean }} [opts] quiet = refresh without clearing the table / selection / overlay */
   const fetchAllUsersDTR = useCallback(async (opts = {}) => {
     const quiet = opts?.quiet === true;
     if (!startDate || !endDate) {
@@ -1750,6 +2085,9 @@ const DailyTimeRecordFaculty = ({
     if (abortControllerRef.current) abortControllerRef.current.abort();
     abortControllerRef.current = new AbortController();
     const { signal } = abortControllerRef.current;
+    const fetchGen = ++batchFetchGenRef.current;
+    const isLatest = () => fetchGen === batchFetchGenRef.current;
+
     if (!quiet) {
       setLoadingAllUsers(true);
       setLoadPhase('Loading employee list…');
@@ -1760,7 +2098,8 @@ const DailyTimeRecordFaculty = ({
       setSelectedUsers(new Set());
       setCurrentPage(1);
     } else {
-      setLoadPhase('Refreshing…');
+      // Background refresh must never raise the full-screen Processing overlay.
+      setLoadingAllUsers(false);
     }
     const cfg = () => ({ ...getAuthHeaders(), signal });
     try {
@@ -1777,21 +2116,58 @@ const DailyTimeRecordFaculty = ({
             return { data: [] };
           }),
       ]);
-      if (signal.aborted) return;
+      if (signal.aborted || !isLatest()) return;
 
-      const empList = empRes.data || [];
+      // Status lookup normally arrives with the page; fetch it now if a month was
+      // picked before it finished, so the "Active" scope never empties the batch.
+      let statusMap = userStatusMap;
+      if (batchScopeStatus && statusMap == null) {
+        try {
+          const uRes = await axios.get(`${API_BASE_URL}/users`, cfg());
+          const list = Array.isArray(uRes.data) ? uRes.data : uRes.data?.data || [];
+          statusMap = {};
+          list.forEach((u) => {
+            const num = String(u?.employeeNumber ?? '').trim();
+            if (num) statusMap[num] = u.status || 'Default';
+          });
+          setUserStatusMap(statusMap);
+        } catch {
+          statusMap = null; // unknown — skip the status scope rather than drop everyone
+        }
+        if (signal.aborted || !isLatest()) return;
+      }
+
+      // Load scope (Department / Employment Category / Employee Status chosen in
+      // the left panel): only these employees are hydrated, which is what makes
+      // a filtered batch fast.
+      const inBatchScope = (emp) => {
+        const key = String(emp.personID ?? '').trim();
+        if (batchScopeStatus && statusMap) {
+          const isActive = statusMap[key] === 'Active';
+          if (batchScopeStatus === 'Active' ? !isActive : isActive) return false;
+        }
+        if (batchScopeDept) {
+          const dc = departmentAssignmentsMap[key] || '';
+          if (batchScopeDept === '__UNASSIGNED__' ? dc : dc !== batchScopeDept) return false;
+        }
+        if (batchScopeCat) {
+          const label = empCatMap[key]?.label || '';
+          if (batchScopeCat === '__UNASSIGNED__' ? label : label !== batchScopeCat) return false;
+        }
+        return true;
+      };
+      const fullList = empRes.data || [];
+      const empList = fullList.filter(inBatchScope);
       if (empList.length === 0) {
         if (!quiet) {
           setAllUsersDTR([]);
           setBatchOfficialTimesMap({});
-          setLoadingAllUsers(false);
-          setLoadPhase('');
           showAlert(
             'No Records Found',
-            'No attendance records found for the selected date range.',
+            fullList.length
+              ? 'No employees match the selected Department / Employment Category / Employee Status for this date range.'
+              : 'No attendance records found for the selected date range.',
           );
-        } else {
-          setLoadPhase('');
         }
         return;
       }
@@ -1858,61 +2234,61 @@ const DailyTimeRecordFaculty = ({
         });
       } else {
         setAllUsersDTR(skeletonUsers);
+        // Drop the full-screen overlay once the list is on screen; row-level
+        // `_loading` covers per-employee hydration.
         setLoadingAllUsers(false);
+        setLoadPhase(`Loading attendance (0 / ${empList.length})…`);
       }
-      setLoadPhase(
-        quiet
-          ? `Refreshing attendance (0 / ${empList.length})…`
-          : `Loading attendance (0 / ${empList.length})…`,
-      );
 
       const empNums = skeletonUsers.map((u) => u.employeeNumber);
       const empListIds = empList.map((e) => e.personID);
 
-      // Kick off OT / late / print-status while attendance chunks load.
+      // Visible page first (same sort as the table) so bulk feels instant.
+      const pageSize = Math.max(5, Number(rowsPerPage) || 10);
+      const sortedForPage = sortEmployeesByLastName(
+        skeletonUsers,
+        (u) => u.fullName || u.lastName || u,
+      );
+      const priorityIds = sortedForPage
+        .slice(0, pageSize)
+        .map((u) => u.employeeNumber);
+      const prioritySet = new Set(priorityIds.map(String));
+      const restIds = empNums.filter((id) => !prioritySet.has(String(id)));
+
+      // Print status for everyone (cheap). OT/late for the visible page first.
       const secondaryPromise = Promise.all([
-        fetchBatchOfficialTimes(empNums, startDate, endDate),
+        fetchBatchOfficialTimes(priorityIds, startDate, endDate),
         axios
           .post(
             `${API_BASE_URL}/attendance/api/dtr-print-status`,
             {
-              employeeNumbers: empListIds,
-              year: new Date(startDate).getFullYear(),
-              month: new Date(startDate).getMonth() + 1,
+              employeeNumbers: empListIds.map((id) => printStatusKey(id)),
+              ...yearMonthFromYmd(startDate),
             },
             cfg(),
           )
           .then((psRes) => {
-            if (signal.aborted) return;
+            if (signal.aborted || !isLatest()) return;
             const newMap = new Map();
-            (psRes.data || []).forEach((s) =>
-              newMap.set(s.employee_number, {
+            (psRes.data || []).forEach((s) => {
+              const key = printStatusKey(s.employee_number);
+              if (!key) return;
+              newMap.set(key, {
                 printed_at: s.printed_at,
                 printed_by: s.printed_by,
-              }),
-            );
+              });
+            });
             setPrintStatusMap(newMap);
           }),
         dtrType === 'regular'
-          ? loadComputedLateBatch(empNums)
+          ? loadComputedLateBatch(priorityIds)
           : Promise.resolve(),
       ]).catch((e) => {
         if (!signal.aborted) console.warn('DTR batch secondary load:', e);
       });
 
-      const chunks = [];
-      for (let i = 0; i < empNums.length; i += ATTENDANCE_CHUNK) {
-        chunks.push(empNums.slice(i, i + ATTENDANCE_CHUNK));
-      }
-
-      // Accumulate chunk maps; flush to React every other concurrency round.
-      let pendingPageMap = new Map();
-      let hydrated = 0;
-      let flushRound = 0;
-      const flushPending = () => {
-        if (!pendingPageMap.size) return;
-        const pageMap = pendingPageMap;
-        pendingPageMap = new Map();
+      const applyChunkRows = (pageMap) => {
+        if (!pageMap.size || !isLatest()) return;
         setAllUsersDTR((prev) =>
           prev.map((user) => {
             const key = String(user.employeeNumber);
@@ -1930,95 +2306,217 @@ const DailyTimeRecordFaculty = ({
         );
       };
 
-      for (let i = 0; i < chunks.length; i += ATTENDANCE_CONCURRENCY) {
-        if (signal.aborted) break;
-        const batch = chunks.slice(i, i + ATTENDANCE_CONCURRENCY);
-        const batchRows = await Promise.all(
-          batch.map(async (chunk) => {
-            if (signal.aborted) return [];
-            try {
-              const pageRes = await axios.post(
-                `${API_BASE_URL}/attendance/api/view-attendance-all-users-paged`,
-                {
-                  startDate,
-                  endDate,
-                  employeeNumbers: chunk,
-                  skipCount: true,
-                  skipAudit: true,
-                },
-                cfg(),
-              );
-              return pageRes.data?.data || [];
-            } catch (e) {
-              if (!signal.aborted)
-                console.error('Attendance chunk fetch failed:', e.message);
-              return [];
-            }
-          }),
-        );
-        if (signal.aborted) return;
+      const hydrateEmployeeIds = async (ids, { urgent = false } = {}) => {
+        if (!ids.length) return 0;
+        const chunks = [];
+        for (let i = 0; i < ids.length; i += ATTENDANCE_CHUNK) {
+          chunks.push(ids.slice(i, i + ATTENDANCE_CHUNK));
+        }
+        let pendingPageMap = new Map();
+        let hydrated = 0;
+        let flushRound = 0;
 
-        batchRows.flat().forEach((record) => {
-          const id = String(record.personID || record.agencyEmployeeNum || '').trim();
-          if (!id) return;
-          if (!pendingPageMap.has(id)) pendingPageMap.set(id, []);
-          pendingPageMap.get(id).push(record);
-        });
+        const flushPending = () => {
+          if (!pendingPageMap.size) return;
+          const pageMap = pendingPageMap;
+          pendingPageMap = new Map();
+          applyChunkRows(pageMap);
+        };
 
-        hydrated += batch.reduce((n, c) => n + c.length, 0);
+        for (let i = 0; i < chunks.length; i += ATTENDANCE_CONCURRENCY) {
+          if (signal.aborted || !isLatest()) break;
+          const batch = chunks.slice(i, i + ATTENDANCE_CONCURRENCY);
+          const batchRows = await Promise.all(
+            batch.map(async (chunk) => {
+              if (signal.aborted) return [];
+              try {
+                const pageRes = await axios.post(
+                  `${API_BASE_URL}/attendance/api/view-attendance-all-users-paged`,
+                  {
+                    startDate,
+                    endDate,
+                    employeeNumbers: chunk,
+                    skipCount: true,
+                    skipAudit: true,
+                  },
+                  cfg(),
+                );
+                return pageRes.data?.data || [];
+              } catch (e) {
+                if (!signal.aborted)
+                  console.error('Attendance chunk fetch failed:', e.message);
+                return [];
+              }
+            }),
+          );
+          if (signal.aborted || !isLatest()) return hydrated;
+
+          batchRows.flat().forEach((record) => {
+            const id = String(
+              record.personID || record.agencyEmployeeNum || '',
+            ).trim();
+            if (!id) return;
+            if (!pendingPageMap.has(id)) pendingPageMap.set(id, []);
+            pendingPageMap.get(id).push(record);
+          });
+
+          hydrated += batch.reduce((n, c) => n + c.length, 0);
+          flushRound += 1;
+
+          const shouldFlush =
+            urgent ||
+            flushRound === 1 ||
+            flushRound % BACKGROUND_FLUSH_EVERY === 0 ||
+            i + ATTENDANCE_CONCURRENCY >= chunks.length;
+          if (shouldFlush) flushPending();
+
+          if (!quiet && isLatest()) {
+            const shown = Math.min(
+              priorityIds.length + (urgent ? 0 : hydrated),
+              empList.length,
+            );
+            // hydrated is row count; clamp to employee list size for the label.
+            setLoadPhase(
+              `Loading attendance (${Math.min(shown || hydrated, empList.length)} / ${empList.length})…`,
+            );
+          }
+
+          // Let the browser paint between background rounds.
+          if (!urgent && i + ATTENDANCE_CONCURRENCY < chunks.length) {
+            await new Promise((r) => setTimeout(r, BACKGROUND_YIELD_MS));
+          }
+        }
+        flushPending();
+        return hydrated;
+      };
+
+      // Phase 1 — visible page only (fast first paint).
+      await hydrateEmployeeIds(priorityIds, { urgent: true });
+      if (signal.aborted || !isLatest()) return;
+
+      // Quiet / socket refresh: only refresh the visible page so the table
+      // does not stutter while hundreds of employees re-hydrate.
+      if (!quiet && restIds.length) {
         setLoadPhase(
-          `${quiet ? 'Refreshing' : 'Loading'} attendance (${Math.min(hydrated, empList.length)} / ${empList.length})…`,
+          `Loading attendance (${priorityIds.length} / ${empList.length})…`,
         );
-
-        flushRound += 1;
-        // Flush every round for small lists; every 2nd for large ones.
-        if (chunks.length <= 2 || flushRound % 2 === 0 || i + ATTENDANCE_CONCURRENCY >= chunks.length) {
-          flushPending();
+        // Phase 2 — remaining employees in the background (throttled flushes).
+        await hydrateEmployeeIds(restIds, { urgent: false });
+        if (!signal.aborted && isLatest()) {
+          fetchBatchOfficialTimes(restIds, startDate, endDate).catch(() => {});
+          if (dtrType === 'regular') {
+            loadComputedLateBatch(restIds).catch(() => {});
+          }
         }
       }
 
-      if (signal.aborted) return;
-      flushPending();
+      if (signal.aborted || !isLatest()) return;
 
       setAllUsersDTR((prev) =>
         prev.map((u) => (u._loading ? { ...u, _loading: false } : u)),
       );
-      setLoadPhase('');
+      lastDataFreshAtRef.current = Date.now();
 
       await secondaryPromise;
     } catch (error) {
       if (error?.code === 'ERR_CANCELED' || signal?.aborted) return;
       console.error('fetchAllUsersDTR error:', error);
-      if (!quiet) {
+      if (!quiet && isLatest()) {
         showAlert(
           'Fetch Error',
           error.response?.data?.error || 'Error fetching attendance records.',
         );
         setAllUsersDTR([]);
         setBatchOfficialTimesMap({});
-      } else {
-        setLoadPhase('');
       }
     } finally {
-      if (!signal?.aborted) {
+      // Only the latest in-flight request may clear loading — prevents abort
+      // races from leaving "Processing…" stuck on tab focus.
+      if (isLatest()) {
         setLoadingAllUsers(false);
+        setLoadPhase('');
       }
     }
   }, [
     startDate,
     endDate,
     dtrType,
+    rowsPerPage,
     fetchBatchOfficialTimes,
     loadComputedLateBatch,
     departmentAssignmentsMap,
     empCatMap,
     refreshHolidaysAndSuspensions,
+    batchScopeDept,
+    batchScopeCat,
+    batchScopeStatus,
+    userStatusMap,
   ]);
 
+  // ─── Batch cache ───────────────────────────────────────────────────────
+  // A finished batch is kept per (period + load scope), so switching back to a
+  // month / scope you already loaded — or Individual ↔ Batch — is instant
+  // instead of re-downloading every employee. Live changes still arrive through
+  // the socket quiet refresh, which also drops the other cached batches.
+  const BATCH_CACHE_TTL_MS = 10 * 60 * 1000;
+  const BATCH_CACHE_MAX = 6;
+  const batchKey = `${startDate}|${endDate}|${batchScopeDept}|${batchScopeCat}|${batchScopeStatus}`;
+
+  // Snapshot the batch once every row has finished loading
   useEffect(() => {
-    if (viewMode === 'multiple' && startDate && endDate) fetchAllUsersDTR();
+    const key = currentBatchKeyRef.current;
+    if (viewMode !== 'multiple' || !key || key !== batchKey) return;
+    if (!allUsersDTR.length || allUsersDTR.some((u) => u._loading)) return;
+    const cache = batchCacheRef.current;
+    cache.delete(key); // re-insert = most recent
+    cache.set(key, {
+      at: Date.now(),
+      users: allUsersDTR,
+      officialTimes: batchOfficialTimesMap,
+      computedLate: computedLateByEmployee,
+      halfDays: halfDayDatesByEmployee,
+      printStatus: printStatusMap,
+    });
+    while (cache.size > BATCH_CACHE_MAX) cache.delete(cache.keys().next().value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, viewMode]);
+  }, [allUsersDTR, batchOfficialTimesMap, computedLateByEmployee, halfDayDatesByEmployee, printStatusMap]);
+
+  // Load when the month or the load scope (Department / Employment Category /
+  // Employee Status) changes — from the cache when that batch was loaded recently.
+  useEffect(() => {
+    if (viewMode !== 'multiple' || !startDate || !endDate) return;
+    // Already showing this batch (e.g. Individual → Batch and back): keep it.
+    if (currentBatchKeyRef.current === batchKey && allUsersDTR.length) return;
+    const cached = batchCacheRef.current.get(batchKey);
+    currentBatchKeyRef.current = batchKey;
+    if (cached && Date.now() - cached.at < BATCH_CACHE_TTL_MS) {
+      if (abortControllerRef.current) abortControllerRef.current.abort();
+      batchFetchGenRef.current += 1; // any in-flight load for another month is now stale
+      setAllUsersDTR(cached.users);
+      setBatchOfficialTimesMap(cached.officialTimes);
+      setComputedLateByEmployee(cached.computedLate);
+      setHalfDayDatesByEmployee(cached.halfDays);
+      setPrintStatusMap(cached.printStatus);
+      setSelectedUsers(new Set());
+      setCurrentPage(1);
+      setLoadingAllUsers(false);
+      setLoadPhase('');
+      return;
+    }
+    fetchAllUsersDTR();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batchKey, viewMode]);
+
+  // Employment categories in use (Employment Category module labels) for the scope picker
+  const batchScopeCatOptions = useMemo(() => {
+    const seen = new Map();
+    Object.values(empCatMap || {}).forEach((c) => {
+      if (c?.label && !seen.has(c.label)) seen.set(c.label, c.colorHex || '#757575');
+    });
+    return [...seen.entries()]
+      .map(([label, colorHex]) => ({ label, colorHex }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [empCatMap]);
 
   // ─── Month click ────────────────────────────────────────────────────────
   const handleMonthClick = (idx) => {
@@ -2204,12 +2702,13 @@ const DailyTimeRecordFaculty = ({
       return;
     }
     setHasSearchedSingle(true);
+    setEmpCatFreshNonce((n) => n + 1);
+    lastAutoOpenKeyRef.current = '';
     await fetchRecords();
   };
 
   // ─── Selection helpers ─────────────────────────────────────────────────
   const handleUserSelect = (empNum) => {
-    if (printStatusMap.has(empNum)) return;
     setSelectedUsers((prev) => {
       const next = new Set(prev);
       next.has(empNum) ? next.delete(empNum) : next.add(empNum);
@@ -2219,15 +2718,13 @@ const DailyTimeRecordFaculty = ({
 
   const handleSelectAll = (checked) => {
     if (checked) {
-      const selectable = getFilteredUsers().filter(
-        (u) => !printStatusMap.has(u.employeeNumber),
-      );
-      const limited = selectable.slice(0, 50);
+      const selectable = getFilteredUsers();
+      const limited = selectable.slice(0, BULK_DTR_LIMIT);
       setSelectedUsers(new Set(limited.map((u) => u.employeeNumber)));
-      if (selectable.length > 50)
+      if (selectable.length > BULK_DTR_LIMIT)
         showAlert(
           'Selection Limited',
-          `Only first 50 selected. Bulk print limit is 50 per batch.`,
+          `Only first ${BULK_DTR_LIMIT} selected. Bulk print limit is ${BULK_DTR_LIMIT} per batch.`,
         );
     } else {
       setSelectedUsers(new Set());
@@ -2241,20 +2738,26 @@ const DailyTimeRecordFaculty = ({
     else if (recordFilter === 'no')
       filtered = filtered.filter((u) => !u.records?.length && !u._loading);
     if (printStatusFilter === 'printed')
-      filtered = filtered.filter((u) => printStatusMap.has(u.employeeNumber));
+      filtered = filtered.filter((u) =>
+        printStatusMap.has(printStatusKey(u.employeeNumber)),
+      );
     else if (printStatusFilter === 'unprinted')
-      filtered = filtered.filter((u) => !printStatusMap.has(u.employeeNumber));
+      filtered = filtered.filter(
+        (u) => !printStatusMap.has(printStatusKey(u.employeeNumber)),
+      );
     if (departmentFilter)
       filtered = filtered.filter(
         (u) =>
           (u.departmentCode || u.rawUser?.departmentCode || '') ===
           departmentFilter,
       );
+    // Employment Category module label ("Group | Type"), not the old numeric id
     if (employmentCategoryFilter !== '')
       filtered = filtered.filter((u) => {
-        const cat =
-          u.rawUser?.employmentCategory ?? u.employmentCategory ?? null;
-        return cat !== null && cat === parseInt(employmentCategoryFilter);
+        const label = empCatMap[String(u.employeeNumber)]?.label || '';
+        return employmentCategoryFilter === '__UNASSIGNED__'
+          ? !label
+          : label === employmentCategoryFilter;
       });
     if (registrationStatusFilter)
       filtered = filtered.filter(
@@ -2302,7 +2805,10 @@ const DailyTimeRecordFaculty = ({
         ).toLowerCase();
         const emp = String(u.employeeNumber || '').toLowerCase();
         const device = (u.devicePersonName || '').toLowerCase();
-        return full.includes(q) || emp.includes(q) || device.includes(q);
+        const category = (empCatMap[String(u.employeeNumber)]?.label || '').toLowerCase();
+        const dept = String(u.departmentCode || u.rawUser?.departmentCode || '').toLowerCase();
+        return full.includes(q) || emp.includes(q) || device.includes(q)
+          || category.includes(q) || dept.includes(q);
       });
     }
     return sortEmployeesByLastName(filtered, (u) => u.fullName || u.lastName || u);
@@ -2313,6 +2819,7 @@ const DailyTimeRecordFaculty = ({
     printStatusMap,
     departmentFilter,
     employmentCategoryFilter,
+    empCatMap,
     registrationStatusFilter,
     dtrType,
     batchSearchTrimmed,
@@ -2330,25 +2837,99 @@ const DailyTimeRecordFaculty = ({
   const goToPage = (p) =>
     setCurrentPage(Math.min(Math.max(1, p), totalPageCount));
 
-  const getCategoryLabel = (id) =>
-    EMPLOYMENT_CATEGORY_OPTIONS.find(
-      (option) => String(option.value) === String(id),
-    )?.label || 'Unknown';
-  const getCategoryShortLabel = (id) =>
-    EMPLOYMENT_CATEGORY_OPTIONS.find(
-      (option) => String(option.value) === String(id),
-    )?.shortLabel || getCategoryLabel(id);
-  const getCategoryColor = (id) =>
-    EMPLOYMENT_CATEGORY_OPTIONS.find(
-      (option) => String(option.value) === String(id),
-    )?.color || '#757575';
+  // If the user pages ahead of the background hydrate, pull that page now
+  // so bulk never looks stuck/glitchy on empty loading rows.
+  const pageNeedsHydrateKey = paginatedUsers
+    .filter((u) => u._loading)
+    .map((u) => String(u.employeeNumber))
+    .join(',');
+  useEffect(() => {
+    if (viewMode !== 'multiple' || !startDate || !endDate || !pageNeedsHydrateKey) {
+      return undefined;
+    }
+    const needIds = pageNeedsHydrateKey.split(',').filter(Boolean);
+    if (!needIds.length) return undefined;
+    let cancelled = false;
+    const ctrl = new AbortController();
+    (async () => {
+      try {
+        const pageRes = await axios.post(
+          `${API_BASE_URL}/attendance/api/view-attendance-all-users-paged`,
+          {
+            startDate,
+            endDate,
+            employeeNumbers: needIds,
+            skipCount: true,
+            skipAudit: true,
+          },
+          { ...getAuthHeaders(), signal: ctrl.signal },
+        );
+        if (cancelled) return;
+        const byEmp = new Map();
+        (pageRes.data?.data || []).forEach((record) => {
+          const id = String(
+            record.personID || record.agencyEmployeeNum || '',
+          ).trim();
+          if (!id) return;
+          if (!byEmp.has(id)) byEmp.set(id, []);
+          byEmp.get(id).push(record);
+        });
+        if (!byEmp.size) {
+          setAllUsersDTR((prev) =>
+            prev.map((u) =>
+              needIds.includes(String(u.employeeNumber))
+                ? { ...u, _loading: false, rawRecords: u.rawRecords || [], records: u.records || [], hasRecords: !!u.records?.length }
+                : u,
+            ),
+          );
+          return;
+        }
+        setAllUsersDTR((prev) =>
+          prev.map((user) => {
+            const key = String(user.employeeNumber);
+            if (!byEmp.has(key)) {
+              return needIds.includes(key) ? { ...user, _loading: false } : user;
+            }
+            const rows = byEmp.get(key);
+            const filtered = filterByDtrType(rows, dtrType);
+            return {
+              ...user,
+              rawRecords: rows,
+              records: filtered,
+              hasRecords: filtered.length > 0,
+              _loading: false,
+            };
+          }),
+        );
+        fetchBatchOfficialTimes(needIds, startDate, endDate).catch(() => {});
+        if (dtrType === 'regular') {
+          loadComputedLateBatch(needIds).catch(() => {});
+        }
+      } catch (e) {
+        if (e?.code === 'ERR_CANCELED' || cancelled) return;
+        console.warn('Priority page hydrate failed:', e?.message || e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, startDate, endDate, pageNeedsHydrateKey, dtrType]);
+
+  /** An employee's category from the Employment Category module: { label, colorHex } or null. */
+  const employmentCategoryOf = (empNum) => {
+    const c = empCatMap[String(empNum ?? '').trim()];
+    return c?.label ? c : null;
+  };
+  const safeCategoryColor = (hex) => (/^#[0-9A-Fa-f]{3,8}$/.test(String(hex || '').trim()) ? hex : '#757575');
 
   const resolveBulkPdfFilterLabels = () => ({
     department: departmentFilter || '',
     employmentCategory:
-      employmentCategoryFilter !== ''
-        ? getCategoryShortLabel(employmentCategoryFilter)
-        : '',
+      employmentCategoryFilter === '__UNASSIGNED__'
+        ? 'No category'
+        : employmentCategoryFilter || '',
   });
 
   const resolvePdfFileName = (users) => {
@@ -2389,7 +2970,7 @@ const DailyTimeRecordFaculty = ({
       setSelectedUsers(new Set());
       return;
     }
-    const count = n === 'all' ? Math.min(50, f.length) : Number(n) || 0;
+    const count = n === 'all' ? Math.min(BULK_DTR_LIMIT, f.length) : Number(n) || 0;
     setSelectedUsers(new Set(f.slice(0, count).map((u) => u.employeeNumber)));
     setPreviewUsers(f.slice(0, count));
     setCurrentPreviewIndex(0);
@@ -2405,16 +2986,28 @@ const DailyTimeRecordFaculty = ({
       showAlert('No Selection', 'Please select at least one user to print');
       return;
     }
-    if (toPrint.length > 50) {
+    if (toPrint.length > BULK_DTR_LIMIT) {
       showAlert(
         'Too Many Selected',
-        `You selected ${toPrint.length} users. Limit is 50 per batch.`,
+        `You selected ${toPrint.length} users. Limit is ${BULK_DTR_LIMIT} per batch.`,
       );
       return;
     }
-    setPreviewUsers(toPrint);
-    setCurrentPreviewIndex(0);
-    setPreviewModalOpen(true);
+    const alreadyPrintedUsers = toPrint.filter((u) =>
+      printStatusMap.has(printStatusKey(u.employeeNumber)),
+    );
+    const alreadyPrintedCount = alreadyPrintedUsers.length;
+    if (alreadyPrintedCount > 0) {
+      setConfirmModal({
+        open: true,
+        user: null,
+        bulkUsers: toPrint,
+        alreadyPrintedCount,
+        alreadyPrintedUsers,
+      });
+      return;
+    }
+    openBulkPreview(toPrint);
   };
 
   const handlePrevious = () =>
@@ -2427,8 +3020,8 @@ const DailyTimeRecordFaculty = ({
    * Render every selected employee's DTR straight to HTML.
    *
    * Rendering into a detached React root skips layout, rasterising and the
-   * mount-one-DTR-at-a-time cycle that html2canvas needed, so a 50-employee
-   * batch costs about as much as a single DTR.
+   * mount-one-DTR-at-a-time cycle that html2canvas needed, so a bulk
+   * batch costs about as much as a single DTR for the HTML step.
    */
   const buildDtrPrintPages = (users, calendarOverrides = null) => {
     const container = document.createElement('div');
@@ -2474,14 +3067,15 @@ const DailyTimeRecordFaculty = ({
     resolvePdfFileName(users).replace(/\.pdf$/i, '');
 
   const markDtrsPrinted = async (users) => {
-    const employeeNumbers = users.map((u) => u.employeeNumber);
+    const employeeNumbers = users.map((u) => printStatusKey(u.employeeNumber));
     const { startDate: printStart, endDate: printEnd } = getPrintPeriodDates();
+    const ym = yearMonthFromYmd(printStart || startDate);
     await axios.post(
       `${API_BASE_URL}/attendance/api/mark-dtr-printed`,
       {
         employeeNumbers,
-        year: new Date(printStart || startDate).getFullYear(),
-        month: new Date(printStart || startDate).getMonth() + 1,
+        year: ym.year,
+        month: ym.month,
         startDate: printStart || startDate,
         endDate: printEnd || endDate,
       },
@@ -2491,7 +3085,10 @@ const DailyTimeRecordFaculty = ({
     setPrintStatusMap((prev) => {
       const next = new Map(prev);
       employeeNumbers.forEach((n) =>
-        next.set(n, { printed_at: printedAt, printed_by: 'current_user' }),
+        next.set(printStatusKey(n), {
+          printed_at: printedAt,
+          printed_by: 'current_user',
+        }),
       );
       return next;
     });
@@ -2521,8 +3118,13 @@ const DailyTimeRecordFaculty = ({
     setPreviewModalOpen(false);
 
     try {
-      // Ensure calendar overlays match Individual DTR (fresh suspensions/holidays).
-      const calendar = await refreshHolidaysAndSuspensions({ force: true });
+      // Skip forced calendar pull when data is still fresh (bulk PDF speed).
+      const calendarFresh =
+        lastDataFreshAtRef.current > 0 &&
+        Date.now() - lastDataFreshAtRef.current < 60_000;
+      const calendar = calendarFresh
+        ? null
+        : await refreshHolidaysAndSuspensions({ force: true });
       await new Promise((r) => requestAnimationFrame(r));
       const pages = buildDtrPrintPages(users, calendar);
       if (!pages.length) throw new Error('No DTRs could be prepared.');
@@ -2565,7 +3167,12 @@ const DailyTimeRecordFaculty = ({
     setPreviewModalOpen(false);
 
     try {
-      const calendar = await refreshHolidaysAndSuspensions({ force: true });
+      const calendarFresh =
+        lastDataFreshAtRef.current > 0 &&
+        Date.now() - lastDataFreshAtRef.current < 60_000;
+      const calendar = calendarFresh
+        ? null
+        : await refreshHolidaysAndSuspensions({ force: true });
       await new Promise((r) => requestAnimationFrame(r));
       const pages = buildDtrPrintPages(users, calendar);
       if (!pages.length) throw new Error('No DTRs could be prepared.');
@@ -2656,6 +3263,7 @@ const DailyTimeRecordFaculty = ({
         issues,
         pending: { users, kind, markPrinted },
       });
+      setUnmountedExpandedIds(new Set());
     } catch (error) {
       console.error('Unmounted punch check failed:', error);
       showAlert(
@@ -2665,24 +3273,67 @@ const DailyTimeRecordFaculty = ({
     }
   };
 
+  const openPunchStatusForReview = useCallback(
+    (issue = null, { focusDay = Boolean(issue) } = {}) => {
+      const issues = issue
+        ? [issue]
+        : unmountedPrintDialog.issues || [];
+      const target = issue || issues[0] || null;
+      const id = String(
+        target?.personID || issues[0]?.personID || personID || '',
+      ).trim();
+      const name =
+        target?.employeeName ||
+        issues.find((i) => String(i.personID) === id)?.employeeName ||
+        employeeName ||
+        '';
+
+      setPreviewModalOpen(false);
+      setUnmountedPrintDialog({ open: false, issues: [], pending: null });
+      setUnmountedExpandedIds(new Set());
+
+      if (id) {
+        if (id !== String(personID || '').trim()) {
+          setPersonID(id);
+          setEmployeeName(name);
+          setSelectedEmployee(null);
+          setHasSearchedSingle(true);
+          setViewMode('single');
+          setTimeout(() => {
+            fetchRecordsRef.current?.();
+          }, 250);
+        } else {
+          setViewMode('single');
+          setHasSearchedSingle(true);
+        }
+      }
+
+      setReviewFocusDate(
+        focusDay ? String(target?.date || '').trim() : '',
+      );
+      setReviewFocusRowKey(
+        focusDay ? String(target?.rowKey || '').trim() : '',
+      );
+      setReviewFocusToken((token) => token + 1);
+    },
+    [unmountedPrintDialog.issues, personID, employeeName],
+  );
+
   const handleReviewUnmountedPunches = () => {
     const issues = unmountedPrintDialog.issues || [];
-    setUnmountedPrintDialog({ open: false, issues: [], pending: null });
-    const ids = [...new Set(issues.map((issue) => String(issue.personID || '').trim()).filter(Boolean))];
+    const ids = [
+      ...new Set(
+        issues
+          .map((issue) => String(issue.personID || '').trim())
+          .filter(Boolean),
+      ),
+    ];
     if (ids.length === 1) {
-      if (ids[0] !== String(personID || '').trim()) {
-        setPersonID(ids[0]);
-        setEmployeeName(issues.find((issue) => String(issue.personID) === ids[0])?.employeeName || '');
-        setSelectedEmployee(null);
-        setHasSearchedSingle(true);
-        setViewMode('single');
-        setTimeout(() => {
-          fetchRecordsRef.current?.();
-        }, 250);
-      }
-      setReviewFocusToken((token) => token + 1);
+      openPunchStatusForReview(null, { focusDay: false });
       return;
     }
+    setUnmountedPrintDialog({ open: false, issues: [], pending: null });
+    setUnmountedExpandedIds(new Set());
     setSnackbar({
       open: true,
       severity: 'warning',
@@ -2693,6 +3344,7 @@ const DailyTimeRecordFaculty = ({
   const handlePrintDespiteUnmounted = async () => {
     const pending = unmountedPrintDialog.pending;
     setUnmountedPrintDialog({ open: false, issues: [], pending: null });
+    setUnmountedExpandedIds(new Set());
     try {
       await runPendingDtrOutput(pending);
     } catch (error) {
@@ -2705,15 +3357,49 @@ const DailyTimeRecordFaculty = ({
   };
 
   const handleIndividualPrintConfirmed = async (user) => {
+    const wasPrinted = printStatusMap.has(printStatusKey(user?.employeeNumber));
     closeConfirm();
     setPreviewUsers([user]);
     setCurrentPreviewIndex(0);
+    if (wasPrinted) {
+      setSnackbar({
+        open: true,
+        message: 'Printing another copy of an already printed DTR.',
+        severity: 'info',
+      });
+    }
 
     try {
       await guardUnmountedPrint([user], 'print');
     } catch (error) {
       console.error('Error printing individual DTR:', error);
       showAlert('Print Error', `Error printing DTR: ${error.message}`);
+    }
+  };
+
+  const handleBulkReprintConfirmed = () => {
+    const users = confirmModal.bulkUsers || [];
+    const count = confirmModal.alreadyPrintedCount || 0;
+    closeConfirm();
+    if (!users.length) return;
+    setSnackbar({
+      open: true,
+      message:
+        count === 1
+          ? 'Printing another copy of an already printed DTR.'
+          : `Printing another copy — ${count} of ${users.length} DTRs were already printed.`,
+      severity: 'info',
+    });
+    openBulkPreview(users);
+  };
+
+  const handlePrintConfirmAction = () => {
+    if (confirmModal.bulkUsers?.length) {
+      handleBulkReprintConfirmed();
+      return;
+    }
+    if (confirmModal.user) {
+      handleIndividualPrintConfirmed(confirmModal.user);
     }
   };
 
@@ -2892,6 +3578,8 @@ const DailyTimeRecordFaculty = ({
       records: rangedRecords,
       officialTime: officialTimesForUser,
       showOfficialTimeOnDtr,
+      showDeductions,
+      indicatorVisibility,
       startDate: displayPeriod.startDate || startDate,
       endDate: displayPeriod.endDate || endDate,
       selectedYear,
@@ -2910,7 +3598,11 @@ const DailyTimeRecordFaculty = ({
       // Do not invent NON_TEACHING — that hid academic-scoped suspensions when
       // the computation module had not been saved yet for this employee.
       computationModuleType: knownModuleType || undefined,
-      employeeScope: resolveEmployeeSuspensionScope(knownModuleType, empCat),
+      employeeScope: resolveEmployeeSuspensionScope(
+        knownModuleType,
+        empCat,
+        empCatMap[empKey],
+      ),
       employmentCategory: empCat,
       ...(resolvedBranch !== undefined ? { employeeBranch: resolvedBranch } : {}),
       ...(displayPeriod.dayFrom != null
@@ -2945,24 +3637,463 @@ const DailyTimeRecordFaculty = ({
   );
 
   const renderDTRForModal = (user) => (
-    <div className="table-container">
-      <div className="table-wrapper" style={{ position: 'relative' }}>
-        <DTRTemplate
-          {...buildDtrTemplateProps(
-            user.records,
-            user.fullName,
-            String(user.employeeNumber) === String(personID)
-              ? officialTimes
-              : batchOfficialTimesMap[user.employeeNumber] || {},
-            user.employeeNumber,
-            user.rawUser?.employmentCategory ?? user.employmentCategory ?? null,
-            user.rawUser?.branch ?? user.branch,
-            approvedLeaves,
-            null,
-          )}
-        />
+    <div className="table-container" style={{ width: '100%', maxWidth: '100%', minWidth: 0 }}>
+      <div
+        className="table-wrapper"
+        style={{ position: 'relative', width: '100%', maxWidth: '100%', minWidth: 0 }}
+      >
+        <DtrFitPreview>
+          <DTRTemplate
+            {...buildDtrTemplateProps(
+              user.records,
+              user.fullName,
+              String(user.employeeNumber) === String(personID)
+                ? officialTimes
+                : batchOfficialTimesMap[user.employeeNumber] || {},
+              user.employeeNumber,
+              user.rawUser?.employmentCategory ?? user.employmentCategory ?? null,
+              user.rawUser?.branch ?? user.branch,
+              approvedLeaves,
+              null,
+            )}
+          />
+        </DtrFitPreview>
       </div>
     </div>
+  );
+
+  const indicatorEnabledCount = DTR_INDICATOR_OPTIONS.filter(
+    (opt) => indicatorVisibility[opt.key] !== false,
+  ).length;
+  const allIndicatorsOn = indicatorEnabledCount === DTR_INDICATOR_OPTIONS.length;
+  const noIndicatorsOn = indicatorEnabledCount === 0;
+  const indicatorButtonLabel = noIndicatorsOn
+    ? 'Indicators off'
+    : allIndicatorsOn
+      ? 'Indicators'
+      : `Indicators (${indicatorEnabledCount})`;
+
+  const persistIndicatorVisibility = (nextOrUpdater) => {
+    setIndicatorVisibility((prev) => {
+      const next =
+        typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      try {
+        localStorage.setItem(DTR_INDICATOR_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore private mode / quota */
+      }
+      return next;
+    });
+  };
+
+  const renderIndicatorsButton = () => (
+    <Tooltip
+      title="Show or hide DTR marks. Punch times stay. Print and PDF use the same choices."
+      placement="top"
+    >
+      <span>
+        <AccentButton
+          variant={allIndicatorsOn ? 'outlined' : 'contained'}
+          size="small"
+          aria-label="DTR indicators"
+          aria-haspopup="true"
+          aria-expanded={Boolean(indicatorMenuAnchor) ? 'true' : 'false'}
+          startIcon={<Tune sx={{ fontSize: '15px !important' }} />}
+          onClick={(e) => setIndicatorMenuAnchor(e.currentTarget)}
+          className="no-print"
+          sx={{
+            height: 32,
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            px: 1.5,
+            color: allIndicatorsOn ? T.accent : '#fff',
+            bgcolor: allIndicatorsOn ? '#fff' : T.accent,
+            borderColor: T.accent,
+            boxShadow: allIndicatorsOn ? 'none' : `0 2px 8px ${alpha(T.accent, 0.3)}`,
+            '&:hover': {
+              bgcolor: allIndicatorsOn ? T.accentFaint : T.accentDark,
+              borderColor: T.accent,
+            },
+          }}
+        >
+          {indicatorButtonLabel}
+        </AccentButton>
+      </span>
+    </Tooltip>
+  );
+
+  const toggleDeductions = () => {
+    setShowDeductions((prev) => {
+      const next = !prev;
+      persistDtrDeductionsVisible(next);
+      return next;
+    });
+  };
+
+  const renderDeductionsButton = () => (
+    <Tooltip
+      title={
+        showDeductions
+          ? 'Deductions (Late / U-time) are shown. Click to hide them.'
+          : 'Deductions (Late / U-time) are hidden. Click to show them.'
+      }
+      placement="top"
+    >
+      <span>
+        <AccentButton
+          variant={showDeductions ? 'outlined' : 'contained'}
+          size="small"
+          aria-label="Toggle DTR deductions"
+          aria-pressed={showDeductions}
+          startIcon={<Timelapse sx={{ fontSize: '15px !important' }} />}
+          onClick={toggleDeductions}
+          className="no-print"
+          sx={{
+            height: 32,
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            px: 1.5,
+            color: showDeductions ? T.accent : '#fff',
+            bgcolor: showDeductions ? '#fff' : T.accent,
+            borderColor: T.accent,
+            boxShadow: showDeductions ? 'none' : `0 2px 8px ${alpha(T.accent, 0.3)}`,
+            '&:hover': {
+              bgcolor: showDeductions ? T.accentFaint : T.accentDark,
+              borderColor: T.accent,
+            },
+          }}
+        >
+          {showDeductions ? 'Deductions' : 'Deductions off'}
+        </AccentButton>
+      </span>
+    </Tooltip>
+  );
+
+  const renderIndicatorMenu = () => (
+    <Popover
+      open={Boolean(indicatorMenuAnchor)}
+      anchorEl={indicatorMenuAnchor}
+      onClose={() => setIndicatorMenuAnchor(null)}
+      anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+      transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+      marginThreshold={16}
+      className="no-print"
+      sx={{ zIndex: (theme) => theme.zIndex.modal + 2 }}
+      PaperProps={{
+        sx: {
+          mb: 0.75,
+          borderRadius: 2,
+          width: 300,
+          maxHeight: 'min(480px, calc(100vh - 120px))',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          boxShadow: '0 8px 28px rgba(0,0,0,0.14)',
+          border: `1px solid ${T.accentBorder}`,
+        },
+      }}
+    >
+      <Box sx={{ px: 1.75, pt: 1.35, pb: 1.1, flexShrink: 0 }}>
+        <Typography
+          sx={{
+            fontSize: '0.68rem',
+            fontWeight: 800,
+            letterSpacing: '0.08em',
+            textTransform: 'uppercase',
+            color: T.accent,
+          }}
+        >
+          DTR indicators
+        </Typography>
+        <Typography
+          sx={{
+            fontSize: '0.7rem',
+            color: T.muted,
+            mt: 0.45,
+            lineHeight: 1.4,
+          }}
+        >
+          Toggle marks on the form. Punch times always stay visible — indicators
+          are notes only.
+        </Typography>
+        <Box
+          sx={{
+            mt: 1.1,
+            px: 1.1,
+            py: 0.65,
+            borderRadius: 1.5,
+            border: `1px solid ${allIndicatorsOn ? T.accent : T.accentBorder}`,
+            bgcolor: allIndicatorsOn ? alpha(T.accent, 0.06) : T.accentFaint,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              sx={{
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                color: allIndicatorsOn ? T.accent : T.text,
+                lineHeight: 1.2,
+              }}
+            >
+              All indicators
+            </Typography>
+            <Typography
+              sx={{
+                fontSize: '0.65rem',
+                color: T.muted,
+                lineHeight: 1.2,
+                mt: 0.15,
+              }}
+            >
+              {allIndicatorsOn
+                ? 'All marks shown'
+                : noIndicatorsOn
+                  ? 'All marks hidden'
+                  : `${indicatorEnabledCount} of ${DTR_INDICATOR_OPTIONS.length} on`}
+            </Typography>
+          </Box>
+          <Switch
+            size="small"
+            checked={allIndicatorsOn}
+            onChange={(e) => {
+              if (e.target.checked) {
+                persistIndicatorVisibility(defaultDtrIndicatorVisibility());
+              } else {
+                persistIndicatorVisibility(
+                  Object.fromEntries(
+                    DTR_INDICATOR_OPTIONS.map((opt) => [opt.key, false]),
+                  ),
+                );
+              }
+            }}
+            inputProps={{ 'aria-label': 'Toggle all DTR indicators' }}
+            sx={{
+              flexShrink: 0,
+              '& .MuiSwitch-switchBase.Mui-checked': { color: T.accent },
+              '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
+                bgcolor: T.accent,
+              },
+            }}
+          />
+        </Box>
+      </Box>
+      <Divider />
+      <Box
+        sx={{
+          py: 0.6,
+          px: 0.75,
+          overflowY: 'auto',
+          flex: 1,
+          minHeight: 0,
+        }}
+      >
+        {DTR_INDICATOR_OPTIONS.map((opt) => {
+          const checked = indicatorVisibility[opt.key] !== false;
+          const toggle = () =>
+            persistIndicatorVisibility((prev) => ({
+              ...prev,
+              [opt.key]: !checked,
+            }));
+          return (
+            <Box
+              key={opt.key}
+              onClick={toggle}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                px: 0.85,
+                py: 0.55,
+                borderRadius: 1.25,
+                cursor: 'pointer',
+                userSelect: 'none',
+                bgcolor: checked ? alpha(opt.color, 0.06) : 'transparent',
+                '&:hover': { bgcolor: alpha(opt.color, 0.1) },
+              }}
+            >
+              <Checkbox
+                size="small"
+                checked={checked}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  persistIndicatorVisibility((prev) => ({
+                    ...prev,
+                    [opt.key]: e.target.checked,
+                  }));
+                }}
+                onClick={(e) => e.stopPropagation()}
+                sx={{
+                  p: 0.35,
+                  color: alpha(opt.color, 0.55),
+                  '&.Mui-checked': { color: opt.color },
+                }}
+              />
+              <Box
+                sx={{
+                  width: 16,
+                  height: 12,
+                  borderRadius: '2px',
+                  bgcolor: opt.bg,
+                  border: `1.5px solid ${opt.color}`,
+                  flexShrink: 0,
+                }}
+              />
+              <Typography
+                sx={{
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: T.text,
+                  lineHeight: 1.25,
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                {opt.label}
+              </Typography>
+            </Box>
+          );
+        })}
+      </Box>
+    </Popover>
+  );
+
+  const getComputationOptionState = (btn) => {
+    const drawerOpen =
+      activeComputationDrawer === btn.drawer || moduleDrawer === btn.drawer;
+    const isOnDtr = appliedLateUtModuleType === btn.moduleType;
+    const isExpected = expectedModuleType === btn.moduleType;
+    const categoryColor = btn.categoryColor || T.accent;
+    const statusLabel = isOnDtr
+      ? 'Using on this DTR'
+      : isExpected
+        ? 'Matches employment category'
+        : drawerOpen
+          ? 'Panel is open'
+          : 'Open computation';
+    return { drawerOpen, isOnDtr, isExpected, categoryColor, statusLabel };
+  };
+
+  const renderComputationMenu = () => (
+    <Popover
+      open={Boolean(computationMenuAnchor)}
+      anchorEl={computationMenuAnchor}
+      onClose={() => setComputationMenuAnchor(null)}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      marginThreshold={8}
+      className="no-print"
+      sx={{ zIndex: (theme) => theme.zIndex.modal + 2 }}
+      PaperProps={{
+        sx: {
+          mt: 0.5,
+          minWidth: { xs: 230, sm: 260 },
+          maxWidth: 'calc(100vw - 24px)',
+          borderRadius: 2,
+          border: `1px solid ${T.accentBorder}`,
+          boxShadow: '0 8px 28px rgba(0,0,0,0.14)',
+          '& .MuiMenuItem-root': {
+            borderRadius: 1.25,
+            mx: 0.5,
+            width: 'calc(100% - 8px)',
+          },
+        },
+      }}
+    >
+      <Box sx={{ py: 0.5 }}>
+        {HUB_COMPUTATION_BUTTONS.map((btn) => {
+          const {
+            drawerOpen,
+            isOnDtr,
+            isExpected,
+            categoryColor,
+            statusLabel,
+          } = getComputationOptionState(btn);
+          return (
+            <MenuItem
+              key={`compute-menu-${btn.drawer}`}
+              selected={isOnDtr || drawerOpen}
+              onClick={() => {
+                setComputationMenuAnchor(null);
+                openComputationDrawer(btn.drawer);
+              }}
+              sx={{
+                minHeight: 48,
+                px: 1,
+                py: 0.7,
+                color: isOnDtr || isExpected ? categoryColor : T.text,
+                bgcolor: isOnDtr
+                  ? alpha(categoryColor, 0.12)
+                  : isExpected || drawerOpen
+                    ? alpha(categoryColor, 0.07)
+                    : 'transparent',
+                '&:hover': { bgcolor: alpha(categoryColor, 0.1) },
+                '&.Mui-selected': {
+                  bgcolor: alpha(categoryColor, 0.14),
+                  '&:hover': { bgcolor: alpha(categoryColor, 0.18) },
+                },
+              }}
+            >
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1,
+                  width: '100%',
+                  minWidth: 0,
+                }}
+              >
+                {isOnDtr || isExpected ? (
+                  <CheckCircle sx={{ fontSize: 16, color: categoryColor, flexShrink: 0 }} />
+                ) : (
+                  <AccessTime sx={{ fontSize: 16, color: T.faint, flexShrink: 0 }} />
+                )}
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography
+                    sx={{
+                      fontSize: '0.76rem',
+                      fontWeight: isOnDtr || isExpected ? 800 : 600,
+                      lineHeight: 1.2,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {btn.label}
+                  </Typography>
+                  <Typography
+                    sx={{
+                      mt: 0.15,
+                      fontSize: '0.64rem',
+                      color: T.muted,
+                      lineHeight: 1.2,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {statusLabel}
+                  </Typography>
+                </Box>
+                {isOnDtr && (
+                  <Chip
+                    label="Using"
+                    size="small"
+                    sx={{
+                      height: 19,
+                      flexShrink: 0,
+                      fontSize: '0.6rem',
+                      fontWeight: 800,
+                      color: '#fff',
+                      bgcolor: categoryColor,
+                    }}
+                  />
+                )}
+              </Box>
+            </MenuItem>
+          );
+        })}
+      </Box>
+    </Popover>
   );
 
   // ─── Left panel ────────────────────────────────────────────────────────
@@ -3212,6 +4343,83 @@ const DailyTimeRecordFaculty = ({
         </Typography>
       </Box>
 
+      {/* Batch load scope — only these employees are loaded for the month.
+          Compact 2-column layout so the filter panel fits without scrolling. */}
+      {viewMode === 'multiple' && (() => {
+        const scopeLabelSx = {
+          fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.08em',
+          textTransform: 'uppercase', color: alpha(T.accent, 0.5), mb: 0.4,
+        };
+        const scopeSelectSx = {
+          ...selectSx,
+          fontSize: '0.76rem',
+          '& .MuiSelect-select': { py: '6px', pl: 1.25, display: 'flex', alignItems: 'center', gap: 0.75 },
+        };
+        const itemSx = { fontSize: '0.78rem' };
+        return (
+          <Box sx={{ mt: 1.75 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 1 }}>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={scopeLabelSx}>Department</Typography>
+                <FormControl fullWidth size="small">
+                  <Select value={batchScopeDept} onChange={(e) => setBatchScopeDept(e.target.value)}
+                    displayEmpty sx={scopeSelectSx}
+                    renderValue={(v) => (v === '' ? 'All' : v === '__UNASSIGNED__' ? 'Unassigned' : v)}>
+                    <MenuItem value="" sx={itemSx}>All Departments</MenuItem>
+                    <MenuItem value="__UNASSIGNED__" sx={itemSx}>Unassigned</MenuItem>
+                    {departments.map((d) => (
+                      <MenuItem key={d.code} value={d.code} sx={itemSx}>
+                        {d.code}{d.description ? ` — ${d.description}` : ''}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Box>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={scopeLabelSx}>Employee Status</Typography>
+                <FormControl fullWidth size="small">
+                  <Select value={batchScopeStatus} onChange={(e) => setBatchScopeStatus(e.target.value)}
+                    displayEmpty sx={scopeSelectSx}
+                    renderValue={(v) => (v === 'Active' ? 'Active' : v === '__NOT_ACTIVE__' ? 'Not active' : 'All')}>
+                    <MenuItem value="Active" sx={itemSx}>Active employees</MenuItem>
+                    <MenuItem value="" sx={itemSx}>All employees</MenuItem>
+                    <MenuItem value="__NOT_ACTIVE__" sx={itemSx}>Not active</MenuItem>
+                  </Select>
+                </FormControl>
+              </Box>
+            </Box>
+            <Typography sx={scopeLabelSx}>Employment Category</Typography>
+            <FormControl fullWidth size="small">
+              <Select value={batchScopeCat} onChange={(e) => setBatchScopeCat(e.target.value)}
+                displayEmpty sx={scopeSelectSx}
+                renderValue={(v) => {
+                  if (v === '') return 'All Employment Categories';
+                  if (v === '__UNASSIGNED__') return 'Unassigned';
+                  const c = batchScopeCatOptions.find((o) => o.label === v);
+                  return (
+                    <>
+                      <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: c?.colorHex || T.muted, flexShrink: 0 }} />
+                      <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v}</Box>
+                    </>
+                  );
+                }}>
+                <MenuItem value="" sx={itemSx}>All Employment Categories</MenuItem>
+                <MenuItem value="__UNASSIGNED__" sx={itemSx}>Unassigned</MenuItem>
+                {batchScopeCatOptions.map((c) => (
+                  <MenuItem key={c.label} value={c.label} sx={{ ...itemSx, gap: 0.75 }}>
+                    <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: c.colorHex, flexShrink: 0, display: 'inline-block' }} />
+                    {c.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <Typography sx={{ fontSize: '0.64rem', color: T.muted, mt: 0.5, lineHeight: 1.35 }}>
+              Only these employees are loaded; changing a filter reloads the batch.
+            </Typography>
+          </Box>
+        );
+      })()}
+
       {viewMode === 'multiple' && (
         <Box
           sx={{
@@ -3298,11 +4506,6 @@ const DailyTimeRecordFaculty = ({
     </Box>
   );
 
-  const unmountedBannerIssues =
-    viewMode === 'single'
-      ? filterUnmountedIssuesByPeriod(railPunchReview.issues, startDate, endDate)
-      : [];
-
   // ─── Render ────────────────────────────────────────────────────────────
   return (
     <>
@@ -3311,6 +4514,7 @@ const DailyTimeRecordFaculty = ({
         message={loadingOverlayMessage}
         showDelayMs={printingAll || singlePrintLoading ? 0 : 150}
       />
+      {renderIndicatorMenu()}
       <Snackbar
         open={snackbar.open}
         autoHideDuration={5000}
@@ -3499,16 +4703,21 @@ const DailyTimeRecordFaculty = ({
                 </Grid>
 
                 {/* RIGHT: Content + punch-status rail */}
-                <Grid item xs={12} lg={9}>
+                <Grid item xs={12} lg={9} sx={{ minWidth: 0 }}>
                   <Box
                     sx={{
                       display: 'flex',
                       gap: 2,
+                      width: '100%',
+                      maxWidth: '100%',
+                      minWidth: 0,
                       ...attendanceMainPanelHeightSx,
                       flexDirection: { xs: 'column', lg: 'row' },
                       minHeight: 0,
                       alignItems: 'stretch',
                       overflow: 'hidden',
+                      boxSizing: 'border-box',
+                      pr: { lg: 0.25 },
                     }}
                   >
                   <SectionCard
@@ -3519,6 +4728,7 @@ const DailyTimeRecordFaculty = ({
                       display: 'flex',
                       flexDirection: 'column',
                       position: 'relative',
+                      overflow: 'hidden',
                     }}
                   >
                     {/* ── INDIVIDUAL DTR VIEW ── */}
@@ -3560,7 +4770,7 @@ const DailyTimeRecordFaculty = ({
                               >
                                 DTR Preview
                               </Typography>
-                              {selectedMonth !== null && employeeName && (
+                              {/* {selectedMonth !== null && employeeName && (
                                 <Box
                                   sx={{
                                     display: 'flex',
@@ -3600,7 +4810,7 @@ const DailyTimeRecordFaculty = ({
                                     {monthsShort[selectedMonth]}
                                   </Box>
                                 </Box>
-                              )}
+                              )} */}
                             </Box>
                             <Box
                               sx={{
@@ -3690,113 +4900,48 @@ const DailyTimeRecordFaculty = ({
                                   display: { xs: 'none', md: 'block' },
                                 }}
                               />
-                              <Typography
-                                sx={{
-                                  fontSize: '0.7rem',
-                                  color: T.faint,
-                                  display: { xs: 'none', lg: 'block' },
-                                  whiteSpace: 'nowrap',
-                                }}
+                              <Tooltip
+                                title="Choose a computation type to open and save"
+                                placement="top"
                               >
-                                Compute &amp; save:
-                              </Typography>
-                              {appliedLateUtLabel && (
-                                <Chip
-                                  size="small"
-                                  label={`On DTR: ${appliedLateUtLabel}`}
-                                  sx={{
-                                    height: 22,
-                                    fontSize: '0.65rem',
-                                    fontWeight: 700,
-                                    bgcolor: appliedLateUtColor,
-                                    color: '#fff',
-                                    display: { xs: 'none', md: 'inline-flex' },
-                                  }}
-                                />
-                              )}
-                              {HUB_COMPUTATION_BUTTONS.map((btn) => {
-                                const isActive =
-                                  activeComputationDrawer === btn.drawer ||
-                                  moduleDrawer === btn.drawer;
-                                const isApplied =
-                                  appliedLateUtModuleType === btn.moduleType;
-                                const categoryColor =
-                                  btn.categoryColor || T.accent;
-                                const disabled =
-                                  !personID || !hasSearchedSingle;
-                                return (
-                                  <Tooltip
-                                    key={`compute-${btn.drawer}`}
-                                    title={
-                                      isApplied
-                                        ? `${btn.label} late/undertime is on this DTR — open to review or Save to Summary`
-                                        : `Open ${btn.label} module to review late/undertime, then Save to Summary`
+                                <span>
+                                  <AccentButton
+                                    variant="outlined"
+                                    size="small"
+                                    disabled={!personID || !hasSearchedSingle}
+                                    aria-label="Compute and save"
+                                    aria-haspopup="menu"
+                                    aria-expanded={
+                                      computationMenuAnchor ? 'true' : 'false'
                                     }
-                                    placement="top"
+                                    endIcon={
+                                      <ExpandMore
+                                        sx={{ fontSize: '16px !important' }}
+                                      />
+                                    }
+                                    onClick={(event) =>
+                                      setComputationMenuAnchor(event.currentTarget)
+                                    }
+                                    sx={{
+                                      height: 32,
+                                      fontSize: '0.72rem',
+                                      fontWeight: 700,
+                                      px: 1.25,
+                                      color: T.accent,
+                                      borderColor: T.accentBorder,
+                                      bgcolor: '#fff',
+                                      '&:hover': {
+                                        bgcolor: T.accentFaint,
+                                        borderColor: T.accent,
+                                      },
+                                      '&.Mui-disabled': { opacity: 0.55 },
+                                    }}
                                   >
-                                    <span>
-                                      <AccentButton
-                                        variant="outlined"
-                                        size="small"
-                                        disabled={disabled}
-                                        startIcon={
-                                          <AccessTime
-                                            sx={{
-                                              fontSize: '15px !important',
-                                            }}
-                                          />
-                                        }
-                                        onClick={() =>
-                                          openComputationDrawer(btn.drawer)
-                                        }
-                                        sx={{
-                                          height: 32,
-                                          fontSize: '0.72rem',
-                                          fontWeight: 700,
-                                          px: 1.25,
-                                          ...((isActive || isApplied)
-                                            ? {
-                                                bgcolor: categoryColor,
-                                                color: '#fff',
-                                                borderColor: categoryColor,
-                                                boxShadow: `0 2px 8px ${alpha(categoryColor, 0.35)}`,
-                                                '&:hover': {
-                                                  bgcolor: categoryColor,
-                                                  filter: 'brightness(0.92)',
-                                                  borderColor: categoryColor,
-                                                },
-                                                '&.Mui-focusVisible': {
-                                                  bgcolor: categoryColor,
-                                                  borderColor: categoryColor,
-                                                },
-                                              }
-                                            : {
-                                                color: categoryColor,
-                                                borderColor: alpha(
-                                                  categoryColor,
-                                                  0.45,
-                                                ),
-                                                bgcolor: alpha(
-                                                  categoryColor,
-                                                  0.1,
-                                                ),
-                                                '&:hover': {
-                                                  bgcolor: alpha(
-                                                    categoryColor,
-                                                    0.18,
-                                                  ),
-                                                  borderColor: categoryColor,
-                                                },
-                                              }),
-                                          '&.Mui-disabled': { opacity: 0.55 },
-                                        }}
-                                      >
-                                        {btn.label}
-                                      </AccentButton>
-                                    </span>
-                                  </Tooltip>
-                                );
-                              })}
+                                    Compute &amp; Save
+                                  </AccentButton>
+                                </span>
+                              </Tooltip>
+                              {renderComputationMenu()}
                             </Box>
                           </Box>
                         </Box>
@@ -3818,42 +4963,6 @@ const DailyTimeRecordFaculty = ({
                           >
                             No Official Time schedule for this employee/period.
                             Set official time before computation or late/undertime.
-                          </Alert>
-                        )}
-
-                        {viewMode === 'single' && unmountedBannerIssues.length > 0 && (
-                          <Alert
-                            className="no-print"
-                            severity="warning"
-                            sx={{ mx: 2, mt: 1.5, borderRadius: 2, fontSize: '0.78rem' }}
-                            action={
-                              <Button
-                                color="inherit"
-                                size="small"
-                                onClick={() => setReviewFocusToken((token) => token + 1)}
-                                sx={{ fontWeight: 700, textTransform: 'none', whiteSpace: 'nowrap' }}
-                              >
-                                Review punches
-                              </Button>
-                            }
-                          >
-                            <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, mb: 0.4 }}>
-                              {unmountedBannerIssues.length} punch
-                              {unmountedBannerIssues.length === 1 ? '' : 'es'} will not print on the DTR
-                            </Typography>
-                            {unmountedBannerIssues.slice(0, 4).map((issue) => (
-                              <Typography
-                                key={issue.rowKey}
-                                sx={{ fontSize: '0.72rem', lineHeight: 1.45 }}
-                              >
-                                {issue.dateLabel} {issue.time} — {issue.reason}
-                              </Typography>
-                            ))}
-                            {unmountedBannerIssues.length > 4 && (
-                              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, mt: 0.3 }}>
-                                and {unmountedBannerIssues.length - 4} more
-                              </Typography>
-                            )}
                           </Alert>
                         )}
 
@@ -3915,37 +5024,53 @@ const DailyTimeRecordFaculty = ({
                                 className="dtr-print-area"
                                 sx={{
                                   bgcolor: '#f4f0f0',
-                                  p: 2.5,
+                                  p: { xs: 1, sm: 1.5, md: 2 },
                                   display: 'flex',
                                   justifyContent: 'center',
+                                  alignItems: 'flex-start',
                                   position: 'relative',
+                                  width: '100%',
+                                  minWidth: 0,
+                                  boxSizing: 'border-box',
                                 }}
                               >
                                 <Paper
                                   elevation={2}
                                   sx={{
-                                    p: 2,
+                                    p: { xs: 1, sm: 1.25, md: 1.5 },
                                     borderRadius: '8px',
                                     bgcolor: '#fff',
                                     position: 'relative',
                                     boxSizing: 'border-box',
-                                    overflowX: 'auto',
+                                    overflow: 'hidden',
                                     width: '100%',
+                                    maxWidth: '100%',
+                                    minWidth: 0,
                                     opacity: singlePrintLoading ? 0 : 1,
                                     pointerEvents: singlePrintLoading
                                       ? 'none'
                                       : 'auto',
                                   }}
                                 >
-                                  <Box sx={{ overflowX: 'auto' }}>
+                                  <div
+                                    className="table-container"
+                                    ref={dtrRef}
+                                    style={{
+                                      width: '100%',
+                                      maxWidth: '100%',
+                                      minWidth: 0,
+                                    }}
+                                  >
                                     <div
-                                      className="table-container"
-                                      ref={dtrRef}
+                                      className="table-wrapper"
+                                      style={{
+                                        position: 'relative',
+                                        width: '100%',
+                                        maxWidth: '100%',
+                                        minWidth: 0,
+                                      }}
                                     >
-                                      <div
-                                        className="table-wrapper"
-                                        style={{ position: 'relative' }}
-                                      >
+                                      <DtrFitPreview>
                                         {renderDTRTablePair(
                                           records,
                                           employeeName,
@@ -3960,9 +5085,9 @@ const DailyTimeRecordFaculty = ({
                                             ? Number(selectedEmployee.branch)
                                             : selectedEmployee?.rawUser?.branch,
                                         )}
-                                      </div>
+                                      </DtrFitPreview>
                                     </div>
-                                  </Box>
+                                  </div>
                                 </Paper>
                               </Box>
                             </Fade>
@@ -4003,6 +5128,8 @@ const DailyTimeRecordFaculty = ({
                                 flex: 1,
                               }}
                             >
+                              {renderIndicatorsButton()}
+                              {renderDeductionsButton()}
                               <Tooltip
                                 placement="top"
                                 title={
@@ -4108,14 +5235,14 @@ const DailyTimeRecordFaculty = ({
                                   ?
                                 </AccentButton>
                               </Tooltip>
-                              <PictureAsPdfIcon
+                              {/* <PictureAsPdfIcon
                                 sx={{
                                   fontSize: 13,
                                   color: alpha(T.accent, 0.45),
                                   flexShrink: 0,
                                 }}
-                              />
-                              <Typography
+                              /> */}
+                              {/* <Typography
                                 sx={{ fontSize: '0.7rem', color: T.faint }}
                               >
                                 Download generates a PDF of the DTR for{' '}
@@ -4124,7 +5251,7 @@ const DailyTimeRecordFaculty = ({
                                 {printQuincena !== 'full'
                                   ? ` · ${printPeriodCaption}`
                                   : ''}
-                              </Typography>
+                              </Typography> */}
                             </Box>
                             <Box
                               sx={{
@@ -4527,13 +5654,19 @@ const DailyTimeRecordFaculty = ({
                                       );
                                       setCurrentPage(1);
                                     }}
-                                    sx={selectSx}
+                                    sx={{ ...selectSx, maxWidth: 260 }}
                                     displayEmpty
-                                    renderValue={(v) =>
-                                      v !== ''
-                                        ? getCategoryLabel(v)
-                                        : 'All Categories'
-                                    }
+                                    renderValue={(v) => {
+                                      if (v === '') return 'All Categories';
+                                      if (v === '__UNASSIGNED__') return 'No category';
+                                      const c = batchScopeCatOptions.find((o) => o.label === v);
+                                      return (
+                                        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, maxWidth: '100%' }}>
+                                          <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: safeCategoryColor(c?.colorHex), flexShrink: 0 }} />
+                                          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v}</Box>
+                                        </Box>
+                                      );
+                                    }}
                                   >
                                     <MenuItem
                                       value=""
@@ -4541,17 +5674,23 @@ const DailyTimeRecordFaculty = ({
                                     >
                                       All Categories
                                     </MenuItem>
-                                    {EMPLOYMENT_CATEGORY_OPTIONS.map(
-                                      (option) => (
-                                        <MenuItem
-                                          key={option.value}
-                                          value={option.value}
-                                          sx={{ fontSize: '0.82rem' }}
-                                        >
-                                          {option.label}
-                                        </MenuItem>
-                                      ),
-                                    )}
+                                    <MenuItem
+                                      value="__UNASSIGNED__"
+                                      sx={{ fontSize: '0.82rem' }}
+                                    >
+                                      No category
+                                    </MenuItem>
+                                    {/* Employment Category module labels */}
+                                    {batchScopeCatOptions.map((option) => (
+                                      <MenuItem
+                                        key={option.label}
+                                        value={option.label}
+                                        sx={{ fontSize: '0.82rem', gap: 0.75 }}
+                                      >
+                                        <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: safeCategoryColor(option.colorHex), flexShrink: 0, display: 'inline-block' }} />
+                                        {option.label}
+                                      </MenuItem>
+                                    ))}
                                   </Select>
                                 </FormControl>
                               </Box>
@@ -4649,7 +5788,7 @@ const DailyTimeRecordFaculty = ({
                                     }}
                                     sx={selectSx}
                                   >
-                                    {[10, 20, 50, 100].map((n) => (
+                                    {[5, 10, 20, 50, 100].map((n) => (
                                       <MenuItem
                                         key={n}
                                         value={n}
@@ -4790,27 +5929,24 @@ const DailyTimeRecordFaculty = ({
                                     >
                                       <Checkbox
                                         checked={(() => {
-                                          const sel = filteredUsers.filter(
-                                            (u) =>
-                                              !printStatusMap.has(
-                                                u.employeeNumber,
-                                              ),
+                                          const sel = filteredUsers;
+                                          const capped = Math.min(
+                                            sel.length,
+                                            BULK_DTR_LIMIT,
                                           );
                                           return (
-                                            sel.length > 0 &&
-                                            selectedUsers.size === sel.length
+                                            capped > 0 &&
+                                            selectedUsers.size === capped
                                           );
                                         })()}
                                         indeterminate={(() => {
-                                          const sel = filteredUsers.filter(
-                                            (u) =>
-                                              !printStatusMap.has(
-                                                u.employeeNumber,
-                                              ),
-                                          ).length;
+                                          const capped = Math.min(
+                                            filteredUsers.length,
+                                            BULK_DTR_LIMIT,
+                                          );
                                           return (
                                             selectedUsers.size > 0 &&
-                                            selectedUsers.size < sel
+                                            selectedUsers.size < capped
                                           );
                                         })()}
                                         onChange={(e) =>
@@ -4849,7 +5985,7 @@ const DailyTimeRecordFaculty = ({
                                 <TableBody>
                                   {paginatedUsers.map((user, idx) => {
                                     const isPrinted = printStatusMap.has(
-                                      user.employeeNumber,
+                                      printStatusKey(user.employeeNumber),
                                     );
                                     const isSelected = selectedUsers.has(
                                       user.employeeNumber,
@@ -4880,7 +6016,7 @@ const DailyTimeRecordFaculty = ({
                                                 user.employeeNumber,
                                               )
                                             }
-                                            disabled={isPrinted || isLoading}
+                                            disabled={isLoading}
                                             sx={{
                                               '&.Mui-checked': {
                                                 color: T.accent,
@@ -4958,36 +6094,35 @@ const DailyTimeRecordFaculty = ({
                                         <TableCell>
                                           {isLoading ? (
                                             '—'
-                                          ) : (
-                                            <Chip
-                                              label={getCategoryLabel(
-                                                user.rawUser
-                                                  ?.employmentCategory ??
-                                                  user.employmentCategory ??
-                                                  null,
-                                              )}
-                                              size="small"
-                                              sx={{
-                                                bgcolor: alpha(
-                                                  getCategoryColor(
-                                                    user.rawUser
-                                                      ?.employmentCategory ??
-                                                      user.employmentCategory,
-                                                  ),
-                                                  0.1,
-                                                ),
-                                                color: getCategoryColor(
-                                                  user.rawUser
-                                                    ?.employmentCategory ??
-                                                    user.employmentCategory,
-                                                ),
-                                                border: `1px solid ${getCategoryColor(user.rawUser?.employmentCategory ?? user.employmentCategory)}`,
-                                                fontWeight: 600,
-                                                fontSize: '0.68rem',
-                                                height: 20,
-                                              }}
-                                            />
-                                          )}
+                                          ) : (() => {
+                                            // Employment Category module (label + colour)
+                                            const cat = employmentCategoryOf(user.employeeNumber);
+                                            if (!cat) {
+                                              return (
+                                                <Typography sx={{ fontSize: '0.72rem', color: T.faint, fontStyle: 'italic' }}>
+                                                  Not set
+                                                </Typography>
+                                              );
+                                            }
+                                            const color = safeCategoryColor(cat.colorHex);
+                                            return (
+                                              <Tooltip title={cat.label}>
+                                                <Chip
+                                                  label={cat.label}
+                                                  size="small"
+                                                  sx={{
+                                                    bgcolor: alpha(color, 0.1),
+                                                    color,
+                                                    border: `1px solid ${alpha(color, 0.5)}`,
+                                                    fontWeight: 600,
+                                                    fontSize: '0.68rem',
+                                                    height: 20,
+                                                    maxWidth: 220,
+                                                  }}
+                                                />
+                                              </Tooltip>
+                                            );
+                                          })()}
                                         </TableCell>
                                         <TableCell>
                                           {isLoading ? (
@@ -5050,7 +6185,7 @@ const DailyTimeRecordFaculty = ({
                                             <Tooltip
                                               title={
                                                 isPrinted
-                                                  ? 'Re-print DTR'
+                                                  ? 'Print another copy'
                                                   : 'Print DTR'
                                               }
                                             >
@@ -5131,6 +6266,8 @@ const DailyTimeRecordFaculty = ({
                                   flexWrap: 'wrap',
                                 }}
                               >
+                                {renderIndicatorsButton()}
+                                {renderDeductionsButton()}
                                 <FormControl
                                   size="small"
                                   sx={{ minWidth: 130, bgcolor: '#fff' }}
@@ -5153,8 +6290,9 @@ const DailyTimeRecordFaculty = ({
                                     </MenuItem>
                                     <MenuItem value={10}>First 10</MenuItem>
                                     <MenuItem value={20}>First 20</MenuItem>
-                                    <MenuItem value={50}>
-                                      First 50 (max)
+                                    <MenuItem value={50}>First 50</MenuItem>
+                                    <MenuItem value={100}>
+                                      First 100 (max)
                                     </MenuItem>
                                   </Select>
                                 </FormControl>
@@ -5253,10 +6391,14 @@ const DailyTimeRecordFaculty = ({
                       className="no-print"
                       sx={{
                         display: 'flex',
-                        flexShrink: 0,
-                        width: { xs: '100%', lg: 332 },
+                        flex: { lg: '0 0 320px', xl: '0 0 360px' },
+                        width: { xs: '100%', lg: 320, xl: 360 },
+                        maxWidth: '100%',
+                        minWidth: 0,
                         minHeight: 0,
                         alignSelf: 'stretch',
+                        boxSizing: 'border-box',
+                        overflow: 'hidden',
                       }}
                     >
                       <AttendancePunchStatusSidebar
@@ -5278,6 +6420,8 @@ const DailyTimeRecordFaculty = ({
                         }
                         onIssuesChange={handlePunchIssuesChange}
                         reviewFocusToken={reviewFocusToken}
+                        reviewFocusDate={reviewFocusDate}
+                        reviewFocusRowKey={reviewFocusRowKey}
                         onStatusUpdated={(info) => {
                           setSnackbar({
                             open: true,
@@ -5469,11 +6613,13 @@ const DailyTimeRecordFaculty = ({
                       <Paper
                         elevation={0}
                         sx={{
-                          p: 2,
+                          p: { xs: 1, sm: 1.5, md: 2 },
                           bgcolor: 'white',
                           borderRadius: 2,
-                          width: 'fit-content',
+                          width: '100%',
                           maxWidth: '100%',
+                          minWidth: 0,
+                          overflow: 'hidden',
                           border: `1px solid ${T.accentBorder}`,
                         }}
                       >
@@ -5497,7 +6643,9 @@ const DailyTimeRecordFaculty = ({
                   gap: 2,
                 }}
               >
-                <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+                <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {renderIndicatorsButton()}
+                  {renderDeductionsButton()}
                   <AccentButton
                     variant="contained"
                     onClick={handlePrintAllSelected}
@@ -5644,88 +6792,578 @@ const DailyTimeRecordFaculty = ({
             {/* ── Punches that will not print ── */}
             <Dialog
               open={unmountedPrintDialog.open}
-              onClose={() =>
-                setUnmountedPrintDialog({ open: false, issues: [], pending: null })
-              }
+              onClose={() => {
+                setUnmountedPrintDialog({
+                  open: false,
+                  issues: [],
+                  pending: null,
+                });
+                setUnmountedExpandedIds(new Set());
+              }}
               maxWidth="sm"
               fullWidth
               className="no-print"
               PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden' } }}
             >
-              <Box
-                sx={{
-                  px: 2.5,
-                  py: 2,
-                  bgcolor: '#fdf5f5',
-                  borderBottom: `1px solid ${T.divider}`,
-                }}
-              >
-                <Typography sx={{ fontSize: '1rem', fontWeight: 800, color: T.text }}>
-                  {unmountedPrintDialog.issues.length} punch
-                  {unmountedPrintDialog.issues.length === 1 ? '' : 'es'} will not print
-                </Typography>
-                <Typography sx={{ fontSize: '0.78rem', color: T.muted, mt: 0.5, lineHeight: 1.45 }}>
-                  These taps are Uncategorized or an extra click of the same status, so the DTR cell stays blank. Correct them in the punch list. Nothing is changed automatically.
-                </Typography>
-              </Box>
-              <DialogContent sx={{ px: 2.5, py: 1.5, maxHeight: 360 }}>
-                {(unmountedPrintDialog.issues || []).slice(0, 8).map((issue) => (
-                  <Box
-                    key={`${issue.personID}-${issue.rowKey}`}
-                    sx={{
-                      py: 1,
-                      borderBottom: `1px solid ${T.divider}`,
-                    }}
-                  >
-                    <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.text }}>
-                      {issue.employeeName || issue.personID} · {issue.dateLabel} {issue.time}
-                    </Typography>
-                    <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.25 }}>
-                      {issue.statusLabel} — {issue.reason}
-                    </Typography>
-                  </Box>
-                ))}
-                {unmountedPrintDialog.issues.length > 8 && (
-                  <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: T.muted, mt: 1 }}>
-                    and {unmountedPrintDialog.issues.length - 8} more
-                  </Typography>
-                )}
-              </DialogContent>
-              <Box
-                sx={{
-                  px: 2.5,
-                  py: 1.75,
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  gap: 1,
-                  borderTop: `1px solid ${T.divider}`,
-                }}
-              >
-                <AccentButton
-                  variant="outlined"
-                  onClick={handleReviewUnmountedPunches}
-                  sx={{
-                    borderColor: T.accentBorder,
-                    color: T.accent,
-                    '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
-                  }}
-                >
-                  Review punches
-                </AccentButton>
-                <AccentButton
-                  variant="contained"
-                  onClick={handlePrintDespiteUnmounted}
-                  sx={{
-                    bgcolor: T.accent,
-                    color: '#fff',
-                    '&:hover': { bgcolor: T.accentDark },
-                  }}
-                >
-                  {unmountedPrintDialog.pending?.kind === 'download'
-                    ? 'Download anyway'
-                    : 'Print anyway'}
-                </AccentButton>
-              </Box>
+              {(() => {
+                const issues = unmountedPrintDialog.issues || [];
+                const byEmployee = new Map();
+                issues.forEach((issue) => {
+                  const id = String(issue.personID || '').trim() || 'unknown';
+                  if (!byEmployee.has(id)) {
+                    byEmployee.set(id, {
+                      personID: id,
+                      employeeName: issue.employeeName || id,
+                      punches: [],
+                    });
+                  }
+                  byEmployee.get(id).punches.push(issue);
+                });
+                const groups = [...byEmployee.values()];
+                const empCount = groups.length;
+                return (
+                  <>
+                    <Box
+                      sx={{
+                        px: 2.5,
+                        py: 2,
+                        bgcolor: '#fdf5f5',
+                        borderBottom: `1px solid ${T.divider}`,
+                      }}
+                    >
+                      <Typography
+                        sx={{ fontSize: '1rem', fontWeight: 800, color: T.text }}
+                      >
+                        {issues.length} punch
+                        {issues.length === 1 ? '' : 'es'} will not print
+                      </Typography>
+                      <Typography
+                        sx={{
+                          fontSize: '0.78rem',
+                          color: T.muted,
+                          mt: 0.45,
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        Across {empCount} employee
+                        {empCount === 1 ? '' : 's'}. These taps are uncategorized
+                        or an extra click of the same status, so the DTR cell
+                        stays blank. Nothing is changed automatically.
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label="Uncategorized / not on DTR"
+                        sx={{
+                          mt: 1.1,
+                          height: 22,
+                          fontWeight: 700,
+                          fontSize: '0.68rem',
+                          bgcolor: alpha('#c62828', 0.1),
+                          color: '#b71c1c',
+                          border: `1px solid ${alpha('#c62828', 0.25)}`,
+                        }}
+                      />
+                    </Box>
+                    <DialogContent
+                      sx={{
+                        px: 2,
+                        py: 1.5,
+                        maxHeight: 400,
+                        ...scrollbarSx,
+                      }}
+                    >
+                      {(() => {
+                        const useEmpDropdown = empCount > 1;
+                        const showReviewActions = !useEmpDropdown;
+
+                        const groupPunchesByDay = (punches) => {
+                          const byDay = new Map();
+                          punches.forEach((issue) => {
+                            const dayKey =
+                              String(issue.date || issue.dateLabel || 'unknown').trim() ||
+                              'unknown';
+                            if (!byDay.has(dayKey)) {
+                              byDay.set(dayKey, {
+                                dayKey,
+                                dateLabel:
+                                  issue.dateLabel || issue.date || dayKey,
+                                punches: [],
+                              });
+                            }
+                            byDay.get(dayKey).punches.push(issue);
+                          });
+                          return [...byDay.values()];
+                        };
+
+                        const renderPunchRow = (issue, { withDate = false } = {}) => (
+                          <Box
+                            key={`${issue.personID}-${issue.rowKey}`}
+                            sx={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 1,
+                              px: 0.75,
+                              py: 0.65,
+                              borderRadius: 1.25,
+                              '&:not(:last-of-type)': {
+                                borderBottom: `1px solid ${T.divider}`,
+                              },
+                            }}
+                          >
+                            <Box sx={{ minWidth: 0, flex: 1 }}>
+                              {withDate ? (
+                                <Typography
+                                  sx={{
+                                    fontSize: '0.72rem',
+                                    fontWeight: 600,
+                                    color: T.muted,
+                                    lineHeight: 1.2,
+                                    mb: 0.15,
+                                  }}
+                                >
+                                  {issue.dateLabel || issue.date || '—'}
+                                </Typography>
+                              ) : null}
+                              <Typography
+                                sx={{
+                                  fontSize: '0.8rem',
+                                  fontWeight: 800,
+                                  color: T.accent,
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                {issue.time || '—'}
+                              </Typography>
+                            </Box>
+                            {showReviewActions ? (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openPunchStatusForReview(issue);
+                                }}
+                                sx={{
+                                  flexShrink: 0,
+                                  minWidth: 0,
+                                  px: 1.1,
+                                  py: 0.25,
+                                  height: 26,
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  textTransform: 'none',
+                                  borderColor: T.accentBorder,
+                                  color: T.accent,
+                                  bgcolor: '#fff',
+                                  '&:hover': {
+                                    borderColor: T.accent,
+                                    bgcolor: T.accentFaint,
+                                  },
+                                }}
+                              >
+                                Review
+                              </Button>
+                            ) : null}
+                          </Box>
+                        );
+
+                        const renderPunchTimes = (punches) =>
+                          punches.map((issue) =>
+                            renderPunchRow(issue, {
+                              withDate: !showReviewActions,
+                            }),
+                          );
+
+                        const renderDaySections = (group, nested) => {
+                          const days = groupPunchesByDay(group.punches);
+                          const useDayDropdown = days.length > 1;
+
+                          if (!useDayDropdown) {
+                            return (
+                              <Box sx={{ px: 1.25, py: 0.75 }}>
+                                {showReviewActions
+                                  ? group.punches.map((issue) =>
+                                      renderPunchRow(issue, { withDate: true }),
+                                    )
+                                  : renderPunchTimes(group.punches)}
+                              </Box>
+                            );
+                          }
+
+                          return (
+                            <Box sx={{ px: nested ? 1 : 1.25, py: 0.75 }}>
+                              {days.map((day) => {
+                                const dayExpandKey = `${group.personID}::${day.dayKey}`;
+                                const dayOpen =
+                                  unmountedExpandedIds.has(dayExpandKey);
+                                return (
+                                  <Box
+                                    key={dayExpandKey}
+                                    sx={{
+                                      mb: 0.75,
+                                      border: `1px solid ${
+                                        dayOpen ? T.accent : T.divider
+                                      }`,
+                                      borderRadius: 1.5,
+                                      overflow: 'hidden',
+                                      bgcolor: '#fff',
+                                    }}
+                                  >
+                                    <Box
+                                      role="button"
+                                      tabIndex={0}
+                                      aria-expanded={dayOpen}
+                                      onClick={() =>
+                                        toggleUnmountedExpand(dayExpandKey)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (
+                                          e.key === 'Enter' ||
+                                          e.key === ' '
+                                        ) {
+                                          e.preventDefault();
+                                          toggleUnmountedExpand(dayExpandKey);
+                                        }
+                                      }}
+                                      sx={{
+                                        px: 1.25,
+                                        py: 0.85,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: 1,
+                                        cursor: 'pointer',
+                                        userSelect: 'none',
+                                        bgcolor: dayOpen
+                                          ? alpha(T.accent, 0.06)
+                                          : 'rgba(0,0,0,0.02)',
+                                        '&:hover': {
+                                          bgcolor: alpha(T.accent, 0.08),
+                                        },
+                                      }}
+                                    >
+                                      <Typography
+                                        sx={{
+                                          fontSize: '0.8rem',
+                                          fontWeight: 800,
+                                          color: T.text,
+                                        }}
+                                      >
+                                        {day.dateLabel}
+                                      </Typography>
+                                      <Box
+                                        sx={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: 0.75,
+                                        }}
+                                      >
+                                        <Chip
+                                          size="small"
+                                          label={`${day.punches.length}`}
+                                          sx={{
+                                            height: 20,
+                                            minWidth: 28,
+                                            fontWeight: 700,
+                                            fontSize: '0.68rem',
+                                            bgcolor: '#fff',
+                                            color: T.accent,
+                                            border: `1px solid ${T.accentBorder}`,
+                                          }}
+                                        />
+                                        <ExpandMore
+                                          sx={{
+                                            fontSize: 20,
+                                            color: T.accent,
+                                            transform: dayOpen
+                                              ? 'rotate(180deg)'
+                                              : 'none',
+                                            transition: 'transform 0.18s ease',
+                                          }}
+                                        />
+                                      </Box>
+                                    </Box>
+                                    <Collapse
+                                      in={dayOpen}
+                                      timeout="auto"
+                                      unmountOnExit
+                                    >
+                                      <Box
+                                        sx={{
+                                          px: 1,
+                                          py: 0.5,
+                                          borderTop: `1px solid ${T.divider}`,
+                                        }}
+                                      >
+                                        {day.punches.map((issue) =>
+                                          showReviewActions
+                                            ? renderPunchRow(issue)
+                                            : (
+                                              <Box
+                                                key={`${issue.personID}-${issue.rowKey}`}
+                                                sx={{
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'flex-end',
+                                                  px: 0.75,
+                                                  py: 0.65,
+                                                  '&:not(:last-of-type)': {
+                                                    borderBottom: `1px solid ${T.divider}`,
+                                                  },
+                                                }}
+                                              >
+                                                <Typography
+                                                  sx={{
+                                                    fontSize: '0.8rem',
+                                                    fontWeight: 800,
+                                                    color: T.accent,
+                                                    fontVariantNumeric:
+                                                      'tabular-nums',
+                                                  }}
+                                                >
+                                                  {issue.time || '—'}
+                                                </Typography>
+                                              </Box>
+                                            ),
+                                        )}
+                                      </Box>
+                                    </Collapse>
+                                  </Box>
+                                );
+                              })}
+                            </Box>
+                          );
+                        };
+
+                        return groups.map((group) => {
+                          if (!useEmpDropdown) {
+                            // Single employee — no employee dropdown; day dropdowns if many days.
+                            return (
+                              <Box
+                                key={group.personID}
+                                sx={{
+                                  border: `1px solid ${T.accentBorder}`,
+                                  borderRadius: 2,
+                                  overflow: 'hidden',
+                                  bgcolor: '#fff',
+                                }}
+                              >
+                                <Box
+                                  sx={{
+                                    px: 1.5,
+                                    py: 1,
+                                    bgcolor: T.accentFaint,
+                                    borderBottom: `1px solid ${T.accentBorder}`,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 1,
+                                  }}
+                                >
+                                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Typography
+                                      sx={{
+                                        fontSize: '0.86rem',
+                                        fontWeight: 800,
+                                        color: T.accent,
+                                        lineHeight: 1.25,
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {group.employeeName}
+                                    </Typography>
+                                    <Typography
+                                      sx={{
+                                        fontSize: '0.7rem',
+                                        color: T.muted,
+                                        fontWeight: 600,
+                                        mt: 0.15,
+                                      }}
+                                    >
+                                      #{group.personID}
+                                    </Typography>
+                                  </Box>
+                                  <Chip
+                                    size="small"
+                                    label={`${group.punches.length} punch${
+                                      group.punches.length === 1 ? '' : 'es'
+                                    }`}
+                                    sx={{
+                                      height: 22,
+                                      fontWeight: 700,
+                                      fontSize: '0.68rem',
+                                      bgcolor: '#fff',
+                                      color: T.accent,
+                                      border: `1px solid ${T.accentBorder}`,
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                </Box>
+                                {renderDaySections(group, false)}
+                              </Box>
+                            );
+                          }
+
+                          const expanded = unmountedExpandedIds.has(
+                            group.personID,
+                          );
+                          return (
+                            <Box
+                              key={group.personID}
+                              sx={{
+                                mb: 1,
+                                border: `1px solid ${
+                                  expanded ? T.accent : T.accentBorder
+                                }`,
+                                borderRadius: 2,
+                                overflow: 'hidden',
+                                bgcolor: '#fff',
+                              }}
+                            >
+                              <Box
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={expanded}
+                                onClick={() =>
+                                  toggleUnmountedExpand(group.personID)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    toggleUnmountedExpand(group.personID);
+                                  }
+                                }}
+                                sx={{
+                                  px: 1.5,
+                                  py: 1,
+                                  bgcolor: expanded
+                                    ? alpha(T.accent, 0.08)
+                                    : T.accentFaint,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 1,
+                                  cursor: 'pointer',
+                                  userSelect: 'none',
+                                  '&:hover': {
+                                    bgcolor: alpha(T.accent, 0.1),
+                                  },
+                                }}
+                              >
+                                <Box sx={{ minWidth: 0, flex: 1 }}>
+                                  <Typography
+                                    sx={{
+                                      fontSize: '0.86rem',
+                                      fontWeight: 800,
+                                      color: T.accent,
+                                      lineHeight: 1.25,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {group.employeeName}
+                                  </Typography>
+                                  <Typography
+                                    sx={{
+                                      fontSize: '0.7rem',
+                                      color: T.muted,
+                                      fontWeight: 600,
+                                      mt: 0.15,
+                                    }}
+                                  >
+                                    #{group.personID}
+                                  </Typography>
+                                </Box>
+                                <Chip
+                                  size="small"
+                                  label={`${group.punches.length} punch${
+                                    group.punches.length === 1 ? '' : 'es'
+                                  }`}
+                                  sx={{
+                                    height: 22,
+                                    fontWeight: 700,
+                                    fontSize: '0.68rem',
+                                    bgcolor: '#fff',
+                                    color: T.accent,
+                                    border: `1px solid ${T.accentBorder}`,
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                <ExpandMore
+                                  sx={{
+                                    fontSize: 22,
+                                    color: T.accent,
+                                    flexShrink: 0,
+                                    transform: expanded
+                                      ? 'rotate(180deg)'
+                                      : 'rotate(0deg)',
+                                    transition: 'transform 0.18s ease',
+                                  }}
+                                />
+                              </Box>
+                              <Collapse
+                                in={expanded}
+                                timeout="auto"
+                                unmountOnExit
+                              >
+                                <Box
+                                  sx={{
+                                    borderTop: `1px solid ${T.accentBorder}`,
+                                  }}
+                                >
+                                  {renderDaySections(group, true)}
+                                </Box>
+                              </Collapse>
+                            </Box>
+                          );
+                        });
+                      })()}
+                    </DialogContent>
+                    <Box
+                      sx={{
+                        px: 2.5,
+                        py: 1.75,
+                        display: 'flex',
+                        justifyContent: 'flex-end',
+                        gap: 1,
+                        borderTop: `1px solid ${T.divider}`,
+                      }}
+                    >
+                      <AccentButton
+                        variant="outlined"
+                        onClick={handleReviewUnmountedPunches}
+                        sx={{
+                          borderColor: T.accentBorder,
+                          color: T.accent,
+                          '&:hover': {
+                            bgcolor: T.accentFaint,
+                            borderColor: T.accent,
+                          },
+                        }}
+                      >
+                        Review punches
+                      </AccentButton>
+                      <AccentButton
+                        variant="contained"
+                        onClick={handlePrintDespiteUnmounted}
+                        sx={{
+                          bgcolor: T.accent,
+                          color: '#fff',
+                          '&:hover': { bgcolor: T.accentDark },
+                        }}
+                      >
+                        {unmountedPrintDialog.pending?.kind === 'download'
+                          ? 'Download anyway'
+                          : 'Print anyway'}
+                      </AccentButton>
+                    </Box>
+                  </>
+                );
+              })()}
             </Dialog>
 
             {/* ── Re-print Confirmation Modal ── */}
@@ -5757,116 +7395,271 @@ const DailyTimeRecordFaculty = ({
                 >
                   <PrintIcon sx={{ fontSize: 36 }} />
                 </Box>
-                <Typography
-                  sx={{
-                    fontSize: '1rem',
-                    fontWeight: 700,
-                    mb: 0.5,
-                    color: T.text,
-                  }}
-                >
-                  {printStatusMap.has(confirmModal.user?.employeeNumber)
-                    ? 'Re-print DTR?'
-                    : 'Confirm Print Job'}
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: '0.82rem',
-                    color: T.muted,
-                    mb: 3,
-                    maxWidth: '85%',
-                    lineHeight: 1.6,
-                  }}
-                >
-                  {printStatusMap.has(confirmModal.user?.employeeNumber)
-                    ? 'This record was printed previously. Generate a new copy?'
-                    : 'Verify the details below before printing.'}
-                </Typography>
-                {confirmModal.user && (
-                  <Box
-                    sx={{
-                      width: '100%',
-                      border: `1.5px dashed ${T.accentBorder}`,
-                      bgcolor: T.accentFaint,
-                      borderRadius: 2,
-                      p: 2.5,
-                      mb: 3,
-                    }}
-                  >
-                    <Typography
-                      sx={{
-                        fontSize: '0.88rem',
-                        fontWeight: 700,
-                        color: T.text,
-                        mb: 1,
-                      }}
-                    >
-                      {confirmModal.user.fullName ||
-                        `${confirmModal.user.firstName} ${confirmModal.user.lastName}`}
-                    </Typography>
-                    <Box
-                      sx={{
-                        width: 40,
-                        height: 3,
-                        bgcolor: T.accent,
-                        borderRadius: 2,
-                        mx: 'auto',
-                        mb: 1,
-                      }}
-                    />
-                    <Box
-                      sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}
-                    >
-                      <Typography sx={{ fontSize: '0.75rem', color: T.muted }}>
-                        #{confirmModal.user.employeeNumber}
+                {(() => {
+                  const isBulk = Boolean(confirmModal.bulkUsers?.length);
+                  const alreadyCount = confirmModal.alreadyPrintedCount || 0;
+                  const bulkTotal = confirmModal.bulkUsers?.length || 0;
+                  const alreadyUsers = confirmModal.alreadyPrintedUsers || [];
+                  const isReprint =
+                    alreadyCount > 0 ||
+                    printStatusMap.has(
+                      printStatusKey(confirmModal.user?.employeeNumber),
+                    );
+                  const title = isBulk
+                    ? isReprint
+                      ? 'Already printed'
+                      : 'Confirm Print Job'
+                    : isReprint
+                      ? 'Already printed'
+                      : 'Confirm Print Job';
+                  const message = isBulk
+                    ? alreadyCount === bulkTotal
+                      ? bulkTotal === 1
+                        ? 'This DTR has already been printed. Print another copy?'
+                        : `These ${bulkTotal} DTRs have already been printed. Print another copy for each?`
+                      : `${alreadyCount} of ${bulkTotal} selected DTRs have already been printed. Print another copy anyway?`
+                    : isReprint
+                      ? 'This DTR has already been printed. Print another copy?'
+                      : 'Verify the details below before printing.';
+                  const confirmLabel = isReprint
+                    ? 'Print another copy'
+                    : 'Print';
+                  const nameOf = (u) =>
+                    u?.fullName ||
+                    [u?.lastName, u?.firstName].filter(Boolean).join(', ') ||
+                    u?.devicePersonName ||
+                    'Unknown';
+                  const listed = alreadyUsers.slice(0, 8);
+                  const extra = Math.max(0, alreadyUsers.length - listed.length);
+                  return (
+                    <>
+                      <Typography
+                        sx={{
+                          fontSize: '1rem',
+                          fontWeight: 700,
+                          mb: 0.5,
+                          color: T.text,
+                        }}
+                      >
+                        {title}
                       </Typography>
-                      <Typography sx={{ fontSize: '0.75rem', color: T.faint }}>
-                        |
+                      <Typography
+                        sx={{
+                          fontSize: '0.82rem',
+                          color: T.muted,
+                          mb: 2,
+                          maxWidth: '90%',
+                          lineHeight: 1.6,
+                        }}
+                      >
+                        {message}
                       </Typography>
-                      <Typography sx={{ fontSize: '0.75rem', color: T.muted }}>
-                        {formatMonth(startDate)}
-                        {printQuincena !== 'full' ? ` · ${printPeriodCaption}` : ''}
-                      </Typography>
-                    </Box>
-                  </Box>
-                )}
-                <Box
-                  sx={{ display: 'flex', gap: 1.5, justifyContent: 'center' }}
-                >
-                  <AccentButton
-                    variant="outlined"
-                    onClick={closeConfirm}
-                    sx={{
-                      borderColor: T.accentBorder,
-                      color: T.muted,
-                      '&:hover': {
-                        borderColor: T.accent,
-                        color: T.accent,
-                        bgcolor: T.accentFaint,
-                      },
-                    }}
-                  >
-                    Cancel
-                  </AccentButton>
-                  <AccentButton
-                    variant="contained"
-                    onClick={() =>
-                      confirmModal.user &&
-                      handleIndividualPrintConfirmed(confirmModal.user)
-                    }
-                    startIcon={
-                      <PrintIcon sx={{ fontSize: '16px !important' }} />
-                    }
-                    sx={{
-                      bgcolor: T.accent,
-                      color: '#fff',
-                      boxShadow: `0 4px 14px ${alpha(T.accent, 0.35)}`,
-                      '&:hover': { bgcolor: T.accentDark },
-                    }}
-                  >
-                    Print
-                  </AccentButton>
-                </Box>
+                      {confirmModal.user && (
+                        <Box
+                          sx={{
+                            width: '100%',
+                            border: `1.5px dashed ${T.accentBorder}`,
+                            bgcolor: T.accentFaint,
+                            borderRadius: 2,
+                            p: 2.5,
+                            mb: 3,
+                          }}
+                        >
+                          <Typography
+                            sx={{
+                              fontSize: '0.88rem',
+                              fontWeight: 700,
+                              color: T.text,
+                              mb: 1,
+                            }}
+                          >
+                            {nameOf(confirmModal.user)}
+                          </Typography>
+                          <Box
+                            sx={{
+                              width: 40,
+                              height: 3,
+                              bgcolor: T.accent,
+                              borderRadius: 2,
+                              mx: 'auto',
+                              mb: 1,
+                            }}
+                          />
+                          <Box
+                            sx={{
+                              display: 'flex',
+                              gap: 2,
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Typography
+                              sx={{ fontSize: '0.75rem', color: T.muted }}
+                            >
+                              #{confirmModal.user.employeeNumber}
+                            </Typography>
+                            <Typography
+                              sx={{ fontSize: '0.75rem', color: T.faint }}
+                            >
+                              |
+                            </Typography>
+                            <Typography
+                              sx={{ fontSize: '0.75rem', color: T.muted }}
+                            >
+                              {formatMonth(startDate)}
+                              {printQuincena !== 'full'
+                                ? ` · ${printPeriodCaption}`
+                                : ''}
+                            </Typography>
+                          </Box>
+                        </Box>
+                      )}
+                      {isBulk && (
+                        <Box
+                          sx={{
+                            width: '100%',
+                            border: `1.5px dashed ${T.accentBorder}`,
+                            bgcolor: T.accentFaint,
+                            borderRadius: 2,
+                            p: 2,
+                            mb: 3,
+                            textAlign: 'left',
+                          }}
+                        >
+                          <Typography
+                            sx={{
+                              fontSize: '0.85rem',
+                              fontWeight: 700,
+                              color: T.text,
+                            }}
+                          >
+                            {bulkTotal} employee
+                            {bulkTotal === 1 ? '' : 's'} selected
+                          </Typography>
+                          <Typography
+                            sx={{
+                              fontSize: '0.75rem',
+                              color: T.muted,
+                              mt: 0.35,
+                              mb: alreadyUsers.length ? 1.25 : 0,
+                            }}
+                          >
+                            {alreadyCount} already printed ·{' '}
+                            {bulkTotal - alreadyCount} not yet printed
+                          </Typography>
+                          {alreadyUsers.length > 0 && (
+                            <Box
+                              sx={{
+                                maxHeight: 160,
+                                overflowY: 'auto',
+                                borderTop: `1px solid ${T.accentBorder}`,
+                                pt: 1,
+                                ...scrollbarSx,
+                              }}
+                            >
+                              <Typography
+                                sx={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  letterSpacing: '0.06em',
+                                  textTransform: 'uppercase',
+                                  color: alpha(T.accent, 0.7),
+                                  mb: 0.75,
+                                }}
+                              >
+                                Already printed
+                              </Typography>
+                              {listed.map((u) => (
+                                <Box
+                                  key={printStatusKey(u.employeeNumber)}
+                                  sx={{
+                                    display: 'flex',
+                                    alignItems: 'baseline',
+                                    justifyContent: 'space-between',
+                                    gap: 1,
+                                    py: 0.35,
+                                  }}
+                                >
+                                  <Typography
+                                    sx={{
+                                      fontSize: '0.78rem',
+                                      fontWeight: 600,
+                                      color: T.text,
+                                      minWidth: 0,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {nameOf(u)}
+                                  </Typography>
+                                  <Typography
+                                    sx={{
+                                      fontSize: '0.72rem',
+                                      color: T.muted,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    #{u.employeeNumber}
+                                  </Typography>
+                                </Box>
+                              ))}
+                              {extra > 0 && (
+                                <Typography
+                                  sx={{
+                                    fontSize: '0.72rem',
+                                    color: T.faint,
+                                    mt: 0.5,
+                                    fontStyle: 'italic',
+                                  }}
+                                >
+                                  and {extra} more…
+                                </Typography>
+                              )}
+                            </Box>
+                          )}
+                        </Box>
+                      )}
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          gap: 1.5,
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <AccentButton
+                          variant="outlined"
+                          onClick={closeConfirm}
+                          sx={{
+                            borderColor: T.accentBorder,
+                            color: T.muted,
+                            '&:hover': {
+                              borderColor: T.accent,
+                              color: T.accent,
+                              bgcolor: T.accentFaint,
+                            },
+                          }}
+                        >
+                          Cancel
+                        </AccentButton>
+                        <AccentButton
+                          variant="contained"
+                          onClick={handlePrintConfirmAction}
+                          startIcon={
+                            <PrintIcon sx={{ fontSize: '16px !important' }} />
+                          }
+                          sx={{
+                            bgcolor: T.accent,
+                            color: '#fff',
+                            boxShadow: `0 4px 14px ${alpha(T.accent, 0.35)}`,
+                            '&:hover': { bgcolor: T.accentDark },
+                          }}
+                        >
+                          {confirmLabel}
+                        </AccentButton>
+                      </Box>
+                    </>
+                  );
+                })()}
               </DialogContent>
             </Dialog>
           </Box>

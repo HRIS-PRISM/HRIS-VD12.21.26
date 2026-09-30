@@ -527,7 +527,9 @@ const PayrollProcessed = () => {
           loading: false,
           count,
           available: Boolean(res.data?.available) && count > 0,
-          error: '',
+          // employees with payroll but no Budget Department — left out of the export
+          skippedNoBudget: Number(res.data?.skippedNoBudget || 0),
+          error: res.data?.error || '',
         });
       } catch (err) {
         if (cancelled) return;
@@ -995,10 +997,17 @@ const PayrollProcessed = () => {
       setSuccessAction('download');
       setSuccessOpen(true);
       const usedTemplate = response.headers['x-appendix33-template'];
-      if (usedTemplate) {
-        setActiveAppendix33Name(decodeURIComponent(usedTemplate));
-        setSnackbarSeverity('success');
-        setSnackbarMessage(`Exported using: ${decodeURIComponent(usedTemplate)}`);
+      const skipped = Number(response.headers['x-appendix33-skipped-no-budget'] || 0);
+      const skippedNote = skipped > 0
+        ? `${skipped} employee${skipped === 1 ? '' : 's'} left out (no Budget Department set).`
+        : '';
+      if (usedTemplate) setActiveAppendix33Name(decodeURIComponent(usedTemplate));
+      if (usedTemplate || skippedNote) {
+        setSnackbarSeverity(skippedNote ? 'warning' : 'success');
+        setSnackbarMessage([
+          usedTemplate ? `Exported using: ${decodeURIComponent(usedTemplate)}.` : '',
+          skippedNote,
+        ].filter(Boolean).join(' '));
         setSnackbarOpen(true);
       }
       setTimeout(() => setSuccessOpen(false), 2500);
@@ -1729,20 +1738,19 @@ const PayrollProcessed = () => {
                 <Typography sx={{ fontSize: '0.68rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>{selectedRows.length} selected</Typography>
               </Box>
             )}
-            <AccentButton variant="outlined" size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />} onClick={() => window.location.reload()} sx={{ fontSize: '0.72rem', px: 1.25, py: 0.35, height: 28, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
+            {/* <AccentButton variant="outlined" size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />} onClick={() => window.location.reload()} sx={{ fontSize: '0.72rem', px: 1.25, py: 0.35, height: 28, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
               Refresh
-            </AccentButton>
-            <Tooltip title="Export to Excel">
+            </AccentButton> */}
+            {/* <Tooltip title="Export to Excel">
               <span>
                 <IconButton onClick={handleExportToExcel} disabled={filteredFinalizedData.length === 0} sx={{ bgcolor: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, color: T.accent, width: 36, height: 36, borderRadius: 2, '&:hover': { bgcolor: T.accentFaint }, '&:disabled': { opacity: 0.4 } }}>
                   <CloudUpload sx={{ fontSize: 18 }} />
                 </IconButton>
               </span>
-            </Tooltip>
-            <Tooltip title="Download the EARIST Appendix 33 payroll workbook">
+            </Tooltip> */}
+            <Tooltip title="Export and Download the EARIST Appendix 33 payroll workbook">
               <IconButton onClick={openAppendix33ExportModal} sx={{ bgcolor: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, color: T.accent, width: 36, height: 36, borderRadius: 2, '&:hover': { bgcolor: T.accentFaint } }}>
-                <DescriptionIcon sx={{ fontSize: 18 }} />
-              </IconButton>
+<CloudUpload sx={{ fontSize: 18 }} />              </IconButton>
             </Tooltip>
             {isTechnical && (
               <>
@@ -2079,6 +2087,14 @@ const PayrollProcessed = () => {
                 </Typography>
                 <Typography sx={{ fontSize: '0.76rem', color: T.muted, fontFamily: T.font }}>
                   {monthOptions.find((m) => m.value === exportMonth)?.label} {exportYear} · {exportIncludeLabel(exportInclude)}
+                </Typography>
+              </Alert>
+            )}
+            {!exportAvailability.loading && exportAvailability.count > 0 && exportAvailability.skippedNoBudget > 0 && (
+              <Alert severity="warning" sx={{ mb: 2.5, mt: -1.5, borderRadius: 2, fontFamily: T.font }}>
+                <Typography sx={{ fontSize: '0.78rem', fontFamily: T.font }}>
+                  {exportAvailability.skippedNoBudget} employee{exportAvailability.skippedNoBudget === 1 ? '' : 's'} will be left out — no Budget Department set yet.
+                  Set it in Department Assignment to include them.
                 </Typography>
               </Alert>
             )}

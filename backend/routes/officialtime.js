@@ -1,29 +1,5 @@
 "use strict";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// QA FIXES APPLIED (see previous revision history for #1–#22)
-//
-// EMPLOYMENT CATEGORY SUPPORT (see previous revision history for #23-#26)
-//
-// EXCEL "NAME" COLUMN (display-only) — see previous revision history for #27
-//
-// NEW IN THIS REVISION — WRITE-ROUTE SUPERVISOR-EXPIRY GUARD:
-//  #28 [NEW] POST /officialtimetable and PUT /officialtimetable/:employeeID
-//      now call ensureActiveSupervisorAssignment(req, res) before doing any
-//      work, exactly like the Excel-upload routes already did. Previously
-//      only the Excel upload routes verified the caller's supervisor
-//      assignment was currently active; the manual "Create Schedule" and
-//      "Edit Schedule" routes had no such check, so a supervisor whose
-//      assignment window had expired could still create/edit schedules by
-//      calling the API directly, even though the frontend now hides those
-//      buttons once frontend `canEdit` is false. This closes that gap:
-//      hiding UI is a UX nicety, this guard is the actual enforcement.
-//      GET /officialtimetable/:employeeID remains unguarded (read-only), so
-//      an expired supervisor can still view schedules for employees in
-//      their former department.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ── #16: Graceful dependency loading ─────────────────────────────────────────
 let express,
   router,
   db,
@@ -80,6 +56,14 @@ const OFFICIAL_TIME_ADMIN_ROLES = Array.isArray(ADMIN_ROLES)
 // ─────────────────────────────────────────────────────────────────────────────
 // PURE UTILITIES
 // ─────────────────────────────────────────────────────────────────────────────
+
+function lastDayOfMonth(year, month) {
+  if (month === 2) {
+    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    return leap ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
 
 function toDateOnlyString(val) {
   if (val == null || val === "") return val;
@@ -3451,6 +3435,135 @@ router.get("/officialtime/users-status", authenticateToken, (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// GET employees with a checked / not-yet status for one calendar month.
+// "Covered" means an active official-time schedule overlaps that month, so
+// payroll users can see who was already set up without opening each person.
+// Visibility matches /officialtime/users-status.
+// ─────────────────────────────────────────────────────────────────────────────
+router.get("/officialtime/month-coverage", authenticateToken, (req, res) => {
+  const loggedInEmployeeNumber = req.user.employeeNumber;
+  const year = parseInt(req.query.year, 10);
+  const month = parseInt(req.query.month, 10);
+
+  if (
+    !Number.isInteger(year) ||
+    year < 2000 ||
+    year > 2100 ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12
+  ) {
+    return res.status(400).json({ error: "A valid year and month are required." });
+  }
+
+  const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
+  const monthEnd = `${year}-${String(month).padStart(2, "0")}-${String(lastDayOfMonth(year, month)).padStart(2, "0")}`;
+
+  const sql = `
+    SELECT
+      u.employeeNumber,
+      p.firstName,
+      p.middleName,
+      p.lastName,
+      p.nameExtension,
+      MAX(dt.description) AS department,
+      MAX(overlap.academicYear) AS academicYear,
+      MAX(overlap.startDate) AS startDate,
+      MAX(overlap.endDate) AS endDate,
+      CASE
+        WHEN MAX(overlap.employeeID) IS NOT NULL THEN 1
+        ELSE 0
+      END AS covered
+    FROM users u
+    LEFT JOIN person_table p
+      ON u.employeeNumber = p.agencyEmployeeNum
+    LEFT JOIN department_assignment da
+      ON u.employeeNumber = da.employeeNumber
+    LEFT JOIN department_table dt
+      ON da.code = dt.code
+    LEFT JOIN (
+      SELECT
+        employeeID,
+        MAX(academicYear) AS academicYear,
+        MAX(startDate) AS startDate,
+        MAX(endDate) AS endDate
+      FROM officialtime
+      WHERE (status = 'active' OR status IS NULL)
+        AND startDate <= ?
+        AND (endDate IS NULL OR endDate = '' OR endDate >= ?)
+      GROUP BY employeeID
+    ) overlap
+      ON u.employeeNumber = overlap.employeeID
+    WHERE
+      (
+        EXISTS (
+          SELECT 1
+          FROM users currentUser
+          WHERE currentUser.employeeNumber = ?
+            AND LOWER(currentUser.role) IN (
+              'superadmin',
+              'technical',
+              'administrator',
+              'admin'
+            )
+        )
+        OR
+        EXISTS (
+          SELECT 1
+          FROM supervisor_assignment sa
+          WHERE sa.supervisorEmployeeNumber = ?
+            AND sa.departmentCode = da.code
+        )
+      )
+    GROUP BY
+      u.employeeNumber,
+      p.firstName,
+      p.middleName,
+      p.lastName,
+      p.nameExtension
+    ORDER BY
+      p.lastName,
+      p.firstName
+  `;
+
+  db.query(
+    sql,
+    [`${monthEnd} 23:59:59`, monthStart, loggedInEmployeeNumber, loggedInEmployeeNumber],
+    (err, results) => {
+      if (err) {
+        console.error("Error fetching official time month coverage:", err);
+        return res.status(500).json({ error: err.message });
+      }
+
+      res.json({
+        year,
+        month,
+        monthStart,
+        monthEnd,
+        employees: (results || []).map((row) => ({
+          employeeNumber: row.employeeNumber,
+          firstName: row.firstName || "",
+          middleName: row.middleName || "",
+          lastName: row.lastName || "",
+          nameExtension: row.nameExtension || "",
+          fullName:
+            `${row.firstName || ""} ${
+              row.middleName ? row.middleName + " " : ""
+            }${row.lastName || ""}${
+              row.nameExtension ? " " + row.nameExtension : ""
+            }`.trim(),
+          department: row.department || "",
+          academicYear: row.academicYear || null,
+          startDate: row.startDate ? toDateOnlyString(row.startDate) : null,
+          endDate: row.endDate ? toDateOnlyString(row.endDate) : null,
+          covered: row.covered === 1,
+        })),
+      });
+    },
+  );
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // POST set default official time for selected users
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -3864,6 +3977,128 @@ router.post(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
+// DELETE — remove an inactive official-time period only.
+// Active schedules are refused. Matches the period by employee + start/end.
+// ─────────────────────────────────────────────────────────────────────────────
+router.delete(
+  "/officialtimetable/:employeeID",
+  authenticateToken,
+  async (req, res) => {
+    const supervisorStatus = await ensureActiveSupervisorAssignment(req, res);
+    if (!supervisorStatus) return;
+
+    const { employeeID } = req.params;
+    if (
+      !(await assertEmployeesInSupervisorScope(res, supervisorStatus, [
+        employeeID,
+      ]))
+    )
+      return;
+
+    const startDate = normDate(req.query.startDate || req.body?.startDate);
+    const endDate = normDate(req.query.endDate || req.body?.endDate);
+    if (!startDate || !endDate) {
+      return res.status(400).json({
+        message: "startDate and endDate are required.",
+      });
+    }
+
+    try {
+      const rows = await new Promise((resolve, reject) => {
+        db.query(
+          `SELECT status, COUNT(*) AS cnt
+           FROM officialtime
+           WHERE employeeID = ?
+             AND DATE(startDate) = ?
+             AND DATE(endDate) = ?
+           GROUP BY status`,
+          [employeeID, startDate, endDate],
+          (err, result) => (err ? reject(err) : resolve(result || [])),
+        );
+      });
+
+      if (!rows.length) {
+        return res.status(404).json({
+          message: "No official time schedule found for that period.",
+        });
+      }
+
+      // Admin roles (supervisorStatus.bypassed) may delete a period
+      // regardless of status, matching the Delete button the UI shows them.
+      const isAdminBypass = Boolean(supervisorStatus.bypassed);
+      const activeCount = rows
+        .filter((r) => String(r.status || "").toLowerCase() === "active")
+        .reduce((sum, r) => sum + Number(r.cnt || 0), 0);
+      if (activeCount > 0 && !isAdminBypass) {
+        return res.status(409).json({
+          message:
+            "Only inactive official time can be deleted. Set this schedule inactive first, or delete a different period.",
+        });
+      }
+
+      const result = await new Promise((resolve, reject) => {
+        db.query(
+          `DELETE FROM officialtime
+           WHERE employeeID = ?
+             AND DATE(startDate) = ?
+             AND DATE(endDate) = ?
+             ${isAdminBypass ? "" : "AND LOWER(status) = 'inactive'"}`,
+          [employeeID, startDate, endDate],
+          (err, deleteResult) => (err ? reject(err) : resolve(deleteResult)),
+        );
+      });
+
+      const deletedCount = Number(result?.affectedRows || 0);
+      if (!deletedCount) {
+        return res.status(404).json({
+          message: "No official time was deleted for that period.",
+        });
+      }
+
+      try {
+        logAudit(
+          req.user,
+          "Delete",
+          "Official Time",
+          employeeID,
+          null,
+          buildOfficialTimeActionAuditDetails({
+            source: "delete-inactive-schedule",
+            employeeID,
+            affectedEmployeeNumbers: [employeeID],
+            startDate,
+            endDate,
+            rowCount: deletedCount,
+            notes: activeCount > 0
+              ? "Deleted ACTIVE official time period (admin)"
+              : "Deleted inactive official time period",
+          }),
+        );
+      } catch (e) {
+        console.error("Audit log error:", e);
+      }
+
+      notifyAttendanceChanged("official-time-updated", {
+        scope: "officialtime",
+        personID: employeeID,
+        startDate,
+        endDate,
+      });
+
+      return res.json({
+        message: activeCount > 0 ? "Active official time deleted." : "Inactive official time deleted.",
+        deletedCount,
+        startDate,
+        endDate,
+      });
+    } catch (err) {
+      console.error("Error deleting inactive official time:", err);
+      return res.status(500).json({ error: err.message || "Database error" });
+    }
+  },
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
 // PUT — edit an existing active schedule
 // [FIX] No longer silently falls back to "whatever is currently active" when
 // origEndDate is missing or doesn't match. origEndDate is now required, and
@@ -3895,7 +4130,7 @@ router.put(
       ]))
     )
       return;
-    const { startDate, endDate, origEndDate, records, saveSupervisorHistory } = req.body || {};
+    const { startDate, endDate, origStartDate, origEndDate, records, saveSupervisorHistory } = req.body || {};
 
     if (!startDate)
       return res.status(400).json({ message: "startDate is required." });
@@ -3911,6 +4146,9 @@ router.put(
     const normalizedStartDate = normDate(startDate);
     const normalizedEndDate = normDate(endDate);
     const normalizedOrigEndDate = origEndDate ? normDate(origEndDate) : null;
+    // origStartDate identifies the period when the start date itself is being
+    // changed; older clients omit it, meaning the start date is unchanged.
+    const normalizedOrigStartDate = origStartDate ? normDate(origStartDate) : normalizedStartDate;
 
     if (!normalizedStartDate)
       return res.status(400).json({ message: "Invalid startDate format." });
@@ -3918,6 +4156,8 @@ router.put(
       return res.status(400).json({ message: "Invalid endDate format." });
     if (origEndDate && normalizedOrigEndDate === null)
       return res.status(400).json({ message: "Invalid origEndDate format." });
+    if (origStartDate && !normalizedOrigStartDate)
+      return res.status(400).json({ message: "Invalid origStartDate format." });
 
     // [FIX] origEndDate is now mandatory — it's the only reliable way to
     // identify exactly which schedule block the client meant to edit.
@@ -3950,7 +4190,11 @@ router.put(
         });
     }
 
+    const lookupStartDate = normalizedOrigStartDate;
     const lookupEndDate = normalizedOrigEndDate;
+    // Admin roles may edit a period regardless of status; everyone else is
+    // limited to the currently active schedule.
+    const statusClause = supervisorStatus.bypassed ? "" : " AND status = 'active'";
 
     try {
       // [FIX] Strict existence check: the (startDate, lookupEndDate) pair
@@ -3960,26 +4204,58 @@ router.put(
       // updating a different period.
       const matchCheck = await new Promise((resolve, reject) => {
         db.query(
-          `SELECT COUNT(*) AS cnt FROM officialtime
-           WHERE employeeID = ? AND startDate = ? AND endDate = ? AND status = 'active'`,
-          [employeeID, normalizedStartDate, lookupEndDate],
+          `SELECT COUNT(*) AS cnt,
+                  SUM(LOWER(status) = 'active') AS activeCnt
+           FROM officialtime
+           WHERE employeeID = ? AND startDate = ? AND endDate = ?${statusClause}`,
+          [employeeID, lookupStartDate, lookupEndDate],
           (err, rows) => (err ? reject(err) : resolve(rows || [])),
         );
       });
 
       if (!matchCheck.length || Number(matchCheck[0].cnt) === 0) {
         return res.status(404).json({
-          message: `This schedule (startDate ${normalizedStartDate}, endDate ${lookupEndDate}) is not currently the active period for employee ${employeeID}, so it can't be edited. It may already have been superseded by a newer schedule — refresh and try again.`,
+          message: `This schedule (startDate ${lookupStartDate}, endDate ${lookupEndDate}) is not currently the active period for employee ${employeeID}, so it can't be edited. It may already have been superseded by a newer schedule — refresh and try again.`,
         });
+      }
+
+      // When the dates move, an active period must not overlap any other
+      // active period (same rule as creating a schedule), excluding itself.
+      const datesChanged =
+        normalizedStartDate !== lookupStartDate || normalizedEndDate !== lookupEndDate;
+      if (datesChanged && Number(matchCheck[0].activeCnt || 0) > 0) {
+        const others = await new Promise((resolve, reject) => {
+          db.query(
+            `SELECT DISTINCT startDate, endDate FROM officialtime
+             WHERE employeeID = ? AND status = 'active'
+               AND startDate IS NOT NULL AND endDate IS NOT NULL
+               AND NOT (DATE(startDate) = ? AND DATE(endDate) = ?)`,
+            [employeeID, lookupStartDate, lookupEndDate],
+            (err, rows) => (err ? reject(err) : resolve(rows || [])),
+          );
+        });
+        const newS = new Date(normalizedStartDate).getTime();
+        const newE = new Date(normalizedEndDate).getTime();
+        const clash = others.find((row) => {
+          const s = new Date(row.startDate).getTime();
+          const e = new Date(row.endDate).getTime();
+          return newS < e && s < newE;
+        });
+        if (clash) {
+          return res.status(409).json({
+            message: `The new date range (${normalizedStartDate}–${normalizedEndDate}) overlaps another active schedule (${normDate(clash.startDate)}–${normDate(clash.endDate)}) for employee ${employeeID}. Choose different dates.`,
+          });
+        }
       }
 
       let updatedCount = 0;
       for (const r of records) {
         const result = await new Promise((resolve, reject) => {
           db.query(
-            `UPDATE officialtime SET endDate=?, officialTimeIN=?, officialBreaktimeIN=?, officialBreaktimeOUT=?, officialTimeOUT=?, officialHonorariumTimeIN=?, officialHonorariumTimeOUT=?, officialServiceCreditTimeIN=?, officialServiceCreditTimeOUT=?, officialOverTimeIN=?, officialOverTimeOUT=?, breaktime=?
-           WHERE employeeID=? AND startDate=? AND endDate=? AND day=? AND status='active'`,
+            `UPDATE officialtime SET startDate=?, endDate=?, officialTimeIN=?, officialBreaktimeIN=?, officialBreaktimeOUT=?, officialTimeOUT=?, officialHonorariumTimeIN=?, officialHonorariumTimeOUT=?, officialServiceCreditTimeIN=?, officialServiceCreditTimeOUT=?, officialOverTimeIN=?, officialOverTimeOUT=?, breaktime=?
+           WHERE employeeID=? AND startDate=? AND endDate=? AND day=?${statusClause}`,
             [
+              normalizedStartDate,
               normalizedEndDate,
               r.officialTimeIN ?? null,
               r.officialBreaktimeIN ?? null,
@@ -3993,7 +4269,7 @@ router.put(
               r.officialOverTimeOUT ?? null,
               r.breaktime ?? null,
               employeeID,
-              normalizedStartDate,
+              lookupStartDate,
               lookupEndDate,
               r.day ?? null,
             ],
@@ -4273,5 +4549,186 @@ router.get(
     );
   },
 );
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DAY-PATTERN PRESETS ("Patterns") — shared by all admins
+// ─────────────────────────────────────────────────────────────────────────────
+// Saved weekly shortcuts (e.g. "Mon–Thu 7–6") used to pre-fill the Create
+// Schedule modal. Previously kept only in the browser's localStorage, so they
+// vanished on another computer/browser; now stored here and shared.
+
+const PATTERN_COLOR_RE = /^#[0-9a-f]{3,8}$/i;
+const PATTERN_NAME_MAX = 80;
+
+const patternQuery = (sql, params = []) =>
+  new Promise((resolve, reject) =>
+    db.query(sql, params, (err, rows) => (err ? reject(err) : resolve(rows))),
+  );
+
+let patternTableReady = null;
+function ensurePatternTable() {
+  if (!patternTableReady) {
+    patternTableReady = patternQuery(
+      `CREATE TABLE IF NOT EXISTS official_time_patterns (
+        id INT(11) NOT NULL AUTO_INCREMENT,
+        name VARCHAR(${PATTERN_NAME_MAX}) NOT NULL,
+        days VARCHAR(200) NOT NULL COMMENT 'JSON array of day names',
+        time_in VARCHAR(16) NOT NULL,
+        time_out VARCHAR(16) NOT NULL,
+        color VARCHAR(16) NULL DEFAULT NULL,
+        created_by VARCHAR(64) NULL DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_official_time_pattern_name (name)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Shared Official Time day-pattern presets'`,
+    ).catch((err) => {
+      patternTableReady = null; // retry on the next request
+      throw err;
+    });
+  }
+  return patternTableReady;
+}
+
+function rowToPattern(r) {
+  let days = [];
+  try {
+    days = JSON.parse(r.days);
+  } catch {
+    days = [];
+  }
+  return {
+    id: String(r.id),
+    name: r.name,
+    days: Array.isArray(days) ? days : [],
+    timeIn: r.time_in,
+    timeOut: r.time_out,
+    color: r.color || null,
+    createdBy: r.created_by || null,
+  };
+}
+
+/** Validates and normalizes a pattern from the request body; returns { error } or { value }. */
+function normalizePatternInput(body) {
+  const name = String(body?.name || "").trim();
+  if (!name) return { error: "Pattern name is required." };
+  if (name.length > PATTERN_NAME_MAX)
+    return { error: `Pattern name must be ${PATTERN_NAME_MAX} characters or fewer.` };
+  const days = Array.isArray(body?.days)
+    ? DAYS_ORDER.filter((d) => body.days.includes(d))
+    : [];
+  if (!days.length) return { error: "Choose at least one working day." };
+  const timeIn = String(body?.timeIn || "").trim();
+  const timeOut = String(body?.timeOut || "").trim();
+  if (!VALID_TIME_RE.test(timeIn) || !VALID_TIME_RE.test(timeOut))
+    return { error: "Time In and Time Out must look like 08:00:00 AM." };
+  const color = body?.color && PATTERN_COLOR_RE.test(String(body.color)) ? String(body.color) : null;
+  return { value: { name, days, timeIn, timeOut, color } };
+}
+
+router.get("/officialtime/patterns", authenticateToken, async (req, res) => {
+  try {
+    await ensurePatternTable();
+    const rows = await patternQuery(
+      "SELECT * FROM official_time_patterns ORDER BY created_at, id",
+    );
+    res.json(rows.map(rowToPattern));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/officialtime/patterns", authenticateToken, async (req, res) => {
+  if (!isOfficialTimeAdminRole(req.user))
+    return res.status(403).json({ error: "Only administrators can save patterns." });
+  const { error, value } = normalizePatternInput(req.body);
+  if (error) return res.status(400).json({ error });
+  try {
+    await ensurePatternTable();
+    const result = await patternQuery(
+      `INSERT INTO official_time_patterns (name, days, time_in, time_out, color, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        value.name,
+        JSON.stringify(value.days),
+        value.timeIn,
+        value.timeOut,
+        value.color,
+        req.user?.employeeNumber || null,
+      ],
+    );
+    const [row] = await patternQuery(
+      "SELECT * FROM official_time_patterns WHERE id = ?",
+      [result.insertId],
+    );
+    try {
+      logAudit(req.user, "Create", "official_time_patterns", result.insertId, null, {
+        name: value.name,
+      });
+    } catch {
+      /* audit is best-effort */
+    }
+    res.status(201).json(rowToPattern(row));
+  } catch (err) {
+    if (err.code === "ER_DUP_ENTRY")
+      return res.status(409).json({ error: `A pattern named "${value.name}" already exists.` });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// One-time move of patterns a browser saved in localStorage before patterns
+// were stored here. Names that already exist are skipped, so re-sending is safe.
+router.post("/officialtime/patterns/import", authenticateToken, async (req, res) => {
+  if (!isOfficialTimeAdminRole(req.user))
+    return res.status(403).json({ error: "Only administrators can save patterns." });
+  const incoming = Array.isArray(req.body?.patterns) ? req.body.patterns.slice(0, 100) : [];
+  try {
+    await ensurePatternTable();
+    let imported = 0;
+    for (const p of incoming) {
+      const { value } = normalizePatternInput(p);
+      if (!value) continue;
+      const result = await patternQuery(
+        `INSERT IGNORE INTO official_time_patterns (name, days, time_in, time_out, color, created_by)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          value.name,
+          JSON.stringify(value.days),
+          value.timeIn,
+          value.timeOut,
+          value.color,
+          req.user?.employeeNumber || null,
+        ],
+      );
+      imported += result.affectedRows || 0;
+    }
+    const rows = await patternQuery(
+      "SELECT * FROM official_time_patterns ORDER BY created_at, id",
+    );
+    res.json({ imported, patterns: rows.map(rowToPattern) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete("/officialtime/patterns/:id", authenticateToken, async (req, res) => {
+  if (!isOfficialTimeAdminRole(req.user))
+    return res.status(403).json({ error: "Only administrators can delete patterns." });
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid pattern id." });
+  try {
+    await ensurePatternTable();
+    const [row] = await patternQuery("SELECT * FROM official_time_patterns WHERE id = ?", [id]);
+    if (!row) return res.status(404).json({ error: "Pattern not found." });
+    await patternQuery("DELETE FROM official_time_patterns WHERE id = ?", [id]);
+    try {
+      logAudit(req.user, "Delete", "official_time_patterns", id, null, { name: row.name });
+    } catch {
+      /* audit is best-effort */
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 module.exports = router;

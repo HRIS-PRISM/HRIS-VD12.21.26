@@ -11,6 +11,7 @@ import {
   Card,
   styled,
   FormControl,
+  IconButton,
   Select,
 } from '@mui/material';
 import {
@@ -19,6 +20,8 @@ import {
   Cancel,
   CheckCircle,
   KeyboardArrowDown,
+  KeyboardArrowLeft,
+  KeyboardArrowRight,
   KeyboardArrowUp,
   Person,
 } from '@mui/icons-material';
@@ -68,7 +71,10 @@ const SidebarCard = styled(Card)({
   background: '#fff',
 });
 
+const PUNCH_PAGE_SIZE = 25;
+
 const ATTENDANCE_STATE_OPTIONS = [
+  { value: 0, label: 'Uncategorized' },
   { value: 1, label: 'Time IN' },
   { value: 2, label: 'Breaktime OUT' },
   { value: 3, label: 'Breaktime IN' },
@@ -246,6 +252,8 @@ const AttendancePunchStatusSidebar = ({
   onStatusUpdated,
   onIssuesChange,
   reviewFocusToken = 0,
+  reviewFocusDate = '',
+  reviewFocusRowKey = '',
 }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -256,9 +264,10 @@ const AttendancePunchStatusSidebar = ({
   const [statusFilter, setStatusFilter] = useState('all');
   const [rangeStart, setRangeStart] = useState(null);
   const [rangeEnd, setRangeEnd] = useState(null);
+  const [page, setPage] = useState(0);
   const requestControllerRef = useRef(null);
   const fetchRef = useRef(null);
-  const autoReviewRef = useRef(true);
+  const listRef = useRef(null);
   const onIssuesChangeRef = useRef(onIssuesChange);
 
   const fetchPunches = useCallback(
@@ -320,16 +329,32 @@ const AttendancePunchStatusSidebar = ({
   }, [fetchPunches]);
 
   useEffect(() => {
-    autoReviewRef.current = true;
     setStatusFilter('all');
     setRangeStart(startDate ? dayjs(startDate) : null);
     setRangeEnd(endDate ? dayjs(endDate) : null);
   }, [personID, startDate, endDate]);
 
+  // Individual "Review" from the print-warning dialog: Needs review + optional day focus.
   useEffect(() => {
     if (!reviewFocusToken) return;
     setStatusFilter('review');
-  }, [reviewFocusToken]);
+    setPage(0);
+    if (reviewFocusDate) {
+      const day = dayjs(reviewFocusDate);
+      if (day.isValid()) {
+        setRangeStart(day.startOf('day'));
+        setRangeEnd(day.endOf('day'));
+      }
+    } else {
+      setRangeStart(startDate ? dayjs(startDate) : null);
+      setRangeEnd(endDate ? dayjs(endDate) : null);
+    }
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [reviewFocusToken, reviewFocusDate, reviewFocusRowKey, startDate, endDate]);
+
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [personID, startDate, endDate, page]);
 
   useAttendanceRealtimeRefresh(
     useCallback(() => {
@@ -378,12 +403,6 @@ const AttendancePunchStatusSidebar = ({
     });
   }, [enabled, loading, unmountedIssues, highlightedRowKeys]);
 
-  useEffect(() => {
-    if (!autoReviewRef.current || loading || !enabled) return;
-    autoReviewRef.current = false;
-    if (unmountedIssues.length) setStatusFilter('review');
-  }, [enabled, loading, unmountedIssues]);
-
   const periodStart = startDate ? dayjs(startDate) : null;
   const periodEnd = endDate ? dayjs(endDate) : null;
   const filtersActive =
@@ -411,10 +430,29 @@ const AttendancePunchStatusSidebar = ({
         return true;
       })
       .sort((a, b) => {
+        const aNeedsReview = highlightedRowKeys.has(a._rowKey) ? 0 : 1;
+        const bNeedsReview = highlightedRowKeys.has(b._rowKey) ? 0 : 1;
+        if (aNeedsReview !== bNeedsReview) return aNeedsReview - bNeedsReview;
         const diff = (a._sortTs ?? 0) - (b._sortTs ?? 0);
         return sortOrder === 'asc' ? diff : -diff;
       });
   }, [records, sortOrder, statusFilter, rangeStart, rangeEnd, issueByKey, highlightedRowKeys]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / PUNCH_PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageStart = safePage * PUNCH_PAGE_SIZE;
+  const pageRecords = useMemo(
+    () => filteredRecords.slice(pageStart, pageStart + PUNCH_PAGE_SIZE),
+    [filteredRecords, pageStart],
+  );
+
+  useEffect(() => {
+    setPage(0);
+  }, [personID, startDate, endDate, statusFilter, rangeStart, rangeEnd, sortOrder, reviewFocusToken]);
+
+  useEffect(() => {
+    if (page > pageCount - 1) setPage(Math.max(0, pageCount - 1));
+  }, [page, pageCount]);
 
   const handleStatusMenuOpen = (event, record) => {
     event.stopPropagation();
@@ -480,8 +518,11 @@ const AttendancePunchStatusSidebar = ({
   return (
     <SidebarCard
       sx={{
-        width: { xs: '100%', lg: 332 },
+        width: '100%',
+        maxWidth: '100%',
         flexShrink: 0,
+        minWidth: 0,
+        boxSizing: 'border-box',
         minHeight: 0,
         height: { xs: 'min(48vh, 420px)', lg: 'auto' },
         alignSelf: 'stretch',
@@ -573,12 +614,6 @@ const AttendancePunchStatusSidebar = ({
                     </Box>
                   </MenuItem>
                 ))}
-                <MenuItem value="0" sx={{ fontSize: '0.74rem' }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                    {getAttendanceIcon(0)}
-                    Uncategorized
-                  </Box>
-                </MenuItem>
               </Select>
             </FormControl>
 
@@ -663,7 +698,7 @@ const AttendancePunchStatusSidebar = ({
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: '1.25fr 0.85fr 1.15fr',
+          gridTemplateColumns: '1.1fr 0.95fr 1.35fr',
           px: 1.25,
           py: 0.85,
           bgcolor: T.accent,
@@ -704,10 +739,12 @@ const AttendancePunchStatusSidebar = ({
       </Box>
 
       <Box
+        ref={listRef}
         sx={{
           flex: 1,
           minHeight: 0,
           overflowY: 'auto',
+          overflowX: 'hidden',
           '&::-webkit-scrollbar': { width: 4 },
           '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 },
           '&::-webkit-scrollbar-track': { bgcolor: 'transparent' },
@@ -762,7 +799,7 @@ const AttendancePunchStatusSidebar = ({
             </Typography>
           </Box>
         ) : (
-          filteredRecords.map((record, index) => {
+          pageRecords.map((record, index) => {
             const state = record.AttendanceState;
             const canEdit = Boolean(record.AttendanceDateTime);
             const issue = highlightedRowKeys.has(record._rowKey)
@@ -776,7 +813,7 @@ const AttendancePunchStatusSidebar = ({
                   py: 0.75,
                   bgcolor: issue
                     ? alpha('#c62828', 0.06)
-                    : index % 2 === 0
+                    : (pageStart + index) % 2 === 0
                       ? '#fff'
                       : T.rowOdd,
                   borderBottom: `1px solid ${T.divider}`,
@@ -787,7 +824,7 @@ const AttendancePunchStatusSidebar = ({
                 <Box
                   sx={{
                     display: 'grid',
-                    gridTemplateColumns: '1.25fr 0.85fr 1.15fr',
+                    gridTemplateColumns: '1.1fr 0.95fr 1.35fr',
                     gap: 0.75,
                     alignItems: 'center',
                   }}
@@ -852,6 +889,52 @@ const AttendancePunchStatusSidebar = ({
         </Box>
       )}
 
+      {enabled && filteredRecords.length > 0 && (
+        <Box
+          sx={{
+            px: 0.5,
+            py: 0.35,
+            borderTop: `1px solid ${T.divider}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 0.5,
+            flexShrink: 0,
+            bgcolor: '#fff',
+          }}
+        >
+          <IconButton
+            size="small"
+            aria-label="Previous punches"
+            disabled={safePage === 0}
+            onClick={() => setPage((current) => Math.max(0, current - 1))}
+            sx={{ color: T.accent, '&.Mui-disabled': { color: T.faint } }}
+          >
+            <KeyboardArrowLeft sx={{ fontSize: 18 }} />
+          </IconButton>
+          <Typography
+            sx={{
+              fontSize: '0.64rem',
+              fontWeight: 700,
+              color: T.muted,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {pageStart + 1}–{Math.min(pageStart + PUNCH_PAGE_SIZE, filteredRecords.length)} of{' '}
+            {filteredRecords.length}
+          </Typography>
+          <IconButton
+            size="small"
+            aria-label="Next punches"
+            disabled={safePage >= pageCount - 1}
+            onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}
+            sx={{ color: T.accent, '&.Mui-disabled': { color: T.faint } }}
+          >
+            <KeyboardArrowRight sx={{ fontSize: 18 }} />
+          </IconButton>
+        </Box>
+      )}
+
       <Box
         sx={{
           px: 1.5,
@@ -862,7 +945,7 @@ const AttendancePunchStatusSidebar = ({
         }}
       >
         <Typography sx={{ fontSize: '0.64rem', color: T.faint, lineHeight: 1.4 }}>
-          Highlighted rows will not print on the DTR. Click a status chip to correct them — the daily record rebuilds after you save.
+          Punches that need review stay at the top and stay highlighted. Click a status chip to correct them — the daily record rebuilds after you save.
         </Typography>
       </Box>
 

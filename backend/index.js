@@ -1,5 +1,6 @@
 const express = require('express');
 const http = require('http');
+const path = require('path');
 const cors = require('cors');
 const bodyparser = require('body-parser');
 require('dotenv').config();
@@ -125,6 +126,7 @@ app.use(
       'X-Appendix33-Template',
       'X-Appendix33-Template-Id',
       'X-Appendix33-Employees',
+      'X-Appendix33-Skipped-No-Budget',
     ],
   }),
 );
@@ -562,6 +564,25 @@ app.use('/api/leave-salary-shortfall', leaveSalaryShortfallRoutes);
 app.use('/api/attendance-result', attendanceResultRoutes);
 app.use('/api/attendance-computation-view-state', attendanceComputationViewStateRoutes);
 
+// ── Serve the production frontend build (retire the server) ──
+// Registered AFTER all API routes so existing endpoints keep priority; static
+// files only respond when a matching file exists, otherwise fall through.
+const FRONTEND_DIST = path.join(__dirname, '..', 'frontend', 'dist');
+app.use(express.static(FRONTEND_DIST));
+
+// SPA fallback: unmatched GETs that accept HTML return index.html so client-side
+// routes (e.g. /attendance) work when the frontend is served by the backend.
+app.get('*', (req, res, next) => {
+  const p = req.path;
+  if (p === '/api' || p.startsWith('/api/') || p.startsWith('/uploads') || p.startsWith('/socket.io')) {
+    return next();
+  }
+  if (!req.accepts('html')) return next();
+  res.sendFile(path.join(FRONTEND_DIST, 'index.html'), (err) => {
+    if (err) next();
+  });
+});
+
 const ensureAttendanceResultSQL = `
   CREATE TABLE IF NOT EXISTS attendance_result (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -637,6 +658,31 @@ ensureOverallDailyLateColumns.forEach((sql) => {
     }
   });
 });
+
+// Payroll budget target: optional per-employee override used only by the
+// Appendix 33 export so an employee's pay can be charged to another tab —
+// either a department code or an employment category — while their real
+// department (department_assignment.code) stays unchanged.
+const ensureDepartmentAssignmentBudgetTarget = [
+  `ALTER TABLE department_assignment ADD COLUMN budgetCode VARCHAR(50) NULL COMMENT 'Optional payroll charge target (department code or employment category)' AFTER code`,
+  `ALTER TABLE department_assignment ADD COLUMN budgetType VARCHAR(30) NULL COMMENT 'department | employment_category' AFTER budgetCode`,
+  // Employment category names are employment_type_config.typeName (up to 100 chars),
+  // and the module's label adds "<parentGroup> | " in front of it, so the original
+  // VARCHAR(50) is too short for them.
+  `ALTER TABLE department_assignment MODIFY COLUMN budgetCode VARCHAR(255) NULL COMMENT 'Optional payroll charge target (department code or employment category label)'`,
+];
+ensureDepartmentAssignmentBudgetTarget
+  .reduce(
+    (chain, sql) => chain.then(() => new Promise((resolve) => {
+      db.query(sql, (err) => {
+        if (err && err.code !== 'ER_DUP_FIELDNAME' && err.code !== 'ER_BAD_FIELD_ERROR') {
+          console.error('department_assignment column ensure:', err.message);
+        }
+        resolve();
+      });
+    })),
+    Promise.resolve(),
+  );
 
 db.query('DROP TABLE IF EXISTS dtr_computed_daily_late', (err) => {
   if (err) {

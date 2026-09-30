@@ -1,55 +1,7 @@
-// ─── OfficialTimeForm — Search-First Layout ──────────────────────────────────
-// Layout: Left panel (search + control) | Right panel (schedule detail/create)
-// Employee autocomplete mirrors Children.jsx pattern (debounced, lazy)
-// ─────────────────────────────────────────────────────────────────────────────
-//
-// CHANGES vs previous version:
-//  [A] makeDefaultRow — Saturday & Sunday now default to blank ("") for all
-//      time fields instead of "00:00:00 AM/PM". Weekdays keep their defaults.
-//  [B] ScheduleTimeRows — new "Fill break" ActionBtn on the Work Days tab.
-//      Appears only when BOTH officialBreaktimeIN and officialBreaktimeOUT are
-//      empty for that row. Clicking it sets Break In → "12:00:00 PM" and
-//      Break Out → "01:00:00 PM" (or keeps any existing partial value).
-//  [C] Department-scoped Excel upload — Filters bar + "Upload Excel by
-//      Department" panel + confirmation modal added to the All Users view.
-//  [D] FIX — moved `fetchAllUsers` declaration earlier in the component so it
-//      is initialized before handlers that reference it in their dependency
-//      arrays (handleConfirmUpload, handleConfirmDeptUpload, handleConfirmCatUpload).
-//  [E] Department dropdown now sourced from the Department Table (via
-//      GET /officialtime/departments) instead of being derived from whichever
-//      departments happen to already have uploaded users in All Users view.
-//  [F] All Users view restructured into the same 360px-sticky-left /
-//      flexible-right two-panel layout as the Single Employee view.
-//  [G] Employment Category — added as a THIRD, independent filter axis
-//      alongside Department (e.g. Department = "College of Engineering",
-//      Employment Category = "Non-Teaching | General Administration").
-//      Added to: All Users filters, All Users table column, and a new
-//      "Excel upload by Employment Category" panel + validate/confirm modal,
-//      mirroring the existing Department-scoped upload 1:1.
-//  [H] Employment Category COLOR — the color dot / colored chip
-//      treatment used in EmploymentCategoryManagement.jsx (DynamicCategorySelect)
-//      is now applied here too: the "Target employment category" upload
-//      dropdown, the All Users "Employment Category" filter dropdown, and the
-//      All Users table's Employment Category column all render the
-//      employment_type_config.colorHex color (dot in menus, colored chip in
-//      the table) instead of plain text.
-//  [I] [NEW] Excel "Name" column support — Excel uploads (single-employee,
-//      department-scoped, and category-scoped) now accept an optional "Name"
-//      column, which the backend echoes back per row as `schedules[].name`
-//      in each validate response. This value is DISPLAY-ONLY: it is never
-//      sent back to the server and never used to match/filter/validate rows
-//      — matching remains 100% by employeeID/employeeNumber, and Department /
-//      Employment Category are still resolved from the system by employeeID,
-//      never from the Excel file (which doesn't include those columns). If a
-//      row's Excel had no Name (or a blank one), we fall back to the existing
-//      system lookup by employeeNumber so the table still shows a readable
-//      name. This applies identically to all three analyze/validate flows
-//      (single-employee, department-scoped, category-scoped).
-// ─────────────────────────────────────────────────────────────────────────────
-
 import API_BASE_URL from "../../apiConfig";
 import {
   logOfficialTimeAdd,
+  logOfficialTimeDelete,
   logOfficialTimeEdit,
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
@@ -122,6 +74,7 @@ import {
   ArrowBack,
   ArrowForward,
   CalendarToday,
+  RadioButtonUnchecked,
   ExpandMore,
   ExpandLess,
   Circle,
@@ -157,6 +110,18 @@ const T = {
 
 // #H: fallback color when an employment type has no colorHex assigned
 const DEFAULT_CATEGORY_COLOR = "#757575";
+
+// [NEW #K] Palette for day-pattern presets — mirrors the concept prototype
+const PATTERN_COLORS = ["#6d2323", "#2e6b4f", "#1d5b8b", "#8a5a1d", "#6a1f8a", "#0d7a7a", "#a3781d"];
+
+// Outlined accent button for the pattern shortcuts (Save a pattern / Manage).
+const patternButtonSx = {
+  height: 40, flexShrink: 0, px: 1.75, borderRadius: "8px",
+  textTransform: "none", fontWeight: 700, fontSize: "0.8rem",
+  color: T.accent, borderColor: alpha(T.accent, 0.45), bgcolor: "#fff",
+  "&:hover": { borderColor: T.accent, bgcolor: T.accentFaint },
+  "&.Mui-disabled": { color: T.faint, borderColor: T.accentBorder },
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SHIMMER
@@ -729,7 +694,7 @@ const AcademicYearAutocomplete = ({ value, onChange, onBlur, sx, size = "small",
 // ─────────────────────────────────────────────────────────────────────────────
 // TIME PICKER FIELD
 // ─────────────────────────────────────────────────────────────────────────────
-const TimePickerField = ({ value, onChange, label, size = "small", disabled = false, accentColor = T.accent }) => {
+const TimePickerField = ({ value, onChange, label, size = "small", disabled = false, accentColor = T.accent, patterns = [], direction }) => {
   const parseVal = (v) => {
     if (!v || !String(v).trim()) return { hh: "", mm: "", ss: "", ampm: "AM" };
     const m = String(v).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
@@ -743,6 +708,11 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   const [ampm, setAmpm] = useState(init.ampm);
   const [focused, setFocused] = useState(false);
   const [anchorEl, setAnchorEl] = useState(null);
+  // [NEW #K] When this field has usable patterns (direction is set and at
+  // least one saved pattern has a time for that direction), Quick Pick opens
+  // showing those patterns first. showCustomGrid lets the person fall back
+  // to the original hour/minute grid without losing that shortcut.
+  const [showCustomGrid, setShowCustomGrid] = useState(false);
   const lastEmittedRef = useRef(value);
   const hhRef = useRef(null);
   const mmRef = useRef(null);
@@ -763,6 +733,12 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
     onChange(out);
   }, [onChange]);
 
+  const applyExactTime = useCallback((timeStr) => {
+    const p = parseVal(timeStr);
+    setHh(p.hh); setMm(p.mm); setSs(p.ss); setAmpm(p.ampm);
+    emit(p.hh, p.mm, p.ss, p.ampm);
+  }, [emit]);
+
   const segStyle = {
     width: 24, textAlign: "center", border: "none", outline: "none",
     background: "transparent", fontSize: "0.82rem", fontFamily: "monospace",
@@ -773,8 +749,37 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   const MINUTES = ["00", "15", "30", "45"];
   const isEmpty = !hh && !mm && !ss;
 
+  // [NEW] Clamp raw digit input to a valid range so the box can never show
+  // something like "38" for hours — previously any 2 digits were accepted
+  // as-is until a later save/read caught it.
+  const clampHour = (raw) => {
+    if (!raw) return raw;
+    let n = parseInt(raw, 10);
+    if (Number.isNaN(n)) return "";
+    if (n < 1) n = 1;
+    if (n > 12) n = 12;
+    return String(n).padStart(2, "0");
+  };
+  const clampMinute = (raw) => {
+    if (!raw) return raw;
+    let n = parseInt(raw, 10);
+    if (Number.isNaN(n)) return "";
+    if (n > 59) n = 59;
+    return String(n).padStart(2, "0");
+  };
+
+  // [NEW #K] Which saved patterns actually have a usable time for this
+  // field's direction (Time In fields use pattern.timeIn, Time Out fields
+  // use pattern.timeOut). Break/Honorarium/Service-Credit/Overtime fields
+  // pass no `direction`, so this stays empty and Quick Pick behaves exactly
+  // as before for them.
+  const patternOptions = direction
+    ? patterns.filter((p) => (direction === "out" ? p.timeOut : p.timeIn))
+    : [];
+  const showPatternList = patternOptions.length > 0 && !showCustomGrid;
+
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.4, width: "100%" }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.4, width: "100%", minWidth: 0 }}>
       <Box
         onClick={() => !disabled && hhRef.current?.focus()}
         sx={{
@@ -796,8 +801,17 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
         )}
         <input
           ref={hhRef} type="text" inputMode="numeric" maxLength={2} placeholder="HH" value={hh} disabled={disabled}
-          onChange={(e) => { const r = e.target.value.replace(/\D/g, "").slice(0, 2); setHh(r); emit(r, mm, ss, ampm); if (r.length === 2) { mmRef.current?.focus(); mmRef.current?.select(); } }}
-          onBlur={(e) => { setFocused(false); const v = e.target.value.replace(/\D/g, ""); const p = v ? v.padStart(2, "0") : ""; setHh(p); emit(p, mm, ss, ampm); }}
+          onChange={(e) => {
+            const r = e.target.value.replace(/\D/g, "").slice(0, 2);
+            if (r.length === 2) {
+              const clamped = clampHour(r);
+              setHh(clamped); emit(clamped, mm, ss, ampm);
+              mmRef.current?.focus(); mmRef.current?.select();
+            } else {
+              setHh(r); emit(r, mm, ss, ampm);
+            }
+          }}
+          onBlur={(e) => { setFocused(false); const v = e.target.value.replace(/\D/g, ""); const p = v ? clampHour(v) : ""; setHh(p); emit(p, mm, ss, ampm); }}
           onFocus={(e) => { setFocused(true); e.target.select(); }}
           onKeyDown={(e) => {
             if (e.key === "ArrowRight" && e.target.selectionStart === e.target.value.length) { e.preventDefault(); mmRef.current?.focus(); mmRef.current?.select(); }
@@ -808,8 +822,17 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
         <span style={{ fontSize: "0.82rem", fontFamily: "monospace", color: "#bbb", lineHeight: 1, margin: "0 1px", userSelect: "none" }}>:</span>
         <input
           ref={mmRef} type="text" inputMode="numeric" maxLength={2} placeholder="MM" value={mm} disabled={disabled}
-          onChange={(e) => { const r = e.target.value.replace(/\D/g, "").slice(0, 2); setMm(r); emit(hh, r, ss, ampm); if (r.length === 2) { ssRef.current?.focus(); ssRef.current?.select(); } }}
-          onBlur={(e) => { setFocused(false); const v = e.target.value.replace(/\D/g, ""); const p = v ? v.padStart(2, "0") : ""; setMm(p); emit(hh, p, ss, ampm); }}
+          onChange={(e) => {
+            const r = e.target.value.replace(/\D/g, "").slice(0, 2);
+            if (r.length === 2) {
+              const clamped = clampMinute(r);
+              setMm(clamped); emit(hh, clamped, ss, ampm);
+              ssRef.current?.focus(); ssRef.current?.select();
+            } else {
+              setMm(r); emit(hh, r, ss, ampm);
+            }
+          }}
+          onBlur={(e) => { setFocused(false); const v = e.target.value.replace(/\D/g, ""); const p = v ? clampMinute(v) : ""; setMm(p); emit(hh, p, ss, ampm); }}
           onFocus={(e) => { setFocused(true); e.target.select(); }}
           onKeyDown={(e) => {
             if (e.key === "Backspace" && !mm) { e.preventDefault(); hhRef.current?.focus(); hhRef.current?.select(); }
@@ -833,29 +856,41 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
         />
       </Box>
 
-      <Select
-        size={size}
-        value={ampm}
-        onChange={(e) => { setAmpm(e.target.value); emit(hh, mm, ss, e.target.value); }}
-        disabled={disabled}
-        renderValue={(v) => v}
-        sx={{
-          fontSize: "0.78rem", fontWeight: 700, minWidth: 58, width: 58,
-          "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: accentColor },
-          color: ampm === "AM" ? "#1565c0" : accentColor,
-          "& .MuiSelect-select": { px: 1, py: 0.85, pr: "24px !important" },
-          "& .MuiSelect-icon": { right: 2, fontSize: "1rem" },
-        }}
-      >
-        <MenuItem value="AM" sx={{ fontSize: "0.82rem", fontWeight: 700, color: "#1565c0" }}>AM</MenuItem>
-        <MenuItem value="PM" sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>PM</MenuItem>
-      </Select>
+      {/* [NEW #K] AM/PM is now a single-click toggle instead of a dropdown —
+          one tap flips it, no menu to open first. Uses a hard-pixel box (not
+          MUI Button) so the width can never shift between AM and PM. */}
+      <Tooltip title="Click to switch AM/PM">
+        <Box
+          component="button"
+          type="button"
+          disabled={disabled}
+          onClick={() => { const next = ampm === "AM" ? "PM" : "AM"; setAmpm(next); emit(hh, mm, ss, next); }}
+          sx={{
+            width: 44, minWidth: 44, maxWidth: 44, height: 32, flexShrink: 0,
+            boxSizing: "border-box",
+            display: "inline-flex", alignItems: "center", justifyContent: "center",
+            appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
+            outline: "none", overflow: "hidden", whiteSpace: "nowrap",
+            fontFamily: "inherit", fontSize: "0.76rem", fontWeight: 800, letterSpacing: "0.2px", lineHeight: 1,
+            borderRadius: "5px", p: 0, m: 0,
+            cursor: disabled ? "not-allowed" : "pointer",
+            color: T.muted,
+            bgcolor: "#f4f4f4",
+            border: "1px solid rgba(0,0,0,0.14)",
+            opacity: disabled ? 0.5 : 1,
+            transition: "background-color 0.12s, color 0.12s, border-color 0.12s",
+            "&:hover": disabled ? {} : { bgcolor: alpha(accentColor, 0.08), color: accentColor, borderColor: alpha(accentColor, 0.35) },
+          }}
+        >
+          {ampm}
+        </Box>
+      </Tooltip>
 
-      <Tooltip title="Quick pick">
+      <Tooltip title={patternOptions.length ? "Quick pick — from your saved patterns" : "Quick pick"}>
         <span>
           <IconButton
             size="small" disabled={disabled}
-            onClick={(e) => setAnchorEl(e.currentTarget)}
+            onClick={(e) => { setShowCustomGrid(false); setAnchorEl(e.currentTarget); }}
             sx={{ color: alpha(accentColor, 0.7), p: 0.5, "&:hover": { color: accentColor, bgcolor: alpha(accentColor, 0.08) } }}
           >
             <AccessTime fontSize="small" />
@@ -876,7 +911,7 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
       )}
 
       <Popover
-        open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={() => setAnchorEl(null)}
+        open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={() => { setAnchorEl(null); setShowCustomGrid(false); }}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         PaperProps={{
@@ -888,48 +923,92 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           },
         }}
       >
-        <Box sx={{ bgcolor: accentColor, px: 2, py: 1, flexShrink: 0 }}>
-          <Typography sx={{ color: "#fff", fontWeight: 700, fontSize: "0.78rem", letterSpacing: "0.5px", textTransform: "uppercase" }}>
-            Quick Pick
-          </Typography>
-        </Box>
-        <Box sx={{ overflowY: "auto", flex: 1 }}>
-          {["AM", "PM"].map((ap) => (
-            <Box key={ap}>
-              <Box sx={{ px: 2, py: 0.6, bgcolor: ap === "AM" ? "#e3f0fb" : "#f7f0f0", position: "sticky", top: 0, zIndex: 1 }}>
-                <Typography sx={{ fontSize: "0.7rem", fontWeight: 800, color: ap === "AM" ? "#1565c0" : accentColor, letterSpacing: "0.6px" }}>
-                  {ap}
-                </Typography>
-              </Box>
-              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "3px", px: 1.25, py: 0.75 }}>
-                {HOURS.map((h) =>
-                  MINUTES.map((min) => (
-                    <Button
-                      key={`${h}${min}${ap}`} size="small"
-                      onClick={() => { setHh(h); setMm(min); setSs("00"); setAmpm(ap); emit(h, min, "00", ap); setAnchorEl(null); }}
-                      sx={{
-                        minWidth: 0, height: 26, fontSize: "0.68rem", fontWeight: 600,
-                        fontFamily: "monospace", px: 0, borderRadius: 1, textTransform: "none",
-                        bgcolor: alpha(ap === "AM" ? "#1565c0" : accentColor, 0.06),
-                        color: ap === "AM" ? "#1565c0" : accentColor,
-                        border: `1px solid ${alpha(ap === "AM" ? "#1565c0" : accentColor, 0.18)}`,
-                        "&:hover": { bgcolor: alpha(ap === "AM" ? "#1565c0" : accentColor, 0.18), transform: "scale(1.05)" },
-                        transition: "all 0.1s ease",
-                      }}
-                    >
-                      {h}:{min}
-                    </Button>
-                  )),
-                )}
-              </Box>
+        {showPatternList ? (
+          <>
+            <Box sx={{ bgcolor: accentColor, px: 2, py: 1, flexShrink: 0 }}>
+              <Typography sx={{ color: "#fff", fontWeight: 700, fontSize: "0.78rem", letterSpacing: "0.5px", textTransform: "uppercase" }}>
+                From your patterns
+              </Typography>
             </Box>
-          ))}
-        </Box>
-        <Box sx={{ px: 2, py: 0.75, borderTop: `1px solid ${alpha(accentColor, 0.12)}`, display: "flex", justifyContent: "flex-end", flexShrink: 0, bgcolor: "#fafafa" }}>
-          <Button size="small" onClick={() => setAnchorEl(null)} sx={{ fontSize: "0.72rem", color: "#555", textTransform: "none", minWidth: 0, px: 1.5 }}>
-            Close
-          </Button>
-        </Box>
+            <Box sx={{ overflowY: "auto", flex: 1, py: 0.5 }}>
+              {patternOptions.map((p) => {
+                const t = direction === "out" ? p.timeOut : p.timeIn;
+                return (
+                  <Box
+                    key={p.id}
+                    onClick={() => { applyExactTime(t); setAnchorEl(null); }}
+                    sx={{
+                      display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.9,
+                      cursor: "pointer", "&:hover": { bgcolor: alpha(p.color || accentColor, 0.08) },
+                    }}
+                  >
+                    <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: p.color || accentColor, flexShrink: 0 }} />
+                    <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: T.text, flex: 1, minWidth: 0 }} noWrap>{p.name}</Typography>
+                    <Typography sx={{ fontSize: "0.74rem", fontWeight: 800, color: accentColor, fontFamily: "monospace", flexShrink: 0 }}>{t}</Typography>
+                  </Box>
+                );
+              })}
+            </Box>
+            <Box sx={{ px: 2, py: 0.75, borderTop: `1px solid ${alpha(accentColor, 0.12)}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0, bgcolor: "#fafafa" }}>
+              <Button size="small" onClick={() => setShowCustomGrid(true)} sx={{ fontSize: "0.7rem", color: accentColor, textTransform: "none", minWidth: 0, px: 0, fontWeight: 700 }}>
+                Or pick any time…
+              </Button>
+              <Button size="small" onClick={() => setAnchorEl(null)} sx={{ fontSize: "0.72rem", color: "#555", textTransform: "none", minWidth: 0, px: 1.5 }}>
+                Close
+              </Button>
+            </Box>
+          </>
+        ) : (
+          <>
+            <Box sx={{ bgcolor: accentColor, px: 2, py: 1, flexShrink: 0, display: "flex", alignItems: "center", gap: 1 }}>
+              {patternOptions.length > 0 && (
+                <IconButton size="small" onClick={() => setShowCustomGrid(false)} sx={{ color: "#fff", p: 0.25, mr: 0.25 }}>
+                  <ArrowBack sx={{ fontSize: 15 }} />
+                </IconButton>
+              )}
+              <Typography sx={{ color: "#fff", fontWeight: 700, fontSize: "0.78rem", letterSpacing: "0.5px", textTransform: "uppercase" }}>
+                Quick Pick
+              </Typography>
+            </Box>
+            <Box sx={{ overflowY: "auto", flex: 1 }}>
+              {["AM", "PM"].map((ap) => (
+                <Box key={ap}>
+                  <Box sx={{ px: 2, py: 0.6, bgcolor: ap === "AM" ? "#e3f0fb" : "#f7f0f0", position: "sticky", top: 0, zIndex: 1 }}>
+                    <Typography sx={{ fontSize: "0.7rem", fontWeight: 800, color: ap === "AM" ? "#1565c0" : accentColor, letterSpacing: "0.6px" }}>
+                      {ap}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "3px", px: 1.25, py: 0.75 }}>
+                    {HOURS.map((h) =>
+                      MINUTES.map((min) => (
+                        <Button
+                          key={`${h}${min}${ap}`} size="small"
+                          onClick={() => { setHh(h); setMm(min); setSs("00"); setAmpm(ap); emit(h, min, "00", ap); setAnchorEl(null); }}
+                          sx={{
+                            minWidth: 0, height: 26, fontSize: "0.68rem", fontWeight: 600,
+                            fontFamily: "monospace", px: 0, borderRadius: 1, textTransform: "none",
+                            bgcolor: alpha(ap === "AM" ? "#1565c0" : accentColor, 0.06),
+                            color: ap === "AM" ? "#1565c0" : accentColor,
+                            border: `1px solid ${alpha(ap === "AM" ? "#1565c0" : accentColor, 0.18)}`,
+                            "&:hover": { bgcolor: alpha(ap === "AM" ? "#1565c0" : accentColor, 0.18), transform: "scale(1.05)" },
+                            transition: "all 0.1s ease",
+                          }}
+                        >
+                          {h}:{min}
+                        </Button>
+                      )),
+                    )}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+            <Box sx={{ px: 2, py: 0.75, borderTop: `1px solid ${alpha(accentColor, 0.12)}`, display: "flex", justifyContent: "flex-end", flexShrink: 0, bgcolor: "#fafafa" }}>
+              <Button size="small" onClick={() => setAnchorEl(null)} sx={{ fontSize: "0.72rem", color: "#555", textTransform: "none", minWidth: 0, px: 1.5 }}>
+                Close
+              </Button>
+            </Box>
+          </>
+        )}
       </Popover>
     </Box>
   );
@@ -944,6 +1023,34 @@ const getAuthHeaders = () => ({
     "Content-Type": "application/json",
   },
 });
+
+// [NEW] Client-side mirror of the backend's OFFICIAL_TIME_ADMIN_ROLES check
+// (administrator / superadmin / technical). Decodes the same JWT already
+// stored under "token" — no new localStorage key needed. This is a UI
+// convenience only: the real enforcement lives server-side in
+// ensureActiveSupervisorAssignment()'s admin bypass, so a hidden/forged
+// frontend role can never grant more than the backend already allows.
+const OFFICIAL_TIME_ADMIN_ROLES = ["administrator", "superadmin", "technical", "admin"];
+const decodeJwtPayload = (token) => {
+  try {
+    const base64Url = token.split(".")[1];
+    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+    const json = decodeURIComponent(
+      atob(base64)
+        .split("")
+        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+        .join(""),
+    );
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+};
+const getCurrentUserRole = () => {
+  const token = localStorage.getItem("token");
+  if (!token) return "";
+  return String(decodeJwtPayload(token)?.role || "").toLowerCase();
+};
 
 const countUniqueSchedules = (rows) => {
   const keys = new Set();
@@ -1155,7 +1262,7 @@ const ActionBtn = ({ onClick, disabled, icon: Icon, label, variant = "default", 
 // SCHEDULE TIME ROWS
 // [CHANGE B] Added fillBreak helper + "Fill break" ActionBtn on Work Days tab
 // ─────────────────────────────────────────────────────────────────────────────
-const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = false }) => {
+const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = false, patterns = [] }) => {
   const fields = TIME_FIELDS[scheduleView] || TIME_FIELDS.workDays;
 
   const rowHasValues = (record) =>
@@ -1270,6 +1377,13 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                       value={record[f.key] || ""}
                       onChange={(val) => onChangeRecord(index, f.key, val)}
                       accentColor={T.accent}
+                      // [NEW #K] Only the Work Days tab's main Time In / Time Out
+                      // columns know how to read a pattern (patterns only define
+                      // one in/out pair). Break, Honorarium, Service Credit and
+                      // Overtime fields get no `direction`, so their Quick Pick
+                      // stays exactly the original hour/minute grid.
+                      patterns={f.key === "officialTimeIN" || f.key === "officialTimeOUT" ? patterns : []}
+                      direction={f.key.toUpperCase().endsWith("OUT") ? "out" : f.key.toUpperCase().endsWith("IN") ? "in" : undefined}
                     />
                   )}
                 </TableCell>
@@ -1401,6 +1515,308 @@ const UploadRestrictionNotice = ({ message }) => (
   </Box>
 );
 
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+const MonthSetupStatusCard = ({
+  year,
+  month,
+  onShiftMonth,
+  rows,
+  loading,
+  error,
+  filter,
+  onFilter,
+  query,
+  onQuery,
+  department,
+  onDepartment,
+  departments,
+  onSelectEmployee,
+  selectedEmployeeNumber,
+  doneCount = 0,
+  totalCount = 0,
+  embedded = false,
+}) => {
+  const PAGE_SIZE = 12;
+  const listRef = useRef(null);
+  const [page, setPage] = useState(0);
+  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  const monthLabel = `${MONTH_NAMES[month - 1] || ""} ${year}`;
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageStart = rows.length === 0 ? 0 : safePage * PAGE_SIZE;
+  const pageRows = rows.slice(pageStart, pageStart + PAGE_SIZE);
+
+  useEffect(() => {
+    setPage(0);
+  }, [query, filter, department, year, month]);
+
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [safePage, query, filter, department]);
+
+  return (
+    <SectionCard
+      sx={{
+        height: embedded ? "100%" : { lg: "calc(100vh - 295px)" },
+        minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" },
+        maxHeight: embedded ? "100%" : { lg: "calc(100vh - 295px)" },
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        boxSizing: "border-box",
+      }}
+    >
+      <PanelHeader
+        icon={CalendarToday}
+        title="Setup by month"
+        rightContent={
+          <Box
+            component="span"
+            sx={{
+              fontSize: "0.68rem",
+              fontWeight: 800,
+              bgcolor: doneCount === totalCount && totalCount > 0 ? alpha("#2e7d32", 0.12) : alpha(T.accent, 0.1),
+              color: doneCount === totalCount && totalCount > 0 ? "#2e7d32" : T.accent,
+              border: `0.5px solid ${doneCount === totalCount && totalCount > 0 ? "rgba(46,125,50,0.28)" : T.accentBorder}`,
+              borderRadius: "9px",
+              px: 0.9,
+              py: 0.2,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {loading ? "…" : `${doneCount}/${totalCount}`}
+          </Box>
+        }
+      />
+
+      <Box sx={{ px: 1.75, pt: 1.5, pb: 1.25, display: "flex", flexDirection: "column", gap: 1.15, borderBottom: `1px solid ${T.divider}` }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+          <IconButton
+            size="small"
+            onClick={() => onShiftMonth(-1)}
+            aria-label="Previous month"
+            sx={{ width: 28, height: 28, color: T.accent, border: `1px solid ${T.accentBorder}`, borderRadius: 1.25, "&:hover": { bgcolor: T.accentFaint } }}
+          >
+            <ArrowBack sx={{ fontSize: 14 }} />
+          </IconButton>
+          <Box sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+            <Typography sx={{ fontSize: "0.82rem", fontWeight: 800, color: T.accent, letterSpacing: "0.01em", lineHeight: 1.2 }}>
+              {monthLabel}
+            </Typography>
+            <Typography sx={{ fontSize: "0.62rem", color: T.faint, fontWeight: 600, lineHeight: 1.2, mt: 0.15 }}>
+              Check means already set up
+            </Typography>
+          </Box>
+          <IconButton
+            size="small"
+            onClick={() => onShiftMonth(1)}
+            aria-label="Next month"
+            sx={{ width: 28, height: 28, color: T.accent, border: `1px solid ${T.accentBorder}`, borderRadius: 1.25, "&:hover": { bgcolor: T.accentFaint } }}
+          >
+            <ArrowForward sx={{ fontSize: 14 }} />
+          </IconButton>
+        </Box>
+
+        <Box>
+          <Box sx={{ display: "flex", justifyContent: "space-between", mb: 0.4 }}>
+            <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.muted }}>
+              {totalCount === 0 ? "No employees loaded" : `${doneCount} of ${totalCount} already set up`}
+            </Typography>
+            <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, color: pct === 100 && totalCount > 0 ? "#2e7d32" : T.accent }}>
+              {pct}%
+            </Typography>
+          </Box>
+          <Box sx={{ height: 6, borderRadius: 99, bgcolor: "rgba(0,0,0,0.08)", overflow: "hidden" }}>
+            <Box sx={{ width: `${pct}%`, height: "100%", bgcolor: pct === 100 && totalCount > 0 ? "#2e7d32" : T.accent, transition: "width 0.25s ease" }} />
+          </Box>
+        </Box>
+
+        <TextField
+          size="small"
+          placeholder="Search name or number"
+          value={query}
+          onChange={(e) => onQuery(e.target.value)}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon sx={{ fontSize: 16, color: T.faint }} />
+              </InputAdornment>
+            ),
+          }}
+          sx={{
+            "& .MuiOutlinedInput-root": {
+              borderRadius: "8px",
+              fontSize: "0.78rem",
+              bgcolor: "#fff",
+              "&:hover fieldset": { borderColor: T.accent },
+              "&.Mui-focused fieldset": { borderColor: T.accent },
+            },
+          }}
+        />
+
+        <Box sx={{ display: "flex", gap: 0.6 }}>
+          {[
+            { key: "all", label: "All" },
+            { key: "done", label: "Done" },
+            { key: "missing", label: "Not yet" },
+          ].map(({ key, label }) => {
+            const active = filter === key;
+            return (
+              <Button
+                key={key}
+                size="small"
+                onClick={() => onFilter(key)}
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  px: 0.5,
+                  py: 0.35,
+                  fontSize: "0.68rem",
+                  fontWeight: 700,
+                  textTransform: "none",
+                  borderRadius: "7px",
+                  color: active ? "#fff" : T.accent,
+                  bgcolor: active ? T.accent : "transparent",
+                  border: `1px solid ${active ? T.accent : T.accentBorder}`,
+                  "&:hover": { bgcolor: active ? T.accentDark : T.accentFaint },
+                }}
+              >
+                {label}
+              </Button>
+            );
+          })}
+        </Box>
+
+        {departments.length > 0 && (
+          <Select
+            size="small"
+            displayEmpty
+            value={department}
+            onChange={(e) => onDepartment(e.target.value)}
+            sx={{
+              fontSize: "0.75rem",
+              borderRadius: "8px",
+              bgcolor: "#fff",
+              "& .MuiSelect-select": { py: 0.7 },
+              "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accent },
+              "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: T.accent },
+            }}
+          >
+            <MenuItem value="" sx={{ fontSize: "0.78rem" }}>All departments</MenuItem>
+            {departments.map((d) => (
+              <MenuItem key={d} value={d} sx={{ fontSize: "0.78rem" }}>{d}</MenuItem>
+            ))}
+          </Select>
+        )}
+      </Box>
+
+      <Box ref={listRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", "&::-webkit-scrollbar": { width: "6px" }, "&::-webkit-scrollbar-thumb": { background: "#d0b8b8", borderRadius: "4px" } }}>
+        {loading ? (
+          <Box sx={{ py: 4, display: "flex", alignItems: "center", justifyContent: "center", gap: 1 }}>
+            <CircularProgress size={18} sx={{ color: T.accent }} />
+            <Typography sx={{ fontSize: "0.78rem", color: T.muted }}>Checking schedules…</Typography>
+          </Box>
+        ) : error ? (
+          <Typography sx={{ px: 2, py: 3, fontSize: "0.78rem", color: "#c62828" }}>{error}</Typography>
+        ) : rows.length === 0 ? (
+          <Typography sx={{ px: 2, py: 3, fontSize: "0.78rem", color: T.faint, fontStyle: "italic" }}>
+            No employees match this month view.
+          </Typography>
+        ) : (
+          pageRows.map((row) => {
+            const selected = String(selectedEmployeeNumber || "") === String(row.employeeNumber || "");
+            const name = row.fullName || row.employeeNumber || "Unnamed";
+            return (
+              <Box
+                key={row.employeeNumber}
+                onClick={() => onSelectEmployee(row)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectEmployee(row);
+                  }
+                }}
+                sx={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 1,
+                  px: 1.5,
+                  py: 1,
+                  cursor: "pointer",
+                  borderBottom: `1px solid ${T.divider}`,
+                  bgcolor: selected ? alpha(T.accent, 0.07) : "transparent",
+                  borderLeft: selected ? `3px solid ${T.accent}` : "3px solid transparent",
+                  "&:hover": { bgcolor: T.accentFaint },
+                }}
+              >
+                <Tooltip title={row.covered ? "Official time covers this month" : "Not set up for this month"}>
+                  <Box sx={{ mt: 0.15, flexShrink: 0, display: "flex" }}>
+                    {row.covered ? (
+                      <CheckCircle sx={{ fontSize: 18, color: "#2e7d32" }} />
+                    ) : (
+                      <RadioButtonUnchecked sx={{ fontSize: 18, color: "#c4a0a0" }} />
+                    )}
+                  </Box>
+                </Tooltip>
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: T.text, lineHeight: 1.25 }} noWrap>
+                    {name}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.68rem", color: T.muted, mt: 0.15 }} noWrap>
+                    #{row.employeeNumber}{row.department ? ` · ${row.department}` : ""}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.66rem", color: row.covered ? "#2e7d32" : T.faint, fontWeight: row.covered ? 700 : 500, mt: 0.2 }} noWrap>
+                    {row.covered
+                      ? `${formatDateOnly(row.startDate)} – ${formatDateOnly(row.endDate)}`
+                      : "Not added for this month"}
+                  </Typography>
+                </Box>
+              </Box>
+            );
+          })
+        )}
+      </Box>
+
+      {!loading && !error && rows.length > 0 && (
+        <Box sx={{ flexShrink: 0, borderTop: `1px solid ${T.divider}`, px: 1, py: 0.6, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.5, bgcolor: "#fafafa" }}>
+          <Typography sx={{ fontSize: "0.66rem", fontWeight: 700, color: T.muted, whiteSpace: "nowrap" }}>
+            {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, rows.length)} of {rows.length}
+          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
+            <IconButton
+              size="small"
+              disabled={safePage === 0}
+              onClick={() => setPage(safePage - 1)}
+              aria-label="Previous page"
+              sx={{ width: 26, height: 26, color: T.accent, "&.Mui-disabled": { color: T.faint } }}
+            >
+              <ArrowBack sx={{ fontSize: 14 }} />
+            </IconButton>
+            <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, color: T.accent, minWidth: 42, textAlign: "center" }}>
+              {safePage + 1}/{pageCount}
+            </Typography>
+            <IconButton
+              size="small"
+              disabled={safePage >= pageCount - 1}
+              onClick={() => setPage(safePage + 1)}
+              aria-label="Next page"
+              sx={{ width: 26, height: 26, color: T.accent, "&.Mui-disabled": { color: T.faint } }}
+            >
+              <ArrowForward sx={{ fontSize: 14 }} />
+            </IconButton>
+          </Box>
+        </Box>
+      )}
+    </SectionCard>
+  );
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // MAIN COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1413,12 +1829,24 @@ const OfficialTimeForm = ({
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess("official-time");
 
+  // [NEW] Admin roles get an Edit/Delete bypass on every schedule block,
+  // active or inactive — see the matching backend bypass in
+  // ensureActiveSupervisorAssignment(). Computed once; role doesn't change
+  // mid-session without a re-login.
+  const isOfficialTimeAdmin = useMemo(
+    () => OFFICIAL_TIME_ADMIN_ROLES.includes(getCurrentUserRole()),
+    [],
+  );
+
   const [viewMode, setViewMode] = useState("single");
   const showSingleView = embedded || viewMode === "single";
   const showAllUsers = !embedded && viewMode === "allUsers";
 
   const seedEmp = initialContext?.employee || null;
   const seedEmpNum = String(initialContext?.employeeNumber || seedEmp?.employeeNumber || "").trim();
+  const seedMonthFrom = String(initialContext?.startDate || "").slice(0, 10);
+  const seedMonthMatch = seedMonthFrom.match(/^(\d{4})-(\d{2})-\d{2}$/);
+  const nowForStatus = new Date();
   const [selectedEmployee, setSelectedEmployee] = useState(() =>
     seedEmpNum
       ? {
@@ -1443,10 +1871,146 @@ const OfficialTimeForm = ({
   const [draftEndDate, setDraftEndDate] = useState("");
   const draftStatus = "active";
 
+  // ── [NEW #K] Day-pattern presets ("Patterns") ──────────────────────────
+  // Optional shortcut only, shared by all admins — stored in the database
+  // (GET/POST/DELETE /officialtime/patterns). Picking a pattern only changes
+  // what pre-fills modalRecords when the Create Schedule modal opens; the
+  // modal itself (ScheduleTimeRows, Fill Break, Copy/Apply, overlap
+  // validation) is completely unchanged.
+  // Patterns used to live only in this browser's localStorage under this key;
+  // any found there are moved to the database once, then the key is removed.
+  const LEGACY_PATTERNS_STORAGE_KEY = "earist-official-time-patterns";
+  const [patterns, setPatterns] = useState([]);
+  const [patternsLoading, setPatternsLoading] = useState(true);
+  const [patternSaving, setPatternSaving] = useState(false);
+  const [patternError, setPatternError] = useState("");
+  const [confirmDeletePatternId, setConfirmDeletePatternId] = useState(null);
+  const [selectedPatternId, setSelectedPatternId] = useState("");
+  const [showPatternManager, setShowPatternManager] = useState(false);
+  const [patternDraft, setPatternDraft] = useState({
+    name: "",
+    days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+    timeIn: "08:00:00 AM",
+    timeOut: "05:00:00 PM",
+    color: PATTERN_COLORS[0],
+  });
+  // [NEW] Opens the browser's native color picker for a custom pattern color
+  // that isn't one of the 7 presets — see the dashed "+" swatch below.
+  const customColorInputRef = useRef(null);
+
+  const loadPatterns = useCallback(async () => {
+    setPatternsLoading(true);
+    try {
+      let legacy = [];
+      try {
+        const raw = localStorage.getItem(LEGACY_PATTERNS_STORAGE_KEY);
+        legacy = raw ? JSON.parse(raw) : [];
+      } catch {
+        legacy = [];
+      }
+      if (Array.isArray(legacy) && legacy.length) {
+        const r = await axios.post(`${API_BASE_URL}/officialtime/patterns/import`, { patterns: legacy }, getAuthHeaders());
+        try { localStorage.removeItem(LEGACY_PATTERNS_STORAGE_KEY); } catch { /* ignore */ }
+        setPatterns(Array.isArray(r.data?.patterns) ? r.data.patterns : []);
+      } else {
+        const r = await axios.get(`${API_BASE_URL}/officialtime/patterns`, getAuthHeaders());
+        setPatterns(Array.isArray(r.data) ? r.data : []);
+      }
+      setPatternError("");
+    } catch (err) {
+      setPatternError(err?.response?.data?.error || "Could not load saved patterns.");
+    } finally {
+      setPatternsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadPatterns(); }, [loadPatterns]);
+
+  const patternDraftStarted = patternDraft.name.trim() !== "";
+  const patternDraftComplete =
+    patternDraftStarted && patternDraft.days.length > 0 && Boolean(patternDraft.timeIn) && Boolean(patternDraft.timeOut);
+
+  // Saves the draft; returns true when it was saved.
+  const savePatternDraft = useCallback(async () => {
+    setPatternSaving(true);
+    setPatternError("");
+    try {
+      const r = await axios.post(
+        `${API_BASE_URL}/officialtime/patterns`,
+        { ...patternDraft, name: patternDraft.name.trim() },
+        getAuthHeaders(),
+      );
+      setPatterns((prev) => [...prev, r.data]);
+      setPatternDraft({
+        name: "",
+        days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+        timeIn: "08:00:00 AM",
+        timeOut: "05:00:00 PM",
+        color: PATTERN_COLORS[(patterns.length + 1) % PATTERN_COLORS.length],
+      });
+      return true;
+    } catch (err) {
+      setPatternError(err?.response?.data?.error || "Could not save the pattern. Please try again.");
+      return false;
+    } finally {
+      setPatternSaving(false);
+    }
+  }, [patternDraft, patterns.length]);
+
+  const deletePattern = useCallback(async (id) => {
+    setPatternSaving(true);
+    setPatternError("");
+    try {
+      await axios.delete(`${API_BASE_URL}/officialtime/patterns/${id}`, getAuthHeaders());
+      setPatterns((prev) => prev.filter((x) => x.id !== id));
+      setSelectedPatternId((cur) => (cur === id ? "" : cur));
+      setConfirmDeletePatternId(null);
+    } catch (err) {
+      setPatternError(err?.response?.data?.error || "Could not delete the pattern. Please try again.");
+    } finally {
+      setPatternSaving(false);
+    }
+  }, []);
+
+  // "Done" keeps a filled-in pattern instead of silently dropping it.
+  const closePatternManager = useCallback(async () => {
+    if (patternSaving) return;
+    if (patternDraftStarted) {
+      if (!patternDraftComplete) {
+        setPatternError("Finish the pattern (pick at least one working day) or clear its name before closing.");
+        return;
+      }
+      if (!(await savePatternDraft())) return;
+    }
+    setPatternError("");
+    setConfirmDeletePatternId(null);
+    setShowPatternManager(false);
+  }, [patternSaving, patternDraftStarted, patternDraftComplete, savePatternDraft]);
+
+  // Builds the same 7-row shape makeDefaultRow() produces, but filled from a
+  // saved pattern instead of the hardcoded 8AM–5PM default. Days not in the
+  // pattern stay blank (a day off), same convention as weekends in
+  // makeDefaultRow.
+  const buildRecordsFromPattern = useCallback((pattern, empId) => {
+    return DAYS_ORDER.map((day) => {
+      const working = pattern.days.includes(day);
+      return {
+        ...makeDefaultRow(empId, day),
+        officialTimeIN: working ? pattern.timeIn : "",
+        officialTimeOUT: working ? pattern.timeOut : "",
+        officialBreaktimeIN: working ? "00:00:00 AM" : "",
+        officialBreaktimeOUT: working ? "00:00:00 PM" : "",
+      };
+    });
+  }, []);
+  // ── end pattern additions ──────────────────────────────────────────────
+
   const [activeScheduleKey, setActiveScheduleKey] = useState(null);
   const [scheduleView, setScheduleView] = useState("workDays");
 
   const [showViewScheduleModal, setShowViewScheduleModal] = useState(false);
+  const [deleteScheduleTarget, setDeleteScheduleTarget] = useState(null);
+  const [deletingSchedule, setDeletingSchedule] = useState(false);
   const [viewScheduleInfo, setViewScheduleInfo] = useState(null);
   const [viewScheduleRecords, setViewScheduleRecords] = useState([]);
   const [viewScheduleView, setViewScheduleView] = useState("workDays");
@@ -1454,6 +2018,7 @@ const OfficialTimeForm = ({
   const [editViewRecords, setEditViewRecords] = useState([]);
   const [editViewScheduleView, setEditViewScheduleView] = useState("workDays");
   const [editViewSaving, setEditViewSaving] = useState(false);
+  const [editViewStartDate, setEditViewStartDate] = useState("");
   const [editViewEndDate, setEditViewEndDate] = useState("");
 
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -1567,6 +2132,20 @@ const OfficialTimeForm = ({
   const [filterStartDate, setFilterStartDate] = useState("");
   const [filterEndDate, setFilterEndDate] = useState("");
 
+  const [statusYear, setStatusYear] = useState(
+    seedMonthMatch ? Number(seedMonthMatch[1]) : nowForStatus.getFullYear(),
+  );
+  const [statusMonth, setStatusMonth] = useState(
+    seedMonthMatch ? Number(seedMonthMatch[2]) : nowForStatus.getMonth() + 1,
+  );
+  const [monthStatusRows, setMonthStatusRows] = useState([]);
+  const [monthStatusLoading, setMonthStatusLoading] = useState(false);
+  const [monthStatusError, setMonthStatusError] = useState("");
+  const [monthStatusFilter, setMonthStatusFilter] = useState("all");
+  const [monthStatusQuery, setMonthStatusQuery] = useState("");
+  const [monthStatusDepartment, setMonthStatusDepartment] = useState("");
+  const monthStatusReqRef = useRef(0);
+
   const [successOpen, setSuccessOpen] = useState(false);
   const [successAction, setSuccessAction] = useState("");
   const [lastSaved, setLastSaved] = useState(null);
@@ -1583,9 +2162,34 @@ const OfficialTimeForm = ({
     setTimeout(() => setSuccessOpen(false), 3000);
   }, []);
 
+  const fetchMonthCoverage = useCallback(async () => {
+    const reqId = ++monthStatusReqRef.current;
+    setMonthStatusLoading(true);
+    setMonthStatusError("");
+    try {
+      const r = await axios.get(`${API_BASE_URL}/officialtime/month-coverage`, {
+        ...getAuthHeaders(),
+        params: { year: statusYear, month: statusMonth },
+      });
+      if (reqId !== monthStatusReqRef.current) return;
+      setMonthStatusRows(Array.isArray(r.data?.employees) ? r.data.employees : []);
+    } catch {
+      if (reqId !== monthStatusReqRef.current) return;
+      setMonthStatusRows([]);
+      setMonthStatusError("Couldn't load who is set up for this month.");
+    } finally {
+      if (reqId === monthStatusReqRef.current) setMonthStatusLoading(false);
+    }
+  }, [statusYear, statusMonth]);
+
+  useEffect(() => {
+    fetchMonthCoverage();
+  }, [fetchMonthCoverage]);
+
   const notifyScheduleSaved = useCallback(() => {
     if (typeof onScheduleSaved === "function") onScheduleSaved();
-  }, [onScheduleSaved]);
+    fetchMonthCoverage();
+  }, [onScheduleSaved, fetchMonthCoverage]);
 
   const buildDefaultRecords = useCallback(
     (empId) => DAYS_ORDER.map((day) => makeDefaultRow(empId, day)),
@@ -1665,7 +2269,12 @@ const OfficialTimeForm = ({
   useEffect(() => () => { if (tamperCheckIntervalRef.current) clearInterval(tamperCheckIntervalRef.current); }, []);
 
   // ── Employee select ──
+  // Monotonic id so a slow response for a previously searched employee can
+  // never paint over the current one (the embedded seed can fire again while
+  // the earlier request is still in flight).
+  const employeeSelectSeqRef = useRef(0);
   const handleEmployeeSelect = useCallback(async (emp) => {
+    const selectSeq = ++employeeSelectSeqRef.current;
     setSelectedEmployee(emp);
     setEmployeeID(String(emp.employeeNumber));
     setRecords([]);
@@ -1686,6 +2295,8 @@ const OfficialTimeForm = ({
     setHasSearched(true);
     try {
       const res = await axios.get(`${API_BASE_URL}/officialtimetable/${id}`, officialTimeGetConfig(true));
+      // A newer employee was selected while this was in flight — drop it.
+      if (selectSeq !== employeeSelectSeqRef.current) return;
       const data = res.data.length > 0 ? res.data : buildDefaultRecords(id);
       stampServerRecords(data);
       setRecords(deepClone(data));
@@ -1697,7 +2308,7 @@ const OfficialTimeForm = ({
           const key = `${normalizeDateStr(r.startDate)}|${normalizeDateStr(r.endDate)}`;
           if (!byKey.has(key)) byKey.set(key, { status: r.status, key });
         }
-        const sorted = Array.from(byKey.values()).sort((a, b) => (String(b.status).toLowerCase() === "active" ? 1 : 0) - (String(a.status).toLowerCase() === "active" ? 1 : 0));
+        const sorted = Array.from(byKey.values()).sort((a, b) => (String(b.status).toLowerCase() === 'active' ? 1 : 0) - (String(a.status).toLowerCase() === 'active' ? 1 : 0));
         if (sorted.length > 0) setActiveScheduleKey(sorted[0].key);
       }
       logOfficialTimeSearch({
@@ -1707,10 +2318,11 @@ const OfficialTimeForm = ({
         hadExisting,
       });
     } catch (err) {
+      if (selectSeq !== employeeSelectSeqRef.current) return;
       console.error("Error fetching records:", err);
       showToast("Error fetching records.");
     } finally {
-      setLoading(false);
+      if (selectSeq === employeeSelectSeqRef.current) setLoading(false);
     }
   }, [buildDefaultRecords, showToast, stampServerRecords]);
 
@@ -1747,6 +2359,62 @@ const OfficialTimeForm = ({
     setTamperDetected(false);
   }, []);
 
+  const requestDeleteInactiveSchedule = useCallback((block) => {
+    if (!block) return;
+    const isActive = String(block.status || "active").toLowerCase() === "active";
+    if (isActive && !isOfficialTimeAdmin) {
+      showToast("Only inactive official time can be deleted.");
+      return;
+    }
+    setDeleteScheduleTarget({
+      academicYear: block.academicYear,
+      startDate: block.startDate,
+      endDate: block.endDate,
+      status: block.status,
+      // [NEW] Lets the confirmation dialog show a stronger warning when an
+      // admin is about to delete the currently ACTIVE schedule.
+      wasActive: isActive,
+    });
+  }, [showToast, isOfficialTimeAdmin]);
+
+  const handleConfirmDeleteInactiveSchedule = useCallback(async () => {
+    if (!employeeID || !deleteScheduleTarget) return;
+    const startDate = normalizeDateStr(deleteScheduleTarget.startDate);
+    const endDate = normalizeDateStr(deleteScheduleTarget.endDate);
+    if (!startDate || !endDate) {
+      showToast("This schedule is missing a start or end date.");
+      return;
+    }
+    setDeletingSchedule(true);
+    try {
+      await axios.delete(`${API_BASE_URL}/officialtimetable/${employeeID}`, {
+        ...getAuthHeaders(),
+        params: { startDate, endDate },
+      });
+      logOfficialTimeDelete({
+        targetEmployeeNumber: employeeID,
+        targetName: selectedEmployee?.name || employeeID,
+        periodStart: startDate,
+        periodEnd: endDate,
+      });
+      showToast(deleteScheduleTarget.wasActive ? "Active official time deleted." : "Inactive official time deleted.");
+      setDeleteScheduleTarget(null);
+      setShowViewScheduleModal(false);
+      setIsEditingViewSchedule(false);
+      setActiveScheduleKey(null);
+      const res = await axios.get(`${API_BASE_URL}/officialtimetable/${employeeID}`, officialTimeGetConfig(true));
+      const allRows = res.data || [];
+      stampServerRecords(allRows.length > 0 ? allRows : buildDefaultRecords(employeeID));
+      setRecords(deepClone(allRows.length > 0 ? allRows : buildDefaultRecords(employeeID)));
+      setFound(allRows.length > 0);
+      notifyScheduleSaved();
+    } catch (err) {
+      showToast(err?.response?.data?.message || err?.response?.data?.error || "Couldn't delete this official time.");
+    } finally {
+      setDeletingSchedule(false);
+    }
+  }, [employeeID, deleteScheduleTarget, showToast, selectedEmployee, stampServerRecords, buildDefaultRecords, notifyScheduleSaved]);
+
   const handleRestoreFromServer = useCallback(async () => {
     if (!employeeID) return;
     setLoading(true);
@@ -1765,6 +2433,10 @@ const OfficialTimeForm = ({
   }, [employeeID, buildDefaultRecords, stampServerRecords]);
 
   // ── Create schedule modal ──
+  // [NEW #K] Now checks `patterns` / `selectedPatternId` to optionally
+  // pre-fill blank days from a saved pattern instead of makeDefaultRow.
+  // Existing (already-set) rows for the active block are still preserved
+  // exactly as before — a pattern never overwrites real data.
   const openCreateScheduleModal = useCallback(async () => {
     if (!employeeID) { showToast("Please select an employee first."); return; }
     if (!draftAcademicYear) { showToast("Please fill Academic Year first."); return; }
@@ -1780,15 +2452,19 @@ const OfficialTimeForm = ({
     });
     if (hasConflict) { setShowConflictModal(true); return; }
 
+    const activePattern = patterns.find((p) => p.id === selectedPatternId) || null;
+    const patternRows = activePattern ? buildRecordsFromPattern(activePattern, employeeID) : null;
     const sevenRows = DAYS_ORDER.map((day) => {
       const existing = records.find((r) => r.day === day && activeBlockData && normalizeDateStr(r.startDate) === normalizeDateStr(activeBlockData.startDate));
-      return existing ? { ...existing, employeeID } : makeDefaultRow(employeeID, day);
+      if (existing) return { ...existing, employeeID };
+      if (patternRows) return patternRows.find((r) => r.day === day);
+      return makeDefaultRow(employeeID, day);
     });
     setModalRecords(sevenRows);
     setModalScheduleView("workDays");
     setIsBulkSchedule(false);
     setShowScheduleModal(true);
-  }, [employeeID, draftAcademicYear, draftSemester, draftStartDate, draftEndDate, scheduleBlocks, records, activeBlockData, showToast]);
+  }, [employeeID, draftAcademicYear, draftSemester, draftStartDate, draftEndDate, scheduleBlocks, records, activeBlockData, showToast, patterns, selectedPatternId, buildRecordsFromPattern]);
 
   const handleModalRecordChange = useCallback((index, field, value) => {
     setModalRecords((prev) => { const u = [...prev]; u[index] = { ...u[index], [field]: value }; return u; });
@@ -1852,6 +2528,7 @@ const OfficialTimeForm = ({
   const handleStartEditViewSchedule = useCallback(() => {
     setEditViewRecords(deepClone(viewScheduleRecords));
     setEditViewScheduleView(viewScheduleView);
+    setEditViewStartDate(normalizeDateStr(viewScheduleInfo?.startDate) || "");
     setEditViewEndDate(normalizeDateStr(viewScheduleInfo?.endDate) || "");
     setIsEditingViewSchedule(true);
   }, [viewScheduleRecords, viewScheduleView, viewScheduleInfo]);
@@ -1859,13 +2536,16 @@ const OfficialTimeForm = ({
   const handleCancelEditViewSchedule = useCallback(() => {
     setIsEditingViewSchedule(false);
     setEditViewRecords([]);
-    setEditViewEndDate("");
+    setEditViewEndDate(""); setEditViewStartDate("");
   }, []);
 
   const handleSaveEditedSchedule = useCallback(async () => {
     if (!viewScheduleInfo || !employeeID) return;
+    const origStartDate = normalizeDateStr(viewScheduleInfo.startDate);
+    const newStartDate = editViewStartDate || origStartDate;
     const newEndDate = editViewEndDate || normalizeDateStr(viewScheduleInfo.endDate);
-    if (newEndDate && normalizeDateStr(viewScheduleInfo.startDate) && newEndDate < normalizeDateStr(viewScheduleInfo.startDate)) {
+    if (!newStartDate) { showToast("Start date is required."); return; }
+    if (newEndDate && newEndDate < newStartDate) {
       showToast("End date cannot be before start date."); return;
     }
     const overlapResult = checkTimeOverlaps(editViewRecords);
@@ -1879,23 +2559,25 @@ const OfficialTimeForm = ({
     try {
       await axios.put(
         `${API_BASE_URL}/officialtimetable/${employeeID}`,
-        { startDate: viewScheduleInfo.startDate, endDate: newEndDate || viewScheduleInfo.endDate, origEndDate: normalizeDateStr(viewScheduleInfo.endDate), records: editViewRecords },
+        { startDate: newStartDate, endDate: newEndDate || viewScheduleInfo.endDate, origStartDate, origEndDate: normalizeDateStr(viewScheduleInfo.endDate), records: editViewRecords },
         getAuthHeaders(),
       );
       showToast("Schedule updated successfully.");
-      logOfficialTimeEdit({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: normalizeDateStr(viewScheduleInfo.startDate), periodEnd: newEndDate || normalizeDateStr(viewScheduleInfo.endDate) });
+      logOfficialTimeEdit({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: newStartDate, periodEnd: newEndDate || normalizeDateStr(viewScheduleInfo.endDate) });
       setIsEditingViewSchedule(false);
       setEditViewRecords([]);
-      setEditViewEndDate("");
+      setEditViewEndDate(""); setEditViewStartDate("");
       const res = await axios.get(`${API_BASE_URL}/officialtimetable/${employeeID}`, officialTimeGetConfig(true));
       const allRows = res.data || [];
       stampServerRecords(allRows);
       setRecords(deepClone(allRows));
       setFound(allRows.length > 0);
-      const normStart = normalizeDateStr(viewScheduleInfo.startDate);
+      const normStart = newStartDate;
       const normEnd = normalizeDateStr(newEndDate || viewScheduleInfo.endDate);
       setViewScheduleRecords(allRows.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd));
-      setViewScheduleInfo((prev) => prev ? { ...prev, endDate: newEndDate || prev.endDate } : prev);
+      setViewScheduleInfo((prev) => prev ? { ...prev, startDate: newStartDate, endDate: newEndDate || prev.endDate } : prev);
+      // Keep the edited block selected even though its dates (and key) changed
+      setActiveScheduleKey(`${normStart}|${normEnd}`);
       notifyScheduleSaved();
     } catch (err) {
       const msg = err.response?.data?.message || err.response?.data?.error || err.message || "Error updating schedule.";
@@ -1905,7 +2587,7 @@ const OfficialTimeForm = ({
     } finally {
       setEditViewSaving(false);
     }
-  }, [viewScheduleInfo, employeeID, editViewRecords, editViewEndDate, showToast, stampServerRecords, selectedEmployee, notifyScheduleSaved]);
+  }, [viewScheduleInfo, employeeID, editViewRecords, editViewStartDate, editViewEndDate, showToast, stampServerRecords, selectedEmployee, notifyScheduleSaved]);
 
   // ── Upload ──
   const handleAnalyzeFile = useCallback(async () => {
@@ -2183,9 +2865,10 @@ const OfficialTimeForm = ({
   useEffect(() => { if (showAllUsers) { fetchAllUsers(); setSelectedUsers(new Set()); } }, [showAllUsers, fetchAllUsers]);
 
   const socketRefresh = useCallback(() => {
+    fetchMonthCoverage();
     if (showAllUsers) { fetchAllUsers(); return; }
     if (employeeID && hasSearched) { handleRestoreFromServer(); }
-  }, [showAllUsers, employeeID, hasSearched, fetchAllUsers, handleRestoreFromServer]);
+  }, [showAllUsers, employeeID, hasSearched, fetchAllUsers, handleRestoreFromServer, fetchMonthCoverage]);
 
   useAttendanceRealtimeRefresh(socketRefresh, { personId: employeeID, requireDateRange: false, matchMode: "loose" });
 
@@ -2302,6 +2985,83 @@ const OfficialTimeForm = ({
     setShowBulkBlocksModal(false);
     setShowScheduleModal(true);
   }, [bulkScheduleBlocks, bulkTargetEmployees, showToast]);
+
+  const shiftStatusMonth = useCallback((delta) => {
+    const next = new Date(statusYear, statusMonth - 1 + delta, 1);
+    setStatusYear(next.getFullYear());
+    setStatusMonth(next.getMonth() + 1);
+  }, [statusYear, statusMonth]);
+
+  const monthStatusDepartments = useMemo(() => {
+    return [...new Set(monthStatusRows.map((r) => r.department).filter(Boolean))].sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" }),
+    );
+  }, [monthStatusRows]);
+
+  const monthStatusSummary = useMemo(() => {
+    const scoped = monthStatusDepartment
+      ? monthStatusRows.filter((r) => r.department === monthStatusDepartment)
+      : monthStatusRows;
+    return {
+      total: scoped.length,
+      done: scoped.filter((r) => r.covered).length,
+    };
+  }, [monthStatusRows, monthStatusDepartment]);
+
+  const visibleMonthStatusRows = useMemo(() => {
+    let list = monthStatusRows;
+    if (monthStatusDepartment) list = list.filter((r) => r.department === monthStatusDepartment);
+    if (monthStatusFilter === "done") list = list.filter((r) => r.covered);
+    if (monthStatusFilter === "missing") list = list.filter((r) => !r.covered);
+    if (monthStatusQuery.trim()) {
+      const q = monthStatusQuery.trim().toLowerCase();
+      list = list.filter(
+        (r) =>
+          (r.fullName || "").toLowerCase().includes(q) ||
+          String(r.employeeNumber || "").toLowerCase().includes(q),
+      );
+    }
+    return sortEmployeesByLastName(list);
+  }, [monthStatusRows, monthStatusDepartment, monthStatusFilter, monthStatusQuery]);
+
+  const openEmployeeFromStatus = useCallback((row) => {
+    if (viewMode !== "single") setViewMode("single");
+    const monthStart = `${statusYear}-${String(statusMonth).padStart(2, "0")}-01`;
+    const last = new Date(statusYear, statusMonth, 0).getDate();
+    const monthEnd = `${statusYear}-${String(statusMonth).padStart(2, "0")}-${String(last).padStart(2, "0")}`;
+    handleEmployeeSelect({
+      employeeNumber: row.employeeNumber,
+      name: row.fullName || row.employeeNumber,
+      department: row.department || "",
+    });
+    if (!row.covered) {
+      setDraftStartDate(monthStart);
+      setDraftEndDate(monthEnd);
+    }
+  }, [viewMode, statusYear, statusMonth, handleEmployeeSelect]);
+
+  const monthStatusCard = (
+    <MonthSetupStatusCard
+      year={statusYear}
+      month={statusMonth}
+      onShiftMonth={shiftStatusMonth}
+      rows={visibleMonthStatusRows}
+      loading={monthStatusLoading}
+      error={monthStatusError}
+      filter={monthStatusFilter}
+      onFilter={setMonthStatusFilter}
+      query={monthStatusQuery}
+      onQuery={setMonthStatusQuery}
+      department={monthStatusDepartment}
+      onDepartment={setMonthStatusDepartment}
+      departments={monthStatusDepartments}
+      onSelectEmployee={openEmployeeFromStatus}
+      selectedEmployeeNumber={employeeID}
+      doneCount={monthStatusSummary.done}
+      totalCount={monthStatusSummary.total}
+      embedded={embedded}
+    />
+  );
 
   const dialogHeaderSx = {
     bgcolor: T.accent, px: 3, py: 2,
@@ -2430,16 +3190,16 @@ const OfficialTimeForm = ({
               <Box
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: { xs: "1fr", lg: "360px 1fr" },
+                  gridTemplateColumns: { xs: "1fr", lg: "340px minmax(0, 1fr) 300px" },
                   gap: 2,
                   alignItems: "stretch",
                   ...(embedded
-                    ? { flex: 1, minHeight: 0, overflow: "hidden" }
-                    : { minHeight: { lg: "calc(100vh - 295px)" } }),
+                    ? { flex: 1, minHeight: 0, overflow: "hidden", height: "100%" }
+                    : { height: { lg: "calc(100vh - 295px)" }, minHeight: { lg: "calc(100vh - 295px)" }, maxHeight: { lg: "calc(100vh - 295px)" } }),
                 }}
               >
                 {/* ─── LEFT PANEL ─── */}
-                <SectionCard sx={{ position: embedded ? "relative" : { lg: "sticky" }, top: embedded ? undefined : { lg: 16 }, minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" }, height: "100%", display: "flex", flexDirection: "column", overflow: embedded ? "auto" : undefined }}>
+                <SectionCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, display: "flex", flexDirection: "column", overflowY: "auto", overflowX: "hidden", boxSizing: "border-box" }}>
                   <PanelHeader icon={Person} title="Step 1 — Search employee" />
                   <Box sx={{ p: 2.5 }}>
                     <EmployeeSearchField onSelect={handleEmployeeSelect} selectedEmployee={selectedEmployee} onClear={handleEmployeeClear} />
@@ -2482,6 +3242,59 @@ const OfficialTimeForm = ({
                       <ModernTextField fullWidth size="small" label="Start Date" type="date" InputLabelProps={{ shrink: true }} value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} />
                       <ModernTextField fullWidth size="small" label="End Date" type="date" InputLabelProps={{ shrink: true }} value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} />
                     </Box>
+
+                    {/* [NEW #K] Pattern picker — optional, only row added to this panel */}
+                    {patterns.length > 0 ? (
+                      <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1, mb: 1.5 }}>
+                        <ModernTextField
+                          select fullWidth size="small" label="Pattern (optional)"
+                          value={selectedPatternId}
+                          onChange={(e) => setSelectedPatternId(e.target.value)}
+                          SelectProps={{
+                            renderValue: (val) => {
+                              if (!val) return <Typography sx={{ fontSize: "0.875rem", color: T.text }}>No pattern — start blank</Typography>;
+                              const found = patterns.find((p) => p.id === val);
+                              if (!found) return val;
+                              return (
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                  <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: found.color || T.accent, flexShrink: 0 }} />
+                                  <Typography sx={{ fontSize: "0.875rem" }}>{found.name}</Typography>
+                                </Box>
+                              );
+                            },
+                          }}
+                        >
+                          <MenuItem value="">No pattern — start blank</MenuItem>
+                          {patterns.map((p) => (
+                            <MenuItem key={p.id} value={p.id}>
+                              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: p.color || T.accent, flexShrink: 0 }} />
+                                <Typography sx={{ fontSize: "0.875rem" }}>{p.name}</Typography>
+                              </Box>
+                            </MenuItem>
+                          ))}
+                        </ModernTextField>
+                        <Button
+                          variant="outlined" size="small"
+                          onClick={() => setShowPatternManager(true)}
+                          startIcon={<Edit sx={{ fontSize: 15 }} />}
+                          sx={patternButtonSx}
+                        >
+                          Manage
+                        </Button>
+                      </Box>
+                    ) : (
+                      <Button
+                        fullWidth variant="outlined" size="small"
+                        onClick={() => setShowPatternManager(true)}
+                        disabled={patternsLoading}
+                        startIcon={patternsLoading ? <CircularProgress size={14} sx={{ color: T.accent }} /> : <Add sx={{ fontSize: 17 }} />}
+                        sx={{ ...patternButtonSx, mb: 1.5, borderStyle: "dashed", "&:hover": { ...patternButtonSx["&:hover"], borderStyle: "dashed" } }}
+                      >
+                        {patternsLoading ? "Loading saved patterns…" : "Save a pattern (optional shortcut)"}
+                      </Button>
+                    )}
+
                     <Button
                       fullWidth variant="contained"
                       onClick={openCreateScheduleModal}
@@ -2533,10 +3346,10 @@ const OfficialTimeForm = ({
                   </Box>
                 </SectionCard>
 
-                {/* ─── RIGHT PANEL ─── */}
-                <SectionCard sx={{ minHeight: { lg: "calc(100vh - 295px)" }, height: "100%", display: "flex", flexDirection: "column" }}>
+                {/* ─── CENTER PANEL ─── */}
+                <SectionCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
                   {!selectedEmployee ? (
-                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: { xs: 400, lg: "calc(100vh - 405px)" }, flex: 1, gap: 2, p: 4, textAlign: "center" }}>
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 2, p: 4, textAlign: "center" }}>
                       <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center" }}>
                         <Schedule sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
                       </Box>
@@ -2546,12 +3359,12 @@ const OfficialTimeForm = ({
                       </Box>
                     </Box>
                   ) : loading ? (
-                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: { xs: 400, lg: "calc(100vh - 405px)" }, flex: 1, gap: 1.5 }}>
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 1.5 }}>
                       <CircularProgress size={22} sx={{ color: T.accent }} />
                       <Typography sx={{ fontSize: "0.88rem", color: T.muted }}>Loading schedules…</Typography>
                     </Box>
                   ) : !activeBlockData ? (
-                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minHeight: { xs: 400, lg: "calc(100vh - 405px)" }, flex: 1, gap: 2, p: 4, textAlign: "center" }}>
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 2, p: 4, textAlign: "center" }}>
                       <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center" }}>
                         <Schedule sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
                       </Box>
@@ -2569,7 +3382,7 @@ const OfficialTimeForm = ({
                         rightContent={
                           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                             <StatusBadge active={String(activeBlockData.status || "active").toLowerCase() === "active"} />
-                            {String(activeBlockData.status || "active").toLowerCase() === "active" && (
+                            {(String(activeBlockData.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
                               <Tooltip title="Edit this schedule">
                                 <IconButton
                                   size="small"
@@ -2582,7 +3395,7 @@ const OfficialTimeForm = ({
                                     setViewScheduleView("workDays");
                                     setIsEditingViewSchedule(false);
                                     setEditViewRecords([]);
-                                    setEditViewEndDate("");
+                                    setEditViewEndDate(""); setEditViewStartDate("");
                                     setShowViewScheduleModal(true);
                                   }}
                                   sx={{ width: 26, height: 26, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
@@ -2595,7 +3408,7 @@ const OfficialTimeForm = ({
                         }
                       />
 
-                      <Box sx={{ px: 3, py: 2, flex: 1 }}>
+                      <Box sx={{ px: 3, py: 2, flex: 1, minHeight: 0, overflow: "auto" }}>
                         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, mb: 2.5, p: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: "10px", alignItems: "center" }}>
                           {[
                             { label: "Employee", value: selectedEmployee.name },
@@ -2651,7 +3464,7 @@ const OfficialTimeForm = ({
                                             setViewScheduleView("workDays");
                                             setIsEditingViewSchedule(false);
                                             setEditViewRecords([]);
-                                            setEditViewEndDate("");
+                                            setEditViewEndDate(""); setEditViewStartDate("");
                                             setShowViewScheduleModal(true);
                                           }}
                                           sx={{ width: 22, height: 22, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.25, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
@@ -2659,6 +3472,45 @@ const OfficialTimeForm = ({
                                           <Visibility sx={{ fontSize: 11.5 }} />
                                         </IconButton>
                                       </Tooltip>
+                                      {(isActive || isOfficialTimeAdmin) && (
+                                        <Tooltip title={isActive ? "Edit this schedule" : "Edit this inactive schedule (admin)"}>
+                                          <IconButton size="small"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              const normStart = normalizeDateStr(v.startDate);
+                                              const normEnd = normalizeDateStr(v.endDate);
+                                              const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
+                                              setActiveScheduleKey(v.key);
+                                              setViewScheduleInfo({ academicYear: v.academicYear, startDate: v.startDate, endDate: v.endDate, status: v.status });
+                                              setViewScheduleRecords(rows);
+                                              setViewScheduleView("workDays");
+                                              // Open straight into edit mode
+                                              setEditViewRecords(deepClone(rows));
+                                              setEditViewScheduleView("workDays");
+                                              setEditViewStartDate(normStart);
+                                              setEditViewEndDate(normEnd);
+                                              setIsEditingViewSchedule(true);
+                                              setShowViewScheduleModal(true);
+                                            }}
+                                            sx={{ width: 22, height: 22, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.25, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
+                                          >
+                                            <Edit sx={{ fontSize: 11.5 }} />
+                                          </IconButton>
+                                        </Tooltip>
+                                      )}
+                                      {(!isActive || isOfficialTimeAdmin) && (
+                                        <Tooltip title={isActive ? "Delete this ACTIVE schedule (admin)" : "Delete inactive official time"}>
+                                          <IconButton size="small"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              requestDeleteInactiveSchedule(v);
+                                            }}
+                                            sx={{ width: 22, height: 22, border: "0.5px solid rgba(198,40,40,0.35)", borderRadius: 1.25, color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.08)" } }}
+                                          >
+                                            <Delete sx={{ fontSize: 12 }} />
+                                          </IconButton>
+                                        </Tooltip>
+                                      )}
                                     </Box>
                                   );
                                 })}
@@ -2684,9 +3536,24 @@ const OfficialTimeForm = ({
                         </PremiumTableContainer>
                       </Box>
 
-                      <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 1.75, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1.5 }}>
-                        <Typography sx={{ fontSize: "0.72rem", color: T.faint, flex: 1 }}>Viewing in read-only mode — click Edit to make changes</Typography>
-                        {String(activeBlockData.status || "active").toLowerCase() === "active" && (
+                      <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 1.75, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
+                        <Typography sx={{ fontSize: "0.72rem", color: T.faint, flex: 1 }}>
+                          {isOfficialTimeAdmin
+                            ? "Admin mode — you can edit or delete this schedule regardless of status"
+                            : String(activeBlockData.status || "active").toLowerCase() === "active"
+                              ? "Viewing in read-only mode — click Edit to make changes"
+                              : "This official time is inactive — Delete removes it permanently"}
+                        </Typography>
+                        {(String(activeBlockData.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
+                          <Button
+                            variant="outlined" size="small" startIcon={<Delete sx={{ fontSize: 14 }} />}
+                            onClick={() => requestDeleteInactiveSchedule(activeBlockData)}
+                            sx={{ borderColor: "rgba(198,40,40,0.4)", color: "#c62828", textTransform: "none", fontWeight: 700, "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
+                          >
+                            Delete
+                          </Button>
+                        )}
+                        {(String(activeBlockData.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
                           <Button
                             variant="outlined" size="small" startIcon={<Edit sx={{ fontSize: 14 }} />}
                             onClick={() => {
@@ -2698,7 +3565,7 @@ const OfficialTimeForm = ({
                               setViewScheduleView("workDays");
                               setIsEditingViewSchedule(false);
                               setEditViewRecords([]);
-                              setEditViewEndDate("");
+                              setEditViewEndDate(""); setEditViewStartDate("");
                               setShowViewScheduleModal(true);
                             }}
                             sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
@@ -2710,6 +3577,7 @@ const OfficialTimeForm = ({
                     </>
                   )}
                 </SectionCard>
+                {monthStatusCard}
               </Box>
             </Fade>
           )}
@@ -2720,22 +3588,25 @@ const OfficialTimeForm = ({
               <Box
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: { xs: "1fr", lg: "360px 1fr" },
+                  gridTemplateColumns: { xs: "1fr", lg: "340px minmax(0, 1fr) 300px" },
                   gap: 2,
                   alignItems: "stretch",
+                  height: { lg: "calc(100vh - 295px)" },
                   minHeight: { lg: "calc(100vh - 295px)" },
+                  maxHeight: { lg: "calc(100vh - 295px)" },
                 }}
               >
                 {/* ─── LEFT PANEL ─── */}
                 <SectionCard
                   sx={{
-                    position: { lg: "sticky" },
-                    top: { lg: 16 },
+                    height: { lg: "calc(100vh - 295px)" },
                     minHeight: { lg: "calc(100vh - 295px)" },
-                    height: "100%",
+                    maxHeight: { lg: "calc(100vh - 295px)" },
                     display: "flex",
                     flexDirection: "column",
-                    overflowY: { lg: "auto" },
+                    overflowY: "auto",
+                    overflowX: "hidden",
+                    boxSizing: "border-box",
                   }}
                 >
                   <PanelHeader icon={PeopleIcon} title="Bulk actions" />
@@ -2925,7 +3796,7 @@ const OfficialTimeForm = ({
                 </SectionCard>
 
                 {/* ─── RIGHT PANEL — table card, with Search & Filter bar at the top ─── */}
-                <SectionCard sx={{ minHeight: { lg: "calc(100vh - 295px)" }, height: "100%", display: "flex", flexDirection: "column" }}>
+                <SectionCard sx={{ height: { lg: "calc(100vh - 295px)" }, minHeight: { lg: "calc(100vh - 295px)" }, maxHeight: { lg: "calc(100vh - 295px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
                   <PanelHeader
                     icon={PeopleIcon}
                     title="All Users — Official Time Status"
@@ -3047,7 +3918,7 @@ const OfficialTimeForm = ({
                     </Box>
                   </Box>
 
-                  <Box sx={{ p: 2.5, flex: 1, display: "flex", flexDirection: "column" }}>
+                  <Box sx={{ p: 2.5, flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>
                     {loadingUsers ? (
                       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1, gap: 1.5, py: 6 }}>
                         <CircularProgress size={22} sx={{ color: T.accent }} />
@@ -3133,6 +4004,7 @@ const OfficialTimeForm = ({
                     )}
                   </Box>
                 </SectionCard>
+                {monthStatusCard}
               </Box>
             </Fade>
           )}
@@ -3203,6 +4075,7 @@ const OfficialTimeForm = ({
                     onChangeRecord={handleModalRecordChange}
                     scheduleView={modalScheduleView}
                     readOnly={false}
+                    patterns={patterns}
                   />
                 </Table>
               </TableContainer>
@@ -3225,7 +4098,7 @@ const OfficialTimeForm = ({
           {/* ── View/Edit Schedule Modal ── */}
           <Dialog
             open={showViewScheduleModal}
-            onClose={() => { setShowViewScheduleModal(false); setIsEditingViewSchedule(false); setEditViewRecords([]); setEditViewEndDate(""); }}
+            onClose={() => { setShowViewScheduleModal(false); setIsEditingViewSchedule(false); setEditViewRecords([]); setEditViewEndDate(""); setEditViewStartDate(""); }}
             maxWidth={false}
             PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden", width: "96vw", maxWidth: "1500px" } }}
           >
@@ -3241,28 +4114,38 @@ const OfficialTimeForm = ({
                   </Typography>
                 </Box>
               </Box>
-              {dialogCloseBtn(() => { setShowViewScheduleModal(false); setIsEditingViewSchedule(false); setEditViewRecords([]); setEditViewEndDate(""); })}
+              {dialogCloseBtn(() => { setShowViewScheduleModal(false); setIsEditingViewSchedule(false); setEditViewRecords([]); setEditViewEndDate(""); setEditViewStartDate(""); })}
             </Box>
             <Box sx={{ bgcolor: "#fff", px: 3, pt: 2.5, pb: 0 }}>
               {viewScheduleInfo && (
                 <>
                   <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, mb: 2.5, p: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: "12px", alignItems: "flex-end" }}>
-                    {[
-                      { label: "Academic Year", value: viewScheduleInfo.academicYear || "—" },
-                      { label: "Start Date", value: formatDateLong(viewScheduleInfo.startDate) || formatDateOnly(viewScheduleInfo.startDate) },
-                    ].map(({ label, value }) => (
-                      <Box key={label}>
-                        <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px" }}>{label}</Typography>
-                        <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.88rem", mt: 0.25 }}>{value}</Typography>
-                      </Box>
-                    ))}
+                    <Box>
+                      <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px" }}>Academic Year</Typography>
+                      <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.88rem", mt: 0.25 }}>{viewScheduleInfo.academicYear || "—"}</Typography>
+                    </Box>
+                    <Box>
+                      <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px", mb: 0.5 }}>
+                        Start Date
+                        {isEditingViewSchedule && <Box component="span" sx={{ ml: 0.75, fontSize: "0.65rem", color: "#2e7d32", fontWeight: 600, textTransform: "none" }}>(editable)</Box>}
+                      </Typography>
+                      {isEditingViewSchedule ? (
+                        <TextField size="small" type="date" InputLabelProps={{ shrink: true }} value={editViewStartDate} onChange={(e) => setEditViewStartDate(e.target.value)} inputProps={{ max: editViewEndDate || undefined }}
+                          sx={{ bgcolor: "#fff", minWidth: 160, "& .MuiOutlinedInput-root": { fontSize: "0.85rem", borderRadius: "8px", "&.Mui-focused fieldset": { borderColor: T.accent } }, "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accent } }}
+                        />
+                      ) : (
+                        <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.88rem" }}>
+                          {formatDateLong(viewScheduleInfo.startDate) || formatDateOnly(viewScheduleInfo.startDate)}
+                        </Typography>
+                      )}
+                    </Box>
                     <Box>
                       <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px", mb: 0.5 }}>
                         End Date
                         {isEditingViewSchedule && <Box component="span" sx={{ ml: 0.75, fontSize: "0.65rem", color: "#2e7d32", fontWeight: 600, textTransform: "none" }}>(editable)</Box>}
                       </Typography>
                       {isEditingViewSchedule ? (
-                        <TextField size="small" type="date" InputLabelProps={{ shrink: true }} value={editViewEndDate} onChange={(e) => setEditViewEndDate(e.target.value)} inputProps={{ min: normalizeDateStr(viewScheduleInfo.startDate) || undefined }}
+                        <TextField size="small" type="date" InputLabelProps={{ shrink: true }} value={editViewEndDate} onChange={(e) => setEditViewEndDate(e.target.value)} inputProps={{ min: editViewStartDate || normalizeDateStr(viewScheduleInfo.startDate) || undefined }}
                           sx={{ bgcolor: "#fff", minWidth: 160, "& .MuiOutlinedInput-root": { fontSize: "0.85rem", borderRadius: "8px", "&.Mui-focused fieldset": { borderColor: T.accent } }, "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accent } }}
                         />
                       ) : (
@@ -3294,6 +4177,7 @@ const OfficialTimeForm = ({
                           }}
                           scheduleView={editViewScheduleView}
                           readOnly={false}
+                          patterns={patterns}
                         />
                       ) : (
                         <ScheduleTimeRows
@@ -3321,7 +4205,14 @@ const OfficialTimeForm = ({
               ) : (
                 <>
                   <Button variant="outlined" onClick={() => setShowViewScheduleModal(false)} sx={{ fontWeight: 700, textTransform: "none", borderColor: "#ccc", color: "#444", "&:hover": { bgcolor: "#f5f5f5" } }}>Close</Button>
-                  {viewScheduleInfo && String(viewScheduleInfo.status || "active").toLowerCase() === "active" && (
+                  {viewScheduleInfo && (String(viewScheduleInfo.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
+                    <Button variant="outlined" startIcon={<Delete />} onClick={() => requestDeleteInactiveSchedule(viewScheduleInfo)}
+                      sx={{ fontWeight: 700, textTransform: "none", borderColor: "rgba(198,40,40,0.4)", color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                  {viewScheduleInfo && (String(viewScheduleInfo.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
                     <Button variant="contained" disableElevation startIcon={<Edit />} onClick={handleStartEditViewSchedule}
                       sx={{ fontWeight: 700, textTransform: "none", bgcolor: T.accent, color: "#fff", "&:hover": { bgcolor: T.accentDark } }}
                     >
@@ -3330,6 +4221,63 @@ const OfficialTimeForm = ({
                   )}
                 </>
               )}
+            </Box>
+          </Dialog>
+
+          <Dialog
+            open={Boolean(deleteScheduleTarget)}
+            onClose={() => { if (!deletingSchedule) setDeleteScheduleTarget(null); }}
+            maxWidth="xs"
+            fullWidth
+            PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}
+          >
+            <Box sx={dialogHeaderSx}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <Delete sx={{ color: "#fff", fontSize: 20 }} />
+                <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "1rem" }}>
+                  {deleteScheduleTarget?.wasActive ? "Delete ACTIVE official time" : "Delete inactive official time"}
+                </Typography>
+              </Box>
+              {dialogCloseBtn(() => { if (!deletingSchedule) setDeleteScheduleTarget(null); }, deletingSchedule)}
+            </Box>
+            <Box sx={{ bgcolor: "#fff", px: 3, pt: 2.5, pb: 2 }}>
+              {deleteScheduleTarget?.wasActive ? (
+                <Box sx={{ display: "flex", gap: 1, p: 1.5, mb: 1.5, bgcolor: "#fff5f5", border: "1px solid #ffcdd2", borderRadius: "10px" }}>
+                  <WarningAmber sx={{ color: "#c62828", fontSize: 18, mt: "1px", flexShrink: 0 }} />
+                  <Typography sx={{ fontSize: "0.83rem", color: "#7a0000", lineHeight: 1.55 }}>
+                    <strong>This is the employee's currently ACTIVE official time.</strong> You're deleting it as an admin override — once removed, this employee has no active schedule until a new one is created.
+                  </Typography>
+                </Box>
+              ) : (
+                <Typography sx={{ color: T.text, lineHeight: 1.7, fontSize: "0.93rem" }}>
+                  This removes the inactive schedule and cannot be undone. Active official time is not affected.
+                </Typography>
+              )}
+              {deleteScheduleTarget && (
+                <Box sx={{ mt: 1.5, px: 2, py: 1.25, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: "10px" }}>
+                  <Typography sx={{ fontWeight: 700, color: T.accent, fontSize: "0.88rem" }}>
+                    {formatScheduleDisplayText(deleteScheduleTarget.academicYear)}
+                  </Typography>
+                  <Typography sx={{ color: T.muted, fontSize: "0.8rem", mt: 0.35 }}>
+                    {formatDateLong(deleteScheduleTarget.startDate) || formatDateOnly(deleteScheduleTarget.startDate)} — {formatDateLong(deleteScheduleTarget.endDate) || formatDateOnly(deleteScheduleTarget.endDate)}
+                  </Typography>
+                </Box>
+              )}
+            </Box>
+            <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 2, display: "flex", justifyContent: "flex-end", gap: 1.5 }}>
+              <Button variant="outlined" disabled={deletingSchedule} onClick={() => setDeleteScheduleTarget(null)} sx={{ fontWeight: 700, textTransform: "none", borderColor: "#ccc", color: "#444" }}>
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                disableElevation
+                disabled={deletingSchedule}
+                onClick={handleConfirmDeleteInactiveSchedule}
+                startIcon={deletingSchedule ? <CircularProgress size={15} sx={{ color: "#fff" }} /> : <Delete />}
+                sx={{ bgcolor: "#c62828", color: "#fff", fontWeight: 700, textTransform: "none", "&:hover": { bgcolor: "#a31f1f" }, "&.Mui-disabled": { bgcolor: "#e0b4b4", color: "#fff" } }}
+              >
+                {deletingSchedule ? "Deleting…" : "Delete"}
+              </Button>
             </Box>
           </Dialog>
 
@@ -3476,6 +4424,255 @@ const OfficialTimeForm = ({
                 sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 120, "&:hover": { bgcolor: T.accentDark } }}
               >
                 Yes, Proceed
+              </Button>
+            </Box>
+          </Dialog>
+
+          {/* ── Pattern Manager ── */}
+          {/* [NEW #K] Card-grid layout matching the approved concept preview —
+              colored-dot preset cards up top, a single-row "new pattern" form
+              below (Name / Time In / Time Out / Color, then Working days). */}
+          <Dialog
+            open={showPatternManager}
+            onClose={closePatternManager}
+            maxWidth="sm"
+            fullWidth
+            PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}
+          >
+            <Box sx={dialogHeaderSx}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <Schedule sx={{ color: "#fff", fontSize: 20 }} />
+                <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "1rem" }}>
+                  Day-Pattern Presets
+                </Typography>
+              </Box>
+              {dialogCloseBtn(closePatternManager)}
+            </Box>
+
+            <Box sx={{ bgcolor: "#fff", px: 3, pt: 2.5, pb: 1, maxHeight: "70vh", overflowY: "auto" }}>
+              <Typography sx={{ fontSize: "0.78rem", color: T.muted, mb: 2, lineHeight: 1.5 }}>
+                Save a recurring weekly pattern (e.g. "Mon–Thu 7–6") so creating a
+                schedule is pick-dates + pick-pattern instead of retyping every field.
+                Patterns are saved for all administrators. They are optional — for
+                faculty or irregular schedules you can still leave this blank and
+                fill the table manually, same as before.
+              </Typography>
+
+              {patternError && (
+                <Alert severity="error" onClose={() => setPatternError("")} sx={{ mb: 2, fontSize: "0.78rem", borderRadius: "8px" }}>
+                  {patternError}
+                </Alert>
+              )}
+
+              {/* Preset cards */}
+              {patterns.length > 0 ? (
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+                    gap: 1.25,
+                    mb: 2.5,
+                  }}
+                >
+                  {patterns.map((p) => (
+                    <Box
+                      key={p.id}
+                      sx={{
+                        position: "relative",
+                        border: `1px solid ${T.accentBorder}`,
+                        borderRadius: "10px",
+                        p: 1.5,
+                        bgcolor: "#fff",
+                        transition: "box-shadow 0.15s, border-color 0.15s",
+                        "&:hover": { boxShadow: "0 3px 12px rgba(0,0,0,0.08)", borderColor: p.color || T.accent },
+                      }}
+                    >
+                      {confirmDeletePatternId === p.id ? (
+                        <Box sx={{ position: "absolute", inset: 0, borderRadius: "10px", bgcolor: "rgba(255,255,255,0.96)", zIndex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 0.75, px: 1 }}>
+                          <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, color: T.text, textAlign: "center" }} noWrap>
+                            Delete “{p.name}”?
+                          </Typography>
+                          <Box sx={{ display: "flex", gap: 0.75 }}>
+                            <Button size="small" disabled={patternSaving} onClick={() => setConfirmDeletePatternId(null)}
+                              sx={{ textTransform: "none", fontWeight: 600, fontSize: "0.72rem", color: T.muted, minWidth: 0, px: 1.25 }}>
+                              Cancel
+                            </Button>
+                            <Button size="small" variant="contained" disabled={patternSaving} onClick={() => deletePattern(p.id)}
+                              sx={{ textTransform: "none", fontWeight: 700, fontSize: "0.72rem", minWidth: 0, px: 1.25, bgcolor: "#c62828", boxShadow: "none", "&:hover": { bgcolor: "#a51f1f", boxShadow: "none" } }}>
+                              {patternSaving ? <CircularProgress size={12} sx={{ color: "#fff" }} /> : "Delete"}
+                            </Button>
+                          </Box>
+                        </Box>
+                      ) : (
+                        <Tooltip title="Delete pattern">
+                          <IconButton
+                            size="small"
+                            disabled={patternSaving}
+                            onClick={() => setConfirmDeletePatternId(p.id)}
+                            sx={{ position: "absolute", top: 4, right: 4, width: 20, height: 20, color: T.faint, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.08)" } }}
+                          >
+                            <Close sx={{ fontSize: 13 }} />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 0.4 }}>
+                        <Box sx={{ width: 10, height: 10, borderRadius: "3px", bgcolor: p.color || T.accent, flexShrink: 0 }} />
+                        <Typography sx={{ fontSize: "0.85rem", fontWeight: 700, color: T.text, pr: 2, lineHeight: 1.25 }} noWrap>
+                          {p.name}
+                        </Typography>
+                      </Box>
+                      <Typography sx={{ fontSize: "0.7rem", color: T.muted, mb: 0.3 }}>
+                        {p.days.map((d) => d.slice(0, 3)).join(" · ")}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: T.text, fontFamily: "monospace" }}>
+                        {(p.timeIn || "").replace(":00 ", " ")} – {(p.timeOut || "").replace(":00 ", " ")}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Box>
+              ) : (
+                <Box sx={{ mb: 2.5, py: 2, textAlign: "center", border: `1.5px dashed ${T.accentBorder}`, borderRadius: 2, bgcolor: T.accentFaint }}>
+                  <Typography sx={{ fontSize: "0.78rem", color: T.faint, fontStyle: "italic" }}>
+                    {patternsLoading ? "Loading saved patterns…" : "No patterns saved yet — add your first one below."}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* New pattern form */}
+              <Box sx={{ border: `1.5px dashed ${T.accentBorder}`, borderRadius: 2, p: 2, mb: 1 }}>
+                <Box sx={{ mb: 1.75 }}>
+                  <Typography sx={{ fontSize: "0.68rem", color: T.muted, mb: 0.5 }}>Name</Typography>
+                  <ModernTextField
+                    fullWidth size="small" placeholder="e.g. Tue–Fri Compensatory"
+                    value={patternDraft.name}
+                    onChange={(e) => setPatternDraft((d) => ({ ...d, name: e.target.value }))}
+                  />
+                </Box>
+
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                    gap: 1.5,
+                    mb: 1.75,
+                    alignItems: "flex-end",
+                  }}
+                >
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, mb: 0.5 }}>Time In</Typography>
+                    <TimePickerField value={patternDraft.timeIn} onChange={(v) => setPatternDraft((d) => ({ ...d, timeIn: v }))} accentColor={T.accent} />
+                  </Box>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, mb: 0.5 }}>Time Out</Typography>
+                    <TimePickerField value={patternDraft.timeOut} onChange={(v) => setPatternDraft((d) => ({ ...d, timeOut: v }))} accentColor={T.accent} />
+                  </Box>
+                </Box>
+
+                {/* [NEW] Color now gets its own full-width row — same label
+                    treatment and alignment as Working days below it — instead
+                    of being squeezed into a third time-grid column. Swatches
+                    flex-wrap so they're never cramped at any dialog width. */}
+                <Box sx={{ mb: 1.75 }}>
+                  <Typography sx={{ fontSize: "0.68rem", color: T.muted, mb: 0.6 }}>Color</Typography>
+                  <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+                    {PATTERN_COLORS.map((c) => (
+                      <Box
+                        key={c}
+                        onClick={() => setPatternDraft((d) => ({ ...d, color: c }))}
+                        sx={{
+                          width: 26, height: 26, borderRadius: "6px", bgcolor: c, cursor: "pointer", flexShrink: 0,
+                          border: patternDraft.color === c ? "2px solid #fff" : "2px solid transparent",
+                          boxShadow: patternDraft.color === c ? `0 0 0 2px ${c}` : "none",
+                          transition: "box-shadow 0.12s, border-color 0.12s, transform 0.12s",
+                          "&:hover": { transform: "translateY(-1px)" },
+                        }}
+                      />
+                    ))}
+                    {/* Custom color — opens the browser's native color picker
+                        for any hex, not just the 7 presets above. */}
+                    <Tooltip title="Choose a custom color">
+                      <Box
+                        onClick={() => customColorInputRef.current?.click()}
+                        sx={{
+                          width: 26, height: 26, borderRadius: "6px", cursor: "pointer", flexShrink: 0,
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          bgcolor: !PATTERN_COLORS.includes(patternDraft.color) ? patternDraft.color : "#fff",
+                          border: !PATTERN_COLORS.includes(patternDraft.color) ? "2px solid #fff" : "2px dashed rgba(0,0,0,0.28)",
+                          boxShadow: !PATTERN_COLORS.includes(patternDraft.color) ? `0 0 0 2px ${patternDraft.color}` : "none",
+                          color: T.muted,
+                          transition: "box-shadow 0.12s, border-color 0.12s, transform 0.12s",
+                          "&:hover": {
+                            transform: "translateY(-1px)",
+                            ...(PATTERN_COLORS.includes(patternDraft.color) ? { borderColor: T.accent, color: T.accent } : {}),
+                          },
+                        }}
+                      >
+                        {PATTERN_COLORS.includes(patternDraft.color) && <Add sx={{ fontSize: 15 }} />}
+                      </Box>
+                    </Tooltip>
+                    <input
+                      ref={customColorInputRef}
+                      type="color"
+                      value={!PATTERN_COLORS.includes(patternDraft.color) ? patternDraft.color : "#8a8a8a"}
+                      onChange={(e) => setPatternDraft((d) => ({ ...d, color: e.target.value }))}
+                      style={{ display: "none" }}
+                    />
+                  </Box>
+                </Box>
+
+                <Box sx={{ mb: 1.75 }}>
+                  <Typography sx={{ fontSize: "0.68rem", color: T.muted, mb: 0.6 }}>Working days</Typography>
+                  <Box sx={{ display: "flex", gap: { xs: 1, sm: 1.75 } }}>
+                    {[
+                      { key: "Sunday", label: "Sun" },
+                      { key: "Monday", label: "Mon" },
+                      { key: "Tuesday", label: "Tue" },
+                      { key: "Wednesday", label: "Wed" },
+                      { key: "Thursday", label: "Thu" },
+                      { key: "Friday", label: "Fri" },
+                      { key: "Saturday", label: "Sat" },
+                    ].map(({ key, label }) => {
+                      const active = patternDraft.days.includes(key);
+                      return (
+                        <Box key={key} sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.35 }}>
+                          <Typography sx={{ fontSize: "0.65rem", fontWeight: 600, color: active ? T.accent : T.muted }}>{label}</Typography>
+                          <Checkbox
+                            size="small"
+                            checked={active}
+                            onChange={() =>
+                              setPatternDraft((d) => ({
+                                ...d,
+                                days: active ? d.days.filter((x) => x !== key) : [...d.days, key],
+                              }))
+                            }
+                            sx={{ p: 0.4, color: T.accentBorder, "&.Mui-checked": { color: T.accent } }}
+                          />
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </Box>
+
+                <Button
+                  variant="contained" size="small"
+                  startIcon={patternSaving ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <Add sx={{ fontSize: 16 }} />}
+                  disabled={patternSaving || !patternDraftComplete}
+                  onClick={savePatternDraft}
+                  sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", borderRadius: "8px", "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
+                >
+                  {patternSaving ? "Saving…" : "Add preset"}
+                </Button>
+              </Box>
+            </Box>
+
+            <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 2, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1.5 }}>
+              {patternDraftStarted && (
+                <Typography sx={{ fontSize: "0.72rem", color: T.muted, mr: "auto" }}>
+                  {patternDraftComplete ? "The pattern you're adding will be saved when you click Done." : "Unfinished pattern — pick at least one working day."}
+                </Typography>
+              )}
+              <Button variant="outlined" onClick={closePatternManager} disabled={patternSaving} sx={{ borderColor: "#ccc", color: "#444", fontWeight: 600, textTransform: "none" }}>
+                {patternDraftStarted && patternDraftComplete ? "Save & close" : "Done"}
               </Button>
             </Box>
           </Dialog>
