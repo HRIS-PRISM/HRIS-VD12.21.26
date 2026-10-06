@@ -1623,7 +1623,9 @@ export default function DTRTemplate({
    */
   const renderDeductionTotalRow = (styleObj, totalMinutes, rowKey) => {
     if (!showDeductionTotal) return null;
-    const showDeductionValues = showDeductions !== false;
+    // Blank (not "0:00" / "0 mins") when there is nothing to deduct.
+    const showDeductionValues =
+      showDeductions !== false && Number(totalMinutes) > 0;
     const cell = { ...styleObj, fontWeight: 700 };
     return (
       <tr key={rowKey} className="dtr-day-row dtr-total-row">
