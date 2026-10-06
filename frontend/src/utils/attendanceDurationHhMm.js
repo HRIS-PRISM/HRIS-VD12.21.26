@@ -15,6 +15,7 @@ import {
   isHalfDayByTimeInOutOnly,
   hasNoPunchesTimeInOutOnly,
 } from './officialAttendanceFromDailyRows';
+import { loadDtrBreakDeductionIncluded } from './dtrFormatHelpers';
 
 /** Duration zero / display — hours + minutes only (no seconds). */
 export const ZERO_HM = '00:00';
@@ -155,8 +156,14 @@ const getOfficialBreakDurationMinuteSec = (row) => {
  * Time OUT). If either punch is missing, deduct the official break duration
  * once (charged on undertime). Half-day patterns are excluded.
  * Same rule as AttendanceModuleNonTeaching.jsx.
+ *
+ * Honors the shared "Break 1:00" setting: 0 when it is turned off.
  */
-export const computeMissingBreakDeductionMinuteSec = (row) => {
+export const computeMissingBreakDeductionMinuteSec = (row) =>
+  loadDtrBreakDeductionIncluded() ? computeMissingBreakMinuteSec(row) : 0;
+
+/** Official break length owed for a missing Break IN/OUT, ignoring the setting. */
+export const computeMissingBreakMinuteSec = (row) => {
   if (isEmptyPunchClock(row?.officialBreaktimeIN) || isEmptyPunchClock(row?.officialBreaktimeOUT)) {
     return 0;
   }

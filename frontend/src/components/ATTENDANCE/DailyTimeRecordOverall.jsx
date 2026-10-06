@@ -140,6 +140,8 @@ import {
   isDtrCellWatermarkText,
   loadDtrDeductionsVisible,
   persistDtrDeductionsVisible,
+  loadDtrBreakDeductionIncluded,
+  persistDtrBreakDeductionIncluded,
   DTR_DEDUCTION_DAY_HOURS_OPTIONS,
   loadDtrDeductionDayHours,
   persistDtrDeductionDayHours,
@@ -546,6 +548,46 @@ const yearMonthFromYmd = (value) => {
 /** Always string keys so print status survives reload / DB round-trips. */
 const printStatusKey = (empNum) => String(empNum ?? '').trim();
 
+/**
+ * Bulk-print checkboxes per batch (period + load scope), kept in sessionStorage
+ * so a page reload / re-search does not lose a long manual selection.
+ */
+const BATCH_SELECTION_STORAGE_KEY = 'dtrOverallBatchSelection';
+const loadBatchSelection = (batchKey) => {
+  try {
+    const all = JSON.parse(
+      sessionStorage.getItem(BATCH_SELECTION_STORAGE_KEY) || '{}',
+    );
+    return Array.isArray(all?.[batchKey]) ? all[batchKey].map(String) : [];
+  } catch {
+    return [];
+  }
+};
+const saveBatchSelection = (batchKey, ids) => {
+  try {
+    const all = JSON.parse(
+      sessionStorage.getItem(BATCH_SELECTION_STORAGE_KEY) || '{}',
+    );
+    if (ids.length) all[batchKey] = ids;
+    else delete all[batchKey];
+    sessionStorage.setItem(BATCH_SELECTION_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    /* storage blocked / full — selection just won't persist */
+  }
+};
+/** Stored selection for this batch, limited to employees actually in it. */
+const restoreBatchSelection = (batchKey, users) => {
+  const present = new Map(
+    users.map((u) => [String(u.employeeNumber), u.employeeNumber]),
+  );
+  return new Set(
+    loadBatchSelection(batchKey)
+      .filter((id) => present.has(id))
+      .slice(0, BULK_DTR_LIMIT)
+      .map((id) => present.get(id)),
+  );
+};
+
 const inferPrintPeriodPreset = (start, end, year, monthIndex) => {
   const last = new Date(year, monthIndex + 1, 0).getDate();
   const a = parseYmd(start);
@@ -649,6 +691,10 @@ const DailyTimeRecordFaculty = ({
   /** Late / U-time deduction values on the form. Display only, persisted. */
   const [showDeductions, setShowDeductions] = useState(
     loadDtrDeductionsVisible,
+  );
+  /** Count the missing-break (1:00) charge in U-time. Shared with the Non-Teaching module. */
+  const [includeBreakDeduction, setIncludeBreakDeduction] = useState(
+    loadDtrBreakDeductionIncluded,
   );
   /** Hours per work day for the deduction total's day conversion (6, 8 or 10). */
   const [deductionDayHours, setDeductionDayHours] = useState(
@@ -1221,7 +1267,7 @@ const DailyTimeRecordFaculty = ({
       isRestoringRef.current = false;
     }, 350);
     return () => clearTimeout(t);
-  }, [showOfficialTimeOnDtr, showOfficialBreaktimeOnDtr, dtrType, printQuincena, printRangeStart, printRangeEnd, indicatorVisibility, showDeductions, deductionDayHours]);
+  }, [showOfficialTimeOnDtr, showOfficialBreaktimeOnDtr, dtrType, printQuincena, printRangeStart, printRangeEnd, indicatorVisibility, showDeductions, includeBreakDeduction, deductionDayHours]);
 
   useEffect(() => () => stopObserver(), [stopObserver]);
 
@@ -2260,6 +2306,10 @@ const DailyTimeRecordFaculty = ({
         });
       } else {
         setAllUsersDTR(skeletonUsers);
+        // Re-check what was selected for this batch before a reload / re-search.
+        setSelectedUsers(
+          restoreBatchSelection(currentBatchKeyRef.current, skeletonUsers),
+        );
         // Drop the full-screen overlay once the list is on screen; row-level
         // `_loading` covers per-employee hydration.
         setLoadingAllUsers(false);
@@ -2507,6 +2557,16 @@ const DailyTimeRecordFaculty = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allUsersDTR, batchOfficialTimesMap, computedLateByEmployee, halfDayDatesByEmployee, printStatusMap]);
 
+  // Remember the bulk-print checkboxes for the loaded batch (restored on the
+  // next load of the same period/scope — survives a page reload). Skipped while
+  // no batch is on screen so the load-time clear never wipes the saved list.
+  useEffect(() => {
+    const key = currentBatchKeyRef.current;
+    if (viewMode !== 'multiple' || !key || !allUsersDTR.length) return;
+    saveBatchSelection(key, [...selectedUsers].map(String));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedUsers]);
+
   // Batch loads only when Search is clicked — picking a month or a load scope
   // (Department / Employment Category / Employee Status) no longer auto-loads.
   // A recently loaded batch for another month/scope comes from the cache;
@@ -2531,7 +2591,7 @@ const DailyTimeRecordFaculty = ({
       setComputedLateByEmployee(cached.computedLate);
       setHalfDayDatesByEmployee(cached.halfDays);
       setPrintStatusMap(cached.printStatus);
-      setSelectedUsers(new Set());
+      setSelectedUsers(restoreBatchSelection(batchKey, cached.users));
       setCurrentPage(1);
       setLoadingAllUsers(false);
       setLoadPhase('');
@@ -3788,6 +3848,7 @@ const DailyTimeRecordFaculty = ({
       showOfficialTimeOnDtr,
       showOfficialBreaktimeOnDtr,
       showDeductions,
+      includeBreakDeduction,
       deductionDayHours,
       indicatorVisibility,
       startDate: displayPeriod.startDate || startDate,
@@ -3985,6 +4046,67 @@ const DailyTimeRecordFaculty = ({
           }}
         >
           Deductions: {showDeductions ? 'ON' : 'OFF'}
+        </AccentButton>
+      </span>
+    </Tooltip>
+  );
+
+  const toggleBreakDeduction = () => {
+    setIncludeBreakDeduction((prev) => {
+      const next = !prev;
+      persistDtrBreakDeductionIncluded(next);
+      return next;
+    });
+  };
+
+  /** Missing Break IN/OUT charges the official break (1:00) on U-time. */
+  const renderBreakDeductionButton = () => (
+    <Tooltip
+      title={
+        includeBreakDeduction
+          ? 'Missing break punches add the break time (1:00) to U-time. Click to leave it out. Also applies to the Non-Teaching module.'
+          : 'Missing break punches are not charged on U-time. Click to add the break time (1:00) back. Also applies to the Non-Teaching module.'
+      }
+      placement="top"
+    >
+      <span>
+        <AccentButton
+          variant={includeBreakDeduction ? 'contained' : 'outlined'}
+          size="small"
+          aria-label="Toggle missing-break deduction"
+          aria-pressed={includeBreakDeduction}
+          startIcon={
+            includeBreakDeduction ? (
+              <CheckCircle sx={{ fontSize: '15px !important' }} />
+            ) : (
+              <VisibilityOff sx={{ fontSize: '15px !important' }} />
+            )
+          }
+          onClick={toggleBreakDeduction}
+          disabled={!showDeductions}
+          className="no-print"
+          sx={{
+            height: 32,
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            px: 1.5,
+            color: includeBreakDeduction ? '#fff' : T.muted,
+            bgcolor: includeBreakDeduction ? T.accent : '#fff',
+            border: includeBreakDeduction
+              ? `1px solid ${T.accent}`
+              : `1px dashed ${alpha(T.muted, 0.6)}`,
+            boxShadow: includeBreakDeduction
+              ? `0 2px 8px ${alpha(T.accent, 0.3)}`
+              : 'none',
+            '&:hover': {
+              bgcolor: includeBreakDeduction ? T.accentDark : alpha('#000', 0.04),
+              border: includeBreakDeduction
+                ? `1px solid ${T.accentDark}`
+                : `1px dashed ${T.muted}`,
+            },
+          }}
+        >
+          Break 1:00: {includeBreakDeduction ? 'ON' : 'OFF'}
         </AccentButton>
       </span>
     </Tooltip>
@@ -5474,6 +5596,7 @@ const DailyTimeRecordFaculty = ({
                             >
                               {renderIndicatorsButton()}
                               {renderDeductionsButton()}
+                              {renderBreakDeductionButton()}
                               {renderDeductionDayHoursButton()}
                               <Tooltip
                                 placement="top"
@@ -6597,6 +6720,7 @@ const DailyTimeRecordFaculty = ({
                               >
                                 {renderIndicatorsButton()}
                                 {renderDeductionsButton()}
+                                {renderBreakDeductionButton()}
                                 {renderDeductionDayHoursButton()}
                                 <FormControl
                                   size="small"
@@ -6976,6 +7100,7 @@ const DailyTimeRecordFaculty = ({
                 <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
                   {renderIndicatorsButton()}
                   {renderDeductionsButton()}
+                  {renderBreakDeductionButton()}
                   {renderDeductionDayHoursButton()}
                   <AccentButton
                     variant="contained"
