@@ -58,6 +58,7 @@ import {
   SearchOutlined,
   Assignment,
   RestartAlt,
+  VisibilityOff,
   Close,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
@@ -135,6 +136,10 @@ import {
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
 import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
+import {
+  loadDtrBreakDeductionIncluded,
+  persistDtrBreakDeductionIncluded,
+} from '../../utils/dtrFormatHelpers';
 import {
   classifyOverallSave,
   mergeOverallPayload,
@@ -343,8 +348,13 @@ const getOfficialBreakDurationMinuteSec = (row) => {
  * Break IN and Break OUT are required on a full day (Time IN + Time OUT).
  * If either punch is missing, deduct the official break duration.
  * Half-day patterns (Time IN only / Time OUT only) are excluded.
+ * Charged only while the shared "Break 1:00" setting is on (same as the DTR).
  */
-const computeMissingBreakDeductionMinuteSec = (row) => {
+const computeMissingBreakDeductionMinuteSec = (row) =>
+  loadDtrBreakDeductionIncluded() ? computeMissingBreakMinuteSec(row) : 0;
+
+/** Official break length owed for a missing Break IN/OUT, ignoring the setting. */
+const computeMissingBreakMinuteSec = (row) => {
   if (isEmptyPunchClock(row?.officialBreaktimeIN) || isEmptyPunchClock(row?.officialBreaktimeOUT)) {
     return 0;
   }
@@ -1464,6 +1474,10 @@ const AttendanceModuleNonTeachingStaff = ({
   /** Per-date HR overrides for AM/PM tardiness (Regular Time); cleared on new search. */
   const [tardinessOverrides, setTardinessOverrides] = useState({});
   const [halfDayReviewByDate, setHalfDayReviewByDate] = useState({});
+  /** Missing break punch → charge the official break (1:00). Shared with the DTR. */
+  const [includeBreakDeduction, setIncludeBreakDeduction] = useState(
+    loadDtrBreakDeductionIncluded,
+  );
   const [halfDayReviewDialog, setHalfDayReviewDialog] = useState(null);
   const [unresolvedDatesModal, setUnresolvedDatesModal] = useState(null);
 
@@ -2350,6 +2364,15 @@ setSuspensionByDate(scopedSuspensionByDate);
   const handleSubmitRef = useRef(handleSubmit);
   useEffect(() => { handleSubmitRef.current = handleSubmit; });
 
+  // Shared with the DTR. Re-runs the search so every row, total and the
+  // saved daily late/undertime are recalculated under the new setting.
+  const toggleBreakDeduction = () => {
+    const next = !includeBreakDeduction;
+    persistDtrBreakDeductionIncluded(next);
+    setIncludeBreakDeduction(next);
+    if (attendanceData.length) handleSubmitRef.current?.();
+  };
+
   useEmbeddedModuleAutoSearch({
     embedded,
     initialContext,
@@ -2789,6 +2812,46 @@ setSuspensionByDate(scopedSuspensionByDate);
                 }
                 rightContent={
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                    <Tooltip
+                      title={
+                        includeBreakDeduction
+                          ? 'Missing break punches add the break time (1:00) to U-time. Click to leave it out. Also applies to the DTR.'
+                          : 'Missing break punches are not charged on U-time. Click to add the break time (1:00) back. Also applies to the DTR.'
+                      }
+                      placement="top"
+                      arrow
+                    >
+                      <span>
+                        <button
+                          type="button"
+                          aria-pressed={includeBreakDeduction}
+                          aria-label="Toggle missing-break deduction"
+                          onClick={toggleBreakDeduction}
+                          disabled={loading}
+                          style={{
+                            background: includeBreakDeduction ? T.accent : '#fff',
+                            border: includeBreakDeduction ? `1px solid ${T.accent}` : `1px dashed ${alpha(T.muted, 0.6)}`,
+                            borderRadius: '8px',
+                            padding: '5px 10px',
+                            cursor: loading ? 'not-allowed' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            color: includeBreakDeduction ? '#fff' : T.muted,
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            fontFamily: 'inherit',
+                            opacity: loading ? 0.6 : 1,
+                            transition: 'all 0.15s',
+                          }}
+                        >
+                          {includeBreakDeduction
+                            ? <CheckCircleIcon sx={{ fontSize: 14 }} />
+                            : <VisibilityOff sx={{ fontSize: 14 }} />}
+                          Break 1:00: {includeBreakDeduction ? 'ON' : 'OFF'}
+                        </button>
+                      </span>
+                    </Tooltip>
                     <Typography sx={{ fontSize: '0.72rem', color: T.faint }}>{startDate} → {endDate}</Typography>
                     <Box sx={{ px: 1.5, py: 0.3, borderRadius: 5, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${alpha(T.accent, 0.18)}` }}>
                       <Typography sx={{ fontSize: '0.72rem', color: T.accent, fontWeight: 700 }}>
@@ -2988,7 +3051,13 @@ setSuspensionByDate(scopedSuspensionByDate);
 
                                 if (activeTab === 'regular' && (col.key === 'breaktimeIN' || col.key === 'breaktimeOUT')) {
                                   const showMissingBreak =
-                                    !rowIsAbsent && !isFurlough && computeMissingBreakDeductionMinuteSec(row) > 0;
+                                    !rowIsAbsent && !isFurlough && computeMissingBreakMinuteSec(row) > 0;
+                                  // Still flagged when the 1:00 is off, just not charged.
+                                  const missingBreakLabel = includeBreakDeduction
+                                    ? 'No break punch — deducted'
+                                    : 'No break punch — not deducted';
+                                  const missingBreakColor = includeBreakDeduction ? T.tardiness.color : T.muted;
+                                  const missingBreakBg = includeBreakDeduction ? T.tardiness.bg : (isEven ? '#fff' : T.rowOdd);
                                   const breakInIdx = visibleColumns.findIndex((c) => c.key === 'breaktimeIN');
                                   const breakOutIdx = visibleColumns.findIndex((c) => c.key === 'breaktimeOUT');
                                   const breaksAdjacent =
@@ -3009,7 +3078,7 @@ setSuspensionByDate(scopedSuspensionByDate);
                                           textAlign: 'center',
                                           verticalAlign: 'middle',
                                           fontFamily: T.recordFont,
-                                          bgcolor: T.tardiness.bg,
+                                          bgcolor: missingBreakBg,
                                           transition: 'background-color 0.12s',
                                           'tr:hover &': { bgcolor: `${T.rowHover} !important` },
                                         }}
@@ -3019,12 +3088,12 @@ setSuspensionByDate(scopedSuspensionByDate);
                                           sx={{
                                             fontSize: '0.58rem',
                                             fontWeight: 700,
-                                            color: T.tardiness.color,
+                                            color: missingBreakColor,
                                             lineHeight: 1.2,
                                             whiteSpace: 'nowrap',
                                           }}
                                         >
-                                          No break punch — deducted
+                                          {missingBreakLabel}
                                         </Typography>
                                       </TableCell>
                                     );
@@ -3047,7 +3116,7 @@ setSuspensionByDate(scopedSuspensionByDate);
                                         fontSize: '0.8rem',
                                         fontFamily: T.recordFont,
                                         fontVariantNumeric: 'tabular-nums',
-                                        bgcolor: noteHere ? T.tardiness.bg : (isEven ? '#fff' : T.rowOdd),
+                                        bgcolor: noteHere ? missingBreakBg : (isEven ? '#fff' : T.rowOdd),
                                         transition: 'background-color 0.12s',
                                         'tr:hover &': { bgcolor: `${T.rowHover} !important` },
                                       }}
@@ -3058,12 +3127,12 @@ setSuspensionByDate(scopedSuspensionByDate);
                                           sx={{
                                             fontSize: '0.58rem',
                                             fontWeight: 700,
-                                            color: T.tardiness.color,
+                                            color: missingBreakColor,
                                             lineHeight: 1.2,
                                             whiteSpace: 'nowrap',
                                           }}
                                         >
-                                          No break punch — deducted
+                                          {missingBreakLabel}
                                         </Typography>
                                       ) : (
                                         <Box component="span" sx={{ color: (punchVal === '—' || punchVal === 'N/A') ? T.faint : T.text, fontWeight: (punchVal === '—' || punchVal === 'N/A') ? 400 : 500 }}>

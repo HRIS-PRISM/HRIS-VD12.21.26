@@ -4,10 +4,15 @@ import {
   resolveDtrLateUndertimeDisplay,
   isDtrDateScheduledByOfficialTime,
   isDtrHalfDayLateUndertimePending,
+  dailyLateIncludesBreakDeduction,
 } from '../../utils/dtrLateUndertimeFromOverall';
-import { parseClockToMinuteSec } from '../../utils/attendanceDurationHhMm';
+import {
+  parseClockToMinuteSec,
+  computeMissingBreakMinuteSec,
+} from '../../utils/attendanceDurationHhMm';
 import { personnelScopeFromEmployment } from '../../utils/earningsEmpCatRules';
 import {
+  HALF_DAY_STATUS,
   MODULE_TYPES,
   getRowHalfDayUiStatus,
   getDtrHalfDayIndicator,
@@ -51,6 +56,42 @@ const DTR_TOTAL_ROW_PX = 16;
 const dtrDurationToMinutes = (value) => {
   const m = String(value || '').match(/^(\d{1,3}):(\d{2})$/);
   return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : 0;
+};
+
+/** "HH:MM:SS" / "H:MM" → seconds (blank / unparseable = 0). */
+const dtrHmsToSeconds = (value) => {
+  const m = String(value || '').match(/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/);
+  return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0)) : 0;
+};
+
+const dtrSecondsToHms = (secs) =>
+  [Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), secs % 60]
+    .map((x) => String(x).padStart(2, '0'))
+    .join(':');
+
+/**
+ * Bring a saved day's U-time in line with the "Break 1:00" setting (Non-Teaching).
+ * The saved hash says whether the missing-break charge is already in it, so the
+ * official break is only added or taken out when the two disagree.
+ */
+const alignComputedWithBreakDeduction = (computed, record, dayOfficial, include) => {
+  if (!computed || !record) return computed;
+  if (dailyLateIncludesBreakDeduction(computed) === include) return computed;
+  const breakSec = computeMissingBreakMinuteSec({
+    ...record,
+    officialBreaktimeIN:
+      record.officialBreaktimeIN || dayOfficial?.officialBreaktimeIN,
+    officialBreaktimeOUT:
+      record.officialBreaktimeOUT || dayOfficial?.officialBreaktimeOUT,
+  });
+  if (!breakSec) return computed;
+  const utSec = dtrHmsToSeconds(computed.undertimeTotal);
+  return {
+    ...computed,
+    undertimeTotal: dtrSecondsToHms(
+      include ? utSec + breakSec : Math.max(0, utSec - breakSec),
+    ),
+  };
 };
 
 /** Total minutes → "12:45" (hours may exceed 24). */
@@ -415,6 +456,12 @@ export default function DTRTemplate({
    * unchanged and the columns themselves always stay so the grid never shifts.
    */
   showDeductions = true,
+  /**
+   * Count the missing-break deduction (official break length charged on
+   * U-time when Break IN/OUT is missing). Shared with the Non-Teaching
+   * module; saved values are lined up with it, never double-counted.
+   */
+  includeBreakDeduction = true,
   /**
    * Hours in one work day for the deduction total's day conversion (e.g. 8
    * or 10). Omit to use the employee's official time.
@@ -1514,7 +1561,21 @@ export default function DTRTemplate({
       const partialSuspLabel = showPartialSuspension
         ? `SUSP ${formatSuspensionEffectiveTime(dateIndicator.effectiveTime)}`
         : null;
-      const computed = outsideRange ? undefined : computedLateByDate[fullDate];
+      const savedComputed = outsideRange ? undefined : computedLateByDate[fullDate];
+      // Missing-break 1:00 follows the shared setting (Non-Teaching only).
+      // HR-reviewed half days keep the reviewed values untouched.
+      const reviewStatus = halfDayReviewByDate?.[fullDate]?.status;
+      const computed =
+        moduleType === MODULE_TYPES.NON_TEACHING &&
+        reviewStatus !== HALF_DAY_STATUS.APPROVED &&
+        reviewStatus !== HALF_DAY_STATUS.REJECTED
+          ? alignComputedWithBreakDeduction(
+              savedComputed,
+              record,
+              officialTime?.[getDtrWeekdayName(fullDate)],
+              includeBreakDeduction !== false,
+            )
+          : savedComputed;
       const isExcludedDay =
         rowIsAbsent ||
         dateIndicator?.type === 'holiday' ||

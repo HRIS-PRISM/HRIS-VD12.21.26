@@ -71,6 +71,40 @@ export const persistDtrDeductionsVisible = (visible) => {
   }
 };
 
+/* ── Missing-break deduction (1:00) ─────────────────────────────────────────
+ * Whether the official break length charged on U-time for a missing Break
+ * IN/OUT punch is counted on the DTR. Display only (saved values untouched),
+ * persisted per browser like the deductions toggle.
+ */
+export const DTR_BREAK_DEDUCTION_STORAGE_KEY = 'hris-dtr-break-deduction';
+
+export const defaultDtrBreakDeductionIncluded = () => true;
+
+export const loadDtrBreakDeductionIncluded = () => {
+  try {
+    const raw = localStorage.getItem(DTR_BREAK_DEDUCTION_STORAGE_KEY);
+    if (raw === null) return defaultDtrBreakDeductionIncluded();
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'boolean'
+      ? parsed
+      : defaultDtrBreakDeductionIncluded();
+  } catch {
+    /* ignore private mode / bad JSON */
+    return defaultDtrBreakDeductionIncluded();
+  }
+};
+
+export const persistDtrBreakDeductionIncluded = (included) => {
+  try {
+    localStorage.setItem(
+      DTR_BREAK_DEDUCTION_STORAGE_KEY,
+      JSON.stringify(Boolean(included)),
+    );
+  } catch {
+    /* ignore private mode / quota */
+  }
+};
+
 /* ── Deduction total: hours per day ─────────────────────────────────────────
  * Work-day length used to turn the TOTAL LATE & U-TIME into days. Display
  * only, persisted per browser like the deductions toggle.
