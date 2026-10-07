@@ -23,7 +23,10 @@ import {
   Schedule,
   ExpandMore,
   CheckCircle,
-  VisibilityOff,
+  Visibility,
+  PlaylistAddCheck,
+  SettingsOutlined,
+  RemoveCircleOutline,
 } from '@mui/icons-material';
 import PrintIcon from '@mui/icons-material/Print';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -44,6 +47,8 @@ import {
   FormControlLabel,
   IconButton,
   InputAdornment,
+  ListSubheader,
+  Menu,
   MenuItem,
   Paper,
   Popover,
@@ -161,6 +166,107 @@ const COMPUTATION_DRAWER_KEYS = new Set([
   'faculty30',
   'facultyDesignated',
 ]);
+
+// ─── Batch table: inline official time summary ─────────────────────────────
+const OT_WEEK_DAYS = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+const isBlankOfficialClock = (t) =>
+  !t || /^0?0:00(:00)?\s*([AP]M)?$/i.test(String(t).trim());
+const shortOfficialClock = (t) => {
+  const s = String(t).trim();
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?$/i);
+  if (!m) return s;
+  return `${parseInt(m[1], 10)}:${m[2]}${m[3] ? ` ${m[3].toUpperCase()}` : ''}`;
+};
+/**
+ * One employee's per-weekday schedule as display rows, merging consecutive
+ * days with the same hours (e.g. "Mon–Fri  8:00 AM – 5:00 PM").
+ */
+const summarizeOfficialTime = (dayMap) => {
+  const groups = [];
+  OT_WEEK_DAYS.forEach((day, idx) => {
+    const s = dayMap?.[day];
+    if (
+      !s ||
+      isBlankOfficialClock(s.officialTimeIN) ||
+      isBlankOfficialClock(s.officialTimeOUT)
+    ) {
+      return;
+    }
+    const time = `${shortOfficialClock(s.officialTimeIN)} – ${shortOfficialClock(s.officialTimeOUT)}`;
+    // Break In = break starts, Break Out = break ends (Official Time form labels)
+    const brk =
+      !isBlankOfficialClock(s.officialBreaktimeIN) &&
+      !isBlankOfficialClock(s.officialBreaktimeOUT)
+        ? `${shortOfficialClock(s.officialBreaktimeIN)} – ${shortOfficialClock(s.officialBreaktimeOUT)}`
+        : '';
+    const last = groups[groups.length - 1];
+    if (last && last.time === time && last.brk === brk && last.endIdx === idx - 1) {
+      last.endIdx = idx;
+    } else {
+      groups.push({ startIdx: idx, endIdx: idx, time, brk });
+    }
+  });
+  return groups.map((g) => {
+    const a = OT_WEEK_DAYS[g.startIdx].slice(0, 3);
+    const b = OT_WEEK_DAYS[g.endIdx].slice(0, 3);
+    return { days: a === b ? a : `${a}–${b}`, time: g.time, brk: g.brk };
+  });
+};
+
+/** Columns of the exact official time table (same labels as Official Time form). */
+const OT_DETAIL_COLUMNS = [
+  { key: 'officialTimeIN', label: 'Time In' },
+  { key: 'officialBreaktimeIN', label: 'Break In' },
+  { key: 'officialBreaktimeOUT', label: 'Break Out' },
+  { key: 'officialTimeOUT', label: 'Time Out' },
+];
+const OT_DETAIL_EXTRA_COLUMNS = [
+  { key: 'officialHonorariumTimeIN', label: 'Honorarium In' },
+  { key: 'officialHonorariumTimeOUT', label: 'Honorarium Out' },
+  { key: 'officialServiceCreditTimeIN', label: 'SC In' },
+  { key: 'officialServiceCreditTimeOUT', label: 'SC Out' },
+  { key: 'officialOverTimeIN', label: 'OT In' },
+  { key: 'officialOverTimeOUT', label: 'OT Out' },
+];
+
+/**
+ * Raw officialtime rows → schedule blocks (one per start/end date range),
+ * each with its days in week order (latest row wins per day, like the DTR).
+ */
+const groupOfficialTimeBlocks = (rows) => {
+  const blocks = new Map();
+  (rows || []).forEach((r) => {
+    const key = `${r.startDate || ''}|${r.endDate || ''}`;
+    if (!blocks.has(key)) {
+      blocks.set(key, {
+        key,
+        startDate: r.startDate,
+        endDate: r.endDate,
+        academicYear: r.academicYear,
+        semester: r.semester,
+        byDay: {},
+      });
+    }
+    const b = blocks.get(key);
+    const prev = b.byDay[r.day];
+    if (!prev || Number(r.id) > Number(prev.id)) b.byDay[r.day] = r;
+  });
+  return [...blocks.values()].map((b) => {
+    const days = OT_WEEK_DAYS.filter((d) => b.byDay[d]).map((d) => b.byDay[d]);
+    const extras = OT_DETAIL_EXTRA_COLUMNS.filter((c) =>
+      days.some((r) => !isBlankOfficialClock(r[c.key])),
+    );
+    return { ...b, days, columns: [...OT_DETAIL_COLUMNS, ...extras] };
+  });
+};
 
 const isHubDrawerOpen = (drawer) =>
   drawer === 'modification' ||
@@ -688,6 +794,8 @@ const DailyTimeRecordFaculty = ({
     loadDtrIndicatorVisibility,
   );
   const [indicatorMenuAnchor, setIndicatorMenuAnchor] = useState(null);
+  /** DTR Options panel (official time, deductions, hours per day). */
+  const [dtrOptionsAnchor, setDtrOptionsAnchor] = useState(null);
   /** Late / U-time deduction values on the form. Display only, persisted. */
   const [showDeductions, setShowDeductions] = useState(
     loadDtrDeductionsVisible,
@@ -701,6 +809,8 @@ const DailyTimeRecordFaculty = ({
     loadDtrDeductionDayHours,
   );
   const [computationMenuAnchor, setComputationMenuAnchor] = useState(null);
+  /** Batch footer "Select" menu (first N / clear). */
+  const [selectMenuAnchor, setSelectMenuAnchor] = useState(null);
   const dtrRef = useRef(null);
 
   const fetchRecordsRef = useRef(null);
@@ -828,6 +938,33 @@ const DailyTimeRecordFaculty = ({
     setPreviewUsers(users);
     setCurrentPreviewIndex(0);
     setPreviewModalOpen(true);
+  };
+
+  /** Batch table: exact official time rows for one employee (read-only popup). */
+  const [otDetail, setOtDetail] = useState(null);
+  const openOfficialTimeDetail = async (user) => {
+    const emp = String(user.employeeNumber);
+    setOtDetail({ user, loading: true, blocks: [], error: '' });
+    try {
+      const res = await axios.post(
+        `${API_BASE_URL}/officialtimetable/batch`,
+        { employeeNumbers: [emp], startDate, endDate, skipAudit: true },
+        getAuthHeaders(),
+      );
+      const blocks = groupOfficialTimeBlocks(res.data?.byEmployee?.[emp]);
+      setOtDetail((cur) =>
+        cur && String(cur.user.employeeNumber) === emp
+          ? { ...cur, loading: false, blocks }
+          : cur,
+      );
+    } catch (err) {
+      console.error('Error loading official time detail:', err);
+      setOtDetail((cur) =>
+        cur && String(cur.user.employeeNumber) === emp
+          ? { ...cur, loading: false, error: "Couldn't load the official time." }
+          : cur,
+      );
+    }
   };
 
   const [departmentFilter, setDepartmentFilter] = useState('');
@@ -2774,7 +2911,44 @@ const DailyTimeRecordFaculty = ({
     { val: 'second', label: `16–${printPeriodLastDay}` },
   ];
 
-  const renderPrintPeriodControls = () => (
+  const renderPrintPeriodControls = ({ inline = false } = {}) =>
+    inline ? (
+      // One row: Full / 1–15 / 16–31 then From / To (wide headers like the preview)
+      <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, flexWrap: 'wrap' }}>
+        <Box
+          sx={{
+            width: 230,
+            // Match the date inputs' height so the row lines up
+            '& > .MuiBox-root': { mb: 0 },
+            '& > .MuiBox-root > .MuiBox-root': { minHeight: 30, boxSizing: 'border-box' },
+          }}
+        >
+          <AttendanceFilterToggleRow
+            options={printPeriodPresetOptions}
+            value={printQuincena}
+            onChange={handlePrintPeriodPreset}
+          />
+        </Box>
+        <Box sx={{ width: 140 }}>
+          <PrintPeriodDateField
+            label="From"
+            value={printRangeStart}
+            min={printPeriodMinDate}
+            max={printPeriodMaxDate}
+            onChange={(value) => applyPrintDates(value, printRangeEnd || value)}
+          />
+        </Box>
+        <Box sx={{ width: 140 }}>
+          <PrintPeriodDateField
+            label="To"
+            value={printRangeEnd}
+            min={printPeriodMinDate}
+            max={printPeriodMaxDate}
+            onChange={(value) => applyPrintDates(printRangeStart || value, value)}
+          />
+        </Box>
+      </Box>
+    ) : (
     <>
       <AttendanceFilterToggleRow
         options={printPeriodPresetOptions}
@@ -2801,7 +2975,7 @@ const DailyTimeRecordFaculty = ({
         />
       </Box>
     </>
-  );
+    );
 
   const handleSingleSearch = async () => {
     if (!personID || !startDate || !endDate) {
@@ -3120,6 +3294,18 @@ const DailyTimeRecordFaculty = ({
       return;
     }
     openBulkPreview(toPrint);
+  };
+
+  /** Batch view: open the selected DTRs in the preview (no reprint prompt). */
+  const handleBatchView = () => {
+    const toView = allUsersDTR.filter((u) =>
+      selectedUsers.has(u.employeeNumber),
+    );
+    if (!toView.length) {
+      showAlert('No Selection', 'Please select at least one user to view');
+      return;
+    }
+    openBulkPreview(toView.slice(0, BULK_DTR_LIMIT));
   };
 
   const handlePrevious = () =>
@@ -4001,56 +4187,6 @@ const DailyTimeRecordFaculty = ({
     });
   };
 
-  const renderDeductionsButton = () => (
-    <Tooltip
-      title={
-        showDeductions
-          ? 'Deductions (Late / U-time) are shown. Click to hide them.'
-          : 'Deductions (Late / U-time) are hidden. Click to show them.'
-      }
-      placement="top"
-    >
-      <span>
-        {/* ON = filled + check; OFF = grey dashed outline + crossed eye. */}
-        <AccentButton
-          variant={showDeductions ? 'contained' : 'outlined'}
-          size="small"
-          aria-label="Toggle DTR deductions"
-          aria-pressed={showDeductions}
-          startIcon={
-            showDeductions ? (
-              <CheckCircle sx={{ fontSize: '15px !important' }} />
-            ) : (
-              <VisibilityOff sx={{ fontSize: '15px !important' }} />
-            )
-          }
-          onClick={toggleDeductions}
-          className="no-print"
-          sx={{
-            height: 32,
-            fontSize: '0.75rem',
-            fontWeight: 700,
-            px: 1.5,
-            color: showDeductions ? '#fff' : T.muted,
-            bgcolor: showDeductions ? T.accent : '#fff',
-            border: showDeductions
-              ? `1px solid ${T.accent}`
-              : `1px dashed ${alpha(T.muted, 0.6)}`,
-            boxShadow: showDeductions ? `0 2px 8px ${alpha(T.accent, 0.3)}` : 'none',
-            '&:hover': {
-              bgcolor: showDeductions ? T.accentDark : alpha('#000', 0.04),
-              border: showDeductions
-                ? `1px solid ${T.accentDark}`
-                : `1px dashed ${T.muted}`,
-            },
-          }}
-        >
-          Deductions: {showDeductions ? 'ON' : 'OFF'}
-        </AccentButton>
-      </span>
-    </Tooltip>
-  );
-
   const toggleBreakDeduction = () => {
     setIncludeBreakDeduction((prev) => {
       const next = !prev;
@@ -4059,54 +4195,242 @@ const DailyTimeRecordFaculty = ({
     });
   };
 
-  /** Missing Break IN/OUT charges the official break (1:00) on U-time. */
-  const renderBreakDeductionButton = () => (
-    <Tooltip
-      title={
-        includeBreakDeduction
-          ? 'Missing break punches add the break time (1:00) to U-time. Click to leave it out. Also applies to the Non-Teaching module.'
-          : 'Missing break punches are not charged on U-time. Click to add the break time (1:00) back. Also applies to the Non-Teaching module.'
-      }
-      placement="top"
+  /** One labelled switch row in the DTR Options panel (sub rows hang off a guide line). */
+  const renderDtrOptionRow = ({ label, hint, checked, onToggle, disabled = false, sub = false }) => (
+    <Box
+      onClick={disabled ? undefined : onToggle}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.5,
+        px: 1.5,
+        py: 1,
+        ...(sub && {
+          ml: 1.75,
+          pl: 1.5,
+          borderLeft: `2px solid ${disabled ? T.divider : alpha(T.accent, 0.25)}`,
+        }),
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.5 : 1,
+        transition: 'background 0.12s ease',
+        '&:hover': disabled ? {} : { bgcolor: T.accentFaint },
+      }}
     >
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography
+          sx={{
+            fontSize: sub ? '0.76rem' : '0.8rem',
+            fontWeight: sub ? 600 : 700,
+            color: checked && !disabled ? T.accent : T.text,
+            lineHeight: 1.3,
+          }}
+        >
+          {label}
+        </Typography>
+        <Typography sx={{ fontSize: '0.68rem', color: T.muted, lineHeight: 1.4, mt: 0.25 }}>
+          {hint}
+        </Typography>
+      </Box>
+      <Switch
+        size="small"
+        checked={checked}
+        disabled={disabled}
+        onClick={(e) => e.stopPropagation()}
+        onChange={() => onToggle()}
+        inputProps={{ 'aria-label': label }}
+        sx={{
+          flexShrink: 0,
+          '& .MuiSwitch-switchBase.Mui-checked': { color: T.accent },
+          '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
+            bgcolor: T.accent,
+            opacity: 0.45,
+          },
+        }}
+      />
+    </Box>
+  );
+
+  /** A titled card grouping related DTR options. */
+  const renderDtrOptionSection = (Icon, title, children) => (
+    <Box
+      sx={{
+        border: `1px solid ${T.accentBorder}`,
+        borderRadius: '10px',
+        overflow: 'hidden',
+        bgcolor: '#fff',
+      }}
+    >
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.75,
+          px: 1.5,
+          py: 0.75,
+          bgcolor: T.accentFaint,
+          borderBottom: `1px solid ${T.accentBorder}`,
+        }}
+      >
+        <Icon sx={{ fontSize: 14, color: T.accent }} />
+        <Typography
+          sx={{
+            fontSize: '0.64rem',
+            fontWeight: 700,
+            letterSpacing: '0.08em',
+            textTransform: 'uppercase',
+            color: T.accent,
+          }}
+        >
+          {title}
+        </Typography>
+      </Box>
+      <Box sx={{ py: 0.5 }}>{children}</Box>
+    </Box>
+  );
+
+  /** Official time + deductions settings for the DTR (preview, print and PDF). */
+  const renderDtrOptionsMenu = () => (
+    <Popover
+      open={Boolean(dtrOptionsAnchor)}
+      anchorEl={dtrOptionsAnchor}
+      onClose={() => setDtrOptionsAnchor(null)}
+      anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+      transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+      marginThreshold={16}
+      className="no-print"
+      sx={{ zIndex: (theme) => theme.zIndex.modal + 2 }}
+      PaperProps={{
+        sx: {
+          mb: 0.75,
+          borderRadius: 3,
+          width: 380,
+          overflow: 'hidden',
+          // Portaled to <body>: use the app font so buttons don't fall back to serif
+          fontFamily: (theme) => theme.typography.fontFamily,
+          boxShadow: `0 12px 32px ${alpha('#000', 0.18)}`,
+        },
+      }}
+    >
+      <Box
+        sx={{
+          px: 2,
+          py: 1.5,
+          background: T.headerGrad,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.25,
+        }}
+      >
+        <SettingsOutlined sx={{ fontSize: 20, color: '#fff' }} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: '0.92rem', fontWeight: 700, color: '#fff', lineHeight: 1.2 }}>
+            DTR Options
+          </Typography>
+          <Typography sx={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.75)' }}>
+            Applies to the preview, print and PDF.
+          </Typography>
+        </Box>
+        <IconButton
+          size="small"
+          aria-label="Close DTR options"
+          onClick={() => setDtrOptionsAnchor(null)}
+          sx={{ color: '#fff', bgcolor: 'rgba(255,255,255,0.12)', '&:hover': { bgcolor: 'rgba(255,255,255,0.22)' } }}
+        >
+          <Close sx={{ fontSize: 16 }} />
+        </IconButton>
+      </Box>
+      <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25, bgcolor: '#fafafa' }}>
+        {renderDtrOptionSection(
+          AccessTime,
+          'Official time',
+          <>
+            {renderDtrOptionRow({
+              label: 'Show official time on DTR',
+              hint: "Prints the employee's official schedule on the form.",
+              checked: showOfficialTimeOnDtr,
+              onToggle: () => setShowOfficialTimeOnDtr((v) => !v),
+            })}
+            {renderDtrOptionRow({
+              label: 'Include break time',
+              hint: 'Adds the break hours to the official time line.',
+              checked: showOfficialTimeOnDtr && showOfficialBreaktimeOnDtr,
+              onToggle: () => setShowOfficialBreaktimeOnDtr((v) => !v),
+              disabled: !showOfficialTimeOnDtr,
+              sub: true,
+            })}
+          </>,
+        )}
+        {renderDtrOptionSection(
+          RemoveCircleOutline,
+          'Deductions',
+          <>
+            {renderDtrOptionRow({
+              label: 'Show Late / Undertime',
+              hint: 'Shows the Late and U-time columns and their totals.',
+              checked: showDeductions,
+              onToggle: toggleDeductions,
+            })}
+            {renderDtrOptionRow({
+              label: 'Charge 1:00 for a missing break punch',
+              hint: 'If Break In/Out is missing, the 1:00 break is added to U-time. Also applies to the Non-Teaching module.',
+              checked: includeBreakDeduction,
+              onToggle: toggleBreakDeduction,
+              disabled: !showDeductions,
+              sub: true,
+            })}
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 1.5,
+                mx: 1.5,
+                mt: 0.5,
+                pt: 1,
+                pb: 0.5,
+                borderTop: `1px dashed ${T.accentBorder}`,
+              }}
+            >
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, lineHeight: 1.3 }}>
+                  Hours in 1 day
+                </Typography>
+                <Typography sx={{ fontSize: '0.68rem', color: T.muted, lineHeight: 1.4, mt: 0.25 }}>
+                  Turns the deduction total into days.
+                </Typography>
+              </Box>
+              {renderDeductionDayHoursButton()}
+            </Box>
+          </>,
+        )}
+      </Box>
+    </Popover>
+  );
+
+  const renderDtrOptionsButton = () => (
+    <Tooltip title="Official time, deductions and hours per day" placement="top">
       <span>
         <AccentButton
-          variant={includeBreakDeduction ? 'contained' : 'outlined'}
+          variant="outlined"
           size="small"
-          aria-label="Toggle missing-break deduction"
-          aria-pressed={includeBreakDeduction}
-          startIcon={
-            includeBreakDeduction ? (
-              <CheckCircle sx={{ fontSize: '15px !important' }} />
-            ) : (
-              <VisibilityOff sx={{ fontSize: '15px !important' }} />
-            )
-          }
-          onClick={toggleBreakDeduction}
-          disabled={!showDeductions}
+          aria-haspopup="true"
+          aria-expanded={dtrOptionsAnchor ? 'true' : 'false'}
+          startIcon={<SettingsOutlined sx={{ fontSize: '15px !important' }} />}
+          endIcon={<ExpandMore sx={{ fontSize: '16px !important' }} />}
+          onClick={(e) => setDtrOptionsAnchor(e.currentTarget)}
           className="no-print"
           sx={{
             height: 32,
             fontSize: '0.75rem',
             fontWeight: 700,
             px: 1.5,
-            color: includeBreakDeduction ? '#fff' : T.muted,
-            bgcolor: includeBreakDeduction ? T.accent : '#fff',
-            border: includeBreakDeduction
-              ? `1px solid ${T.accent}`
-              : `1px dashed ${alpha(T.muted, 0.6)}`,
-            boxShadow: includeBreakDeduction
-              ? `0 2px 8px ${alpha(T.accent, 0.3)}`
-              : 'none',
-            '&:hover': {
-              bgcolor: includeBreakDeduction ? T.accentDark : alpha('#000', 0.04),
-              border: includeBreakDeduction
-                ? `1px solid ${T.accentDark}`
-                : `1px dashed ${T.muted}`,
-            },
+            color: T.accent,
+            bgcolor: '#fff',
+            borderColor: T.accent,
+            '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
           }}
         >
-          Break 1:00: {includeBreakDeduction ? 'ON' : 'OFF'}
+          DTR Options
         </AccentButton>
       </span>
     </Tooltip>
@@ -4690,105 +5014,8 @@ const DailyTimeRecordFaculty = ({
         {printQuincena !== 'full' ? ` Showing ${printPeriodCaption}.` : ''}
       </Typography>
 
-      {/* ── Official time on DTR (+ optional break time) ── */}
-      <Box
-        className="no-print"
-        sx={{
-          mt: 2,
-          mb: 0.5,
-          borderRadius: '8px',
-          border: `1px solid ${showOfficialTimeOnDtr ? T.accent : T.accentBorder}`,
-          bgcolor: showOfficialTimeOnDtr ? alpha(T.accent, 0.06) : 'transparent',
-          // The filter panel is a fixed-height flex column; keep this card
-          // at its natural height instead of letting it collapse.
-          flexShrink: 0,
-          transition: 'all 0.15s ease',
-          '&:hover': { border: `1px solid ${T.accent}` },
-        }}
-      >
-        <Box
-          onClick={() => setShowOfficialTimeOnDtr((v) => !v)}
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 0.75,
-            px: 1,
-            py: 0.75,
-            borderRadius: '8px 8px 0 0',
-            cursor: 'pointer',
-            '&:hover': { bgcolor: alpha(T.accent, 0.05) },
-          }}
-        >
-          <Checkbox
-            size="small"
-            checked={showOfficialTimeOnDtr}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setShowOfficialTimeOnDtr(e.target.checked)}
-            sx={{
-              p: 0,
-              color: alpha(T.accent, 0.5),
-              '&.Mui-checked': { color: T.accent },
-            }}
-          />
-          <Typography
-            sx={{
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              color: showOfficialTimeOnDtr ? T.accent : T.text,
-              lineHeight: 1.3,
-              userSelect: 'none',
-            }}
-          >
-            Show official time on DTR
-          </Typography>
-        </Box>
-        {/* Break time only appears inside the official time lines, so the
-            switch stays visible but is disabled while official time is off. */}
-        <Box
-          onClick={() => {
-            if (showOfficialTimeOnDtr) setShowOfficialBreaktimeOnDtr((v) => !v);
-          }}
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 1,
-            pl: 3.75,
-            pr: 0.5,
-            py: 0.25,
-            borderTop: `1px dashed ${alpha(T.accent, 0.25)}`,
-            cursor: showOfficialTimeOnDtr ? 'pointer' : 'default',
-            opacity: showOfficialTimeOnDtr ? 1 : 0.5,
-          }}
-        >
-          <Typography
-            sx={{
-              fontSize: '0.72rem',
-              fontWeight: 500,
-              color:
-                showOfficialTimeOnDtr && showOfficialBreaktimeOnDtr
-                  ? T.text
-                  : T.muted,
-              userSelect: 'none',
-            }}
-          >
-            Include break time
-          </Typography>
-          <Switch
-            size="small"
-            disabled={!showOfficialTimeOnDtr}
-            checked={showOfficialBreaktimeOnDtr}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setShowOfficialBreaktimeOnDtr(e.target.checked)}
-            sx={{
-              '& .MuiSwitch-switchBase.Mui-checked': { color: T.accent },
-              '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
-                bgcolor: T.accent,
-              },
-            }}
-          />
-        </Box>
-      </Box>
+      {/* Official time on DTR is toggled with the DTR option buttons
+          (next to Indicators / Deductions). */}
 
       {/* Batch load scope — only these employees are loaded for the month.
           Compact 2-column layout so the filter panel fits without scrolling. */}
@@ -4875,18 +5102,18 @@ const DailyTimeRecordFaculty = ({
             >
               Search
             </AccentButton>
-            {batchSearchPending && !loadingAllUsers && startDate && endDate && (
+            {/* {batchSearchPending && !loadingAllUsers && startDate && endDate && (
               <Typography sx={{ fontSize: '0.66rem', color: T.accent, fontWeight: 600, mt: 0.5, lineHeight: 1.35 }}>
                 {allUsersDTR.length
                   ? 'Filters changed — click Search to load them.'
                   : 'Click Search to load the batch.'}
               </Typography>
-            )}
+            )} */}
           </Box>
         );
       })()}
 
-      {viewMode === 'multiple' && (
+      {/* {viewMode === 'multiple' && (
         <Box
           sx={{
             mt: 2,
@@ -4927,7 +5154,7 @@ const DailyTimeRecordFaculty = ({
             </Typography>
           )}
         </Box>
-      )}
+      )} */}
 
       {/* Individual-only: employee number field */}
       {viewMode === 'single' && (
@@ -4981,6 +5208,7 @@ const DailyTimeRecordFaculty = ({
         showDelayMs={printingAll || singlePrintLoading ? 0 : 150}
       />
       {renderIndicatorMenu()}
+      {renderDtrOptionsMenu()}
       <Snackbar
         open={snackbar.open}
         autoHideDuration={5000}
@@ -5595,9 +5823,7 @@ const DailyTimeRecordFaculty = ({
                               }}
                             >
                               {renderIndicatorsButton()}
-                              {renderDeductionsButton()}
-                              {renderBreakDeductionButton()}
-                              {renderDeductionDayHoursButton()}
+                              {renderDtrOptionsButton()}
                               <Tooltip
                                 placement="top"
                                 title={
@@ -5937,7 +6163,7 @@ const DailyTimeRecordFaculty = ({
                                 </Typography>
                               )}
                             </Box>
-                            <Box sx={{ display: 'flex', gap: 1 }}>
+                            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                               <Tooltip
                                 title="Reload all users DTR"
                                 placement="top"
@@ -5963,27 +6189,6 @@ const DailyTimeRecordFaculty = ({
                                   <Refresh sx={{ fontSize: 16 }} />
                                 </IconButton>
                               </Tooltip>
-                              {selectedUsers.size > 0 && (
-                                <AccentButton
-                                  variant="contained"
-                                  size="small"
-                                  startIcon={
-                                    <PrintIcon
-                                      sx={{ fontSize: '13px !important' }}
-                                    />
-                                  }
-                                  onClick={handleBulkPrint}
-                                  sx={{
-                                    fontSize: '0.78rem',
-                                    bgcolor: T.accent,
-                                    color: '#fff',
-                                    boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}`,
-                                    '&:hover': { bgcolor: T.accentDark },
-                                  }}
-                                >
-                                  Bulk Print ({selectedUsers.size})
-                                </AccentButton>
-                              )}
                             </Box>
                           </Box>
                         </Box>
@@ -6016,7 +6221,7 @@ const DailyTimeRecordFaculty = ({
                                     setSearchQuery(e.target.value);
                                     setCurrentPage(1);
                                   }}
-                                  sx={{ flex: 1, minWidth: 200 }}
+                                  sx={{ flex: '2 1 240px', minWidth: 200 }}
                                   InputProps={{
                                     startAdornment: (
                                       <InputAdornment position="start">
@@ -6048,7 +6253,7 @@ const DailyTimeRecordFaculty = ({
                                 />
                                 <FormControl
                                   size="small"
-                                  sx={{ minWidth: 130 }}
+                                  sx={{ flex: '1 1 130px', minWidth: 120 }}
                                 >
                                   <Select
                                     value={recordFilter}
@@ -6089,12 +6294,12 @@ const DailyTimeRecordFaculty = ({
                                   allLabel="All Depts"
                                   fontSize="0.82rem"
                                   fullWidth={false}
-                                  sx={{ width: 160 }}
+                                  sx={{ flex: '1 1 150px', minWidth: 140 }}
                                   inputSx={selectSx}
                                 />
                                 <FormControl
                                   size="small"
-                                  sx={{ minWidth: 160 }}
+                                  sx={{ flex: '1 1 160px', minWidth: 150 }}
                                 >
                                   <Select
                                     value={employmentCategoryFilter}
@@ -6143,6 +6348,49 @@ const DailyTimeRecordFaculty = ({
                                     ))}
                                   </Select>
                                 </FormControl>
+                                <FormControl
+                                  size="small"
+                                  sx={{ flex: '1 1 150px', minWidth: 140 }}
+                                >
+                                  <Select
+                                    value={registrationStatusFilter}
+                                    onChange={(e) => {
+                                      setRegistrationStatusFilter(
+                                        e.target.value,
+                                      );
+                                      setCurrentPage(1);
+                                    }}
+                                    sx={selectSx}
+                                    displayEmpty
+                                    renderValue={(v) => v || 'All Status'}
+                                  >
+                                    <MenuItem
+                                      value=""
+                                      sx={{ fontSize: '0.82rem' }}
+                                    >
+                                      All Status
+                                    </MenuItem>
+                                    <MenuItem
+                                      value="Registered"
+                                      sx={{ fontSize: '0.82rem' }}
+                                    >
+                                      🟢 Registered (
+                                      {registrationStatusCounts['Registered']})
+                                    </MenuItem>
+                                    <MenuItem
+                                      value="Not Registered"
+                                      sx={{ fontSize: '0.82rem' }}
+                                    >
+                                      🟠 Not Registered (
+                                      {
+                                        registrationStatusCounts[
+                                          'Not Registered'
+                                        ]
+                                      }
+                                      )
+                                    </MenuItem>
+                                  </Select>
+                                </FormControl>
                               </Box>
                               <Box
                                 sx={{
@@ -6186,161 +6434,6 @@ const DailyTimeRecordFaculty = ({
                                     ),
                                   )}
                                 </Box>
-                                <FormControl
-                                  size="small"
-                                  sx={{ minWidth: 160 }}
-                                >
-                                  <Select
-                                    value={registrationStatusFilter}
-                                    onChange={(e) => {
-                                      setRegistrationStatusFilter(
-                                        e.target.value,
-                                      );
-                                      setCurrentPage(1);
-                                    }}
-                                    sx={selectSx}
-                                    displayEmpty
-                                    renderValue={(v) => v || 'All Status'}
-                                  >
-                                    <MenuItem
-                                      value=""
-                                      sx={{ fontSize: '0.82rem' }}
-                                    >
-                                      All Status
-                                    </MenuItem>
-                                    <MenuItem
-                                      value="Registered"
-                                      sx={{ fontSize: '0.82rem' }}
-                                    >
-                                      🟢 Registered (
-                                      {registrationStatusCounts['Registered']})
-                                    </MenuItem>
-                                    <MenuItem
-                                      value="Not Registered"
-                                      sx={{ fontSize: '0.82rem' }}
-                                    >
-                                      🟠 Not Registered (
-                                      {
-                                        registrationStatusCounts[
-                                          'Not Registered'
-                                        ]
-                                      }
-                                      )
-                                    </MenuItem>
-                                  </Select>
-                                </FormControl>
-                                <FormControl size="small" sx={{ minWidth: 80 }}>
-                                  <Select
-                                    value={rowsPerPage}
-                                    onChange={(e) => {
-                                      setRowsPerPage(Number(e.target.value));
-                                      setCurrentPage(1);
-                                    }}
-                                    sx={selectSx}
-                                  >
-                                    {[5, 10, 20, 50, 100].map((n) => (
-                                      <MenuItem
-                                        key={n}
-                                        value={n}
-                                        sx={{ fontSize: '0.82rem' }}
-                                      >
-                                        {n} rows
-                                      </MenuItem>
-                                    ))}
-                                  </Select>
-                                </FormControl>
-                                <Box
-                                  sx={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 0.75,
-                                    ml: 'auto',
-                                  }}
-                                >
-                                  {[
-                                    {
-                                      label: '«',
-                                      fn: () => goToPage(1),
-                                      dis: currentPage === 1,
-                                    },
-                                    {
-                                      label: '‹',
-                                      fn: () => goToPage(currentPage - 1),
-                                      dis: currentPage === 1,
-                                    },
-                                  ].map(({ label, fn, dis }) => (
-                                    <IconButton
-                                      key={label}
-                                      size="small"
-                                      onClick={fn}
-                                      disabled={dis}
-                                      sx={{
-                                        width: 28,
-                                        height: 28,
-                                        color: T.accent,
-                                        border: `1px solid ${T.accentBorder}`,
-                                        borderRadius: '6px',
-                                        '&:disabled': { opacity: 0.35 },
-                                      }}
-                                    >
-                                      <Typography
-                                        sx={{
-                                          fontSize: '0.8rem',
-                                          lineHeight: 1,
-                                        }}
-                                      >
-                                        {label}
-                                      </Typography>
-                                    </IconButton>
-                                  ))}
-                                  <Typography
-                                    sx={{
-                                      fontSize: '0.75rem',
-                                      fontWeight: 600,
-                                      color: T.muted,
-                                      minWidth: 60,
-                                      textAlign: 'center',
-                                    }}
-                                  >
-                                    {currentPage} / {totalPageCount}
-                                  </Typography>
-                                  {[
-                                    {
-                                      label: '›',
-                                      fn: () => goToPage(currentPage + 1),
-                                      dis: currentPage === totalPageCount,
-                                    },
-                                    {
-                                      label: '»',
-                                      fn: () => goToPage(totalPageCount),
-                                      dis: currentPage === totalPageCount,
-                                    },
-                                  ].map(({ label, fn, dis }) => (
-                                    <IconButton
-                                      key={label}
-                                      size="small"
-                                      onClick={fn}
-                                      disabled={dis}
-                                      sx={{
-                                        width: 28,
-                                        height: 28,
-                                        color: T.accent,
-                                        border: `1px solid ${T.accentBorder}`,
-                                        borderRadius: '6px',
-                                        '&:disabled': { opacity: 0.35 },
-                                      }}
-                                    >
-                                      <Typography
-                                        sx={{
-                                          fontSize: '0.8rem',
-                                          lineHeight: 1,
-                                        }}
-                                      >
-                                        {label}
-                                      </Typography>
-                                    </IconButton>
-                                  ))}
-                                </Box>
                               </Box>
                             </Box>
 
@@ -6358,7 +6451,7 @@ const DailyTimeRecordFaculty = ({
                                 sx={{
                                   tableLayout: 'fixed',
                                   width: '100%',
-                                  minWidth: 800,
+                                  minWidth: 1150,
                                 }}
                               >
                                 <TableHead>
@@ -6416,6 +6509,7 @@ const DailyTimeRecordFaculty = ({
                                       'Full Name',
                                       'Department',
                                       'Category',
+                                      'Official Time',
                                       'Registration',
                                       'Print Status',
                                       'Action',
@@ -6425,6 +6519,9 @@ const DailyTimeRecordFaculty = ({
                                         sx={{
                                           minWidth:
                                             h === 'Full Name' ? 200 : 80,
+                                          ...(h === 'Action' && { width: 100 }),
+                                          ...(h === 'Category' && { width: 200 }),
+                                          ...(h === 'Official Time' && { width: 230 }),
                                         }}
                                       >
                                         {h}
@@ -6541,7 +6638,7 @@ const DailyTimeRecordFaculty = ({
                                             </Typography>
                                           )}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell sx={{ overflow: 'hidden' }}>
                                           {isLoading ? (
                                             '—'
                                           ) : (() => {
@@ -6567,10 +6664,92 @@ const DailyTimeRecordFaculty = ({
                                                     fontWeight: 600,
                                                     fontSize: '0.68rem',
                                                     height: 20,
-                                                    maxWidth: 220,
+                                                    maxWidth: '100%',
                                                   }}
                                                 />
                                               </Tooltip>
+                                            );
+                                          })()}
+                                        </TableCell>
+                                        <TableCell
+                                          // Whole cell opens the exact official time (eye icon is the visual cue)
+                                          onClick={
+                                            isLoading ||
+                                            batchOfficialTimesMap[String(user.employeeNumber)] === undefined
+                                              ? undefined
+                                              : () => openOfficialTimeDetail(user)
+                                          }
+                                          sx={{
+                                            py: 0.75,
+                                            ...(!isLoading &&
+                                              batchOfficialTimesMap[String(user.employeeNumber)] !== undefined && {
+                                                cursor: 'pointer',
+                                                transition: 'background 0.12s',
+                                                '&:hover': { bgcolor: T.accentHover },
+                                                '&:hover .ot-view-icon': { bgcolor: T.accent, color: '#fff' },
+                                              }),
+                                          }}
+                                        >
+                                          {(() => {
+                                            const dayMap =
+                                              batchOfficialTimesMap[
+                                                String(user.employeeNumber)
+                                              ];
+                                            // Not fetched yet (rest of batch still loading)
+                                            if (isLoading || dayMap === undefined) {
+                                              return (
+                                                <Typography sx={{ fontSize: '0.72rem', color: T.faint }}>
+                                                  —
+                                                </Typography>
+                                              );
+                                            }
+                                            const rows = summarizeOfficialTime(dayMap);
+                                            // Schedule text on the left, view icon on the right
+                                            // (same style as the Action column buttons).
+                                            return (
+                                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                  {rows.length ? (
+                                                    rows.map((r) => (
+                                                      <Box key={r.days} sx={{ lineHeight: 1.25, '& + &': { mt: 0.4 } }}>
+                                                        <Typography component="div" sx={{ fontSize: '0.72rem', color: T.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                          <Box component="span" sx={{ fontWeight: 700, color: T.accent, mr: 0.75 }}>
+                                                            {r.days}
+                                                          </Box>
+                                                          {r.time}
+                                                        </Typography>
+                                                        {r.brk && (
+                                                          <Typography component="div" sx={{ fontSize: '0.66rem', color: T.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                            Break {r.brk}
+                                                          </Typography>
+                                                        )}
+                                                      </Box>
+                                                    ))
+                                                  ) : (
+                                                    <Typography sx={{ fontSize: '0.72rem', color: '#b26a00', fontStyle: 'italic', fontWeight: 600 }}>
+                                                      No schedule
+                                                    </Typography>
+                                                  )}
+                                                </Box>
+                                                <Tooltip title="View official time" placement="top">
+                                                  <IconButton
+                                                    size="small"
+                                                    className="ot-view-icon"
+                                                    aria-label="View official time"
+                                                    sx={{
+                                                      flexShrink: 0,
+                                                      color: T.accent,
+                                                      bgcolor: T.accentFaint,
+                                                      '&:hover': { bgcolor: T.accentHover },
+                                                      borderRadius: '6px',
+                                                      width: 28,
+                                                      height: 28,
+                                                    }}
+                                                  >
+                                                    <Visibility sx={{ fontSize: 14 }} />
+                                                  </IconButton>
+                                                </Tooltip>
+                                              </Box>
                                             );
                                           })()}
                                         </TableCell>
@@ -6632,6 +6811,29 @@ const DailyTimeRecordFaculty = ({
                                           {isLoading ? (
                                             '—'
                                           ) : (
+                                            <Box sx={{ display: 'flex', gap: 0.5 }}>
+                                            <Tooltip title="View DTR">
+                                              <IconButton
+                                                size="small"
+                                                onClick={() =>
+                                                  openBulkPreview([user])
+                                                }
+                                                sx={{
+                                                  color: T.accent,
+                                                  bgcolor: T.accentFaint,
+                                                  '&:hover': {
+                                                    bgcolor: T.accentHover,
+                                                  },
+                                                  borderRadius: '6px',
+                                                  width: 28,
+                                                  height: 28,
+                                                }}
+                                              >
+                                                <Visibility
+                                                  sx={{ fontSize: 14 }}
+                                                />
+                                              </IconButton>
+                                            </Tooltip>
                                             <Tooltip
                                               title={
                                                 isPrinted
@@ -6660,6 +6862,7 @@ const DailyTimeRecordFaculty = ({
                                                 />
                                               </IconButton>
                                             </Tooltip>
+                                            </Box>
                                           )}
                                         </TableCell>
                                       </TableRow>
@@ -6719,37 +6922,104 @@ const DailyTimeRecordFaculty = ({
                                 }}
                               >
                                 {renderIndicatorsButton()}
-                                {renderDeductionsButton()}
-                                {renderBreakDeductionButton()}
-                                {renderDeductionDayHoursButton()}
-                                <FormControl
-                                  size="small"
-                                  sx={{ minWidth: 130, bgcolor: '#fff' }}
+                                {renderDtrOptionsButton()}
+                              </Box>
+                              <Box
+                                sx={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 1.5,
+                                  ml: 'auto',
+                                }}
+                              >
+                                {/* Tick the first N employees in the current (filtered) list */}
+                                <AccentButton
+                                  variant="outlined"
+                                  disabled={!filteredUsers.length}
+                                  onClick={(e) => setSelectMenuAnchor(e.currentTarget)}
+                                  aria-haspopup="menu"
+                                  aria-expanded={selectMenuAnchor ? 'true' : 'false'}
+                                  startIcon={<PlaylistAddCheck sx={{ fontSize: '18px !important' }} />}
+                                  endIcon={<ExpandMore sx={{ fontSize: '16px !important' }} />}
+                                  sx={{
+                                    height: 36,
+                                    px: 1.75,
+                                    fontSize: '0.8rem',
+                                    fontWeight: 700,
+                                    color: T.accent,
+                                    borderColor: T.accentBorder,
+                                    bgcolor: '#fff',
+                                    '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
+                                  }}
                                 >
-                                  <Select
-                                    value=""
-                                    onChange={(e) => {
-                                      const v = e.target.value;
-                                      if (v === 'none') return;
-                                      v === 'all'
-                                        ? handleAutoSelectFirstN('all')
-                                        : handleAutoSelectFirstN(Number(v));
+                                  Select employees
+                                </AccentButton>
+                                <Menu
+                                  anchorEl={selectMenuAnchor}
+                                  open={Boolean(selectMenuAnchor)}
+                                  onClose={() => setSelectMenuAnchor(null)}
+                                  anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+                                  transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                                  PaperProps={{ sx: { mb: 0.75, borderRadius: 2, minWidth: 170 } }}
+                                >
+                                  {[10, 20, 50, BULK_DTR_LIMIT].map((n) => (
+                                    <MenuItem
+                                      key={n}
+                                      onClick={() => {
+                                        handleAutoSelectFirstN(n);
+                                        setSelectMenuAnchor(null);
+                                      }}
+                                      sx={{ fontSize: '0.8rem' }}
+                                    >
+                                      First {n} employees
+                                      {n === BULK_DTR_LIMIT && (
+                                        <Box component="span" sx={{ ml: 0.75, color: T.faint, fontSize: '0.72rem' }}>
+                                          (max)
+                                        </Box>
+                                      )}
+                                    </MenuItem>
+                                  ))}
+                                  <Divider />
+                                  <MenuItem
+                                    disabled={selectedUsers.size === 0}
+                                    onClick={() => {
+                                      setSelectedUsers(new Set());
+                                      setSelectMenuAnchor(null);
                                     }}
-                                    displayEmpty
-                                    renderValue={() => 'Quick select…'}
-                                    sx={selectSx}
+                                    sx={{ fontSize: '0.8rem', color: T.muted }}
                                   >
-                                    <MenuItem value="none">
-                                      <em>Choose</em>
-                                    </MenuItem>
-                                    <MenuItem value={10}>First 10</MenuItem>
-                                    <MenuItem value={20}>First 20</MenuItem>
-                                    <MenuItem value={50}>First 50</MenuItem>
-                                    <MenuItem value={100}>
-                                      First 100 (max)
-                                    </MenuItem>
-                                  </Select>
-                                </FormControl>
+                                    Clear selection
+                                  </MenuItem>
+                                </Menu>
+                                <Tooltip
+                                  title="View the selected employees' DTRs one by one"
+                                  placement="top"
+                                >
+                                  <span>
+                                    <AccentButton
+                                      variant="outlined"
+                                      onClick={handleBatchView}
+                                      disabled={selectedUsers.size === 0}
+                                      startIcon={
+                                        <Visibility sx={{ fontSize: '16px !important' }} />
+                                      }
+                                      sx={{
+                                        // Same size as "Select employees" / "Bulk Print"
+                                        height: 36,
+                                        px: 1.75,
+                                        fontSize: '0.8rem',
+                                        fontWeight: 700,
+                                        color: T.accent,
+                                        borderColor: T.accentBorder,
+                                        bgcolor: '#fff',
+                                        '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
+                                        '&.Mui-disabled': { bgcolor: '#fff', opacity: 0.5 },
+                                      }}
+                                    >
+                                      View ({selectedUsers.size})
+                                    </AccentButton>
+                                  </span>
+                                </Tooltip>
                                 <AccentButton
                                   variant="contained"
                                   onClick={handleBulkPrint}
@@ -6760,6 +7030,11 @@ const DailyTimeRecordFaculty = ({
                                     />
                                   }
                                   sx={{
+                                    // Same size as "Select employees"
+                                    height: 36,
+                                    px: 1.75,
+                                    fontSize: '0.8rem',
+                                    fontWeight: 700,
                                     bgcolor:
                                       selectedUsers.size > 0
                                         ? T.accent
@@ -6770,18 +7045,120 @@ const DailyTimeRecordFaculty = ({
                                         ? `0 2px 10px ${alpha(T.accent, 0.32)}`
                                         : 'none',
                                     '&:hover': { bgcolor: T.accentDark },
+                                    '&.Mui-disabled': { color: '#fff' },
                                   }}
                                 >
                                   Bulk Print ({selectedUsers.size})
                                 </AccentButton>
+                                {/* Pager: « ‹ Showing [10 ▾] per page · x–y of n › » */}
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                  {[
+                                    { label: '«', title: 'First page', fn: () => goToPage(1), dis: currentPage === 1 },
+                                    { label: '‹', title: 'Previous page', fn: () => goToPage(currentPage - 1), dis: currentPage === 1 },
+                                    null,
+                                    { label: '›', title: 'Next page', fn: () => goToPage(currentPage + 1), dis: currentPage >= totalPageCount },
+                                    { label: '»', title: 'Last page', fn: () => goToPage(totalPageCount), dis: currentPage >= totalPageCount },
+                                  ].map((btn) =>
+                                    btn ? (
+                                      <IconButton
+                                        key={btn.label}
+                                        size="small"
+                                        aria-label={btn.title}
+                                        onClick={btn.fn}
+                                        disabled={btn.dis}
+                                        sx={{
+                                          width: 28,
+                                          height: 28,
+                                          color: T.accent,
+                                          bgcolor: '#fff',
+                                          border: `1px solid ${T.accentBorder}`,
+                                          borderRadius: '6px',
+                                          '&:hover': { bgcolor: T.accentFaint },
+                                          '&:disabled': { opacity: 0.35 },
+                                        }}
+                                      >
+                                        <Typography sx={{ fontSize: '0.8rem', lineHeight: 1 }}>
+                                          {btn.label}
+                                        </Typography>
+                                      </IconButton>
+                                    ) : (
+                                      <Box
+                                        key="showing"
+                                        sx={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: 0.5,
+                                          fontSize: '0.75rem',
+                                          color: T.muted,
+                                          px: 0.75,
+                                          whiteSpace: 'nowrap',
+                                        }}
+                                      >
+                                        {/* The range text is the rows-per-page picker */}
+                                          <Select
+                                            variant="standard"
+                                            disableUnderline
+                                            value={rowsPerPage}
+                                            onChange={(e) => {
+                                              setRowsPerPage(Number(e.target.value));
+                                              setCurrentPage(1);
+                                            }}
+                                            inputProps={{ 'aria-label': 'Rows per page' }}
+                                            renderValue={() =>
+                                              filteredUsers.length > 0
+                                                ? `${Math.min(filteredUsers.length, (currentPage - 1) * rowsPerPage + 1)}–${Math.min(filteredUsers.length, currentPage * rowsPerPage)} of ${filteredUsers.length}`
+                                                : '0 users'
+                                            }
+                                            MenuProps={{
+                                              anchorOrigin: { vertical: 'top', horizontal: 'center' },
+                                              transformOrigin: { vertical: 'bottom', horizontal: 'center' },
+                                            }}
+                                            sx={{
+                                              fontSize: '0.75rem',
+                                              fontWeight: 600,
+                                              color: T.muted,
+                                              borderRadius: '6px',
+                                              '&:hover': { color: T.accent, bgcolor: T.accentFaint },
+                                              '& .MuiSelect-select': {
+                                                py: '2px',
+                                                pl: 0.75,
+                                                pr: '18px !important',
+                                                minHeight: 0,
+                                              },
+                                              '& .MuiSelect-icon': {
+                                                fontSize: 16,
+                                                right: 0,
+                                                color: 'inherit',
+                                              },
+                                            }}
+                                          >
+                                            <ListSubheader
+                                              sx={{
+                                                fontSize: '0.62rem',
+                                                fontWeight: 700,
+                                                letterSpacing: '0.08em',
+                                                textTransform: 'uppercase',
+                                                color: alpha(T.accent, 0.55),
+                                                lineHeight: '28px',
+                                              }}
+                                            >
+                                              Rows per page
+                                            </ListSubheader>
+                                            {[5, 10, 20, 50, 100].map((n) => (
+                                              <MenuItem
+                                                key={n}
+                                                value={n}
+                                                sx={{ fontSize: '0.8rem' }}
+                                              >
+                                                {n} per page
+                                              </MenuItem>
+                                            ))}
+                                          </Select>
+                                      </Box>
+                                    ),
+                                  )}
+                                </Box>
                               </Box>
-                              <Typography
-                                sx={{ fontSize: '0.75rem', color: T.muted }}
-                              >
-                                {filteredUsers.length > 0
-                                  ? `Showing ${Math.min(filteredUsers.length, (currentPage - 1) * rowsPerPage + 1)}–${Math.min(filteredUsers.length, currentPage * rowsPerPage)} of ${filteredUsers.length}`
-                                  : '0 users'}
-                              </Typography>
                             </Box>
                           </>
                         ) : (
@@ -7045,9 +7422,7 @@ const DailyTimeRecordFaculty = ({
                         The full day list still prints. Only times outside this range are blank.
                       </Typography>
                     </Box>
-                    <Box sx={{ minWidth: 280 }}>
-                      {renderPrintPeriodControls()}
-                    </Box>
+                    {renderPrintPeriodControls({ inline: true })}
                   </Box>
                 )}
                 {!printingAll && (
@@ -7093,44 +7468,30 @@ const DailyTimeRecordFaculty = ({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   flexShrink: 0,
-                  flexWrap: 'wrap',
                   gap: 2,
                 }}
               >
-                <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+                {/* Left: DTR options (wrap if narrow) · Right: Download / Print (always visible) */}
+                <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center', flex: 1, minWidth: 0 }}>
                   {renderIndicatorsButton()}
-                  {renderDeductionsButton()}
-                  {renderBreakDeductionButton()}
-                  {renderDeductionDayHoursButton()}
-                  <AccentButton
-                    variant="contained"
-                    onClick={handlePrintAllSelected}
-                    startIcon={
-                      <PrintIcon sx={{ fontSize: '16px !important' }} />
-                    }
-                    sx={{
-                      bgcolor: T.accent,
-                      color: '#fff',
-                      boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
-                      '&:hover': { bgcolor: T.accentDark },
-                    }}
-                  >
-                    Print All
+                  {renderDtrOptionsButton()}
+                  {previewLateStatus && (
                     <Box
-                      component="span"
                       sx={{
-                        ml: 1,
-                        bgcolor: 'rgba(255,255,255,0.25)',
-                        borderRadius: '20px',
-                        px: 1,
-                        py: 0.2,
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 0.75,
+                        color: T.muted,
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
                       }}
                     >
-                      {previewUsers.length}
+                      <CircularProgress size={12} sx={{ color: T.accent }} />
+                      {previewLateStatus}
                     </Box>
-                  </AccentButton>
+                  )}
+                </Box>
+                <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexShrink: 0 }}>
                   <AccentButton
                     variant="outlined"
                     onClick={handleDownloadAllSelected}
@@ -7163,36 +7524,36 @@ const DailyTimeRecordFaculty = ({
                       {previewUsers.length}
                     </Box>
                   </AccentButton>
-                  {previewLateStatus && (
+                  <AccentButton
+                    variant="contained"
+                    onClick={handlePrintAllSelected}
+                    startIcon={
+                      <PrintIcon sx={{ fontSize: '16px !important' }} />
+                    }
+                    sx={{
+                      bgcolor: T.accent,
+                      color: '#fff',
+                      boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
+                      '&:hover': { bgcolor: T.accentDark },
+                    }}
+                  >
+                    Print All
                     <Box
+                      component="span"
                       sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 0.75,
-                        color: T.muted,
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
+                        ml: 1,
+                        bgcolor: 'rgba(255,255,255,0.25)',
+                        borderRadius: '20px',
+                        px: 1,
+                        py: 0.2,
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
                       }}
                     >
-                      <CircularProgress size={12} sx={{ color: T.accent }} />
-                      {previewLateStatus}
+                      {previewUsers.length}
                     </Box>
-                  )}
+                  </AccentButton>
                 </Box>
-                <AccentButton
-                  variant="text"
-                  onClick={() => setPreviewModalOpen(false)}
-                  sx={{
-                    color: T.muted,
-                    '&:hover': {
-                      bgcolor: alpha('#000', 0.04),
-                      transform: 'none',
-                    },
-                    '&:active': { transform: 'none' },
-                  }}
-                >
-                  Close
-                </AccentButton>
               </Box>
             </Dialog>
 
@@ -8136,6 +8497,133 @@ const DailyTimeRecordFaculty = ({
           </Box>
         </Fade>
       )}
+
+      {/* ── Batch: exact official time for one employee (read-only) ── */}
+      <Dialog
+        open={Boolean(otDetail)}
+        onClose={() => setOtDetail(null)}
+        maxWidth="md"
+        fullWidth
+        className="no-print"
+        PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden' } }}
+      >
+        {otDetail && (
+          <>
+            <Box
+              sx={{
+                px: 3,
+                py: 1.75,
+                bgcolor: T.accentFaint,
+                borderBottom: `1px solid ${T.divider}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1.5,
+              }}
+            >
+              <Schedule sx={{ fontSize: 20, color: T.accent }} />
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ fontSize: '0.95rem', fontWeight: 700, color: T.text }}>
+                  {otDetail.user.fullName || 'Official Time'}
+                </Typography>
+                <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>
+                  #{otDetail.user.employeeNumber} · Official time for {printPeriodCaption}
+                </Typography>
+              </Box>
+              <IconButton size="small" onClick={() => setOtDetail(null)}>
+                <Close sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Box>
+            <DialogContent sx={{ p: 2.5 }}>
+              {otDetail.loading ? (
+                <Box sx={{ py: 5, textAlign: 'center' }}>
+                  <CircularProgress size={26} sx={{ color: T.accent }} />
+                </Box>
+              ) : otDetail.error ? (
+                <Alert severity="error">{otDetail.error}</Alert>
+              ) : !otDetail.blocks.length ? (
+                <Alert severity="warning">
+                  No official time schedule covers this period.
+                </Alert>
+              ) : (
+                otDetail.blocks.map((block) => (
+                  <Box key={block.key} sx={{ '& + &': { mt: 2.5 } }}>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+                      {[
+                        block.startDate && block.endDate
+                          ? `${block.startDate} to ${block.endDate}`
+                          : null,
+                        block.academicYear ? `A.Y. ${block.academicYear}` : null,
+                        block.semester || null,
+                      ]
+                        .filter(Boolean)
+                        .map((t) => (
+                          <Chip
+                            key={t}
+                            label={t}
+                            size="small"
+                            sx={{
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              color: T.accent,
+                              bgcolor: alpha(T.accent, 0.07),
+                              border: `1px solid ${T.accentBorder}`,
+                            }}
+                          />
+                        ))}
+                    </Box>
+                    <Box sx={{ overflowX: 'auto', border: `1px solid ${T.divider}`, borderRadius: 2 }}>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow
+                            sx={{
+                              '& .MuiTableCell-head': {
+                                bgcolor: T.accent,
+                                color: '#fff',
+                                fontWeight: 700,
+                                fontSize: '0.72rem',
+                                whiteSpace: 'nowrap',
+                              },
+                            }}
+                          >
+                            <TableCell>Day</TableCell>
+                            {block.columns.map((c) => (
+                              <TableCell key={c.key}>{c.label}</TableCell>
+                            ))}
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {block.days.map((r, i) => (
+                            <TableRow
+                              key={r.day}
+                              sx={{ bgcolor: i % 2 ? T.rowOdd : T.rowEven }}
+                            >
+                              <TableCell sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.accent }}>
+                                {r.day}
+                              </TableCell>
+                              {block.columns.map((c) => (
+                                <TableCell
+                                  key={c.key}
+                                  sx={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}
+                                >
+                                  {isBlankOfficialClock(r[c.key]) ? (
+                                    <Box component="span" sx={{ color: T.faint }}>—</Box>
+                                  ) : (
+                                    r[c.key]
+                                  )}
+                                </TableCell>
+                              ))}
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </Box>
+                  </Box>
+                ))
+              )}
+            </DialogContent>
+          </>
+        )}
+      </Dialog>
 
       {/* ── Sliding hub panels (Official Time / Modification / Computation) ── */}
       <Drawer

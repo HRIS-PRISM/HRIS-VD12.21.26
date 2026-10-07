@@ -684,6 +684,55 @@ ensureDepartmentAssignmentBudgetTarget
     Promise.resolve(),
   );
 
+// Employee numbers can contain letters (part-timers use 'PT2026099C').
+// These columns were INT, which silently stored such IDs as 0. Convert them to
+// VARCHAR, all on utf8mb4_general_ci: once IDs are text, joining two ID columns
+// with different collations fails ("Illegal mix of collations"), which blanked
+// the DTR (attendancerecord.personID vs AttendanceRecordInfo.PersonID).
+// Only alters while a column is still wrong, so a restart does not rebuild the
+// tables. See migrations/alter_employee_id_columns_varchar.sql.
+const ensureEmployeeIdColumnsVarchar = [
+  ['attendancerecord', 'personID', 64, 'NOT NULL'],
+  ['official_time_table', 'person_id', 64, 'NULL DEFAULT NULL'],
+  ['employee_table', 'employee_number', 64, 'NOT NULL'],
+  ['employee_table', 'person_id', 64, 'NULL DEFAULT NULL'],
+  ['employee_salary_grade', 'employeeNumber', 64, 'NOT NULL'],
+  ['plantilla_table', 'employeeNumber', 64, 'NULL DEFAULT NULL'],
+  ['payroll_processing', 'employeeNumber', 64, 'NULL DEFAULT NULL'],
+  ['payroll_processed', 'employeeNumber', 64, 'NULL DEFAULT NULL'],
+  ['citizenship_table', 'person_id', 64, 'NULL DEFAULT NULL'],
+  ['remittance_table', 'employeeNumber', 64, 'NOT NULL'],
+  ['attendancerecordinfo', 'PersonID', 30, 'NOT NULL'],
+  ['dtr_print_history', 'employee_number', 50, 'NOT NULL'],
+  ['payroll_released', 'employeeNumber', 50, 'NOT NULL'],
+];
+ensureEmployeeIdColumnsVarchar.forEach(([table, column, length, nullability]) => {
+  db.query(
+    `SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, COLLATION_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column],
+    (err, rows) => {
+      if (err || !rows.length) return;
+      const { DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, COLLATION_NAME } = rows[0];
+      if (
+        DATA_TYPE === 'varchar' &&
+        CHARACTER_MAXIMUM_LENGTH >= length &&
+        COLLATION_NAME === 'utf8mb4_general_ci'
+      ) return;
+      db.query(
+        `ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` VARCHAR(${Math.max(length, CHARACTER_MAXIMUM_LENGTH || 0)}) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci ${nullability}`,
+        (alterErr) => {
+          if (alterErr) {
+            console.error(`${table}.${column} varchar ensure:`, alterErr.message);
+          } else {
+            console.log(`${table}.${column} converted to VARCHAR (utf8mb4_general_ci)`);
+          }
+        },
+      );
+    },
+  );
+});
+
 db.query('DROP TABLE IF EXISTS dtr_computed_daily_late', (err) => {
   if (err) {
     console.warn('dtr_computed_daily_late drop (optional):', err.message);
