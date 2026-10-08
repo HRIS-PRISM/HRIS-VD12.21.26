@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { isStillShowing } from "../utils/carouselVisibility";
 import React, { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import axios from "axios";
@@ -970,13 +971,8 @@ const formatDateRange = (start, end) => {
 const isEnded = (item) => {
   if (item.isHoliday && (item.status || "").toLowerCase() === "inactive")
     return true;
-  const end = item.date_end || item.date;
-  if (!end) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const endD = new Date(end);
-  endD.setHours(0, 0, 0, 0);
-  return today > endD;
+  // "Active" = still on the slideshows (end date + 7 days).
+  return !isStillShowing(item.date_end || item.date);
 };
 
 // ── Combined items ────────────────────────────────────────────────────────
@@ -1191,7 +1187,12 @@ const renderLeftPanel = () => {
 
       {(isSusp || isHol) && (
         <Box>
-          <FormSectionLabel icon={Info}>Compressed Week (8 hours)</FormSectionLabel>
+          <FormSectionLabel icon={Info}>
+            Compressed Week (8 hours){' '}
+            <Box component="span" sx={{ textTransform: 'none', fontWeight: 500, letterSpacing: 0 }}>
+              (optional)
+            </Box>
+          </FormSectionLabel>
           <CwsScopeCheckboxes
             value={src.cws_scope}
             onChange={(next) => setSrc((p) => ({ ...p, cws_scope: next }))}
@@ -1202,84 +1203,64 @@ const renderLeftPanel = () => {
         </Box>
       )}
 
-      {(isSusp || isHol) && (
-      <Box sx={{ display: "flex", gap: 1 }}>
-      {isSusp && (
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <FormSectionLabel icon={Info}>Applies To</FormSectionLabel>
-          <FormControl fullWidth size="small">
-            <Select
-              value={src.personnel_scope || 'all'}
-              onChange={(e) => setSrc((p) => ({ ...p, personnel_scope: e.target.value }))}
-              sx={compactSelectSx}
-            >
-              <MenuItem value="all" sx={{ fontSize: '0.82rem' }}>All Personnel</MenuItem>
-              <MenuItem value="academic" sx={{ fontSize: '0.82rem' }}>Academic</MenuItem>
-              <MenuItem value="non_teaching" sx={{ fontSize: '0.82rem' }}>Non-Teaching</MenuItem>
-            </Select>
-          </FormControl>
-        </Box>
-      )}
+      {/* Two-column rows.
+          Suspension: Applies To | Branch, then Suspension Type | Effective From.
+          Holiday:    Branch | Holiday Type, then Effective From (partial) | Status. */}
+      {(isSusp || isHol) && (() => {
+        const typeKey = isSusp ? "suspension_type" : "holiday_type";
+        const isPartial = src[typeKey] === "partial_day";
+        const col = { flex: 1, minWidth: 0 };
+        const row = { display: "flex", gap: 1 };
 
-      {(isSusp || isHol) && (
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <FormSectionLabel icon={Info}>Branch / Campus</FormSectionLabel>
-          <FormControl fullWidth size="small">
-            <Select
-              value={src.branch ?? 'all'}
-              onChange={(e) => setSrc((p) => ({ ...p, branch: e.target.value }))}
-              sx={compactSelectSx}
-            >
-              {BRANCHES.map((b) => (
-                <MenuItem
-                  key={b.code === null ? 'all' : String(b.code)}
-                  value={b.code === null ? 'all' : String(b.code)}
-                  sx={{ fontSize: '0.82rem' }}
-                >
-                  {b.label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </Box>
-      )}
-      </Box>
-      )}
-
-      {isSusp && (
-        <Box>
-          <FormSectionLabel icon={Info}>Suspension Type</FormSectionLabel>
-          <FormControl fullWidth size="small">
-            <Select
-              value={src.suspension_type || 'whole_day'}
-              onChange={(e) =>
-                setSrc((p) => ({
-                  ...p,
-                  suspension_type: e.target.value,
-                  // whole_day never carries an effective_time
-                  effective_time: e.target.value === 'whole_day' ? '' : p.effective_time,
-                }))
-              }
-              sx={compactSelectSx}
-            >
-              <MenuItem value="whole_day" sx={{ fontSize: '0.82rem' }}>Whole Day</MenuItem>
-              <MenuItem value="partial_day" sx={{ fontSize: '0.82rem' }}>Partial Day</MenuItem>
-            </Select>
-          </FormControl>
-        </Box>
-      )}
-
-      {isHol && (
-        <Box sx={{ display: "flex", gap: 1 }}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <FormSectionLabel icon={Info}>Holiday Type</FormSectionLabel>
+        const appliesField = (
+          <Box sx={col}>
+            <FormSectionLabel icon={Info}>Applies To</FormSectionLabel>
             <FormControl fullWidth size="small">
               <Select
-                value={src.holiday_type || 'whole_day'}
+                value={src.personnel_scope || 'all'}
+                onChange={(e) => setSrc((p) => ({ ...p, personnel_scope: e.target.value }))}
+                sx={compactSelectSx}
+              >
+                <MenuItem value="all" sx={{ fontSize: '0.82rem' }}>All Personnel</MenuItem>
+                <MenuItem value="academic" sx={{ fontSize: '0.82rem' }}>Academic</MenuItem>
+                <MenuItem value="non_teaching" sx={{ fontSize: '0.82rem' }}>Non-Teaching</MenuItem>
+              </Select>
+            </FormControl>
+          </Box>
+        );
+        const branchField = (
+          <Box sx={col}>
+            <FormSectionLabel icon={Info}>Branch / Campus</FormSectionLabel>
+            <FormControl fullWidth size="small">
+              <Select
+                value={src.branch ?? 'all'}
+                onChange={(e) => setSrc((p) => ({ ...p, branch: e.target.value }))}
+                sx={compactSelectSx}
+              >
+                {BRANCHES.map((br) => (
+                  <MenuItem
+                    key={br.code === null ? 'all' : String(br.code)}
+                    value={br.code === null ? 'all' : String(br.code)}
+                    sx={{ fontSize: '0.82rem' }}
+                  >
+                    {br.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Box>
+        );
+        const typeField = (
+          <Box sx={col}>
+            <FormSectionLabel icon={Info}>{isSusp ? "Suspension Type" : "Holiday Type"}</FormSectionLabel>
+            <FormControl fullWidth size="small">
+              <Select
+                value={src[typeKey] || 'whole_day'}
                 onChange={(e) =>
                   setSrc((p) => ({
                     ...p,
-                    holiday_type: e.target.value,
+                    [typeKey]: e.target.value,
+                    // whole_day never carries an effective_time
                     effective_time: e.target.value === 'whole_day' ? '' : p.effective_time,
                   }))
                 }
@@ -1290,53 +1271,49 @@ const renderLeftPanel = () => {
               </Select>
             </FormControl>
           </Box>
-          {src.holiday_type === 'partial_day' && (
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <FormSectionLabel icon={Info}>Effective From</FormSectionLabel>
-              <FieldInput
-                fullWidth size="small" type="time"
-                value={src.effective_time || ''}
-                onChange={(e) => setSrc((p) => ({ ...p, effective_time: e.target.value }))}
-                InputLabelProps={{ shrink: true }}
-              />
+        );
+        const effectiveField = (
+          <Box sx={col}>
+            <FormSectionLabel icon={Info}>Effective From</FormSectionLabel>
+            <FieldInput
+              fullWidth size="small" type="time"
+              value={src.effective_time || ''}
+              onChange={(e) => setSrc((p) => ({ ...p, effective_time: e.target.value }))}
+              InputLabelProps={{ shrink: true }}
+            />
+          </Box>
+        );
+        const statusField = (
+          <Box sx={col}>
+            <FormSectionLabel icon={Info}>Status</FormSectionLabel>
+            <FormControl fullWidth size="small">
+              <Select name="status" value={src.status} onChange={onChange} sx={compactSelectSx}>
+                <MenuItem value="Active" sx={{ fontSize: "0.82rem" }}>Active</MenuItem>
+                <MenuItem value="Inactive" sx={{ fontSize: "0.82rem" }}>Inactive</MenuItem>
+              </Select>
+            </FormControl>
+          </Box>
+        );
+
+        return isSusp ? (
+          <>
+            <Box sx={row}>{appliesField}{branchField}</Box>
+            <Box sx={row}>
+              {typeField}
+              {isPartial && effectiveField}
             </Box>
-          )}
-        </Box>
-      )}
-
-      {isSusp && src.suspension_type === 'partial_day' && (
-        <Box>
-          <FormSectionLabel icon={Info}>Effective From</FormSectionLabel>
-          <FieldInput
-            fullWidth size="small" type="time"
-            value={src.effective_time || ''}
-            onChange={(e) => setSrc((p) => ({ ...p, effective_time: e.target.value }))}
-            InputLabelProps={{ shrink: true }}
-          />
-        </Box>
-      )}
-
-      {/* Status (holiday only) */}
-      {isHol && (
-        <Box>
-          <FormSectionLabel icon={Info}>Status</FormSectionLabel>
-          <FormControl fullWidth size="small">
-            <Select
-              name="status"
-              value={src.status}
-              onChange={onChange}
-              sx={compactSelectSx}
-            >
-              <MenuItem value="Active" sx={{ fontSize: "0.82rem" }}>
-                Active
-              </MenuItem>
-              <MenuItem value="Inactive" sx={{ fontSize: "0.82rem" }}>
-                Inactive
-              </MenuItem>
-            </Select>
-          </FormControl>
-        </Box>
-      )}
+          </>
+        ) : (
+          <>
+            <Box sx={row}>{branchField}{typeField}</Box>
+            {/* Status is full width unless Effective From needs a partner */}
+            <Box sx={row}>
+              {isPartial && effectiveField}
+              {statusField}
+            </Box>
+          </>
+        );
+      })()}
 
       {/* About */}
       <Box>
