@@ -26,6 +26,13 @@ import LoadingOverlay from '../LoadingOverlay';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { BRANCHES, branchLabel, normalizeBranchCode } from '../../constants/branches';
+import CwsScopeCheckboxes from '../shared/CwsScopeCheckboxes';
+import {
+  CWS_DEFAULT_HOLIDAY_SCOPE,
+  parseCwsScope,
+  serializeCwsScope,
+  cwsScopeLabel,
+} from '../../utils/compressedWeekAdjustment';
 
 // Get auth headers function
 const getAuthHeaders = () => {
@@ -48,6 +55,7 @@ const Holiday = () => {
     status: "Active",
     branch: "all",
     image: null,
+    cws_scope: [...CWS_DEFAULT_HOLIDAY_SCOPE],
   });
 
   const [editingId, setEditingId] = useState(null);
@@ -241,13 +249,14 @@ const Holiday = () => {
           ? "all"
           : String(newHoliday.branch),
       );
+      formData.append("cws_scope", serializeCwsScope(newHoliday.cws_scope));
       if (newHoliday.image) formData.append("image", newHoliday.image);
 
       await axios.post(`${API_BASE_URL}/holiday`, formData, {
         headers: { Authorization: getAuthHeaders().headers.Authorization },
       });
       fetchHoliday();
-      setNewHoliday({ title: "", about: "", date_start: "", date_end: "", status: "Active", branch: "all", image: null });
+      setNewHoliday({ title: "", about: "", date_start: "", date_end: "", status: "Active", branch: "all", image: null, cws_scope: [...CWS_DEFAULT_HOLIDAY_SCOPE] });
       setSuccessAction("create");
       setSuccessOpen(true);
       setLoading(false);
@@ -271,6 +280,7 @@ const Holiday = () => {
           ? "all"
           : String(normalizeBranchCode(item.branch) ?? "all"),
       image: item.image || null,
+      cws_scope: parseCwsScope(item.cws_scope),
     });
     setIsEditingHoliday(false);
     setOpenEditModal(true);
@@ -301,6 +311,7 @@ const Holiday = () => {
           ? "all"
           : String(editForm.branch),
       );
+      payload.append("cws_scope", serializeCwsScope(editForm.cws_scope));
       if (editForm.image && editForm.image instanceof File) {
         payload.append("image", editForm.image);
       }
@@ -627,6 +638,16 @@ const Holiday = () => {
                   </FormControl>
                 </Grid>
                 <Grid item xs={12}>
+                  <Typography variant="subtitle2" sx={{ mb: 0.5, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
+                    Compressed week (8 hours)
+                  </Typography>
+                  <CwsScopeCheckboxes
+                    value={newHoliday.cws_scope}
+                    onChange={(next) => setNewHoliday({ ...newHoliday, cws_scope: next })}
+                    accent={accentColor}
+                  />
+                </Grid>
+                <Grid item xs={12}>
                   <Typography variant="subtitle2" sx={{ mb: 1, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
                     Picture (optional) — shown in announcements & carousel
                   </Typography>
@@ -791,6 +812,15 @@ const Holiday = () => {
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ color: settings?.textPrimaryColor || '#6D2323', width: "20%" }}>
                               {item.title || item.description}
+                              {parseCwsScope(item.cws_scope).length > 0 && (
+                                <Tooltip title={`Compressed week (8 hrs): ${cwsScopeLabel(item.cws_scope)}`}>
+                                  <Chip
+                                    label="8-hr week"
+                                    size="small"
+                                    sx={{ ml: 1, height: 20, fontSize: '0.68rem', fontWeight: 700, bgcolor: alpha('#ed6c02', 0.12), color: '#b45309' }}
+                                  />
+                                </Tooltip>
+                              )}
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ color: settings?.textPrimaryColor || '#6D2323', width: "18%" }}>
                               {(item.about || "").slice(0, 50)}{(item.about && item.about.length > 50) ? "…" : ""}
@@ -936,6 +966,10 @@ const Holiday = () => {
                   <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Branch</Typography>
                   <Typography variant="body1" sx={{ mt: 0.5 }}>{branchLabel(editForm.branch === "all" ? null : editForm.branch)}</Typography>
                 </Grid>
+                <Grid item xs={12}>
+                  <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Compressed Week (8 hours)</Typography>
+                  <Typography variant="body1" sx={{ mt: 0.5 }}>{cwsScopeLabel(editForm.cws_scope) || "Off"}</Typography>
+                </Grid>
                 {editForm.image && (
                   <Grid item xs={12}>
                     <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Image</Typography>
@@ -1066,6 +1100,16 @@ const Holiday = () => {
                     ))}
                   </Select>
                 </FormControl>
+              </Grid>
+              <Grid item xs={12}>
+                <Typography variant="subtitle2" sx={{ mb: 0.5, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
+                  Compressed week (8 hours)
+                </Typography>
+                <CwsScopeCheckboxes
+                  value={editForm.cws_scope}
+                  onChange={(next) => setEditForm({ ...editForm, cws_scope: next })}
+                  accent={accentColor}
+                />
               </Grid>
               <Grid item xs={12}>
                 {editForm.image && (

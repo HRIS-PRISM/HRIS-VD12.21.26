@@ -49,8 +49,8 @@ Block as BlockIcon,
 AdminPanelSettings as HrIcon,
 AccessTime as FlexiIcon,
 Announcement as AnnouncementIcon,
-FilterList,
 KeyboardArrowUp,
+Apps as SummaryIcon,
 CalendarToday,
 } from "@mui/icons-material";
 import { Zoom, Fab } from "@mui/material";
@@ -59,6 +59,14 @@ import AccessDenied from "./AccessDenied";
 import SuccessfulOverlay from "./SuccessfulOverlay";
 import LoadingOverlay from "./LoadingOverlay";
 import { BRANCHES, branchLabel } from "../constants/branches";
+import { formatSuspensionEffectiveTime } from "../utils/dtrFormatHelpers";
+import CwsScopeCheckboxes from "./shared/CwsScopeCheckboxes";
+import {
+  CWS_DEFAULT_HOLIDAY_SCOPE,
+  serializeCwsScope,
+  parseCwsScope,
+  cwsScopeLabel,
+} from "../utils/compressedWeekAdjustment";
 
 // ─── Theme tokens ───────────────────────────────────────────────────────────
 const T = {
@@ -540,159 +548,116 @@ onSwitchChange,
 </Box>
 );
 
-// ─── Flag badges ────────────────────────────────────────────────────────────
-const FlagBadges = ({ item }) => {
-const chips = [];
-const isHrOnly =
-  item.hr_only === true || item.hr_only === 1 || item.hr_only === "1";
-const isFlexi =
-  item.is_flexi === true || item.is_flexi === 1 || item.is_flexi === "1";
-
-if (isHrOnly) {
-  chips.push(
+// ─── Detail chips ───────────────────────────────────────────────────────────
+// Neutral chips for plain facts (scope, branch, partial time); colored chips
+// only for flags that change behavior (8-hr week, HR Only, Flexi).
+const DetailChip = ({ label, color, icon, title }) => (
+  <Tooltip title={title || ""} disableHoverListener={!title} arrow>
     <Box
-      key="hr"
+      component="span"
       sx={{
         display: "inline-flex",
         alignItems: "center",
         gap: 0.4,
-        px: 1,
-        py: 0.25,
-        borderRadius: "10px",
-        bgcolor: alpha("#1565c0", 0.1),
-        border: "1px solid #1565c0",
+        px: 0.9,
+        py: 0.2,
+        borderRadius: "6px",
+        fontSize: "0.66rem",
+        fontWeight: 600,
+        whiteSpace: "nowrap",
+        color: color || T.muted,
+        bgcolor: color ? alpha(color, 0.1) : "rgba(0,0,0,0.045)",
       }}
     >
-      <HrIcon sx={{ fontSize: 10, color: "#1565c0" }} />
-      <Typography
-        sx={{ fontSize: "0.65rem", fontWeight: 700, color: "#1565c0" }}
-      >
-        HR Only
-      </Typography>
-    </Box>,
-  );
-}
-if (isFlexi) {
-  const label = item.flexi_custom_time
-    ? `Flexi ≤ ${toTimeInput(item.flexi_custom_time)}`
-    : `Flexi +${item.flexi_hours ?? 2}h`;
-  chips.push(
-    <Box
-      key="flexi"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.4,
-        px: 1,
-        py: 0.25,
-        borderRadius: "10px",
-        bgcolor: alpha("#2e7d32", 0.1),
-        border: "1px solid #2e7d32",
-      }}
-    >
-      <FlexiIcon sx={{ fontSize: 10, color: "#2e7d32" }} />
-      <Typography
-        sx={{ fontSize: "0.65rem", fontWeight: 700, color: "#2e7d32" }}
-      >
-        {label}
-      </Typography>
-    </Box>,
-  );
-}
-
-if (item.isSuspension) {
-  const scopeLabel =
-    item.personnel_scope === "academic"
-      ? "Academic"
-      : item.personnel_scope === "non_teaching"
-        ? "Non-Teaching"
-        : "All";
-  const typeLabel =
-    item.suspension_type === "partial_day" ? "Partial" : "Whole day";
-  const campLabel = branchLabel(item.branch);
-  chips.push(
-    <Box
-      key="scope"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.4,
-        px: 1,
-        py: 0.25,
-        borderRadius: "10px",
-        bgcolor: alpha("#b71c1c", 0.08),
-        border: "1px solid #d32f2f",
-      }}
-    >
-      <Typography
-        sx={{ fontSize: "0.65rem", fontWeight: 700, color: "#b71c1c" }}
-      >
-        {scopeLabel} · {typeLabel} · {campLabel}
-      </Typography>
-    </Box>,
-  );
-}
-
-if (item.isHoliday) {
-  chips.push(
-    <Box
-      key="branch"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.4,
-        px: 1,
-        py: 0.25,
-        borderRadius: "10px",
-        bgcolor: alpha("#ed6c02", 0.1),
-        border: "1px solid #ed6c02",
-      }}
-    >
-      <Typography
-        sx={{ fontSize: "0.65rem", fontWeight: 700, color: "#e65100" }}
-      >
-        {branchLabel(item.branch)}
-      </Typography>
-    </Box>,
-  );
-}
-
-if (chips.length === 0) {
-  return (
-    <Typography sx={{ fontSize: "0.72rem", color: T.faint }}>—</Typography>
-  );
-}
-return (
-  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>{chips}</Box>
+      {icon}
+      {label}
+    </Box>
+  </Tooltip>
 );
+
+const isTruthyFlag = (v) => v === true || v === 1 || v === "1";
+
+const FlagBadges = ({ item }) => {
+  const chips = [];
+  if (item.isSuspension) {
+    chips.push(
+      <DetailChip
+        key="scope"
+        label={
+          item.personnel_scope === "academic"
+            ? "Academic"
+            : item.personnel_scope === "non_teaching"
+              ? "Non-Teaching"
+              : "All personnel"
+        }
+      />,
+    );
+    chips.push(
+      <DetailChip
+        key="kind"
+        label={
+          item.suspension_type === "partial_day"
+            ? `From ${formatSuspensionEffectiveTime(item.effective_time) || "—"}`
+            : "Whole day"
+        }
+      />,
+    );
+  }
+  if (item.isSuspension || item.isHoliday) {
+    chips.push(<DetailChip key="branch" label={branchLabel(item.branch)} />);
+    if (parseCwsScope(item.cws_scope).length) {
+      chips.push(
+        <DetailChip
+          key="cws"
+          label="8-hr week"
+          color="#b45309"
+          title={`Compressed week: ${cwsScopeLabel(item.cws_scope)}`}
+        />,
+      );
+    }
+  }
+  if (isTruthyFlag(item.hr_only)) {
+    chips.push(
+      <DetailChip
+        key="hr"
+        label="HR Only"
+        color="#1565c0"
+        icon={<HrIcon sx={{ fontSize: 10 }} />}
+        title="Visible to HR staff only"
+      />,
+    );
+  }
+  if (isTruthyFlag(item.is_flexi)) {
+    chips.push(
+      <DetailChip
+        key="flexi"
+        label={
+          item.flexi_custom_time
+            ? `Flexi ≤ ${toTimeInput(item.flexi_custom_time)}`
+            : `Flexi +${item.flexi_hours ?? 2}h`
+        }
+        color="#2e7d32"
+        icon={<FlexiIcon sx={{ fontSize: 10 }} />}
+        title="Grace period for Non-Teaching"
+      />,
+    );
+  }
+  if (!chips.length) {
+    return <Typography sx={{ fontSize: "0.72rem", color: T.faint }}>—</Typography>;
+  }
+  return <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>{chips}</Box>;
 };
 
 // ─── Type config ────────────────────────────────────────────────────────────
-const getTypeConfig = (item) => {
-if (item.isSuspension)
-  return {
-    label: "Suspension",
-    icon: <BlockIcon sx={{ fontSize: 10 }} />,
-    bg: alpha("#d32f2f", 0.1),
-    color: "#b71c1c",
-    border: "1px solid #d32f2f",
-  };
-if (item.isHoliday)
-  return {
-    label: "Holiday",
-    icon: <EventIcon sx={{ fontSize: 10 }} />,
-    bg: alpha("#ed6c02", 0.12),
-    color: "#e65100",
-    border: "1px solid #ed6c02",
-  };
-return {
-  label: "Announcement",
-  icon: <AnnouncementIcon sx={{ fontSize: 10 }} />,
-  bg: T.accentFaint,
-  color: T.accent,
-  border: `1px solid ${T.accentBorder}`,
+const TYPE_CONFIG = {
+  announcement: { label: "Announcement", plural: "Announcements", color: T.accent, Icon: AnnouncementIcon },
+  suspension: { label: "Suspension", plural: "Suspensions", color: "#c62828", Icon: BlockIcon },
+  holiday: { label: "Holiday", plural: "Holidays", color: "#e65100", Icon: EventIcon },
 };
-};
+const RECORD_COLS = "minmax(220px, 2.2fr) 1.1fr 0.7fr 1.6fr";
+const typeKeyOf = (item) =>
+  item.isSuspension ? "suspension" : item.isHoliday ? "holiday" : "announcement";
+const getTypeConfig = (item) => TYPE_CONFIG[typeKeyOf(item)];
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 const AnnouncementForm = () => {
@@ -735,6 +700,8 @@ const emptySuspExtra = {
   suspension_type: "whole_day",
   effective_time: "",
   branch: "all",
+  // Compressed week is opt-in per suspension.
+  cws_scope: [],
 };
 const emptyHol = {
   title: "",
@@ -744,6 +711,7 @@ const emptyHol = {
   status: "Active",
   image: null,
   branch: "all",
+  cws_scope: [...CWS_DEFAULT_HOLIDAY_SCOPE],
 };
 
 const [newAnnouncement, setNewAnnouncement] = useState(emptyAnn);
@@ -757,6 +725,7 @@ const [createFormType, setCreateFormType] = useState("announcement");
 // ── UI state ──────────────────────────────────────────────────────────────
 const [searchQuery, setSearchQuery] = useState("");
 const [typeFilter, setTypeFilter] = useState("all");
+const [statusFilter, setStatusFilter] = useState("all");
 const [error, setError] = useState("");
 const [snackbar, setSnackbar] = useState({
   open: false,
@@ -887,6 +856,7 @@ const handleAddSuspension = async () => {
         ? "all"
         : String(newSuspension.branch),
     );
+    fd.append("cws_scope", serializeCwsScope(newSuspension.cws_scope));
     await axios.post(`${API_BASE_URL}/api/suspensions`, fd, {
       headers: {
         "Content-Type": "multipart/form-data",
@@ -925,6 +895,7 @@ const handleAddHoliday = async () => {
         ? "all"
         : String(newHoliday.branch),
     );
+    fd.append("cws_scope", serializeCwsScope(newHoliday.cws_scope));
     if (newHoliday.image) fd.append("image", newHoliday.image);
     await axios.post(`${API_BASE_URL}/holiday`, fd, {
       headers: {
@@ -1001,6 +972,7 @@ const allHolidaysMapped = holidays.map((h) => ({
   image: h.image || null,
   status: h.status || "Active",
   branch: h.branch ?? null,
+  cws_scope: h.cws_scope ?? null,
   isHoliday: true,
 }));
 
@@ -1019,6 +991,7 @@ const suspensionsMapped = (suspensions || []).map((s) => ({
   suspension_type: s.suspension_type || "whole_day",
   effective_time: s.effective_time || null,
   branch: s.branch ?? null,
+  cws_scope: s.cws_scope ?? null,
   hr_only: s.hr_only,
   is_flexi: s.is_flexi,
   flexi_hours: s.flexi_hours,
@@ -1040,16 +1013,19 @@ const combinedItems = [
     new Date(b.date_start || b.date) - new Date(a.date_start || a.date),
 );
 
+const typeCounts = useMemo(() => {
+  const c = { all: combinedItems.length, announcement: 0, suspension: 0, holiday: 0 };
+  combinedItems.forEach((i) => {
+    c[typeKeyOf(i)] += 1;
+  });
+  return c;
+}, [combinedItems]);
+
 const filteredItems = useMemo(() => {
   let f = combinedItems;
-  if (typeFilter === "holiday") f = f.filter((i) => i.isHoliday);
-  else if (typeFilter === "announcement")
-    f = f.filter((i) => !i.isHoliday && !i.isSuspension);
-  else if (typeFilter === "suspension") f = f.filter((i) => i.isSuspension);
-  else if (typeFilter === "hr_only")
-    f = f.filter((i) => i.hr_only === true || i.hr_only === 1);
-  else if (typeFilter === "flexi")
-    f = f.filter((i) => i.is_flexi === true || i.is_flexi === 1);
+  if (typeFilter !== "all") f = f.filter((i) => typeKeyOf(i) === typeFilter);
+  if (statusFilter === "active") f = f.filter((i) => !isEnded(i));
+  else if (statusFilter === "ended") f = f.filter((i) => isEnded(i));
   if (searchQuery.trim()) {
     const q = searchQuery.toLowerCase();
     f = f.filter(
@@ -1059,7 +1035,7 @@ const filteredItems = useMemo(() => {
     );
   }
   return f;
-}, [combinedItems, typeFilter, searchQuery]);
+}, [combinedItems, typeFilter, statusFilter, searchQuery]);
 
 // ── Summary counts ────────────────────────────────────────────────────────
 const activeCount = combinedItems.filter((i) => !isEnded(i)).length;
@@ -1165,8 +1141,10 @@ const renderLeftPanel = () => {
         </Box>
       )}
 
+      {(isSusp || isHol) && (
+      <Box sx={{ display: "flex", gap: 1 }}>
       {isSusp && (
-        <Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <FormSectionLabel icon={Info}>Applies To</FormSectionLabel>
           <FormControl fullWidth size="small">
             <Select
@@ -1183,7 +1161,7 @@ const renderLeftPanel = () => {
       )}
 
       {(isSusp || isHol) && (
-        <Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
           <FormSectionLabel icon={Info}>Branch / Campus</FormSectionLabel>
           <FormControl fullWidth size="small">
             <Select
@@ -1203,6 +1181,8 @@ const renderLeftPanel = () => {
             </Select>
           </FormControl>
         </Box>
+      )}
+      </Box>
       )}
 
       {isSusp && (
@@ -1236,6 +1216,17 @@ const renderLeftPanel = () => {
             value={src.effective_time || ''}
             onChange={(e) => setSrc((p) => ({ ...p, effective_time: e.target.value }))}
             InputLabelProps={{ shrink: true }}
+          />
+        </Box>
+      )}
+
+      {(isSusp || isHol) && (
+        <Box>
+          <FormSectionLabel icon={Info}>Compressed Week (8 hours)</FormSectionLabel>
+          <CwsScopeCheckboxes
+            value={src.cws_scope}
+            onChange={(next) => setSrc((p) => ({ ...p, cws_scope: next }))}
+            accent={T.accent}
           />
         </Box>
       )}
@@ -1301,7 +1292,8 @@ const renderLeftPanel = () => {
           value={src.about}
           onChange={onChange}
           multiline
-          rows={isHol ? 1 : 2}
+          minRows={3}
+          maxRows={8}
           placeholder="Enter description…"
         />
       </Box>
@@ -1461,210 +1453,257 @@ const renderLeftPanel = () => {
         </Box>
       )}
 
-      {/* Image upload */}
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 1,
-          flexWrap: "wrap",
-        }}
-      >
-        <Button
-          variant="outlined"
-          component="label"
-          size="small"
-          startIcon={<ImageIcon sx={{ fontSize: 14 }} />}
+      {/* Image upload — one compact row: dashed "add" bar, or thumbnail + actions */}
+      {src.image ? (
+        <Box
           sx={{
-            borderRadius: "6px",
-            textTransform: "none",
-            fontSize: "0.74rem",
-            fontWeight: 600,
-            borderColor: T.accentBorder,
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            p: 0.5,
+            pr: 0.75,
+            borderRadius: "8px",
+            border: `1px solid ${T.accentBorder}`,
+          }}
+        >
+          <Box
+            component="img"
+            src={getImageUrl(src.image)}
+            alt="preview"
+            sx={{ width: 44, height: 30, objectFit: "cover", borderRadius: "5px", flexShrink: 0 }}
+          />
+          <Typography
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: "0.72rem",
+              color: T.text,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {src.image instanceof File ? src.image.name : "Image attached"}
+          </Typography>
+          <Button
+            component="label"
+            size="small"
+            sx={{
+              minWidth: 0,
+              px: 0.75,
+              py: 0,
+              textTransform: "none",
+              fontSize: "0.7rem",
+              fontWeight: 700,
+              color: T.accent,
+            }}
+          >
+            Change
+            <input type="file" hidden name="image" accept="image/*" onChange={onChange} />
+          </Button>
+          <IconButton
+            size="small"
+            aria-label="Remove image"
+            onClick={() => setSrc((p) => ({ ...p, image: null }))}
+            sx={{ p: 0.25 }}
+          >
+            <CloseIcon sx={{ fontSize: 14, color: T.muted }} />
+          </IconButton>
+        </Box>
+      ) : (
+        <Box
+          component="label"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const file = e.dataTransfer.files?.[0];
+            if (file && file.type.startsWith("image/"))
+              setSrc((p) => ({ ...p, image: file }));
+          }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 0.75,
+            py: 0.85,
+            borderRadius: "8px",
+            border: `1px dashed ${alpha(T.accent, 0.3)}`,
             color: T.accent,
-            py: 0.5,
+            cursor: "pointer",
+            transition: "all 0.15s",
             "&:hover": { borderColor: T.accent, bgcolor: T.accentFaint },
           }}
         >
-          {src.image ? "Change Image" : "Upload Image"}
-          <input
-            type="file"
-            hidden
-            name="image"
-            accept="image/*"
-            onChange={onChange}
-          />
-        </Button>
-        {src.image && (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-            <img
-              src={getImageUrl(src.image)}
-              alt="preview"
-              style={{
-                maxWidth: 60,
-                maxHeight: 36,
-                borderRadius: 4,
-                border: `1px solid ${T.accentBorder}`,
-              }}
-            />
-            <Typography
-              sx={{
-                fontSize: "0.68rem",
-                color: T.muted,
-                maxWidth: 90,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {src.image instanceof File ? src.image.name : "Image attached"}
-            </Typography>
-            <IconButton
-              size="small"
-              onClick={() => setSrc((p) => ({ ...p, image: null }))}
-              sx={{ p: 0.2 }}
-            >
-              <CloseIcon sx={{ fontSize: 12, color: T.faint }} />
-            </IconButton>
-          </Box>
-        )}
-      </Box>
+          <ImageIcon sx={{ fontSize: 15 }} />
+          <Typography sx={{ fontSize: "0.74rem", fontWeight: 600 }}>
+            Add image
+          </Typography>
+          <Typography sx={{ fontSize: "0.68rem", color: T.faint }}>(optional)</Typography>
+          <input type="file" hidden name="image" accept="image/*" onChange={onChange} />
+        </Box>
+      )}
 
-      {/* Submit */}
-      <Button
-        variant="contained"
-        fullWidth
-        onClick={onSubmit}
-        disabled={loading}
-        startIcon={
-          loading ? (
-            <CircularProgress size={12} sx={{ color: "#fff" }} />
-          ) : (
-            <AddIcon sx={{ fontSize: "14px !important" }} />
-          )
-        }
+      {/* Submit — pinned to the bottom of the scrolling panel */}
+      <Box
         sx={{
-          borderRadius: "6px",
-          textTransform: "none",
-          fontWeight: 700,
-          fontSize: "0.82rem",
-          py: 0.75,
-          bgcolor: T.accent,
-          color: "#fff",
-          boxShadow: `0 2px 10px ${alpha(T.accent, 0.3)}`,
-          "&:hover": { bgcolor: T.accentDark },
-          "&:disabled": { opacity: 0.5 },
+          position: "sticky",
+          bottom: 0,
+          zIndex: 1,
+          mx: -2,
+          mb: -2,
+          px: 2,
+          pt: 1,
+          pb: 2,
+          bgcolor: "#fff",
+          borderTop: `1px solid ${T.divider}`,
         }}
       >
-        {loading ? "Saving…" : submitLabel}
-      </Button>
+        <Button
+          variant="contained"
+          fullWidth
+          onClick={onSubmit}
+          disabled={loading}
+          startIcon={
+            loading ? (
+              <CircularProgress size={12} sx={{ color: "#fff" }} />
+            ) : (
+              <AddIcon sx={{ fontSize: "14px !important" }} />
+            )
+          }
+          sx={{
+            borderRadius: "6px",
+            textTransform: "none",
+            fontWeight: 700,
+            fontSize: "0.82rem",
+            py: 0.75,
+            bgcolor: T.accent,
+            color: "#fff",
+            boxShadow: `0 2px 10px ${alpha(T.accent, 0.3)}`,
+            "&:hover": { bgcolor: T.accentDark },
+            "&:disabled": { opacity: 0.5 },
+          }}
+        >
+          {loading ? "Saving…" : submitLabel}
+        </Button>
+      </Box>
     </Box>
   );
 };
 
-// ── Search / Filter / Legend panel — now shown above the records table ────
+// ── Records toolbar: type tabs · status · search ─────────────────────────
 const renderFilterPanel = () => (
   <Box
     sx={{
-      px: 3,
-      py: 2,
+      px: 2.5,
+      pt: 1,
       display: "flex",
       flexWrap: "wrap",
-      gap: 2,
-      alignItems: "flex-end",
+      alignItems: "center",
+      justifyContent: "space-between",
+      columnGap: 1.5,
       borderBottom: `1px solid ${T.divider}`,
-      bgcolor: T.accentFaint,
       flexShrink: 0,
     }}
   >
-    {/* Search */}
-    <Box sx={{ flex: "1 1 200px", minWidth: 160 }}>
-      <FormSectionLabel icon={SearchIcon}>Search</FormSectionLabel>
+    {/* Type tabs — underline tabs; the selected one is also filled with a tint */}
+    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.25, alignSelf: "flex-end" }}>
+      {["all", "announcement", "suspension", "holiday"].map((key) => {
+        const on = typeFilter === key;
+        const conf = TYPE_CONFIG[key];
+        const color = conf ? conf.color : T.accent;
+        const TabIcon = conf ? conf.Icon : SummaryIcon;
+        return (
+          <Box
+            key={key}
+            component="button"
+            type="button"
+            onClick={() => setTypeFilter(key)}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 0.75,
+              px: 1.75,
+              py: 1.1,
+              mb: "-1px",
+              border: 0,
+              borderBottom: `2px solid ${on ? color : "transparent"}`,
+              borderRadius: "8px 8px 0 0",
+              bgcolor: on ? alpha(color, 0.09) : "transparent",
+              fontFamily: "inherit",
+              fontSize: "0.82rem",
+              fontWeight: on ? 700 : 500,
+              color: on ? color : T.muted,
+              cursor: "pointer",
+              transition: "all 0.18s ease",
+              "&:hover": on ? {} : { bgcolor: alpha(color, 0.04), color: T.text },
+            }}
+          >
+            <TabIcon sx={{ fontSize: 15, color: on ? color : alpha(color, 0.7) }} />
+            {conf ? conf.plural : "All"}
+            <Box
+              component="span"
+              sx={{
+                minWidth: 20,
+                px: 0.6,
+                borderRadius: 999,
+                fontSize: "0.66rem",
+                fontWeight: 800,
+                textAlign: "center",
+                color: on ? color : T.muted,
+                bgcolor: on ? alpha(color, 0.15) : "rgba(0,0,0,0.06)",
+              }}
+            >
+              {typeCounts[key]}
+            </Box>
+          </Box>
+        );
+      })}
+    </Box>
+
+    {/* Status + search */}
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1, pb: 1 }}>
+      <ToggleButtonGroup
+        size="small"
+        exclusive
+        value={statusFilter}
+        onChange={(_, v) => v && setStatusFilter(v)}
+        sx={{
+          bgcolor: "#fff",
+          borderRadius: "8px",
+          "& .MuiToggleButton-root": {
+            px: 1.25,
+            py: 0.45,
+            fontSize: "0.72rem",
+            fontWeight: 700,
+            textTransform: "none",
+            borderColor: T.accentBorder,
+            color: T.muted,
+            "&.Mui-selected": {
+              bgcolor: T.accent,
+              color: "#fff",
+              "&:hover": { bgcolor: T.accentDark },
+            },
+          },
+        }}
+      >
+        <ToggleButton value="all">All</ToggleButton>
+        <ToggleButton value="active">Active</ToggleButton>
+        <ToggleButton value="ended">Ended</ToggleButton>
+      </ToggleButtonGroup>
       <FieldInput
-        fullWidth
         size="small"
         placeholder="Search title or about…"
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
+        sx={{ width: 220, "& .MuiOutlinedInput-root": { bgcolor: "#fff" } }}
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
-              <SearchIcon sx={{ fontSize: 14, color: T.faint }} />
+              <SearchIcon sx={{ fontSize: 15, color: T.accent }} />
             </InputAdornment>
           ),
         }}
       />
-    </Box>
-
-    {/* Type filter */}
-    <Box sx={{ flex: "1 1 160px", minWidth: 140 }}>
-      <FormSectionLabel icon={FilterList}>Filter by Type</FormSectionLabel>
-      <FormControl fullWidth size="small">
-        <Select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          sx={compactSelectSx}
-        >
-          <MenuItem value="all" sx={{ fontSize: "0.76rem" }}>
-            All Types
-          </MenuItem>
-          <MenuItem value="announcement" sx={{ fontSize: "0.76rem" }}>
-            Announcements
-          </MenuItem>
-          <MenuItem value="suspension" sx={{ fontSize: "0.76rem" }}>
-            Suspensions
-          </MenuItem>
-          <MenuItem value="holiday" sx={{ fontSize: "0.76rem" }}>
-            Holidays
-          </MenuItem>
-          <MenuItem value="hr_only" sx={{ fontSize: "0.76rem" }}>
-            HR Only
-          </MenuItem>
-          <MenuItem value="flexi" sx={{ fontSize: "0.76rem" }}>
-            Flexi
-          </MenuItem>
-        </Select>
-      </FormControl>
-    </Box>
-
-    {/* Legend */}
-    <Box
-      sx={{
-        flex: "1 1 200px",
-        display: "flex",
-        alignItems: "center",
-        gap: 2,
-        flexWrap: "wrap",
-        pb: 0.25,
-      }}
-    >
-      {[
-        {
-          icon: <HrIcon sx={{ fontSize: 10, color: "#1565c0" }} />,
-          label: "HR Only",
-          desc: "HR staff only",
-        },
-        {
-          icon: <FlexiIcon sx={{ fontSize: 10, color: "#2e7d32" }} />,
-          label: "Flexi",
-          desc: "Grace period",
-        },
-      ].map(({ icon, label, desc }) => (
-        <Box
-          key={label}
-          sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
-        >
-          {icon}
-          <Typography
-            sx={{ fontSize: "0.67rem", fontWeight: 700, color: T.text }}
-          >
-            {label}
-          </Typography>
-          <Typography sx={{ fontSize: "0.62rem", color: T.muted }}>
-            — {desc}
-          </Typography>
-        </Box>
-      ))}
     </Box>
   </Box>
 );
@@ -1945,369 +1984,197 @@ return (
                 position: "relative",
               }}
             >
-              {/* ── SEARCH / FILTER / LEGEND ── */}
+              {/* ── Toolbar: type tabs · status · search ── */}
               {renderFilterPanel()}
-
-              {/* ── RECORDS TABLE ── */}
-              {/* Table toolbar */}
-              <Box
-                sx={{
-                  px: 3,
-                  py: 1.5,
-                  borderTop: `1px solid ${T.divider}`,
-                  borderBottom: `1px solid ${T.divider}`,
-                  bgcolor: T.accentFaint,
-                  flexShrink: 0,
-                }}
-              >
-                <Box
+              {loading && (
+                <LinearProgress
                   sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 1,
+                    height: 2,
+                    bgcolor: alpha(T.accent, 0.1),
+                    "& .MuiLinearProgress-bar": { bgcolor: T.accent },
                   }}
-                >
-                  <Box
-                    sx={{ display: "flex", alignItems: "center", gap: 1.5 }}
-                  >
-                    <FilterList sx={{ fontSize: 15, color: T.accent }} />
-                    <Typography
-                      sx={{
-                        fontSize: "0.88rem",
-                        fontWeight: 700,
-                        color: T.text,
-                      }}
-                    >
-                      Records
-                    </Typography>
-                    <Box
-                      sx={{
-                        px: 1.5,
-                        py: 0.3,
-                        borderRadius: 6,
-                        bgcolor: alpha(T.accent, 0.08),
-                        border: `1px solid ${T.accentBorder}`,
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: "0.7rem",
-                          color: T.accent,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {filteredItems.length} shown
-                      </Typography>
-                    </Box>
-                  </Box>
-                  <Typography sx={{ fontSize: "0.72rem", color: T.muted }}>
-                    {announcements.length} ann · {suspensions.length} susp ·{" "}
-                    {holidays.length} hol
-                  </Typography>
-                </Box>
-                {loading && (
-                  <LinearProgress
-                    sx={{
-                      mt: 1,
-                      height: 2,
-                      borderRadius: 1,
-                      bgcolor: alpha(T.accent, 0.1),
-                      "& .MuiLinearProgress-bar": { bgcolor: T.accent },
-                    }}
-                  />
-                )}
-              </Box>
+                />
+              )}
 
-              {/* Table */}
-              <Box
-                sx={{
-                  flexGrow: 1,
-                  overflowY: "auto",
-                  overflowX: "auto",
-                  ...scrollbarSx,
-                }}
-              >
-                {/* Column headers */}
+              {/* ── Records ── */}
+              <Box sx={{ flexGrow: 1, overflow: "auto", bgcolor: "#fcfafa", ...scrollbarSx }}>
                 <Box
                   sx={{
                     display: "grid",
-                    gridTemplateColumns: "0.5fr 1fr 1.2fr 1.8fr 1.3fr 1.1fr",
-                    px: 2.5,
-                    py: 1.25,
-                    bgcolor: T.accent,
-                    gap: 1,
+                    gridTemplateColumns: RECORD_COLS,
+                    gap: 2,
+                    px: 3,
+                    py: 1.1,
+                    minWidth: 720,
                     position: "sticky",
                     top: 0,
                     zIndex: 2,
-                    minWidth: 700,
+                    bgcolor: T.accent,
+                    boxShadow: "0 2px 6px rgba(0,0,0,0.12)",
                   }}
                 >
-                  {["#", "TYPE", "TITLE", "ABOUT", "DATE RANGE", "FLAGS"].map(
-                    (h) => (
-                      <Typography
-                        key={h}
-                        sx={{
-                          color: "#fff",
-                          fontSize: "0.6rem",
-                          fontWeight: 700,
-                          letterSpacing: "0.07em",
-                        }}
-                      >
-                        {h}
-                      </Typography>
-                    ),
-                  )}
+                  {["Title", "Date", "Status", "Details"].map((h) => (
+                    <Typography
+                      key={h}
+                      sx={{
+                        fontSize: "0.62rem",
+                        fontWeight: 700,
+                        letterSpacing: "0.08em",
+                        textTransform: "uppercase",
+                        color: "#fff",
+                      }}
+                    >
+                      {h}
+                    </Typography>
+                  ))}
                 </Box>
 
                 {filteredItems.length === 0 ? (
                   <Box sx={{ py: 10, textAlign: "center" }}>
                     <Box
                       sx={{
-                        width: 72,
-                        height: 72,
+                        width: 64,
+                        height: 64,
+                        mx: "auto",
+                        mb: 1.5,
                         borderRadius: "50%",
-                        bgcolor: T.accentFaint,
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        mx: "auto",
-                        mb: 2,
+                        bgcolor: T.accentFaint,
                       }}
                     >
-                      <Info
-                        sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }}
-                      />
+                      <Info sx={{ fontSize: 30, color: alpha(T.accent, 0.35) }} />
                     </Box>
-                    <Typography
-                      sx={{
-                        fontSize: "0.9rem",
-                        fontWeight: 600,
-                        color: T.muted,
-                        mb: 0.5,
-                      }}
-                    >
+                    <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: T.muted }}>
                       No records found
                     </Typography>
-                    <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>
-                      Try adjusting the filter or search query.
+                    <Typography sx={{ fontSize: "0.76rem", color: T.faint }}>
+                      Try another tab, status, or search.
                     </Typography>
                   </Box>
                 ) : (
-                  <Fade in timeout={250}>
-                    <Box sx={{ overflowX: "auto" }}>
-                      {filteredItems.map((item, index) => {
-                        const ended = isEnded(item);
-                        const typeConf = getTypeConfig(item);
-
-                        return (
-                          <Box
-                            key={item.id}
-                            sx={{
-                              display: "grid",
-                              gridTemplateColumns:
-                                "0.5fr 1fr 1.2fr 1.8fr 1.3fr 1.1fr",
-                              px: 2.5,
-                              py: 1.5,
-                              gap: 1,
-                              alignItems: "center",
-                              minWidth: 700,
-                              bgcolor: index % 2 === 0 ? "#fff" : T.rowOdd,
-                              borderBottom: `1px solid ${T.divider}`,
-                              transition: "background 0.12s",
-                              "&:hover": { bgcolor: T.rowHover },
-                              "&:last-child": { borderBottom: "none" },
-                              opacity: ended ? 0.65 : 1,
-                            }}
-                          >
-                            {/* # */}
-                            <Typography
-                              sx={{
-                                fontSize: "0.75rem",
-                                color: T.faint,
-                                fontWeight: 500,
-                              }}
-                            >
-                              {index + 1}
-                            </Typography>
-
-                            {/* Type */}
-                            <Box
-                              sx={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 0.4,
-                                px: 1,
-                                py: 0.3,
-                                borderRadius: "10px",
-                                bgcolor: typeConf.bg,
-                                border: typeConf.border,
-                                width: "fit-content",
-                              }}
-                            >
-                              {typeConf.icon}
-                              <Typography
-                                sx={{
-                                  fontSize: "0.65rem",
-                                  fontWeight: 700,
-                                  color: typeConf.color,
-                                }}
-                              >
-                                {typeConf.label}
-                              </Typography>
-                            </Box>
-
-                            {/* Title */}
-                            <Box>
-                              <Typography
-                                sx={{
-                                  fontSize: "0.8rem",
-                                  fontWeight: 600,
-                                  color: T.text,
-                                  lineHeight: 1.3,
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                  maxWidth: 160,
-                                }}
-                              >
-                                {item.title || "—"}
-                              </Typography>
+                  <Box sx={{ p: 1.25, display: "flex", flexDirection: "column", gap: 0.75, minWidth: 720 }}>
+                    {filteredItems.map((item) => {
+                      const ended = isEnded(item);
+                      const conf = getTypeConfig(item);
+                      const TypeIcon = conf.Icon;
+                      return (
+                        <Box
+                          key={item.id}
+                          sx={{
+                            position: "relative",
+                            display: "grid",
+                            gridTemplateColumns: RECORD_COLS,
+                            gap: 2,
+                            alignItems: "center",
+                            px: 1.75,
+                            py: 1.1,
+                            borderRadius: "10px",
+                            bgcolor: "#fff",
+                            border: `1px solid ${T.divider}`,
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+                            transition: "transform 0.15s, box-shadow 0.15s",
+                            "&:hover": {
+                              transform: "translateY(-1px)",
+                              boxShadow: `0 6px 16px -8px ${alpha(conf.color, 0.45)}`,
+                            },
+                          }}
+                        >
+                          {/* Type icon + title + about */}
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
+                            <Tooltip title={conf.label} arrow>
                               <Box
                                 sx={{
-                                  display: "inline-flex",
+                                  width: 34,
+                                  height: 34,
+                                  borderRadius: "10px",
+                                  flexShrink: 0,
+                                  display: "flex",
                                   alignItems: "center",
-                                  gap: 0.4,
-                                  px: 0.75,
-                                  py: 0.2,
-                                  borderRadius: "8px",
-                                  mt: 0.4,
-                                  bgcolor: ended
-                                    ? alpha("#9e9e9e", 0.12)
-                                    : alpha("#4caf50", 0.1),
-                                  border: `1px solid ${ended ? "#9e9e9e" : "#4caf50"}`,
+                                  justifyContent: "center",
+                                  background: ended
+                                    ? alpha(conf.color, 0.08)
+                                    : `linear-gradient(135deg, ${alpha(conf.color, 0.9)} 0%, ${conf.color} 100%)`,
+                                  boxShadow: ended ? "none" : `0 4px 10px -4px ${alpha(conf.color, 0.7)}`,
                                 }}
                               >
-                                {!ended && (
-                                  <CheckCircle
-                                    sx={{ fontSize: 9, color: "#4caf50" }}
-                                  />
-                                )}
+                                <TypeIcon sx={{ fontSize: 17, color: ended ? alpha(conf.color, 0.55) : "#fff" }} />
+                              </Box>
+                            </Tooltip>
+                            <Box sx={{ minWidth: 0 }}>
+                              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
                                 <Typography
+                                  noWrap
+                                  sx={{ fontSize: "0.84rem", fontWeight: 700, color: ended ? T.muted : T.text }}
+                                >
+                                  {item.title || "—"}
+                                </Typography>
+                                <Box
+                                  component="span"
                                   sx={{
-                                    fontSize: "0.6rem",
-                                    fontWeight: 700,
-                                    color: ended ? "#757575" : "#2e7d32",
+                                    flexShrink: 0,
+                                    fontSize: "0.58rem",
+                                    fontWeight: 800,
+                                    letterSpacing: "0.06em",
+                                    textTransform: "uppercase",
+                                    color: alpha(conf.color, ended ? 0.55 : 1),
                                   }}
                                 >
-                                  {ended ? "Ended" : "Active"}
-                                </Typography>
+                                  {conf.label}
+                                </Box>
                               </Box>
-                            </Box>
-
-                            {/* About */}
-                            <Typography
-                              sx={{
-                                fontSize: "0.76rem",
-                                color: T.muted,
-                                overflow: "hidden",
-                                display: "-webkit-box",
-                                WebkitLineClamp: 2,
-                                WebkitBoxOrient: "vertical",
-                                lineHeight: 1.4,
-                              }}
-                            >
-                              {item.about || "—"}
-                            </Typography>
-
-                            {/* Date Range */}
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 0.5,
-                              }}
-                            >
-                              <CalendarToday
-                                sx={{
-                                  fontSize: 10,
-                                  color: T.faint,
-                                  flexShrink: 0,
-                                }}
-                              />
-                              <Typography
-                                sx={{
-                                  fontSize: "0.74rem",
-                                  color: T.text,
-                                  lineHeight: 1.3,
-                                }}
-                              >
-                                {formatDateRange(
-                                  item.date_start,
-                                  item.date_end,
-                                ) || "—"}
+                              <Typography noWrap sx={{ fontSize: "0.72rem", color: T.faint }}>
+                                {item.about || "No description"}
                               </Typography>
                             </Box>
-
-                            {/* Flags */}
-                            <FlagBadges item={item} />
                           </Box>
-                        );
-                      })}
-                    </Box>
-                  </Fade>
-                )}
-              </Box>
 
-              {/* Footer legend */}
-              <Box
-                sx={{
-                  px: 3,
-                  py: 1.25,
-                  borderTop: `1px solid ${T.divider}`,
-                  bgcolor: T.accentFaint,
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: 2.5,
-                  flexShrink: 0,
-                }}
-              >
-                {[
-                  {
-                    icon: (
-                      <CheckCircle sx={{ fontSize: 13, color: "#4caf50" }} />
-                    ),
-                    label: "Active = within date range",
-                  },
-                  {
-                    icon: <HrIcon sx={{ fontSize: 13, color: "#1565c0" }} />,
-                    label: "HR Only = restricted visibility",
-                  },
-                  {
-                    icon: (
-                      <FlexiIcon sx={{ fontSize: 13, color: "#2e7d32" }} />
-                    ),
-                    label: "Flexi = grace period for Non-Teaching",
-                  },
-                  {
-                    icon: (
-                      <BlockIcon sx={{ fontSize: 13, color: "#b71c1c" }} />
-                    ),
-                    label: "Suspension = work-day cancelled",
-                  },
-                ].map((item, i) => (
-                  <Box
-                    key={i}
-                    sx={{ display: "flex", alignItems: "center", gap: 0.6 }}
-                  >
-                    {item.icon}
-                    <Typography sx={{ fontSize: "0.7rem", color: T.faint }}>
-                      {item.label}
-                    </Typography>
+                          {/* Date */}
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                            <CalendarToday sx={{ fontSize: 12, color: alpha(T.accent, ended ? 0.3 : 0.6) }} />
+                            <Typography sx={{ fontSize: "0.76rem", fontWeight: 600, color: ended ? T.muted : T.text }}>
+                              {formatDateRange(item.date_start, item.date_end) || "—"}
+                            </Typography>
+                          </Box>
+
+                          {/* Status */}
+                          <Box
+                            component="span"
+                            sx={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 0.6,
+                              width: "fit-content",
+                              px: 1,
+                              py: 0.3,
+                              borderRadius: 999,
+                              fontSize: "0.7rem",
+                              fontWeight: 700,
+                              color: ended ? "#757575" : "#2e7d32",
+                              bgcolor: ended ? "rgba(0,0,0,0.05)" : alpha("#4caf50", 0.12),
+                            }}
+                          >
+                            <Box
+                              component="span"
+                              sx={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: "50%",
+                                bgcolor: ended ? "#bdbdbd" : "#4caf50",
+                                boxShadow: ended ? "none" : `0 0 0 3px ${alpha("#4caf50", 0.2)}`,
+                              }}
+                            />
+                            {ended ? "Ended" : "Active"}
+                          </Box>
+
+                          {/* Details */}
+                          <FlagBadges item={item} />
+                        </Box>
+                      );
+                    })}
                   </Box>
-                ))}
+                )}
               </Box>
             </SectionCard>
           </Grid>

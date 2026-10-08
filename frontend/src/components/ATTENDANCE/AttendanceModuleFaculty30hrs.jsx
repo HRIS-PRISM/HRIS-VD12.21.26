@@ -150,6 +150,10 @@ import API_BASE_URL from '../../apiConfig';
     pickApplicableHoliday,
     fetchEmployeeBranch,
   } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
   import { getAuthHeaders } from '../../utils/auth';
   import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
   import {
@@ -1899,9 +1903,23 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
          // Shorten officialTimeOUT to the applicable partial-suspension cutoff
         // (never extending the original end) before this module's own
         // formulas run. maps.suspensionByDate itself is untouched.
-        const suspensionAdjustedRawRows = clampFacultyRowsForPartialSuspension(
-          rawRows,
-          maps.suspensionByDate,
+        const cwsContext = await fetchCompressedWeekContext({
+          apiBaseUrl: API_BASE_URL,
+          getAuthHeaders,
+          employeeNumber,
+          startDate,
+          endDate,
+        });
+        // Compressed week — only when an admin ticked Academic | 30 Hours
+        // on the holiday / suspension. Runs after the partial clamp.
+        const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+          clampFacultyRowsForPartialSuspension(
+            rawRows,
+            maps.suspensionByDate,
+            branch,
+          ),
+          cwsContext,
+          MODULE_TYPES.FACULTY_30HRS,
           branch,
         );
 

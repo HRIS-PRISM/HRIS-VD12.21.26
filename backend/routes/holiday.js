@@ -8,6 +8,7 @@ const { broadcastToRoles, notifyMultipleUsers } = require('../socket/socketServi
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { parseBranchField } = require('../utils/branchScope');
+const { parseCwsScopeField } = require('../utils/cwsScope');
 
 function notifyEmployeesForHoliday(holidayId, branch, notificationDescription, res) {
   const finishOk = () => {
@@ -93,6 +94,7 @@ router.get('/holiday', (req, res) => {
           status: row.status,
           image: row.image,
           branch: row.branch !== null && row.branch !== undefined ? Number(row.branch) : null,
+          cws_scope: row.cws_scope || null,
         }));
         send(normalized);
       } catch (e) {
@@ -119,15 +121,16 @@ router.post('/holiday', authenticateToken, requireAdmin, upload.single('image'),
   const { title, about, date_start, date_end, status } = req.body;
   const image = req.file ? `/uploads/${req.file.filename}` : null;
   const branch = parseBranchField(req.body.branch);
+  const cws_scope = parseCwsScopeField(req.body.cws_scope);
 
   if (!title) {
     return res.status(400).json({ error: 'Title is required' });
   }
 
-  const sql = `INSERT INTO holiday (title, about, date_start, date_end, description, date, status, image, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const sql = `INSERT INTO holiday (title, about, date_start, date_end, description, date, status, image, branch, cws_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   db.query(
     sql,
-    [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch],
+    [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch, cws_scope],
     (err, result) => {
       if (err) {
         console.error('Database Insert Error:', err.message);
@@ -167,14 +170,15 @@ router.put('/holiday/:id', authenticateToken, requireAdmin, upload.single('image
 
   const image = req.file ? `/uploads/${req.file.filename}` : null;
   const branch = parseBranchField(req.body.branch);
+  const cws_scope = parseCwsScopeField(req.body.cws_scope);
 
   let sql, params;
   if (image) {
-    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, image = ?, branch = ? WHERE id = ?`;
-    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch, id];
+    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, image = ?, branch = ?, cws_scope = ? WHERE id = ?`;
+    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch, cws_scope, id];
   } else {
-    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, branch = ? WHERE id = ?`;
-    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', branch, id];
+    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, branch = ?, cws_scope = ? WHERE id = ?`;
+    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', branch, cws_scope, id];
   }
 
   db.query(sql, params, (err, result) => {

@@ -147,6 +147,10 @@ import {
   pickApplicableHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
 import { getAuthHeaders } from '../../utils/auth';
 import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
 import {
@@ -2789,9 +2793,24 @@ const AttendanceModuleFacultyDesignated = ({
              
       
       
-      const suspensionAdjustedRawRows = clampDesignatedRowsForPartialSuspension(
-        rawRows,
-        maps.suspensionByDate,
+      const cwsContext = await fetchCompressedWeekContext({
+        apiBaseUrl: API_BASE_URL,
+        getAuthHeaders,
+        employeeNumber,
+        startDate,
+        endDate,
+      });
+      // Compressed week (8 rendered hours when the week's flagged holiday /
+      // suspension falls on this employee's day off). Runs after the
+      // partial clamp; both only shorten officialTimeOUT.
+      const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+        clampDesignatedRowsForPartialSuspension(
+          rawRows,
+          maps.suspensionByDate,
+          branch,
+        ),
+        cwsContext,
+        MODULE_TYPES.DESIGNATED_40HRS,
         branch,
       );
 

@@ -135,6 +135,10 @@ import {
   pickApplicableHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
 import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
 import {
   loadDtrBreakDeductionIncluded,
@@ -1899,9 +1903,24 @@ if (rawRows.length === 0) {
    // Shorten officialTimeOUT to the applicable partial-suspension cutoff
 // (never extending the original end) before the module's own formulas run.
 // maps.suspensionByDate (full metadata) itself is untouched.
-const suspensionAdjustedRawRows = clampNonTeachingRowsForPartialSuspension(
-  rawRows,
-  maps.suspensionByDate,
+const cwsContext = await fetchCompressedWeekContext({
+  apiBaseUrl: API_BASE_URL,
+  getAuthHeaders,
+  employeeNumber,
+  startDate,
+  endDate,
+});
+// Compressed week (8 rendered hours when the week's flagged holiday /
+// suspension falls on this employee's day off). Runs after the partial
+// clamp; both only shorten officialTimeOUT.
+const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+  clampNonTeachingRowsForPartialSuspension(
+    rawRows,
+    maps.suspensionByDate,
+    branch,
+  ),
+  cwsContext,
+  MODULE_TYPES.NON_TEACHING,
   branch,
 );
 

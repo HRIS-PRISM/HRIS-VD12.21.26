@@ -34,6 +34,10 @@ import {
 } from '../components/ATTENDANCE/attendanceLeaveIntegration';
 import { resolveAttendanceModuleFromEmployment } from './earningsEmpCatRules';
 import { formatOfficialAttendanceSeconds } from './officialAttendanceFromDailyRows';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from './compressedWeekAdjustment';
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('token');
@@ -471,7 +475,7 @@ export async function computeAndApplyModuleLateUndertime({
     employeeNumber: personID,
   });
 
-  const [attendanceRes, maps, stored] = await Promise.all([
+  const [attendanceRes, maps, stored, cwsContext] = await Promise.all([
     axios.get(`${API_BASE_URL}/attendance/api/attendance`, {
       params: { personId: personID, startDate, endDate },
       ...getAuthHeaders(),
@@ -484,6 +488,13 @@ export async function computeAndApplyModuleLateUndertime({
       personId: personID,
     }),
     fetchDailyLateUndertime(personID, startDate, endDate),
+    fetchCompressedWeekContext({
+      apiBaseUrl: API_BASE_URL,
+      getAuthHeaders,
+      employeeNumber: personID,
+      startDate,
+      endDate,
+    }),
   ]);
 
   const { holidayByDate, suspensionByDate } =
@@ -497,10 +508,17 @@ export async function computeAndApplyModuleLateUndertime({
   }
 
   const employeeScope = scopeForModuleType(mod);
-  const rawRows = clampPartialSuspensionEndTimes(
-    rawRowsFetched,
-    suspensionByDate,
-    employeeScope,
+  // Compressed week runs after the partial-suspension clamp; both only ever
+  // shorten officialTimeOUT, so the earlier end wins.
+  const rawRows = applyCompressedWeekEndTimes(
+    clampPartialSuspensionEndTimes(
+      rawRowsFetched,
+      suspensionByDate,
+      employeeScope,
+      employeeBranch,
+    ),
+    cwsContext,
+    mod,
     employeeBranch,
   );
   const processedData = applyHolidayAndWholeDaySuspensionOverrides(
