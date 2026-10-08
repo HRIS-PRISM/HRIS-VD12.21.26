@@ -1481,7 +1481,7 @@ const DailyTimeRecordFaculty = ({
   // ─── Fetch official times for batch users ──────────────────────────────
   const fetchBatchOfficialTimes = useCallback(
     async (employeeNumbers, periodStart, periodEnd) => {
-      if (!employeeNumbers || employeeNumbers.length === 0) return;
+      if (!employeeNumbers || employeeNumbers.length === 0) return {};
       try {
         const timesMap = await fetchOfficialTimesBatch(
           employeeNumbers,
@@ -1491,8 +1491,10 @@ const DailyTimeRecordFaculty = ({
         );
         // Merge — page-first OT loads must not wipe later employees.
         setBatchOfficialTimesMap((prev) => ({ ...prev, ...timesMap }));
+        return timesMap || {};
       } catch (error) {
         console.error('Error in fetchBatchOfficialTimes:', error);
+        return {};
       }
     },
     [],
@@ -3321,7 +3323,7 @@ const DailyTimeRecordFaculty = ({
    * mount-one-DTR-at-a-time cycle that html2canvas needed, so a bulk
    * batch costs about as much as a single DTR for the HTML step.
    */
-  const buildDtrPrintPages = (users, calendarOverrides = null) => {
+  const buildDtrPrintPages = (users, calendarOverrides = null, officialTimesOverride = null) => {
     const container = document.createElement('div');
     const root = createRoot(container);
     const pages = [];
@@ -3332,7 +3334,7 @@ const DailyTimeRecordFaculty = ({
         const officialTimesForUser =
           String(empNum) === String(personID)
             ? officialTimes
-            : batchOfficialTimesMap[empNum] || {};
+            : officialTimesOverride?.[empNum] || batchOfficialTimesMap[empNum] || {};
         flushSync(() => {
           root.render(
             <DTRTemplate
@@ -3502,13 +3504,28 @@ const DailyTimeRecordFaculty = ({
 
   /** Build print pages with current late/undertime applied. */
   const buildFreshDtrPrintPages = async (users, calendar) => {
-    const fresh = await ensureLateForUsers(users, {
-      onProgress: (done, total) =>
-        setPrintingStatus(`Updating late/undertime ${done} / ${total}…`),
-    });
+    // Official times are only fetched for the visible page. Without them the
+    // template cannot work out the missing-break 1:00, so the "Charge 1:00"
+    // setting would be ignored on every other employee's printed DTR.
+    const missingOfficialIds = [
+      ...new Set(
+        (users || [])
+          .map((u) => String(u.employeeNumber))
+          .filter(
+            (k) => k !== String(personID) && batchOfficialTimesMap[k] === undefined,
+          ),
+      ),
+    ];
+    const [fresh, loadedOfficialTimes] = await Promise.all([
+      ensureLateForUsers(users, {
+        onProgress: (done, total) =>
+          setPrintingStatus(`Updating late/undertime ${done} / ${total}…`),
+      }),
+      fetchBatchOfficialTimes(missingOfficialIds, startDate, endDate),
+    ]);
     printLateOverrideRef.current = fresh;
     try {
-      return buildDtrPrintPages(users, calendar);
+      return buildDtrPrintPages(users, calendar, loadedOfficialTimes);
     } finally {
       printLateOverrideRef.current = null;
     }

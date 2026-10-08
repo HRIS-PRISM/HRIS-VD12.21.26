@@ -3980,7 +3980,7 @@ const EarningsManagement = () => {
                     fontFamily: T.poppins,
                   }}
                 >
-                  Deductions & Earnings Management
+                  Credits Deductions & Earnings Management
                 </Typography>
                 <Typography
                   sx={{

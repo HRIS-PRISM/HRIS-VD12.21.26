@@ -1239,12 +1239,13 @@ const DepartmentAssignment = () => {
 
   /**
    * One row per employee — assigned or not — with their department code and
-   * budget target. When an employee has several assignment rows, the most
-   * complete one wins.
+   * budget target. When an employee has several assignment rows, the newest one
+   * wins: that is the row payroll and the assign form read, so editing any other
+   * row would look like the change never saved.
    */
   const employeeStatusList = useMemo(() => {
     const byNum = new Map();
-    const score = (e) => (e.code ? 2 : 0) + (e.budgetCode ? 1 : 0) + (e.assignmentId ? 0.5 : 0);
+    const score = (e) => (e.assignmentId ? Number(e.assignmentId) : -1);
     const add = (row) => {
       const num = String(row?.employeeNumber ?? '').trim();
       if (!num) return;

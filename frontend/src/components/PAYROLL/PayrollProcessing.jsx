@@ -85,6 +85,7 @@ import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PendingIcon from '@mui/icons-material/Pending';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import EmployeeIssueListDialog from './EmployeeIssueListDialog';
 
 const isRowProcessed = (row) => row.status === 'Processed' || row.status === 1;
 
@@ -292,6 +293,7 @@ const PayrollProcess = () => {
   const [isPayrollProcessed, setIsPayrollProcessed] = useState(false);
   const [finalizedPayroll, setFinalizedPayroll] = useState([]);
   const [duplicateEmployeeNumbers, setDuplicateEmployeeNumbers] = useState([]);
+  const [duplicateListOpen, setDuplicateListOpen] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmChecked, setConfirmChecked] = useState(false);
@@ -2460,18 +2462,39 @@ const PayrollProcess = () => {
       {duplicateEmployeeNumbers.length > 0 && (
         <Alert
           severity="warning"
-          sx={{ mb: 2, borderRadius: 2, fontFamily: T.font }}
+          sx={{ mb: 2, borderRadius: 2, fontFamily: T.font, alignItems: 'center' }}
           icon={<Warning />}
+          action={
+            <Button
+              size="small"
+              startIcon={<Visibility sx={{ fontSize: '15px !important' }} />}
+              onClick={() => setDuplicateListOpen(true)}
+              sx={{ textTransform: 'none', fontWeight: 600, fontFamily: T.font, color: T.accent }}
+            >
+              View list
+            </Button>
+          }
         >
-          Duplicate record(s) found:{' '}
-          {duplicateEmployeeNumbers
-            .map((key) => {
-              const [name, empNum, startDate, endDate] = key.split('|');
-              return `${name} (${empNum}) [${startDate} – ${endDate}]`;
-            })
-            .join(', ')}
+          {duplicateEmployeeNumbers.length} duplicate payroll record
+          {duplicateEmployeeNumbers.length === 1 ? '' : 's'} found (same employee and
+          period). They are marked with a red stripe in the table below.
         </Alert>
       )}
+      <EmployeeIssueListDialog
+        open={duplicateListOpen}
+        onClose={() => setDuplicateListOpen(false)}
+        title={`${duplicateEmployeeNumbers.length} duplicate payroll record${duplicateEmployeeNumbers.length === 1 ? '' : 's'}`}
+        subtitle="The same employee appears more than once for the same period. Keep one record and remove the extras."
+        rows={duplicateEmployeeNumbers.map((key) => {
+          const [name, employeeNumber, startDate, endDate] = key.split('|');
+          return { name, employeeNumber, period: `${startDate} – ${endDate}` };
+        })}
+        columns={[
+          { key: 'name', label: 'Name' },
+          { key: 'employeeNumber', label: 'Employee No.' },
+          { key: 'period', label: 'Period' },
+        ]}
+      />
       {error && (
         <Alert
           severity="error"
