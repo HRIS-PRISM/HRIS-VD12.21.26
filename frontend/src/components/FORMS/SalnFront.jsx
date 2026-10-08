@@ -63,7 +63,6 @@ const SalnFront = () => {
         `SALN-Front-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'SALN Front' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (error) {
       console.error('Error generating PDF:', error);
       showSnackbar('Error generating PDF', 'error');

@@ -63,7 +63,6 @@ const ClearanceBack = () => {
                 `Clearance-Back-${new Date().toISOString().split('T')[0]}.pdf`,
                 { title: 'Clearance Back' },
             );
-            showSnackbar('PDF downloaded successfully', 'success');
         } catch (error) {
             console.error('Error generating PDF:', error);
             showSnackbar('Error generating PDF', 'error');

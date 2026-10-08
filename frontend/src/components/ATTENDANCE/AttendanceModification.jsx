@@ -2653,7 +2653,6 @@ const AttendanceSearch = ({
         onYearChange={(e) => {
           setSelectedYear(parseInt(e.target.value));
           setSelectedMonth(null);
-          showSnackbar('Year changed — please click a month to load records.', 'info');
         }}
         yearOptions={yearOptions}
         selectedMonth={selectedMonth}

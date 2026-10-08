@@ -347,7 +347,6 @@ const Clearance = () => {
         `Clearance-Form-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Clearance Form' },
       );
-      showSnackbar('PDF downloaded successfully (2 pages)', 'success');
     } catch (err) {
       console.error('PDF error:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');

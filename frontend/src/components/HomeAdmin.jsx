@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { isStillShowing } from "../utils/carouselVisibility";
 import { getAuthHeaders } from "../utils/auth";
 import {
   employeeNumbersMatch,
@@ -3506,14 +3507,8 @@ const AdminHome = () => {
     }
   }, [loading, loadingCarousel, loadingPayroll]);
 
-  const isNotExpired = (date_end) => {
-    if (!date_end) return true;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const e = new Date(date_end);
-    e.setHours(0, 0, 0, 0);
-    return today <= e;
-  };
+  // Slideshow items stay up for a week after their end date.
+  const isNotExpired = (date_end) => isStillShowing(date_end);
 
   const scheduledHolidaysForCarousel = useMemo(
     () =>
@@ -3537,11 +3532,7 @@ const AdminHome = () => {
   const suspensionsForCarousel = useMemo(
     () =>
       (suspensions || [])
-        .filter(
-          (s) =>
-            !s.date_end ||
-            new Date(s.date_end) >= new Date(new Date().setHours(0, 0, 0, 0)),
-        )
+        .filter((s) => isNotExpired(s.date_end))
         .map((s) => ({
           id: `suspension-${s.id}`,
           title: s.title || "",
@@ -3555,11 +3546,7 @@ const AdminHome = () => {
   );
   const announcementsInRange = useMemo(
     () =>
-      (announcements || []).filter(
-        (a) =>
-          !a.date_end ||
-          new Date(a.date_end) >= new Date(new Date().setHours(0, 0, 0, 0)),
-      ),
+      (announcements || []).filter((a) => isNotExpired(a.date_end)),
     [announcements],
   );
   const carouselItems = useMemo(

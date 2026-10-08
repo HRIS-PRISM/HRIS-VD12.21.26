@@ -1,3 +1,4 @@
+import { isStillShowing } from "../utils/carouselVisibility";
 import React, {
   useState,
   useEffect,
@@ -208,12 +209,8 @@ const useCarousel = (items, autoPlay = true, interval = 5000) => {
 };
 
 // ─── Shared expiry helpers ────────────────────────────────────────────────────
-const isNotExpired = (date_end) => {
-  if (!date_end) return true;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const e = new Date(date_end); e.setHours(0, 0, 0, 0);
-  return today <= e;
-};
+// Slideshow items stay up for a week after their end date.
+const isNotExpired = (date_end) => isStillShowing(date_end);
 
 // ─── Ticket Status Badge ──────────────────────────────────────────────────────
 const TICKET_STATUS_STYLE = {

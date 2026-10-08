@@ -34,7 +34,9 @@ const CwsScopeCheckboxes = ({
   disabled = false,
 }) => {
   const selected = parseCwsScope(value);
-  const preview = describeCwsWeeks(dateStart, dateEnd);
+  // The preview only appears once a category is ticked — unticked means the
+  // holiday / suspension keeps everyone on their usual schedule.
+  const preview = selected.length ? describeCwsWeeks(dateStart, dateEnd) : [];
   const toggle = (key) => {
     if (disabled) return;
     onChange(
@@ -140,19 +142,16 @@ const CwsScopeCheckboxes = ({
         </Typography>
       </Box>
 
-      {/* Result preview — full-width banners so the affected days stand out */}
+      {/* Result preview — one banner per holiday date */}
       {preview.map((line) => {
-        const [when, ...rest] = line.text.split(': ');
-        const what = rest.join(': ');
-        const live = line.changes && selected.length > 0;
-        const pending = line.changes && selected.length === 0;
-        const tone = live ? accent : pending ? '#b45309' : '#1565c0';
+        const live = line.changes;
+        const tone = live ? accent : '#1565c0';
         return (
           <Box
             key={line.key}
             sx={{
               display: 'flex',
-              alignItems: 'center',
+              alignItems: 'flex-start',
               gap: 1,
               px: 1.25,
               py: 0.9,
@@ -161,14 +160,37 @@ const CwsScopeCheckboxes = ({
               color: live ? '#fff' : tone,
             }}
           >
-            <EventAvailableOutlined sx={{ fontSize: 20, flexShrink: 0 }} />
-            <Box sx={{ minWidth: 0, lineHeight: 1.3 }}>
-              <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: 'inherit', lineHeight: 1.25 }}>
-                {when}
+            <EventAvailableOutlined sx={{ fontSize: 20, flexShrink: 0, mt: '1px' }} />
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, color: 'inherit', lineHeight: 1.3 }}>
+                {line.title}
+                {line.rows && ':'}
               </Typography>
-              <Typography sx={{ fontSize: '0.72rem', fontWeight: 600, color: 'inherit', opacity: 0.92 }}>
-                {pending ? `${what} — tick a category to apply` : what}
-              </Typography>
+              {line.rows ? (
+                <Box
+                  sx={{
+                    mt: 0.3,
+                    display: 'grid',
+                    gridTemplateColumns: 'auto auto',
+                    justifyContent: 'start',
+                    columnGap: 0.75,
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {line.rows.map((r) => (
+                    <React.Fragment key={r.schedule}>
+                      <Box component="span">{r.schedule}:</Box>
+                      <Box component="span">{r.hours} Hrs work</Box>
+                    </React.Fragment>
+                  ))}
+                </Box>
+              ) : (
+                <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: 'inherit' }}>
+                  {line.note}
+                </Typography>
+              )}
             </Box>
           </Box>
         );

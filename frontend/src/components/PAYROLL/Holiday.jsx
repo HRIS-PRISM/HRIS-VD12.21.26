@@ -700,6 +700,7 @@ const Holiday = () => {
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" sx={{ mb: 0.5, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
                     Compressed week (8 hours)
+                    <Box component="span" sx={{ fontWeight: 400, opacity: 0.7, ml: 0.5 }}>(optional)</Box>
                   </Typography>
                   <CwsScopeCheckboxes
                     value={newHoliday.cws_scope}
@@ -1215,6 +1216,7 @@ const Holiday = () => {
               <Grid item xs={12}>
                 <Typography variant="subtitle2" sx={{ mb: 0.5, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
                   Compressed week (8 hours)
+                  <Box component="span" sx={{ fontWeight: 400, opacity: 0.7, ml: 0.5 }}>(optional)</Box>
                 </Typography>
                 <CwsScopeCheckboxes
                   value={editForm.cws_scope}

@@ -32,7 +32,9 @@ export const CWS_SCOPE_OPTIONS = [
   { key: 'FACULTY_30HRS', label: 'Academic | 30 Hours' },
 ];
 
-export const CWS_DEFAULT_HOLIDAY_SCOPE = ['NON_TEACHING', 'DESIGNATED_40HRS'];
+// Opt-in: most holidays / suspensions keep everyone's usual schedule, so
+// nothing is ticked until an admin chooses a category.
+export const CWS_DEFAULT_HOLIDAY_SCOPE = [];
 
 const VALID_KEYS = new Set(CWS_SCOPE_OPTIONS.map((o) => o.key));
 
@@ -91,18 +93,26 @@ const dateOnly = (val) => (val ? String(val).slice(0, 10) : '');
 
 // ─── Form preview ───────────────────────────────────────────────────────────
 
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_LONG = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 
-/** "2026-09-01".."2026-09-04" → "Sep 1–4"; across months → "Aug 31 – Sep 3". */
-const formatShortRange = (a, b) => {
-  const [, am, ad] = a.split('-').map(Number);
-  const [, bm, bd] = b.split('-').map(Number);
-  if (a === b) return `${MONTH_SHORT[am - 1]} ${ad}`;
-  if (am === bm) return `${MONTH_SHORT[am - 1]} ${ad}–${bd}`;
-  return `${MONTH_SHORT[am - 1]} ${ad} – ${MONTH_SHORT[bm - 1]} ${bd}`;
+/**
+ * "2026-10-05".."2026-10-08" → "October 5 – 8 2026"
+ * across months → "August 31 – September 3 2026"
+ * across years  → "December 28 2026 – January 1 2027"
+ */
+const formatLongRange = (a, b) => {
+  const [ay, am, ad] = a.split('-').map(Number);
+  const [by, bm, bd] = b.split('-').map(Number);
+  if (a === b) return `${MONTH_LONG[am - 1]} ${ad} ${ay}`;
+  if (ay !== by) return `${MONTH_LONG[am - 1]} ${ad} ${ay} – ${MONTH_LONG[bm - 1]} ${bd} ${by}`;
+  if (am !== bm) return `${MONTH_LONG[am - 1]} ${ad} – ${MONTH_LONG[bm - 1]} ${bd} ${ay}`;
+  return `${MONTH_LONG[am - 1]} ${ad} – ${bd} ${ay}`;
 };
 
-/** Consecutive days → "Sep 1–4"; gaps → "Dec 28–30"; across months → "Dec 28 – Jan 1". */
+/** Consecutive days collapse into ranges; separate runs are joined with ", ". */
 const formatDayList = (days) => {
   const runs = [];
   days.forEach((d) => {
@@ -110,15 +120,20 @@ const formatDayList = (days) => {
     if (last && addDays(last[1], 1) === d) last[1] = d;
     else runs.push([d, d]);
   });
-  return runs.map(([a, b]) => formatShortRange(a, b)).join(', ');
+  return runs.map(([a, b]) => formatLongRange(a, b)).join(', ');
 };
 
 /**
- * Plain-language preview of which days become 8-hour days, for the
- * standard 4-day schedules (Mon–Thu / Tue–Fri), from a holiday/suspension
- * date range. One line per Mon–Fri date in the range (max 4).
+ * Plain-language preview of the compressed week for the standard 4-day
+ * schedules (Mon – Thu / Tue – Fri), from a holiday/suspension date range.
+ * One entry per Mon–Fri date in the range (max 4).
  *
- * @returns {Array<{ key: string, text: string, changes: boolean }>}
+ *   Fri Oct 9 holiday → { title: 'October 5 – 8 2026',
+ *                         rows: [Mon – Thu: 8, Tue – Fri: 10] }
+ *   Wed holiday       → { title: 'Wednesday, October 7 2026',
+ *                         note: 'Everyone is scheduled — no 8-hr days' }
+ *
+ * @returns {Array<{ key: string, title: string, rows?: Array<{ schedule: string, hours: number }>, note?: string, changes: boolean }>}
  */
 export const describeCwsWeeks = (dateStart, dateEnd) => {
   const start = dateOnly(dateStart);
@@ -129,22 +144,34 @@ export const describeCwsWeeks = (dateStart, dateEnd) => {
     const wd = weekdayIndex(d);
     if (wd === 0 || wd === 6) continue;
     const monday = mondayOf(d);
-    const label = `${WEEKDAY_NAMES[wd].slice(0, 3)} ${formatShortRange(d, d)}`;
     if (wd === 1 || wd === 5) {
-      // Mon holiday → Tue–Fri employees; Fri holiday → Mon–Thu employees. Their
-      // workdays that week, minus any date that is itself in this range.
+      // Mon holiday → Tue – Fri employees are off that day; Fri holiday →
+      // Mon – Thu employees. Their workdays that week (minus any date that is
+      // itself in this range) become 8-hour days; the other schedule works
+      // on the holiday's weekday and keeps 10 hours.
       const first = wd === 1 ? 1 : 0;
       const days = [0, 1, 2, 3]
         .map((i) => addDays(monday, first + i))
         .filter((x) => x < start || x > end);
       if (!days.length) continue;
+      const eight = wd === 1 ? 'Tue – Fri' : 'Mon – Thu';
+      const ten = wd === 1 ? 'Mon – Thu' : 'Tue – Fri';
       out.push({
         key: d,
-        text: `${formatDayList(days)}: ${wd === 1 ? 'Tue–Fri' : 'Mon–Thu'} employees work 8 hrs`,
+        title: formatDayList(days),
+        rows: [
+          { schedule: eight, hours: 8 },
+          { schedule: ten, hours: 10 },
+        ],
         changes: true,
       });
     } else {
-      out.push({ key: d, text: `${label}: everyone is scheduled — no 8-hr days`, changes: false });
+      out.push({
+        key: d,
+        title: `${WEEKDAY_NAMES[wd]}, ${formatLongRange(d, d)}`,
+        note: 'Everyone is scheduled — no 8-hr days',
+        changes: false,
+      });
     }
   }
   return out;

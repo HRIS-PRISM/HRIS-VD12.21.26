@@ -700,9 +700,7 @@ const Children = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch {
-      showSnackbar('Failed to fetch children records.', 'error');
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };

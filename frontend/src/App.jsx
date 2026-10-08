@@ -357,6 +357,59 @@ function App() {
         },
       },
 
+      // Unified toast look for every <Snackbar><Alert/></Snackbar> in the app.
+      // Nested under the Snackbar so it out-ranks per-page Alert `sx` colors
+      // without touching inline (non-toast) Alerts.
+      MuiSnackbar: {
+        defaultProps: { autoHideDuration: 3000 },
+        styleOverrides: {
+          root: () => {
+            const bg = systemSettings.primaryColor || "#6d2323";
+            const fg = systemSettings.textColor || "#ffffff";
+            return {
+              zIndex: 9999,
+              // Dead center of the screen, clear of the fixed header/footer.
+              top: "50% !important",
+              bottom: "auto !important",
+              left: "50% !important",
+              right: "auto !important",
+              transform: "translate(-50%, -50%) !important",
+              maxWidth: "calc(100% - 32px)",
+              "& .MuiAlert-root": {
+                width: "auto",
+                minWidth: 280,
+                maxWidth: 480,
+                alignItems: "center",
+                padding: "6px 16px",
+                borderRadius: 8,
+                border: "none",
+                backgroundColor: bg,
+                color: fg,
+                boxShadow: "0 6px 20px rgba(0,0,0,0.18)",
+                fontFamily: "Poppins, sans-serif",
+                fontSize: "13px",
+                fontWeight: 500,
+                lineHeight: 1.45,
+              },
+              "& .MuiAlert-icon": {
+                padding: 0,
+                marginRight: 10,
+                color: `${fg} !important`,
+                opacity: 1,
+                "& .MuiSvgIcon-root": { fontSize: 20 },
+              },
+              "& .MuiAlert-message": {
+                padding: "6px 0",
+                fontWeight: 500,
+                color: fg,
+              },
+              // Toasts auto-dismiss; no close button.
+              "& .MuiAlert-action": { display: "none" },
+            };
+          },
+        },
+      },
+
       MuiTableHead: {
         styleOverrides: {
           root: {

@@ -191,7 +191,6 @@ const LeaveCard = () => {
         `Leave-Card-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: "Employee's Leave Card", orientation: 'landscape' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');

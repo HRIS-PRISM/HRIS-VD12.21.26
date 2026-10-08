@@ -7,8 +7,9 @@ import {
   MenuItem,
   alpha,
   Chip,
+  Button,
 } from '@mui/material';
-import { FilterList, CalendarToday, PersonSearch } from '@mui/icons-material';
+import { FilterList, CalendarToday, PersonSearch, Search, Clear } from '@mui/icons-material';
 
 /** Shared theme tokens for attendance filter panels (matches AttendanceDevice). */
 export const FILTER_T = {
@@ -131,23 +132,116 @@ export const filterPanelScrollSx = {
 };
 
 /** Standard "Attendance Filter" card header */
-export const AttendanceFilterHeader = ({ title = 'Attendance Filter' }) => (
+export const AttendanceFilterHeader = ({ title = 'Attendance Filter', rightContent = null }) => (
   <Box
     sx={{
       px: 2,
       py: 1,
+      minHeight: 42,
+      boxSizing: 'border-box',
       borderBottom: `1px solid ${FILTER_T.divider}`,
       display: 'flex',
       alignItems: 'center',
+      justifyContent: 'space-between',
       gap: 1,
       bgcolor: FILTER_T.accentFaint,
       flexShrink: 0,
     }}
   >
-    <FilterList sx={{ fontSize: 13, color: FILTER_T.accent }} />
-    <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: FILTER_T.accent }}>
-      {title}
-    </Typography>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+      <FilterList sx={{ fontSize: 13, color: FILTER_T.accent }} />
+      <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: FILTER_T.accent }}>
+        {title}
+      </Typography>
+    </Box>
+    {rightContent}
+  </Box>
+);
+
+/** Clear + Search pair for top-stacked filter cards (sits in the header). */
+export const AttendanceFilterActions = ({
+  onClear,
+  onSearch,
+  searchDisabled = false,
+  searchLabel = 'Search Records',
+}) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+    <Button
+      size="small"
+      onClick={onClear}
+      startIcon={<Clear sx={{ fontSize: '14px !important' }} />}
+      sx={{
+        height: 28,
+        px: 1.25,
+        borderRadius: '8px',
+        textTransform: 'none',
+        fontSize: '0.74rem',
+        fontWeight: 700,
+        color: FILTER_T.muted,
+        '&:hover': { bgcolor: alpha('#C62828', 0.06), color: '#C62828' },
+      }}
+    >
+      Clear
+    </Button>
+    <Button
+      size="small"
+      variant="contained"
+      onClick={onSearch}
+      disabled={searchDisabled}
+      startIcon={<Search sx={{ fontSize: '15px !important' }} />}
+      sx={{
+        height: 28,
+        px: 1.5,
+        borderRadius: '8px',
+        textTransform: 'none',
+        fontSize: '0.74rem',
+        fontWeight: 700,
+        bgcolor: FILTER_T.accent,
+        boxShadow: `0 2px 6px ${alpha(FILTER_T.accent, 0.25)}`,
+        '&:hover': { bgcolor: FILTER_T.accentDark },
+        '&.Mui-disabled': { bgcolor: alpha(FILTER_T.accent, 0.35), color: '#fff' },
+      }}
+    >
+      {searchLabel}
+    </Button>
+  </Box>
+);
+
+/** One-line year + 12-month strip for top-stacked filter cards. */
+export const AttendanceFilterMonthStrip = ({
+  selectedYear,
+  onYearChange,
+  yearOptions,
+  selectedMonth,
+  onMonthClick,
+  months = MONTHS_SHORT,
+}) => (
+  <Box>
+    <AttendanceFilterSectionLabel icon={CalendarToday}>Quick month</AttendanceFilterSectionLabel>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <Box sx={{ width: 76, flexShrink: 0 }}>
+        <AttendanceFilterYearSelect
+          value={selectedYear}
+          onChange={onYearChange}
+          yearOptions={yearOptions}
+          sx={{ height: 26, padding: '0 6px', fontWeight: 700, color: FILTER_T.accent }}
+        />
+      </Box>
+      <AttendanceFilterMonthGrid
+        months={months}
+        selectedMonth={selectedMonth}
+        onMonthClick={onMonthClick}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          mb: 0,
+          gridTemplateColumns: {
+            xs: 'repeat(6, minmax(0, 1fr))',
+            md: 'repeat(12, minmax(0, 1fr))',
+          },
+        }}
+      />
+    </Box>
   </Box>
 );
 

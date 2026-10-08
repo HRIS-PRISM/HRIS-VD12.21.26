@@ -1,9 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Dialog,
-  DialogContent,
   Button,
-  Stack,
   Box,
   Typography,
   Tooltip,
@@ -13,57 +11,26 @@ import {
   TableHead,
   TableRow,
   IconButton,
-  Switch,
-  FormControlLabel,
-  Chip,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
+import WarningIcon from '@mui/icons-material/Warning';
 import EditNoteOutlinedIcon from '@mui/icons-material/EditNoteOutlined';
 import CloseIcon from '@mui/icons-material/Close';
+import InfoIcon from '@mui/icons-material/Info';
+import CheckCircle from '@mui/icons-material/CheckCircle';
+import RadioButtonUnchecked from '@mui/icons-material/RadioButtonUnchecked';
 import {
   defaultMergeChoice,
   hmsRoughlyEqual,
 } from './overallAttendanceMerge';
+import { FILTER_T } from './attendanceFilterLayout';
 
 const T = {
-  accent: '#6d2323',
-  accentDark: '#5a1d1d',
-  text: '#1a1a1a',
-  muted: '#4b5563',
-  faint: '#6b7280',
-  surface: '#ffffff',
-  blush: '#faf5f5',
-  blushDeep: '#f3e8e8',
-  divider: '#e5e7eb',
-  poppins: "'Poppins', sans-serif",
-  conflictBg: 'rgba(109,35,35,0.06)',
-  conflictBgStrong: 'rgba(109,35,35,0.1)',
-  conflictBorder: '#6d2323',
-};
-
-const thCellSx = {
-  py: 1.25,
-  px: 1.5,
-  bgcolor: `${T.accent} !important`,
-  color: '#fff !important',
-  borderBottom: `2px solid ${T.accentDark}`,
-  verticalAlign: 'bottom',
-};
-
-const thTitleSx = {
-  fontSize: '0.75rem',
-  fontWeight: 700,
-  color: '#fff',
-  fontFamily: T.poppins,
-  lineHeight: 1.25,
-};
-
-const thHintSx = {
-  fontSize: '0.65rem',
-  color: 'rgba(255,255,255,0.72)',
-  fontFamily: T.poppins,
-  mt: 0.15,
+  ...FILTER_T,
+  cream: '#FEF9E1',
+  rowAlt: '#fafafa',
 };
 
 const MODULE_DISPLAY_NAMES = {
@@ -81,16 +48,10 @@ function moduleDisplayName(code) {
 const COPY = {
   duplicate: {
     title: 'Summary already exists',
-    keepAllSaved: 'Keep All from Summary',
-    useAllProposed: 'Use All from this Module',
     goBack: 'Go back',
     confirm: 'Confirm update',
     showDiffsOnly: 'Conflicts only',
-    unlockTooltip: 'Choose Keep All from Summary or Use All from this Module first.',
-    footerIdle: 'Review the differences below, then choose which totals to apply.',
-    footerKept: 'All rows will keep the totals already in Attendance Summary.',
-    footerOverwrite: 'All rows will use this module\'s totals and replace Summary.',
-    compareHint: 'Review only — use the buttons below to choose which totals to apply.',
+    unlockTooltip: 'Choose which totals to apply first.',
   },
   earnings: {
     title: 'Review summary edit',
@@ -100,10 +61,7 @@ const COPY = {
     goBack: 'Cancel',
     confirm: 'Save changes',
     showDiffsOnly: 'Changed fields only',
-    unlockTooltip: 'Choose a bulk action below first.',
-    footerIdle: 'Choose a bulk action below, then save.',
-    footerKept: 'Current summary values will be kept.',
-    footerOverwrite: 'Your selections will update the summary record.',
+    unlockTooltip: 'Choose a bulk action first.',
   },
 };
 
@@ -141,12 +99,57 @@ function initialChoice(key, savedRow, proposedRecord, tertiaryRecord) {
   return defaultMergeChoice(sv, pv, tv);
 }
 
-const timeSx = {
-  fontFamily: 'Consolas, "Courier New", monospace',
+const headCellSx = {
+  py: 0.9,
+  px: 1.5,
+  bgcolor: `${T.accentFaint} !important`,
+  borderBottom: `1px solid ${T.accentBorder}`,
+  fontSize: '0.68rem',
   fontWeight: 700,
-  fontSize: '0.9rem',
-  lineHeight: 1.2,
+  letterSpacing: '0.05em',
+  textTransform: 'uppercase',
+  // !important: the app theme forces MuiTableHead cells to the system text color (white).
+  color: `${T.accent} !important`,
 };
+
+const OptionCard = ({ selected, title, subtitle, onClick }) => (
+  <Box
+    role="button"
+    tabIndex={0}
+    onClick={onClick}
+    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
+    sx={{
+      flex: 1,
+      minWidth: 0,
+      display: 'flex',
+      alignItems: 'center',
+      gap: 1.25,
+      px: 1.5,
+      py: 1.1,
+      borderRadius: '10px',
+      cursor: 'pointer',
+      border: `1.5px solid ${selected ? T.accent : T.accentBorder}`,
+      bgcolor: selected ? T.accentFaint : '#fff',
+      transition: 'border-color .15s, background-color .15s',
+      '&:hover': { borderColor: T.accent },
+      '&:focus-visible': { outline: `2px solid ${alpha(T.accent, 0.4)}`, outlineOffset: 2 },
+    }}
+  >
+    {selected
+      ? <CheckCircle sx={{ fontSize: 18, color: T.accent, flexShrink: 0 }} />
+      : <RadioButtonUnchecked sx={{ fontSize: 18, color: T.faint, flexShrink: 0 }} />}
+    <Box sx={{ minWidth: 0 }}>
+      <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: selected ? T.accent : T.text, lineHeight: 1.3 }}>
+        {title}
+      </Typography>
+      {subtitle ? (
+        <Typography sx={{ fontSize: '0.7rem', color: T.muted, lineHeight: 1.35 }}>
+          {subtitle}
+        </Typography>
+      ) : null}
+    </Box>
+  </Box>
+);
 
 /**
  * @param {'duplicate'|'earnings'} [mode]
@@ -246,291 +249,230 @@ export default function OverallAttendanceCompareModal({
   if (!fields?.length) return null;
 
   const dialogTitle = titleProp || copy.title;
-  const savedColTitle = isDuplicate ? `Summary (${savedModuleName})` : 'Current summary';
-  const proposedColTitle = isDuplicate ? `This module (${currentModuleName})` : 'Your edit';
+  const savedColTitle = isDuplicate ? `Summary · ${savedModuleName}` : 'Current summary';
+  const proposedColTitle = isDuplicate ? `This module · ${currentModuleName}` : 'Your edit';
 
-  const footerMessage = isDuplicate
-    ? (bulkChoice == null
-      ? copy.footerIdle
-      : bulkChoice === 'saved'
-        ? copy.footerKept
-        : copy.footerOverwrite)
-    : (allChoicesProposed ? copy.footerOverwrite : copy.footerKept);
+  const options = isDuplicate
+    ? [
+      { key: 'saved', title: 'Keep Summary', subtitle: `Keep totals saved from ${savedModuleName}`, selected: bulkChoice === 'saved' },
+      { key: 'proposed', title: 'Use this module', subtitle: `Replace with ${currentModuleName} totals`, selected: bulkChoice === 'proposed' },
+    ]
+    : [
+      { key: 'saved', title: copy.keepAllSaved, selected: allChoicesSaved },
+      { key: 'proposed', title: copy.useAllProposed, selected: allChoicesProposed },
+      ...(hasTertiary ? [{ key: 'tertiary', title: copy.useAllTertiary, selected: allChoicesTertiary }] : []),
+    ];
 
-  const HeaderIcon = isDuplicate ? WarningAmberOutlinedIcon : EditNoteOutlinedIcon;
+  const HeaderIcon = isDuplicate ? WarningIcon : EditNoteOutlinedIcon;
 
-  const choiceBtnSx = {
-    fontSize: '0.85rem',
-    py: 1.15,
-    px: 3,
-    minHeight: 44,
-    flex: 1,
-    textTransform: 'none',
-    fontWeight: 700,
-    fontFamily: T.poppins,
-    borderRadius: '10px',
-    boxShadow: '0 2px 6px rgba(0,0,0,0.08)',
-  };
+  const highlightCol = isDuplicate ? bulkChoice : null;
 
-  const choiceBtnOutlined = {
-    ...choiceBtnSx,
-    borderWidth: 2,
-    borderColor: alpha(T.accent, 0.35),
-    color: T.accent,
-    bgcolor: '#fff',
-    '&:hover': { bgcolor: T.blush, borderColor: T.accent },
-  };
-
-  const choiceBtnActive = {
-    ...choiceBtnSx,
-    bgcolor: T.accent,
-    color: '#fff',
-    border: `2px solid ${T.accent}`,
-    boxShadow: `0 4px 14px ${alpha(T.accent, 0.32)}`,
-    '&:hover': { bgcolor: T.accentDark },
-  };
-
-  const ReadOnlyValueCell = ({ value, highlight }) => (
-    <TableCell
-      align="center"
-      sx={{
-        py: 1.25,
-        px: 1.5,
-        borderBottom: `1px solid ${T.divider}`,
-        bgcolor: highlight ? alpha(T.accent, 0.1) : 'transparent',
-        boxShadow: highlight ? `inset 0 0 0 2px ${T.accent}` : 'none',
-      }}
-    >
-      <Typography sx={{ ...timeSx, color: highlight ? T.accentDark : T.text }}>
-        {value ?? '—'}
-      </Typography>
-    </TableCell>
-  );
+  const valueCellSx = (highlight) => ({
+    py: 1,
+    px: 1.5,
+    borderBottom: `1px solid ${T.divider}`,
+    bgcolor: highlight ? T.accentFaint : 'transparent',
+    fontVariantNumeric: 'tabular-nums',
+    fontSize: '0.82rem',
+    fontWeight: highlight ? 800 : 600,
+    color: highlight ? T.accent : T.text,
+    transition: 'background-color .15s',
+  });
 
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      maxWidth="lg"
+      maxWidth="md"
       fullWidth
       sx={{ zIndex: 21000 }}
-      slotProps={{
-        backdrop: { sx: { zIndex: 21000 } },
-      }}
       PaperProps={{
         sx: {
           maxHeight: 'min(90vh, 720px)',
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: '12px',
+          borderRadius: '14px',
           overflow: 'hidden',
-          fontFamily: T.poppins,
-          border: `1px solid ${T.divider}`,
-          boxShadow: '0 20px 50px rgba(0,0,0,0.15)',
+          boxShadow: `0 24px 48px ${alpha(T.accent, 0.2)}`,
         },
       }}
     >
-      <Box sx={{ px: 2.5, py: 2, flexShrink: 0, borderBottom: `1px solid ${T.divider}`, bgcolor: T.surface }}>
-        <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={2}>
-          <Stack direction="row" spacing={1.5} sx={{ minWidth: 0 }}>
-            <Box sx={{ width: 42, height: 42, borderRadius: '10px', bgcolor: T.blushDeep, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <HeaderIcon sx={{ color: T.accent, fontSize: 22 }} />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: '1.05rem', fontWeight: 700, color: T.text, lineHeight: 1.3, fontFamily: T.poppins }}>
-                {dialogTitle}
-              </Typography>
-              {isDuplicate ? (
-                <Typography sx={{ fontSize: '0.8rem', color: T.muted, mt: 0.5, lineHeight: 1.5, fontFamily: T.poppins }}>
-                  {periodLabel}
-                  {employeeLabel ? ` · Employee ${employeeLabel}` : ''}
-                  {' · '}
-                  <strong>{diffCount} conflict{diffCount === 1 ? '' : 's'}</strong>
-                </Typography>
-              ) : (
-                <Typography sx={{ fontSize: '0.8rem', color: T.muted, mt: 0.5, fontFamily: T.poppins }}>
-                  {diffCount} changed field{diffCount === 1 ? '' : 's'}
-                </Typography>
-              )}
-            </Box>
-          </Stack>
-          <IconButton size="small" onClick={onClose} sx={{ color: T.faint, '&:hover': { bgcolor: '#f3f4f6' } }}>
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </Stack>
+      {/* Header */}
+      <Box sx={{ px: 2.5, py: 2, bgcolor: T.accent, display: 'flex', alignItems: 'flex-start', gap: 1.5, flexShrink: 0 }}>
+        <Box sx={{ width: 42, height: 42, borderRadius: '10px', bgcolor: alpha('#fff', 0.14), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <HeaderIcon sx={{ fontSize: 22, color: T.cream }} />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0, pt: 0.15 }}>
+          <Typography sx={{ color: T.cream, fontWeight: 800, fontSize: '1rem', lineHeight: 1.2 }}>
+            {dialogTitle}
+          </Typography>
+          <Typography sx={{ color: alpha(T.cream, 0.82), fontSize: '0.74rem', mt: 0.35 }}>
+            {isDuplicate
+              ? `${periodLabel}${employeeLabel ? ` · Employee ${employeeLabel}` : ''}`
+              : `${diffCount} changed field${diffCount === 1 ? '' : 's'}`}
+          </Typography>
+        </Box>
+        <IconButton
+          onClick={onClose}
+          size="small"
+          sx={{ color: alpha(T.cream, 0.9), bgcolor: alpha('#fff', 0.1), '&:hover': { bgcolor: alpha('#fff', 0.18) } }}
+        >
+          <CloseIcon sx={{ fontSize: 18 }} />
+        </IconButton>
+      </Box>
 
+      {/* Body */}
+      <Box sx={{ px: 2.5, pt: 2, pb: 1.5, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 1.5, overflow: 'hidden' }}>
         {isDuplicate ? (
-          <Box sx={{ mt: 1.5, p: 1.5, borderRadius: '8px', bgcolor: T.blush, border: `1px solid ${alpha(T.accent, 0.18)}`, borderLeft: `4px solid ${T.accent}` }}>
-            <Typography sx={{ fontSize: '0.8rem', color: T.muted, lineHeight: 1.55, fontFamily: T.poppins }}>
-              Attendance Summary already has totals for this period, saved from{' '}
-              <strong style={{ color: T.accent }}>{savedModuleName}</strong>. You are saving from{' '}
-              <strong style={{ color: T.accent }}>{currentModuleName}</strong>.
-              {' '}Choose one option below — the table is for review only.
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, px: 1.25, py: 1, borderRadius: '8px', bgcolor: T.rowAlt, border: `1px solid ${T.divider}`, flexShrink: 0 }}>
+            <InfoIcon sx={{ fontSize: 13, color: T.accentMid, mt: 0.2, flexShrink: 0 }} />
+            <Typography sx={{ fontSize: '0.75rem', color: T.muted, lineHeight: 1.55 }}>
+              Attendance Summary already has totals for this period from{' '}
+              <Box component="strong" sx={{ color: T.accent }}>{savedModuleName}</Box>. Choose which totals to keep.
             </Typography>
           </Box>
         ) : null}
 
-        <Box sx={{ mt: 1.25, display: 'flex', justifyContent: 'flex-end' }}>
-          <FormControlLabel
-            control={
-              <Switch
-                size="small"
-                checked={onlyDiffs}
-                onChange={(e) => setOnlyDiffs(e.target.checked)}
-                sx={{
-                  '& .MuiSwitch-switchBase.Mui-checked': { color: T.accent },
-                  '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { bgcolor: alpha(T.accent, 0.4) },
-                }}
-              />
-            }
-            label={<Typography sx={{ fontSize: '0.78rem', color: T.muted, fontFamily: T.poppins }}>{copy.showDiffsOnly}</Typography>}
-            sx={{ m: 0 }}
-          />
+        {/* Toolbar */}
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexShrink: 0 }}>
+          <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: T.accent, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+            {diffCount} {isDuplicate ? `conflict${diffCount === 1 ? '' : 's'}` : `change${diffCount === 1 ? '' : 's'}`}
+          </Typography>
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={onlyDiffs ? 'diffs' : 'all'}
+            onChange={(_, v) => { if (v) setOnlyDiffs(v === 'diffs'); }}
+            sx={{
+              bgcolor: '#fff',
+              '& .MuiToggleButton-root': {
+                px: 1.25,
+                py: 0.35,
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                textTransform: 'none',
+                color: T.muted,
+                borderColor: T.accentBorder,
+                '&:hover': { bgcolor: T.accentFaint, color: T.accent },
+                '&.Mui-selected': {
+                  bgcolor: T.accent,
+                  color: '#fff',
+                  borderColor: T.accent,
+                  '&:hover': { bgcolor: T.accentDark },
+                },
+              },
+            }}
+          >
+            <ToggleButton value="diffs">{copy.showDiffsOnly}</ToggleButton>
+            <ToggleButton value="all">All fields</ToggleButton>
+          </ToggleButtonGroup>
         </Box>
-      </Box>
 
-      <DialogContent sx={{ p: 0, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', bgcolor: T.surface }}>
+        {/* Comparison table */}
+        <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: `1px solid ${T.accentBorder}`, borderRadius: '10px' }}>
           {visibleFields.length === 0 ? (
-            <Box sx={{ px: 3, py: 5, textAlign: 'center' }}>
-              <Typography sx={{ fontSize: '0.85rem', color: T.muted, fontFamily: T.poppins }}>
-                No conflicting fields. Turn off &ldquo;{copy.showDiffsOnly}&rdquo; to review all fields.
+            <Box sx={{ px: 3, py: 4, textAlign: 'center' }}>
+              <Typography sx={{ fontSize: '0.8rem', color: T.muted }}>
+                No conflicting fields.
               </Typography>
             </Box>
           ) : (
-            <>
-              {isDuplicate ? (
-                <Box sx={{ px: 2.5, py: 1, bgcolor: '#f3f4f6', borderBottom: `1px solid ${T.divider}` }}>
-                  <Typography sx={{ fontSize: '0.78rem', color: T.muted, fontFamily: T.poppins, textAlign: 'center' }}>
-                    {copy.compareHint}
-                  </Typography>
-                </Box>
-              ) : null}
-              <Table stickyHeader size="small" sx={{ tableLayout: 'fixed', '& .MuiTableCell-head': { bgcolor: `${T.accent} !important`, color: '#fff !important' } }}>
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={{ ...thCellSx, width: hasTertiary ? '34%' : '40%', fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#fff !important', fontFamily: T.poppins }}>
-                      Field
-                    </TableCell>
-                    <TableCell align="center" sx={{ ...thCellSx, width: hasTertiary ? '22%' : '30%' }}>
-                      <Typography sx={thTitleSx}>{savedColTitle}</Typography>
-                      <Typography sx={thHintSx}>Already in Summary</Typography>
-                    </TableCell>
-                    <TableCell align="center" sx={{ ...thCellSx, width: hasTertiary ? '22%' : '30%' }}>
-                      <Typography sx={thTitleSx}>{proposedColTitle}</Typography>
-                      <Typography sx={thHintSx}>From this module</Typography>
-                    </TableCell>
-                    {hasTertiary ? (
-                      <TableCell align="center" sx={{ ...thCellSx, width: '22%' }}>
-                        <Typography sx={thTitleSx}>Suggested</Typography>
-                        <Typography sx={thHintSx}>From records</Typography>
+            <Table stickyHeader size="small" sx={{ tableLayout: 'fixed' }}>
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ ...headCellSx, width: hasTertiary ? '34%' : '40%' }}>Field</TableCell>
+                  <TableCell align="center" sx={{ ...headCellSx, ...(highlightCol === 'saved' ? { bgcolor: `${alpha(T.accent, 0.12)} !important` } : {}) }}>
+                    {savedColTitle}
+                  </TableCell>
+                  <TableCell align="center" sx={{ ...headCellSx, ...(highlightCol === 'proposed' ? { bgcolor: `${alpha(T.accent, 0.12)} !important` } : {}) }}>
+                    {proposedColTitle}
+                  </TableCell>
+                  {hasTertiary ? (
+                    <TableCell align="center" sx={headCellSx}>Suggested</TableCell>
+                  ) : null}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {groupedRows.map(([groupName, rows]) => (
+                  <Fragment key={groupName}>
+                    <TableRow>
+                      <TableCell colSpan={colCount} sx={{ py: 0.5, px: 1.5, bgcolor: T.rowAlt, borderBottom: `1px solid ${T.divider}` }}>
+                        <Typography sx={{ fontSize: '0.64rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: T.faint }}>
+                          {groupName}
+                        </Typography>
                       </TableCell>
-                    ) : null}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {groupedRows.map(([groupName, rows], groupIdx) => (
-                    <Fragment key={groupName}>
-                      <TableRow>
-                        <TableCell colSpan={colCount} sx={{ py: 0.75, px: 2, bgcolor: '#f3f4f6', borderBottom: `1px solid ${T.divider}`, borderTop: groupIdx > 0 ? `1px solid ${T.divider}` : 'none' }}>
-                          <Typography sx={{ fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: T.muted, fontFamily: T.poppins }}>
-                            {groupName}
-                          </Typography>
-                        </TableCell>
-                      </TableRow>
-                      {rows.map(({ key, metric }) => {
-                        const sv = savedRow?.[key] ?? '—';
-                        const pv = proposedRecord?.[key] ?? '—';
-                        const tv = hasTertiary ? (tertiaryRecord[key] ?? '—') : null;
-                        const isConflict = fieldHasDiff(key, savedRow, proposedRecord, tertiaryRecord, hasTertiary);
-                        const highlightSaved = isDuplicate && bulkChoice === 'saved';
-                        const highlightProposed = isDuplicate && bulkChoice === 'proposed';
+                    </TableRow>
+                    {rows.map(({ key, metric }) => {
+                      const sv = savedRow?.[key] ?? '—';
+                      const pv = proposedRecord?.[key] ?? '—';
+                      const tv = hasTertiary ? (tertiaryRecord[key] ?? '—') : null;
+                      const isConflict = fieldHasDiff(key, savedRow, proposedRecord, tertiaryRecord, hasTertiary);
 
-                        return (
-                          <TableRow
-                            key={key}
-                            sx={{
-                              bgcolor: isConflict ? T.conflictBg : T.surface,
-                              borderLeft: isConflict ? `4px solid ${T.conflictBorder}` : '4px solid transparent',
-                            }}
-                          >
-                            <TableCell sx={{ py: 1, px: 2, borderBottom: `1px solid ${T.divider}` }}>
-                              <Stack direction="row" alignItems="center" spacing={1}>
-                                <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, fontFamily: T.poppins, textTransform: 'capitalize' }}>
-                                  {metric}
-                                </Typography>
-                                {isConflict ? (
-                                  <Chip label="Conflict" size="small" sx={{ height: 20, fontSize: '0.62rem', fontWeight: 700, bgcolor: T.conflictBgStrong, color: T.accent, border: `1px solid ${alpha(T.accent, 0.25)}`, fontFamily: T.poppins }} />
-                                ) : null}
-                              </Stack>
-                            </TableCell>
-                            <ReadOnlyValueCell value={sv} highlight={highlightSaved} />
-                            <ReadOnlyValueCell value={pv} highlight={highlightProposed} />
-                            {hasTertiary ? <ReadOnlyValueCell value={tv} highlight={false} /> : null}
-                          </TableRow>
-                        );
-                      })}
-                    </Fragment>
-                  ))}
-                </TableBody>
-              </Table>
-            </>
+                      return (
+                        <TableRow key={key} sx={{ boxShadow: isConflict ? `inset 3px 0 0 ${T.accent}` : 'none' }}>
+                          <TableCell sx={{ py: 1, px: 1.5, borderBottom: `1px solid ${T.divider}` }}>
+                            <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, textTransform: 'capitalize' }}>
+                              {metric}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="center" sx={valueCellSx(highlightCol === 'saved')}>{sv}</TableCell>
+                          <TableCell align="center" sx={valueCellSx(highlightCol === 'proposed')}>{pv}</TableCell>
+                          {hasTertiary ? <TableCell align="center" sx={valueCellSx(false)}>{tv}</TableCell> : null}
+                        </TableRow>
+                      );
+                    })}
+                  </Fragment>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </Box>
 
-        <Box sx={{ flexShrink: 0, px: 2.5, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: bulkChoice === 'proposed' ? T.blush : '#f9fafb' }}>
-          <Typography sx={{ fontSize: '0.78rem', color: bulkChoice === 'proposed' ? T.accentDark : T.muted, fontFamily: T.poppins, mb: 1.5, fontWeight: bulkChoice ? 600 : 500, lineHeight: 1.45, textAlign: 'center' }}>
-            {footerMessage}
-          </Typography>
+        {/* Choice */}
+        <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1, flexShrink: 0 }}>
+          {options.map((o) => (
+            <OptionCard
+              key={o.key}
+              selected={o.selected}
+              title={o.title}
+              subtitle={o.subtitle}
+              onClick={() => applyBulkPreset(o.key)}
+            />
+          ))}
+        </Box>
+      </Box>
 
-          {isDuplicate ? (
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} sx={{ mb: 1.75, maxWidth: 640, mx: 'auto' }}>
-              <Button variant="outlined" onClick={() => applyBulkPreset('saved')} sx={bulkChoice === 'saved' ? choiceBtnActive : choiceBtnOutlined}>
-                {copy.keepAllSaved}
-              </Button>
-              <Button variant="outlined" onClick={() => applyBulkPreset('proposed')} sx={bulkChoice === 'proposed' ? choiceBtnActive : choiceBtnOutlined}>
-                {copy.useAllProposed}
-              </Button>
-            </Stack>
-          ) : (
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="center" sx={{ mb: 1.75 }}>
-              <Button variant="outlined" onClick={() => applyBulkPreset('saved')} sx={allChoicesSaved ? choiceBtnActive : choiceBtnOutlined}>{copy.keepAllSaved}</Button>
-              <Button variant="outlined" onClick={() => applyBulkPreset('proposed')} sx={allChoicesProposed ? choiceBtnActive : choiceBtnOutlined}>{copy.useAllProposed}</Button>
-              {hasTertiary ? (
-                <Button variant="outlined" onClick={() => applyBulkPreset('tertiary')} sx={allChoicesTertiary ? choiceBtnActive : choiceBtnOutlined}>{copy.useAllTertiary}</Button>
-              ) : null}
-            </Stack>
-          )}
-
-          <Stack direction="row" spacing={1} justifyContent="center">
+      {/* Footer */}
+      <Box sx={{ px: 2.5, py: 1.5, bgcolor: T.accentFaint, borderTop: `1px solid ${T.divider}`, display: 'flex', justifyContent: 'flex-end', gap: 1, flexShrink: 0 }}>
+        <Button
+          onClick={onClose}
+          sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.82rem', color: T.muted, borderRadius: '8px', px: 2, '&:hover': { bgcolor: alpha(T.accent, 0.06), color: T.accent } }}
+        >
+          {copy.goBack}
+        </Button>
+        <Tooltip title={saveUnlocked ? '' : copy.unlockTooltip} placement="top" arrow>
+          <span>
             <Button
-              variant="outlined"
-              onClick={onClose}
-              sx={{ ...choiceBtnOutlined, flex: 'none', minWidth: 120, px: 2.5 }}
+              variant="contained"
+              disableElevation
+              disabled={!saveUnlocked}
+              onClick={handleConfirm}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                borderRadius: '8px',
+                px: 3,
+                bgcolor: T.accent,
+                '&:hover': { bgcolor: T.accentDark },
+                '&.Mui-disabled': { bgcolor: alpha(T.accent, 0.3), color: '#fff' },
+              }}
             >
-              {copy.goBack}
+              {copy.confirm}
             </Button>
-            <Tooltip title={saveUnlocked ? '' : copy.unlockTooltip} placement="top">
-              <span>
-                <Button
-                  variant="contained"
-                  disabled={!saveUnlocked}
-                  onClick={handleConfirm}
-                  sx={{
-                    ...choiceBtnActive,
-                    flex: 'none',
-                    minWidth: 160,
-                    px: 2.5,
-                    '&.Mui-disabled': { bgcolor: alpha(T.accent, 0.35), color: '#fff', boxShadow: 'none' },
-                  }}
-                >
-                  {copy.confirm}
-                </Button>
-              </span>
-            </Tooltip>
-          </Stack>
-        </Box>
-      </DialogContent>
+          </span>
+        </Tooltip>
+      </Box>
     </Dialog>
   );
 }

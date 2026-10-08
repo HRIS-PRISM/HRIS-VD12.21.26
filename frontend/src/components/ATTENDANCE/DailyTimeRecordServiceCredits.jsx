@@ -830,12 +830,6 @@ const DailyTimeRecordServiceCredits = () => {
                           setStartDate('');
                           setEndDate('');
                           resetIntegrityState();
-                          setSnackbar({
-                            open: true,
-                            message:
-                              'Year changed — please click a month to load records.',
-                            severity: 'info',
-                          });
                         }}
                         yearOptions={yearOptions}
                         selectedMonth={selectedMonth}

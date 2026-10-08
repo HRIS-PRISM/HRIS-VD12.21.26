@@ -1305,10 +1305,6 @@ const EmployeeRemittance = () => {
       setTotalRemittanceCount(res.data?.total || 0);
     } catch (err) {
       console.error('Error fetching data:', err);
-      showSnackbar(
-        'Failed to fetch remittance records. Please try again.',
-        'error',
-      );
     }
   };
 

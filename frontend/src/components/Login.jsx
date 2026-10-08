@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { isStillShowing } from "../utils/carouselVisibility";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import ReCAPTCHA from "react-google-recaptcha";
 import {
@@ -46,14 +47,8 @@ import bg from "../assets/EaristBG.PNG";
 import logo from "../assets/logo.PNG";
 
 // ─── Expiry helpers ───────────────────────────────────────────────────────────
-const isNotExpired = (date_end) => {
-  if (!date_end) return true;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const e = new Date(date_end);
-  e.setHours(0, 0, 0, 0);
-  return today <= e;
-};
+// Slideshow items stay up for a week after their end date.
+const isNotExpired = (date_end) => isStillShowing(date_end);
 
 // ─── Build combined carousel items ───────────────────────────────────────────
 const buildCarouselItems = (announcements = [], suspensions = [], rawHolidays = []) => {

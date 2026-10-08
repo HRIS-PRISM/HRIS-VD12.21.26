@@ -123,7 +123,6 @@ const IndividualFacultyLoading = () => {
         `Individual-Faculty-Loading-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Individual Faculty Loading Summary' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');

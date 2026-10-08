@@ -1797,6 +1797,19 @@
           return res.json({ ok: true, id: existingId, created: false });
         }
 
+        // Don't create a row for an ID that isn't a real employee (e.g. a name
+        // typed into the module's search box and submitted as the number).
+        const knownEmployee = await new Promise((resolve, reject) => {
+          db.query(
+            'SELECT 1 FROM users WHERE employeeNumber = ? LIMIT 1',
+            [pid],
+            (err, rows) => (err ? reject(err) : resolve(rows.length > 0)),
+          );
+        });
+        if (!knownEmployee) {
+          return res.json({ ok: true, id: null, created: false, skipped: 'unknown-employee' });
+        }
+
         const insertResult = await new Promise((resolve, reject) => {
           db.query(
             `INSERT INTO overall_attendance_record (
@@ -1867,8 +1880,16 @@
           // Match the single-employee GET: any summary overlapping the period
           // counts (e.g. quincena rows inside a month), not only an exact match.
           // Exact-period rows sort last so their values win on overlap.
+          // summarySaved: the row has totals from "Save to Summary". Rows created only
+          // by the daily late/undertime upsert (module search) have none of them.
           db.query(
-            `SELECT personID, daily_late_undertime, halfDayDates, half_day_review, computation_module_type
+            `SELECT personID, daily_late_undertime, halfDayDates, half_day_review, computation_module_type,
+              (COALESCE(
+                overallRenderedOfficialTime, overallRenderedOfficialTimeTardiness,
+                totalRenderedTimeMorning, totalRenderedTimeMorningTardiness,
+                totalRenderedTimeAfternoon, totalRenderedTimeAfternoonTardiness,
+                totalRenderedHonorarium, totalRenderedServiceCredit, totalRenderedOvertime
+              ) IS NOT NULL) AS summarySaved
             FROM overall_attendance_record
             WHERE startDate <= ? AND endDate >= ?
               AND personID IN (${placeholders})
@@ -1893,6 +1914,7 @@
                   half_day_review: r.half_day_review ?? prevMeta.half_day_review,
                   computation_module_type:
                     r.computation_module_type || prevMeta.computation_module_type,
+                  summarySaved: Boolean(prevMeta.summarySaved) || Boolean(r.summarySaved),
                 };
               });
               resolve();
