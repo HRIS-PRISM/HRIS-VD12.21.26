@@ -879,7 +879,7 @@ const ItemTable = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch { showSnackbar('Failed to fetch item records. Please try again.', 'error'); }
+    } catch (err) { console.error(err); }
   }, [showSnackbar]);
 
   usePayrollRealtimeRefresh(() => { fetchSalaryGrades(); fetchItems(); });

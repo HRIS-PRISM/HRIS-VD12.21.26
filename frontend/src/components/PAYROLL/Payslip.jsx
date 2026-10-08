@@ -500,7 +500,6 @@ const Payslip = forwardRef(({ employee }, ref) => {
 
   const handleYearChange = (year) => {
     setSelectedYear(year);
-    setSnackbar({ open: true, message: 'Year changed — payroll for the selected month updates automatically.', severity: 'info' });
   };
 
   const formatCurrency = (v) => { const n = parseFloat(v); return !isNaN(n) && n !== 0 ? `₱${n.toLocaleString()}` : ''; };

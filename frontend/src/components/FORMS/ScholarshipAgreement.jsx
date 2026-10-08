@@ -56,7 +56,6 @@ const ScholarshipAgreement = () => {
         `Scholarship-Agreement-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Scholarship Agreement' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (error) {
       console.error('Error generating PDF:', error);
       showSnackbar('Error generating PDF', 'error');

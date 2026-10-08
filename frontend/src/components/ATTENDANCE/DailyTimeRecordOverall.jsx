@@ -4986,11 +4986,6 @@ const DailyTimeRecordFaculty = ({
           setHasSearchedSingle(false);
           setRecords([]);
           setEmployeeName('');
-          setSnackbar({
-            open: true,
-            message: 'Year changed — select month and click Search to load records.',
-            severity: 'info',
-          });
         }}
         yearOptions={yearOptions}
         selectedMonth={selectedMonth}

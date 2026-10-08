@@ -1138,12 +1138,6 @@
                             setStartDate('');
                             setEndDate('');
                             setOfficialTimes({});
-                            setSnackbar({
-                              open: true,
-                              message:
-                                'Year changed — please click a month to load records.',
-                              severity: 'info',
-                            });
                           }}
                           yearOptions={yearOptions}
                           selectedMonth={selectedMonth}

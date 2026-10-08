@@ -250,12 +250,7 @@ const DepartmentTable = () => {
         getAuthHeaders(),
       );
       setData(Array.isArray(r.data) ? r.data : []);
-    } catch {
-      showSnackbar(
-        "Failed to fetch department data. Please try again.",
-        "error",
-      );
-    }
+    } catch (err) { console.error(err); }
   };
 
   const addEntry = async () => {

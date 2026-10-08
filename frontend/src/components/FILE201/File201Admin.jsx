@@ -1261,12 +1261,7 @@ const File201Admin = () => {
       const docs = await loadDocuments();
       setDocuments(docs);
       setFilteredDocs(docs);
-    } catch (err) {
-      showSnackbar(
-        err.response?.data?.message || 'Failed to load FILE 201 data.',
-        'error',
-      );
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };

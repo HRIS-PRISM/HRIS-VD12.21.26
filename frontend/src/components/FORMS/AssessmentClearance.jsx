@@ -86,7 +86,6 @@ const AssessmentClearance = () => {
         `Assessment-Clearance-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Assessment Clearance' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');

@@ -227,7 +227,6 @@ const SalaryGradeTable = () => {
       const res = await axios.get(`${API_BASE_URL}/SalaryGradeTable/salary-grade`, getAuthHeaders());
       setSalaryGrades(res.data);
     } catch (err) {
-      showSnackbar('Failed to fetch salary grades.', 'error');
       if (err.response?.status === 401 || err.response?.status === 403) alert('Session expired. Please login again.');
     } finally {
       setLoading(false);

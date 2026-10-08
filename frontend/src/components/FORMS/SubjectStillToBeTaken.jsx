@@ -56,7 +56,6 @@ const SubjectStillToBeTaken = () => {
         `Subject-Still-To-Be-Taken-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Subject Still To Be Taken' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (error) {
       console.error('Error generating PDF:', error);
       showSnackbar('Error generating PDF', 'error');

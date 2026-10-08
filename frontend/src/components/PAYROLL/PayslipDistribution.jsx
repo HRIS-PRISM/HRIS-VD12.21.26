@@ -764,7 +764,6 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
       const pdf = await generate3MonthPDF(payslipModal.emp);
       pdf.save(`${getSurname(payslipModal.emp.name)}_${formatPeriod(payslipModal.emp.startDate)}.pdf`);
       try { await axios.post(`${API_BASE_URL}/PayrollReleasedRoute/log-print`, { employeeNumber: payslipModal.emp.employeeNumber }, getAuthHeaders()); } catch (e) { console.error(e); }
-      setSnackbar({ open: true, message: "PDF downloaded successfully.", severity: "success" });
     } catch { showError("Download Failed", "Failed to generate PDF. Please try again."); } finally { setModalSending(false); }
   };
 
@@ -791,7 +790,6 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
       const pdf = await generate3MonthPDF(displayEmployee);
       pdf.save(`${getSurname(displayEmployee.name)}_${formatPeriod(displayEmployee.startDate)}.pdf`);
       try { await axios.post(`${API_BASE_URL}/PayrollReleasedRoute/log-print`, { employeeNumber: displayEmployee.employeeNumber }, getAuthHeaders()); } catch (e) { console.error(e); }
-      setSnackbar({ open: true, message: "PDF downloaded successfully.", severity: "success" });
     } catch { showError("Download Failed", "Failed to generate PDF. Please try again."); } finally { setIndivSending(false); }
   };
 
@@ -1211,7 +1209,6 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
                               setIndivYear(Number(e.target.value));
                               setIndivMonth("");
                               setDisplayEmployee(null);
-                              setSnackbar({ open: true, message: "Year changed — please select a month.", severity: "info" });
                             }}
                             sx={{ "& .MuiOutlinedInput-root": { fontSize: "0.82rem" } }}>
                             {years.map((y) => <MenuItem key={y} value={y} sx={{ fontSize: "0.82rem" }}>{y}</MenuItem>)}

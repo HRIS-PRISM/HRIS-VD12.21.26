@@ -1024,7 +1024,7 @@ const DepartmentAssignment = () => {
     try {
       const r = await axios.get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders());
       setData(Array.isArray(r.data) ? r.data : []);
-    } catch { showSnackbar('Failed to fetch department assignments.', 'error'); }
+    } catch (err) { console.error(err); }
     fetchAssignmentStatus();
   };
 
@@ -1617,7 +1617,6 @@ const DepartmentAssignment = () => {
     exitSelectMode();
     setSingleEmployee({ employeeNumber: e.employeeNumber, name: e.name });
     setSingleEmpNum(e.employeeNumber);
-    showSnackbar(`${e.name || `#${e.employeeNumber}`} is loaded in the assign form.`, 'info');
   };
 
   const filteredDepartmentData = visibleData.filter((d) => {

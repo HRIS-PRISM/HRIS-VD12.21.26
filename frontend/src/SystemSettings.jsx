@@ -481,9 +481,7 @@ const SystemSetting = () => {
       const orig = {};
       colorFields.forEach((f) => { orig[f] = fetched[f] || DEFAULT_SETTINGS[f]; });
       setOriginalColors(orig);
-    } catch {
-      setSnackbar({ open: true, message: 'Error loading settings. Using default values.', severity: 'error' });
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };

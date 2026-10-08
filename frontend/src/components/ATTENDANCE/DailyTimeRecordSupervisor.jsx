@@ -418,7 +418,7 @@ const DailyTimeRecordSupervisor = () => {
         .catch(() => {});
     } catch (e) {
       if (e?.code !== 'ERR_CANCELED' && !signal.aborted) {
-        setSnackbar({ open: true, message: e.response?.data?.error || 'Failed to load DTR data.', severity: 'error' });
+        console.error(e);
       }
     } finally {
       if (!signal.aborted) {
@@ -555,11 +555,6 @@ const DailyTimeRecordSupervisor = () => {
         },
         getAuthHeaders(),
       );
-      setSnackbar({
-        open: true,
-        message: `Printed ${previewUsers.length} DTR(s).`,
-        severity: 'success',
-      });
     } catch (e) {
       setSnackbar({ open: true, message: e.message || 'Print failed.', severity: 'error' });
     } finally {
@@ -589,11 +584,6 @@ const DailyTimeRecordSupervisor = () => {
             setPrintStatus(`Building PDF ${done} of ${total}…`);
           }
         },
-      });
-      setSnackbar({
-        open: true,
-        message: `Downloaded ${previewUsers.length} DTR(s).`,
-        severity: 'success',
       });
     } catch (e) {
       setSnackbar({ open: true, message: e.message || 'Download failed.', severity: 'error' });
