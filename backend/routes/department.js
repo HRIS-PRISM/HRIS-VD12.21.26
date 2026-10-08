@@ -509,7 +509,7 @@ router.put('/api/department-assignment/:id', async (req, res) => {
   }
 
   const sql = `UPDATE department_assignment SET code = ?, budgetCode = ?, budgetType = ?, name = ?, employeeNumber = ? WHERE id = ?`;
-  db.query(sql, [deptCode, budgetCode, budgetType, name, employeeNumber, id], (err, result) => {
+  db.query(sql, [deptCode, budgetCode, budgetType, name, employeeNumber, id], async (err, result) => {
     if (err) {
       try {
         logAudit(req.user, 'Update Failed', 'department_assignment', id, employeeNumber);
@@ -517,6 +517,31 @@ router.put('/api/department-assignment/:id', async (req, res) => {
         console.error('Audit log error:', e);
       }
       return res.status(500).send(err);
+    }
+
+    // The row just edited becomes the employee's only assignment. Payroll and the
+    // assign form read the employee's newest row, so an older duplicate left
+    // behind would make this edit look like it never saved.
+    try {
+      const [dupes] = await db.promise().query(
+        'SELECT id FROM department_assignment WHERE TRIM(employeeNumber) = ? AND id <> ?',
+        [employeeNumber, id],
+      );
+      if (dupes.length) {
+        await db.promise().query(
+          'DELETE FROM department_assignment WHERE id IN (?)',
+          [dupes.map((d) => d.id)],
+        );
+        dupes.forEach((d) => {
+          try {
+            logAudit(req.user, 'Delete Duplicate', 'department_assignment', d.id, employeeNumber);
+          } catch (e) {
+            console.error('Audit log error:', e);
+          }
+        });
+      }
+    } catch (dupErr) {
+      console.error('department-assignment duplicate cleanup:', dupErr);
     }
 
     try {
@@ -529,7 +554,7 @@ router.put('/api/department-assignment/:id', async (req, res) => {
       module: 'department-assignment',
       id,
       employeeNumber,
-      code,
+      code: deptCode,
       budgetCode,
       budgetType,
     });

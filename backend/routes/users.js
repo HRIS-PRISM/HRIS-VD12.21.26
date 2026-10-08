@@ -380,6 +380,44 @@ router.put('/send-registration-emails', authenticateToken, requireAdmin, async (
 
 // --- END NEW SETTING ---
 
+/**
+ * Saves the department chosen at registration as the employee's single
+ * department_assignment row: updates their latest row when one already exists
+ * (e.g. left over from a re-used employee number), otherwise inserts one.
+ * Resolves the row id, or null when no department was given.
+ */
+const upsertDepartmentAssignment = async (employeeNumber, department, name) => {
+  const code = String(department ?? '').trim();
+  if (!code) return null;
+  const [rows] = await db.promise().query(
+    'SELECT id FROM department_assignment WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
+    [employeeNumber],
+  );
+  let id;
+  let action;
+  if (rows.length) {
+    id = rows[0].id;
+    action = 'updated';
+    await db.promise().query(
+      'UPDATE department_assignment SET code = ?, name = COALESCE(?, name) WHERE id = ?',
+      [code, name || null, id],
+    );
+  } else {
+    action = 'created';
+    const [result] = await db.promise().query(
+      'INSERT INTO department_assignment (code, name, employeeNumber) VALUES (?, ?, ?)',
+      [code, name || null, employeeNumber],
+    );
+    id = result.insertId;
+  }
+  try {
+    notifyPayrollChanged(action, { module: 'department-assignment', id, employeeNumber, code });
+  } catch (notifyErr) {
+    console.error('Error notifying payroll change:', notifyErr);
+  }
+  return id;
+};
+
 // REGISTER - Updated with email notification and 5 categories and email domain validation
 router.post('/register', async (req, res) => {
   const {
@@ -591,6 +629,21 @@ router.post('/register', async (req, res) => {
                       return res.status(500).send({
                         error: 'Failed to create employment category record',
                       });
+                    }
+
+                    // Save the department picked in the form ("Surname, First Middle Ext")
+                    try {
+                      await upsertDepartmentAssignment(
+                        employeeNumber,
+                        department,
+                        [lastName, [firstName, middleName, nameExtension].filter(Boolean).join(' ')]
+                          .filter(Boolean)
+                          .join(', '),
+                      );
+                    } catch (deptErr) {
+                      // The account itself is created; the department can still be set
+                      // from Department Assignment, so do not fail the registration.
+                      console.error('Error saving department assignment:', deptErr);
                     }
 
                     // Grant default page access for staff role
@@ -1067,45 +1120,16 @@ router.post('/excel-register', authenticateToken, requireAdmin, async (req, res)
                           );
 
                           // Create department assignment if department is provided
-                          if (
-                            user.department &&
-                            user.department.trim() !== ''
-                          ) {
-                            const deptAssignmentQuery = `
-                              INSERT INTO department_assignment (code, name, employeeNumber)
-                              VALUES (?, ?, ?)
-                            `;
-                            db.query(
-                              deptAssignmentQuery,
-                              [
-                                user.department.trim(),
-                                null,
-                                user.employeeNumber,
-                              ],
-                              (deptErr, deptResult) => {
-                                if (deptErr) {
-                                  console.error(
-                                    `Error creating department assignment for ${user.employeeNumber}:`,
-                                    deptErr,
-                                  );
-                                } else {
-                                  try {
-                                    notifyPayrollChanged('created', {
-                                      module: 'department-assignment',
-                                      id: deptResult.insertId,
-                                      employeeNumber: user.employeeNumber,
-                                      code: user.department.trim(),
-                                    });
-                                  } catch (notifyErr) {
-                                    console.error(
-                                      'Error notifying payroll change:',
-                                      notifyErr,
-                                    );
-                                  }
-                                }
-                              },
+                          upsertDepartmentAssignment(
+                            user.employeeNumber,
+                            user.department,
+                            null,
+                          ).catch((deptErr) => {
+                            console.error(
+                              `Error creating department assignment for ${user.employeeNumber}:`,
+                              deptErr,
                             );
-                          }
+                          });
 
                           results.push({
                             employeeNumber: user.employeeNumber,
