@@ -775,7 +775,6 @@ const fetchAll = async () => {
     setAnnouncements(Array.isArray(annRes.data) ? annRes.data : []);
     setHolidays(Array.isArray(holRes.data) ? holRes.data : []);
     setSuspensions(Array.isArray(suspRes.data) ? suspRes.data : []);
-    showSnackbar("Records loaded successfully", "success");
   } catch (err) {
     console.error(err);
     setError("Failed to fetch records. Please try again.");

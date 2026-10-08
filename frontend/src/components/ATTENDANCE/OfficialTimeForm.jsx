@@ -1217,6 +1217,35 @@ const TIME_FIELDS = {
   ],
 };
 
+// Minutes covered by one day's row for the given tab. Work Days subtract the
+// break only when it sits inside Time In/Out (same rule as checkTimeOverlaps),
+// so the "00:00 AM – 00:00 PM" placeholder break is ignored.
+const computeRowMinutes = (r, view) => {
+  if (!r) return 0;
+  if (view === "workDays") {
+    const tIn = parseTimeToMinutes(r.officialTimeIN);
+    const tOut = parseTimeToMinutes(r.officialTimeOUT);
+    if (tIn == null || tOut == null || tIn >= tOut) return 0;
+    const bIn = parseTimeToMinutes(r.officialBreaktimeIN);
+    const bOut = parseTimeToMinutes(r.officialBreaktimeOUT);
+    const hasBreak = bIn != null && bOut != null && bIn > tIn && bOut < tOut && bIn < bOut;
+    return tOut - tIn - (hasBreak ? bOut - bIn : 0);
+  }
+  const [inF, outF] = TIME_FIELDS[view] || [];
+  if (!inF || !outF) return 0;
+  const s = parseTimeToMinutes(r[inF.key]);
+  const e = parseTimeToMinutes(r[outF.key]);
+  if (s == null || e == null || s >= e || (s === 0 && e === 12 * 60)) return 0;
+  return e - s;
+};
+
+const formatHours = (mins) => {
+  if (!mins) return "0h";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // ACTION BUTTON — reusable labeled pill button for row actions
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1312,6 +1341,9 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
     return isNoTimeValue(row.officialBreaktimeIN) && isNoTimeValue(row.officialBreaktimeOUT);
   };
 
+  const rowMinutes = records.map((r) => computeRowMinutes(r, scheduleView));
+  const totalMinutes = rowMinutes.reduce((sum, m) => sum + m, 0);
+
   return (
     <>
       <TableHead>
@@ -1335,6 +1367,14 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
               {f.label}
             </TableCell>
           ))}
+          <TableCell
+            sx={{
+              color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 1.25,
+              width: 80, position: "sticky", top: 0, zIndex: 1, bgcolor: T.accent,
+            }}
+          >
+            Hours
+          </TableCell>
           {!readOnly && (
             <TableCell
               sx={{
@@ -1390,6 +1430,10 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                 </TableCell>
               ))}
 
+              <TableCell sx={{ py: 0.6, verticalAlign: "middle", fontSize: "0.82rem", fontFamily: "monospace", color: rowMinutes[index] ? T.text : T.faint }}>
+                {rowMinutes[index] ? formatHours(rowMinutes[index]) : "—"}
+              </TableCell>
+
               {!readOnly && (
                 <TableCell sx={{ py: 0.6, verticalAlign: "middle" }}>
                   <Box sx={{ display: "flex", alignItems: "center", gap: 0.6, flexWrap: "nowrap" }}>
@@ -1443,6 +1487,24 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
             </TableRow>
           );
         })}
+
+        <TableRow sx={{ bgcolor: T.accentFaint }}>
+          <TableCell
+            colSpan={fields.length + 1}
+            align="right"
+            sx={{ fontWeight: 700, color: T.text, fontSize: "0.8rem", py: 1 }}
+          >
+            Weekly total
+          </TableCell>
+          <TableCell sx={{ py: 1 }}>
+            <Chip
+              size="small"
+              label={formatHours(totalMinutes)}
+              sx={{ fontWeight: 700, fontSize: "0.75rem", bgcolor: T.accent, color: "#fff" }}
+            />
+          </TableCell>
+          {!readOnly && <TableCell sx={{ py: 1 }} />}
+        </TableRow>
       </TableBody>
     </>
   );
@@ -2530,10 +2592,27 @@ const OfficialTimeForm = ({
   }, [viewScheduleRecords, viewScheduleView, viewScheduleInfo]);
 
   const handleCancelEditViewSchedule = useCallback(() => {
+    setShowViewScheduleModal(false);
     setIsEditingViewSchedule(false);
     setEditViewRecords([]);
     setEditViewEndDate(""); setEditViewStartDate("");
   }, []);
+
+  // Opens the View/Edit modal directly in edit mode for a schedule block.
+  const openScheduleForEdit = (block) => {
+    const normStart = normalizeDateStr(block.startDate);
+    const normEnd = normalizeDateStr(block.endDate);
+    const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
+    setViewScheduleInfo({ academicYear: block.academicYear, startDate: block.startDate, endDate: block.endDate, status: block.status });
+    setViewScheduleRecords(rows);
+    setViewScheduleView("workDays");
+    setEditViewRecords(deepClone(rows));
+    setEditViewScheduleView("workDays");
+    setEditViewStartDate(normStart);
+    setEditViewEndDate(normEnd);
+    setIsEditingViewSchedule(true);
+    setShowViewScheduleModal(true);
+  };
 
   const handleSaveEditedSchedule = useCallback(async () => {
     if (!viewScheduleInfo || !employeeID) return;
@@ -3382,18 +3461,7 @@ const OfficialTimeForm = ({
                               <Tooltip title="Edit this schedule">
                                 <IconButton
                                   size="small"
-                                  onClick={() => {
-                                    const normStart = normalizeDateStr(activeBlockData.startDate);
-                                    const normEnd = normalizeDateStr(activeBlockData.endDate);
-                                    const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
-                                    setViewScheduleInfo({ academicYear: activeBlockData.academicYear, startDate: activeBlockData.startDate, endDate: activeBlockData.endDate, status: activeBlockData.status });
-                                    setViewScheduleRecords(rows);
-                                    setViewScheduleView("workDays");
-                                    setIsEditingViewSchedule(false);
-                                    setEditViewRecords([]);
-                                    setEditViewEndDate(""); setEditViewStartDate("");
-                                    setShowViewScheduleModal(true);
-                                  }}
+                                  onClick={() => openScheduleForEdit(activeBlockData)}
                                   sx={{ width: 26, height: 26, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
                                 >
                                   <Edit sx={{ fontSize: 13 }} />
@@ -3552,18 +3620,7 @@ const OfficialTimeForm = ({
                         {(String(activeBlockData.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
                           <Button
                             variant="outlined" size="small" startIcon={<Edit sx={{ fontSize: 14 }} />}
-                            onClick={() => {
-                              const normStart = normalizeDateStr(activeBlockData.startDate);
-                              const normEnd = normalizeDateStr(activeBlockData.endDate);
-                              const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
-                              setViewScheduleInfo({ academicYear: activeBlockData.academicYear, startDate: activeBlockData.startDate, endDate: activeBlockData.endDate, status: activeBlockData.status });
-                              setViewScheduleRecords(rows);
-                              setViewScheduleView("workDays");
-                              setIsEditingViewSchedule(false);
-                              setEditViewRecords([]);
-                              setEditViewEndDate(""); setEditViewStartDate("");
-                              setShowViewScheduleModal(true);
-                            }}
+                            onClick={() => openScheduleForEdit(activeBlockData)}
                             sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
                           >
                             Edit Schedule
@@ -4203,7 +4260,6 @@ const OfficialTimeForm = ({
                 </>
               ) : (
                 <>
-                  <Button variant="outlined" onClick={() => setShowViewScheduleModal(false)} sx={{ fontWeight: 700, textTransform: "none", borderColor: "#ccc", color: "#444", "&:hover": { bgcolor: "#f5f5f5" } }}>Close</Button>
                   {viewScheduleInfo && (String(viewScheduleInfo.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
                     <Button variant="outlined" startIcon={<Delete />} onClick={() => requestDeleteInactiveSchedule(viewScheduleInfo)}
                       sx={{ fontWeight: 700, textTransform: "none", borderColor: "rgba(198,40,40,0.4)", color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
