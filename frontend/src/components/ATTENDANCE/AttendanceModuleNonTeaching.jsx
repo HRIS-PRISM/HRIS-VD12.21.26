@@ -29,7 +29,6 @@ import {
   Paper,
   Fab,
   Zoom,
-  TextField,
   List,
   ListItemButton,
   Tooltip,
@@ -57,7 +56,6 @@ import {
   Search,
   SearchOutlined,
   Assignment,
-  RestartAlt,
   VisibilityOff,
   Close,
 } from '@mui/icons-material';
@@ -131,10 +129,16 @@ import {
   fetchAttendanceCalendarMaps,
   getLeaveStatusLabelForDate,
   isSuspendedStatusLabel,
+  isHolidayStatusLabel,
   pickApplicableSuspension,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
 import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
 import {
   loadDtrBreakDeductionIncluded,
@@ -213,7 +217,6 @@ const normalizeDurationInput = (raw) => {
   if (parts.length < 2 || parts.some((n) => Number.isNaN(n))) return null;
   return `${String(parts[0]).padStart(2, '0')}:${String(parts[1]).padStart(2, '0')}`;
 };
-const canonicalTardDisplay = (v) => normalizeDurationInput(v) || ZERO_HM;
 /** Strip seconds for table display (also accepts legacy HH:MM:SS). */
 const displayDurationHhMm = (v) => {
   if (v == null || v === '' || v === '—' || v === 'N/A' || v === 'NaN:NaN:NaN') {
@@ -477,7 +480,7 @@ const applyNonTeachingWholeDayOverrides = (rows, holidayByDate, suspensionByDate
       formattedfinalcalcFacultyAM: ZERO_HM,
       formattedfinalcalcFacultyPM: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -1061,141 +1064,12 @@ const addTimeHhMmOnly = (a, b) => {
   return formatDurationHhMm(toSec(a) + toSec(b));
 };
 
-/** Regular Time only: editable AM/PM tardiness (system default + HR override). */
-const EditableTardinessCell = ({
-  row,
-  part,
-  isFurlough,
-  isEven,
-  storedOverride,
-  onCommit,
-  onInvalid,
-}) => {
-  const colKey = part === 'morning' ? '_morningTardiness' : '_afternoonTardiness';
-  const systemVal = canonicalTardDisplay(getCellValue(row, colKey, isFurlough, null));
-  const [local, setLocal] = React.useState(() => canonicalTardDisplay(storedOverride ?? systemVal));
-  React.useEffect(() => {
-    setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-  }, [row.date, storedOverride, systemVal]);
-  const normalizedStored = storedOverride != null && String(storedOverride).trim() !== '' ? normalizeDurationInput(storedOverride) : null;
-  const hasAdjusted = Boolean(normalizedStored && normalizedStored !== systemVal);
-
-  const baseBg = isEven ? '#fff' : T.rowOdd;
-  const cellBg = hasAdjusted ? alpha(T.tardiness.color, 0.06) : baseBg;
-
-  const applyBlur = () => {
-    const trimmed = String(local).trim();
-    if (trimmed === '') {
-      onCommit(null);
-      setLocal(systemVal);
-      return;
-    }
-    const n = normalizeDurationInput(local);
-    if (!n) {
-      onInvalid('Use HH:MM (e.g. 00:05).');
-      setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-      return;
-    }
-    if (n === systemVal) onCommit(null);
-    else onCommit(n);
-    setLocal(n);
-  };
-
-  return (
-    <TableCell
-      sx={{
-        borderBottom: `1px solid ${T.divider}`,
-        borderRight: `1px solid ${T.divider}`,
-        px: 0.75,
-        py: 0.5,
-        verticalAlign: 'middle',
-        bgcolor: cellBg,
-        fontVariantNumeric: 'tabular-nums',
-        transition: 'background-color 0.12s',
-        'tr:hover &': { bgcolor: `${T.rowHover} !important` },
-      }}
-    >
-      <Box
-        sx={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: '2px',
-          flexWrap: 'wrap',
-          justifyContent: 'center',
-          maxWidth: 120,
-          width: '100%',
-          '&:hover .tard-reset': { opacity: 1 },
-        }}
-      >
-        <TextField
-          size="small"
-          value={local}
-          onChange={(e) => setLocal(e.target.value)}
-          onBlur={applyBlur}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.target.blur(); } }}
-          placeholder={systemVal}
-          inputProps={{
-            inputMode: 'numeric',
-            'aria-label': part === 'morning' ? 'AM tardiness' : 'PM tardiness',
-            style: { textAlign: 'center', fontVariantNumeric: 'tabular-nums', padding: '5px 4px', fontSize: '0.78rem', fontFamily: T.recordFont },
-          }}
-          sx={{
-            width: 64,
-            '& .MuiOutlinedInput-root': {
-              borderRadius: '6px',
-              bgcolor: hasAdjusted ? T.tardiness.bg : 'transparent',
-              fontSize: '0.78rem',
-              '& fieldset': { borderColor: hasAdjusted ? T.tardiness.border : 'transparent' },
-              '&:hover fieldset': { borderColor: T.accentBorder },
-              '&.Mui-focused fieldset': { borderColor: T.accentBorder },
-              '&:hover, &.Mui-focused': { bgcolor: hasAdjusted ? T.tardiness.bg : '#fff' },
-            },
-          }}
-        />
-        <Tooltip title="Use system calculation" placement="top" arrow>
-          <IconButton
-            className="tard-reset"
-            size="small"
-            aria-label="Use system calculation"
-            onClick={() => { onCommit(null); setLocal(systemVal); }}
-            sx={{
-              p: '3px',
-              borderRadius: '5px',
-              color: T.accentMid,
-              opacity: hasAdjusted ? 1 : 0.35,
-              transition: 'opacity .12s',
-              '&:hover': { bgcolor: T.accentFaint, opacity: 1 },
-            }}
-          >
-            <RestartAlt sx={{ fontSize: 15 }} />
-          </IconButton>
-        </Tooltip>
-        {hasAdjusted && (
-          <Typography
-            component="span"
-            sx={{
-              flexBasis: '100%',
-              display: 'block',
-              fontSize: '0.58rem',
-              fontWeight: 500,
-              color: T.muted,
-              lineHeight: 1.2,
-              mt: '2px',
-              textAlign: 'center',
-            }}
-          >
-            System: {systemVal}
-          </Typography>
-        )}
-      </Box>
-    </TableCell>
-  );
-};
-
 // ─── Status chip ──────────────────────────────────────────────────────────
 const StatusChip = ({ label }) => {
   const styles = { 'WORK SUSPENDED': T.suspended, 'HOLIDAY': T.holiday, 'ON LEAVE': T.leave };
-  const s = isSuspendedStatusLabel(label) ? T.suspended : (styles[label] || {});
+  const s = isSuspendedStatusLabel(label)
+    ? T.suspended
+    : (styles[isHolidayStatusLabel(label) ? 'HOLIDAY' : label] || {});
   return (
     <Chip size="small" label={label}
       sx={{ fontWeight: 700, fontSize: '0.6rem', height: 'auto', minHeight: 16, py: 0.15, mt: 0.3,
@@ -1205,7 +1079,7 @@ const StatusChip = ({ label }) => {
 };
 
 // ─── Floating Totals / Save Bar ───────────────────────────────────────────
-const FloatingTotalsBar = ({ totals, visible, onSave, saving, startDate, endDate, showSaveButton = true }) => {
+const FloatingTotalsBar = ({ totals, visible, onSave, saving, startDate, endDate, showSaveButton = true, leftActions = null }) => {
   const [expanded, setExpanded] = useState(true);
   if (!visible) return null;
 
@@ -1262,6 +1136,7 @@ const FloatingTotalsBar = ({ totals, visible, onSave, saving, startDate, endDate
             )}
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            {leftActions && <Box onClick={(e) => e.stopPropagation()} sx={{ display: 'flex' }}>{leftActions}</Box>}
             {showSaveButton && (
             <Button
               variant="contained"
@@ -1697,7 +1572,13 @@ const AttendanceModuleNonTeachingStaff = ({
           );
           if (reqId !== rosterReqRef.current) return;
           const meta = savedRes.data?.metaByEmployee || {};
-          savedSet = new Set(Object.keys(meta).map((k) => String(k).trim()));
+          // Only rows saved with "Save to Summary" count — searching a module alone
+          // writes a daily late/undertime row with no totals (summarySaved: false).
+          savedSet = new Set(
+            Object.entries(meta)
+              .filter(([, m]) => m?.summarySaved !== false)
+              .map(([k]) => String(k).trim()),
+          );
         } catch {
           // Status is a nicety — a failure here must not blank the roster.
           if (reqId !== rosterReqRef.current) return;
@@ -1810,26 +1691,6 @@ const AttendanceModuleNonTeachingStaff = ({
     [suspensionByDate, holidayByDate, leaveByDate, employeeBranch],
   );
 
-  const commitTardinessOverride = useCallback((date, part, normalizedOrNull) => {
-    setTardinessOverrides((prev) => {
-      const row = attendanceData.find((r) => r.date === date);
-      if (!row) return prev;
-      const colKey = part === 'morning' ? '_morningTardiness' : '_afternoonTardiness';
-      const f = isFurloughForDate(date);
-      const sys = canonicalTardDisplay(getCellValue(row, colKey, f, null));
-      const next = { ...prev };
-      const cur = { ...(next[date] || {}) };
-      if (normalizedOrNull == null || normalizedOrNull === sys) {
-        delete cur[part];
-      } else {
-        cur[part] = normalizedOrNull;
-      }
-      if (!cur.morning && !cur.afternoon) delete next[date];
-      else next[date] = cur;
-      return next;
-    });
-  }, [attendanceData, isFurloughForDate]);
-
   const calcSegment = (startStr, endStr, officialStartStr, officialEndStr) => {
     const formatSeconds = (secs) => formatDurationHhMm(secs);
     const normalizeEnd = (startSec, endSec) => {
@@ -1899,9 +1760,24 @@ if (rawRows.length === 0) {
    // Shorten officialTimeOUT to the applicable partial-suspension cutoff
 // (never extending the original end) before the module's own formulas run.
 // maps.suspensionByDate (full metadata) itself is untouched.
-const suspensionAdjustedRawRows = clampNonTeachingRowsForPartialSuspension(
-  rawRows,
-  maps.suspensionByDate,
+const cwsContext = await fetchCompressedWeekContext({
+  apiBaseUrl: API_BASE_URL,
+  getAuthHeaders,
+  employeeNumber,
+  startDate,
+  endDate,
+});
+// Compressed week (8 rendered hours when the week's flagged holiday /
+// suspension falls on this employee's day off). Runs after the partial
+// clamp; both only shorten officialTimeOUT.
+const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+  clampNonTeachingRowsForPartialSuspension(
+    clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
+    maps.suspensionByDate,
+    branch,
+  ),
+  cwsContext,
+  MODULE_TYPES.NON_TEACHING,
   branch,
 );
 
@@ -2765,7 +2641,7 @@ setSuspensionByDate(scopedSuspensionByDate);
                 <FormControl sx={{ minWidth: 130 }} size="small">
                   <InputLabel sx={{ fontWeight: 600, fontSize: '0.8rem' }}>Year</InputLabel>
                   <Select value={selectedYear} label="Year"
-                    onChange={(e) => { setSelectedYear(e.target.value); setSelectedMonth(null); showSnackbar('Year changed — please click a month to load records.', 'info'); }}
+                    onChange={(e) => { setSelectedYear(e.target.value); setSelectedMonth(null); }}
                     sx={{ bgcolor: '#fff', borderRadius: 2, fontWeight: 600, fontSize: '0.85rem', '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder } }}>
                     {yearOptions.map(y => <MenuItem key={y} value={y} sx={{ fontSize: '0.85rem' }}>{y}</MenuItem>)}
                   </Select>
@@ -2812,46 +2688,6 @@ setSuspensionByDate(scopedSuspensionByDate);
                 }
                 rightContent={
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                    <Tooltip
-                      title={
-                        includeBreakDeduction
-                          ? 'Missing break punches add the break time (1:00) to U-time. Click to leave it out. Also applies to the DTR.'
-                          : 'Missing break punches are not charged on U-time. Click to add the break time (1:00) back. Also applies to the DTR.'
-                      }
-                      placement="top"
-                      arrow
-                    >
-                      <span>
-                        <button
-                          type="button"
-                          aria-pressed={includeBreakDeduction}
-                          aria-label="Toggle missing-break deduction"
-                          onClick={toggleBreakDeduction}
-                          disabled={loading}
-                          style={{
-                            background: includeBreakDeduction ? T.accent : '#fff',
-                            border: includeBreakDeduction ? `1px solid ${T.accent}` : `1px dashed ${alpha(T.muted, 0.6)}`,
-                            borderRadius: '8px',
-                            padding: '5px 10px',
-                            cursor: loading ? 'not-allowed' : 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            color: includeBreakDeduction ? '#fff' : T.muted,
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            fontFamily: 'inherit',
-                            opacity: loading ? 0.6 : 1,
-                            transition: 'all 0.15s',
-                          }}
-                        >
-                          {includeBreakDeduction
-                            ? <CheckCircleIcon sx={{ fontSize: 14 }} />
-                            : <VisibilityOff sx={{ fontSize: 14 }} />}
-                          Break 1:00: {includeBreakDeduction ? 'ON' : 'OFF'}
-                        </button>
-                      </span>
-                    </Tooltip>
                     <Typography sx={{ fontSize: '0.72rem', color: T.faint }}>{startDate} → {endDate}</Typography>
                     <Box sx={{ px: 1.5, py: 0.3, borderRadius: 5, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${alpha(T.accent, 0.18)}` }}>
                       <Typography sx={{ fontSize: '0.72rem', color: T.accent, fontWeight: 700 }}>
@@ -2919,7 +2755,7 @@ setSuspensionByDate(scopedSuspensionByDate);
                           const isFurlough  = isFurloughForDate(row.date);
                           const isEven      = index % 2 === 0;
                           const rowIsAbsent = isAbsentAttendanceRow(row);
-                          const isHoliday = statusLabel === 'HOLIDAY';
+                          const isHoliday = isHolidayStatusLabel(statusLabel);
                           const halfUi =
                             !rowIsAbsent && !isFurlough
                               ? getHalfDayUiStatus(row)
@@ -3143,22 +2979,6 @@ setSuspensionByDate(scopedSuspensionByDate);
                                   );
                                 }
 
-                                if (activeTab === 'regular' && (col.key === '_morningTardiness' || col.key === '_afternoonTardiness')) {
-                                  const part = col.key === '_morningTardiness' ? 'morning' : 'afternoon';
-                                  return (
-                                    <EditableTardinessCell
-                                      key={col.key}
-                                      row={row}
-                                      part={part}
-                                      isFurlough={isFurlough}
-                                      isEven={isEven}
-                                      storedOverride={tardinessOverrides[row.date]?.[part]}
-                                      onCommit={(v) => commitTardinessOverride(row.date, part, v)}
-                                      onInvalid={(msg) => showSnackbar(msg, 'warning')}
-                                    />
-                                  );
-                                }
-
                                 if (
                                   activeTab === 'regular' &&
                                   halfDayTotalColumnVariant(col.key) &&
@@ -3250,9 +3070,6 @@ setSuspensionByDate(scopedSuspensionByDate);
                     </Box>
                   ))}
                   <Typography sx={{ fontSize: '0.7rem', color: T.faint }}>
-                    AM/PM tardiness is system-calculated and editable. The circular arrow restores the system value.
-                  </Typography>
-                  <Typography sx={{ fontSize: '0.7rem', color: T.faint }}>
                     Break IN and Break OUT are required on a full day. Missing either deducts the official break duration (PM tardiness / Late Total).
                   </Typography>
                 </Box>
@@ -3261,7 +3078,51 @@ setSuspensionByDate(scopedSuspensionByDate);
           </Fade>
         )}
 
-        <FloatingTotalsBar totals={totals} visible={attendanceData.length > 0} onSave={saveOverallAttendance} saving={saving} startDate={startDate} endDate={endDate} showSaveButton />
+        <FloatingTotalsBar totals={totals} visible={attendanceData.length > 0} onSave={saveOverallAttendance} saving={saving} startDate={startDate} endDate={endDate} showSaveButton
+          leftActions={
+            <Tooltip
+              title={
+                includeBreakDeduction
+                  ? 'Missing break punches add the break time (1:00) to U-time. Click to leave it out. Also applies to the DTR.'
+                  : 'Missing break punches are not charged on U-time. Click to add the break time (1:00) back. Also applies to the DTR.'
+              }
+              placement="top"
+              arrow
+            >
+              <span>
+                <button
+                  type="button"
+                  aria-pressed={includeBreakDeduction}
+                  aria-label="Toggle missing-break deduction"
+                  onClick={toggleBreakDeduction}
+                  disabled={loading}
+                  style={{
+                    background: includeBreakDeduction ? T.accent : '#fff',
+                    border: includeBreakDeduction ? `1px solid ${T.accent}` : `1px dashed ${alpha(T.muted, 0.6)}`,
+                    borderRadius: '8px',
+                    height: 32,
+                    padding: '0 10px',
+                    cursor: loading ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    color: includeBreakDeduction ? '#fff' : T.muted,
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    fontFamily: 'inherit',
+                    opacity: loading ? 0.6 : 1,
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  {includeBreakDeduction
+                    ? <CheckCircleIcon sx={{ fontSize: 14 }} />
+                    : <VisibilityOff sx={{ fontSize: 14 }} />}
+                  Break 1:00: {includeBreakDeduction ? 'ON' : 'OFF'}
+                </button>
+              </span>
+            </Tooltip>
+          }
+        />
         </Box>
 
         {/* Employee roster — right sidebar. Stretches to the full height of the

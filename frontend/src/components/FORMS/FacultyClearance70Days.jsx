@@ -59,7 +59,6 @@ const FacultyClearance70Days = () => {
         `Faculty-Clearance-70Days-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Faculty Clearance 70 Days' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');

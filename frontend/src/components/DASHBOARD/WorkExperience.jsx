@@ -622,9 +622,7 @@ const WorkExperience = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch {
-      showSnackbar('Failed to fetch work experience records.', 'error');
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };

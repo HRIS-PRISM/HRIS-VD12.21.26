@@ -643,9 +643,7 @@ const LearningAndDevelopment = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch {
-      showSnackbar('Failed to fetch learning and development records.', 'error');
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };

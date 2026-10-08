@@ -946,11 +946,6 @@ export function Abstract({
         preparedBy,
       });
       setExportDialogOpen(false);
-      setSnackbar({
-        open: true,
-        severity: "success",
-        message: `Abstract Excel downloaded (${picked.length} employee${picked.length === 1 ? "" : "s"}).`,
-      });
     } catch (err) {
       console.error("Abstract Excel export failed:", err);
       setSnackbar({ open: true, severity: "error", message: "Failed to generate Excel export." });

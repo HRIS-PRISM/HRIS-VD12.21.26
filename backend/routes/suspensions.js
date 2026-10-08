@@ -10,6 +10,7 @@ const {
 } = require("../socket/socketService");
 const { authenticateToken, requireAdmin } = require("../middleware/auth");
 const { parseBranchField } = require("../utils/branchScope");
+const { parseCwsScopeField } = require("../utils/cwsScope");
 
 // GET all suspensions (normalize date_start/date_end for backward compat)
 router.get("/api/suspensions", (req, res) => {
@@ -19,7 +20,7 @@ router.get("/api/suspensions", (req, res) => {
     DATE_FORMAT(date, '%Y-%m-%d') AS date,
     reason, image,
     COALESCE(personnel_scope, 'all') AS personnel_scope, COALESCE(suspension_type, 'whole_day') AS suspension_type, effective_time,
-    branch
+    branch, cws_scope
     FROM suspensions ORDER BY COALESCE(date_start, date) DESC`;
   db.query(query, (err, results) => {
     if (err) {
@@ -48,6 +49,7 @@ router.post(
     const image = req.file ? `/uploads/${req.file.filename}` : null;
     const date = date_start || date_end || null;
     const branch = parseBranchField(req.body.branch);
+    const cws_scope = parseCwsScopeField(req.body.cws_scope);
 
     const ALLOWED_SCOPES = new Set(["all", "academic", "non_teaching"]);
     const personnel_scope = ALLOWED_SCOPES.has(req.body.personnel_scope)
@@ -71,7 +73,7 @@ router.post(
     }
 
     const query =
-      "INSERT INTO suspensions (title, about, date, date_start, date_end, reason, image, personnel_scope, suspension_type, effective_time, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+      "INSERT INTO suspensions (title, about, date, date_start, date_end, reason, image, personnel_scope, suspension_type, effective_time, branch, cws_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     db.query(
       query,
       [
@@ -86,6 +88,7 @@ router.post(
         suspension_type,
         effective_time,
         branch,
+        cws_scope,
       ],
       (err, result) => {
         if (err) {

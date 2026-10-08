@@ -338,6 +338,21 @@ db.query(ensureHolidayTableSQL, (err) => {
       if (e && e.code !== 'ER_DUP_FIELDNAME')
         console.error('Holiday migration branch:', e.message);
     });
+    // Compressed-week adjustment: comma list of attendance modules
+    // (NON_TEACHING, DESIGNATED_40HRS, FACULTY_30HRS). Empty = off.
+    db.query('ALTER TABLE holiday ADD COLUMN cws_scope VARCHAR(100) NULL DEFAULT NULL', (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration cws_scope:', e.message);
+    });
+    // Partial-day holiday (e.g. "holiday from 1:00 PM"), same shape as suspensions.
+    db.query("ALTER TABLE holiday ADD COLUMN holiday_type VARCHAR(32) NOT NULL DEFAULT 'whole_day'", (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration holiday_type:', e.message);
+    });
+    db.query('ALTER TABLE holiday ADD COLUMN effective_time TIME NULL', (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration effective_time:', e.message);
+    });
   }
 });
 
@@ -381,6 +396,8 @@ db.query(ensureSuspensionsTableSQL, (err) => {
   "ALTER TABLE suspensions ADD COLUMN suspension_type VARCHAR(32) NOT NULL DEFAULT 'whole_day'",
   'ALTER TABLE suspensions ADD COLUMN effective_time TIME NULL',
   'ALTER TABLE suspensions ADD COLUMN branch TINYINT NULL DEFAULT NULL',
+  // Compressed-week adjustment (same meaning as holiday.cws_scope)
+  'ALTER TABLE suspensions ADD COLUMN cws_scope VARCHAR(100) NULL DEFAULT NULL',
 ].forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME')

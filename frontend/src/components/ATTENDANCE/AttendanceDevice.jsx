@@ -1518,7 +1518,6 @@ const ViewAttendanceRecord = () => {
       console.error('Error fetching departments/assignments:', err);
       setDepartments([]);
       setDepartmentAssignmentsMap({});
-      showSnackbar('Failed to load departments for filtering', 'warning');
       return {};
     } finally {
       setLoadingDepartments(false);
@@ -1710,19 +1709,12 @@ const ViewAttendanceRecord = () => {
         const saved = sync?.saved ?? 0;
         const updated = sync?.updated ?? 0;
         const failed = sync?.failed ?? 0;
-        if (sync?.enabled && (saved > 0 || updated > 0)) {
-          showSnackbar(
-            `Loaded ${matchedRecs.length} records — saved ${saved}, updated ${updated} in database`,
-            'success',
-          );
-        } else if (sync?.enabled && failed > 0) {
+        if (sync?.enabled && saved === 0 && updated === 0 && failed > 0) {
           const errHint = sync?.errors?.[0]?.error || 'database write failed';
           showSnackbar(
             `Loaded ${matchedRecs.length} device records but failed to save (${failed}): ${errHint}`,
             'error',
           );
-        } else {
-          showSnackbar(`Loaded ${matchedRecs.length} records`, 'success');
         }
       } else {
         setPersonName('');
@@ -1731,7 +1723,6 @@ const ViewAttendanceRecord = () => {
     } catch (err) {
       console.error('Error fetching attendance records:', err);
       setError('Failed to fetch attendance records. Please try again.');
-      showSnackbar('Failed to fetch attendance records', 'error');
     } finally {
       if (showLoading) {
         setLoading(false);
@@ -1939,19 +1930,8 @@ const ViewAttendanceRecord = () => {
         .map((u) => toRow(u, countByPerson.get(u.employeeNumber) ?? 0));
       setAllUsersDTR(sortEmployeesByLastName(active));
       if (syncDevice) setCurrentPage(1); // not on the automatic realtime refresh
-      if (scope.status === 'Active') {
-        const withRecs = active.filter((u) => u.hasRecords).length;
-        showSnackbar(
-          `Loaded ${active.length} active employees (${withRecs} with device records in this period)`,
-          'success',
-        );
-      }
     } catch (err) {
       console.error('Error fetching all users DTR:', err);
-      showSnackbar(
-        'Error fetching users: ' + (err.response?.data?.error || err.message),
-        'error',
-      );
       if (isCurrent()) { setLoadingAllUsers(false); setLoadPhase(''); }
       return;
     }
@@ -1974,14 +1954,10 @@ const ViewAttendanceRecord = () => {
           const others = nonActive
             .filter((u) => deviceNames.has(u.employeeNumber))
             .map((u) => toRow(u, countByPerson.get(u.employeeNumber) ?? 0, deviceNames.get(u.employeeNumber)));
-          let total = 0;
           setAllUsersDTR((prev) => {
             const have = new Set(prev.map((p) => String(p.employeeNumber)));
-            const next = sortEmployeesByLastName([...prev, ...others.filter((o) => !have.has(o.employeeNumber))]);
-            total = next.length;
-            return next;
+            return sortEmployeesByLastName([...prev, ...others.filter((o) => !have.has(o.employeeNumber))]);
           });
-          showSnackbar(`Loaded ${total || others.length} employees for the selected filters`, 'success');
         })
         .catch((err) => console.error('Error loading non-active device users:', err))
         .finally(() => { if (isCurrent()) setLoadingOtherUsers(false); });
@@ -1997,10 +1973,6 @@ const ViewAttendanceRecord = () => {
         { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
         getAuthHeaders(),
       )
-        .then((bulkRes) => {
-          const bulkMsg = bulkRes.data?.message;
-          if (bulkMsg && isCurrent()) showSnackbar(bulkMsg, 'success');
-        })
         .catch((err) => {
           console.error('Error syncing device records:', err);
           if (isCurrent()) showSnackbar('Device records could not be synced: ' + (err.response?.data?.error || err.message), 'warning');
@@ -2030,10 +2002,6 @@ const ViewAttendanceRecord = () => {
       setDeviceAttendancePage(1);
     } catch (err) {
       console.error('Error fetching device attendance list:', err);
-      showSnackbar(
-        err.response?.data?.error || 'Failed to load device attendance list',
-        'error',
-      );
     } finally {
       setLoadingDeviceAttendance(false);
       setLoadPhase('');
@@ -2238,7 +2206,6 @@ const goToComputationModule = async (selectedComputationType) => {
     await proceedToComputationModule(selectedComputationType, auditButtonLabel);
   } catch (err) {
     console.error('Error checking computation view state:', err);
-    showSnackbar('Failed to check saved computation type', 'error');
   }
 };
 
@@ -2686,7 +2653,6 @@ const goToComputationModule = async (selectedComputationType) => {
           setHasSearchedSingle(false);
           setRecords([]);
           if (viewMode === 'single') setPersonName('');
-          showSnackbar('Year changed — select a month to load records.', 'info');
         }}
         yearOptions={yearOptions}
         selectedMonth={selectedMonth}

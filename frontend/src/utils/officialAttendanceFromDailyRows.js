@@ -3,7 +3,7 @@
  * (matches Overall Attendance / AttendanceSummary.jsx logic).
  */
 import {
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
   pickApplicableSuspension,
 } from '../components/ATTENDANCE/attendanceLeaveIntegration';
 
@@ -285,7 +285,9 @@ export function isExcludedAttendanceCalendarDate(dateStr, calendarMaps) {
   if (susp && (susp.suspension_type || "whole_day") === "whole_day") {
     return true;
   }
-  if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+  // Partial-day holidays ("from 1:00 PM") are working days — like partial
+  // suspensions they clamp the official end instead of excluding the day.
+  if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
     return true;
   }
   return !!leaveByDate?.[d];

@@ -637,9 +637,7 @@ const OtherInformation = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch {
-      showSnackbar('Failed to fetch other information records.', 'error');
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };

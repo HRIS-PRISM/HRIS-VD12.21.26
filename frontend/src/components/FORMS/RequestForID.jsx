@@ -56,7 +56,6 @@ const RequestForID = () => {
         `Request-For-ID-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Request For ID' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (error) {
       console.error('Error generating PDF:', error);
       showSnackbar('Error generating PDF', 'error');

@@ -33,7 +33,6 @@ import {
   Tooltip,
   List,
   ListItemButton,
-  InputAdornment,
 } from '@mui/material';
 import {
   WorkHistory,
@@ -58,7 +57,6 @@ import {
   Search,
   SearchOutlined,
   Assignment,
-  RestartAlt,
 } from '@mui/icons-material';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAttendanceWorkflow from '../../hooks/useAttendanceWorkflow';
@@ -124,7 +122,6 @@ import {
   formatDurationHhMm,
   formatDurationMsToHhMm,
   normalizeDurationInput,
-  canonicalTardDisplay,
   displayDurationHhMm,
   sumDurationHhMm,
   addTimeHhMmOnly,
@@ -143,10 +140,16 @@ import {
   fetchAttendanceCalendarMaps,
   getLeaveStatusLabelForDate,
   isSuspendedStatusLabel,
+  isHolidayStatusLabel,
   pickApplicableSuspension,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
 import { getAuthHeaders } from '../../utils/auth';
 import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
 import {
@@ -741,7 +744,7 @@ const applyDesignatedWholeDayOverrides = (rows, holidayByDate, suspensionByDate,
       formattedfinalcalcFacultyAM: ZERO_HM,
       formattedfinalcalcFacultyPM: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -860,7 +863,9 @@ const StatusChip = ({ label }) => {
     HOLIDAY: T.holiday,
     'ON LEAVE': T.leave,
   };
-  const s = isSuspendedStatusLabel(label) ? T.suspended : (styles[label] || {});
+  const s = isSuspendedStatusLabel(label)
+    ? T.suspended
+    : (styles[isHolidayStatusLabel(label) ? 'HOLIDAY' : label] || {});
   return (
     <Chip
       size="small"
@@ -1441,146 +1446,6 @@ const getCellValue = (
     default:
       return row[colKey] ?? '—';
   }
-};
-
-
-const EditableTardinessCell = ({
-  row,
-  part,
-  isFurlough,
-  isEven,
-  storedOverride,
-  onCommit,
-  onInvalid,
-}) => {
-  const colKey =
-    part === 'morning' ? '_morningTardiness' : '_afternoonTardiness';
-  const systemVal = canonicalTardDisplay(
-    getCellValue(row, colKey, isFurlough, null),
-  );
-  const [local, setLocal] = React.useState(() =>
-    canonicalTardDisplay(storedOverride ?? systemVal),
-  );
-  React.useEffect(() => {
-    setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-  }, [row.date, storedOverride, systemVal]);
-  const normalizedStored =
-    storedOverride != null && String(storedOverride).trim() !== ''
-      ? normalizeDurationInput(storedOverride)
-      : null;
-  const hasAdjusted = Boolean(
-    normalizedStored && normalizedStored !== systemVal,
-  );
-
-  const baseBg = isEven ? '#fff' : T.rowOdd;
-  const cellBg = hasAdjusted ? alpha(T.tardiness.color, 0.06) : baseBg;
-
-  const applyBlur = () => {
-    const trimmed = String(local).trim();
-    if (trimmed === '') {
-      onCommit(null);
-      setLocal(systemVal);
-      return;
-    }
-    const n = normalizeDurationInput(local);
-    if (!n) {
-      onInvalid('Use HH:MM or HH:MM:SS (e.g. 00:05:00).');
-      setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-      return;
-    }
-    if (n === systemVal) onCommit(null);
-    else onCommit(n);
-    setLocal(n);
-  };
-
-  return (
-    <TableCell
-      sx={{
-        borderBottom: `1px solid ${T.divider}`,
-        borderRight: `1px solid ${T.divider}`,
-        px: 0.75,
-        py: 0.5,
-        verticalAlign: 'middle',
-        bgcolor: cellBg,
-        transition: 'background-color 0.12s',
-        'tr:hover &': { bgcolor: `${T.rowHover} !important` },
-      }}
-    >
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'stretch',
-          gap: 0.35,
-          minWidth: 96,
-        }}
-      >
-        <TextField
-          size="small"
-          fullWidth
-          value={local}
-          onChange={(e) => setLocal(e.target.value)}
-          onBlur={applyBlur}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.target.blur();
-            }
-          }}
-          placeholder={systemVal}
-          inputProps={{
-            'aria-label': part === 'morning' ? 'AM tardiness' : 'PM tardiness',
-            sx: {
-              fontFamily: T.recordFont,
-              fontSize: '0.78rem',
-              textAlign: 'center',
-              py: 0.65,
-            },
-          }}
-          InputProps={{
-            endAdornment: (
-              <InputAdornment position="end" sx={{ ml: 0 }}>
-                <Tooltip title="Use system calculation" placement="top" arrow>
-                  <IconButton
-                    size="small"
-                    aria-label="Use system calculation"
-                    onClick={() => {
-                      onCommit(null);
-                      setLocal(systemVal);
-                    }}
-                    sx={{ p: 0.35, color: T.accentMid }}
-                  >
-                    <RestartAlt sx={{ fontSize: 17 }} />
-                  </IconButton>
-                </Tooltip>
-              </InputAdornment>
-            ),
-          }}
-          sx={{
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 1,
-              bgcolor: '#fff',
-              fontSize: '0.78rem',
-            },
-            '& .MuiOutlinedInput-notchedOutline': {
-              borderColor: T.accentBorder,
-            },
-          }}
-        />
-        {hasAdjusted && (
-          <Typography
-            sx={{
-              fontSize: '0.58rem',
-              color: T.muted,
-              textAlign: 'center',
-              lineHeight: 1.2,
-            }}
-          >
-            System: {systemVal}
-          </Typography>
-        )}
-      </Box>
-    </TableCell>
-  );
 };
 
 
@@ -2492,7 +2357,13 @@ const AttendanceModuleFacultyDesignated = ({
           );
           if (reqId !== rosterReqRef.current) return;
           const meta = savedRes.data?.metaByEmployee || {};
-          savedSet = new Set(Object.keys(meta).map((k) => String(k).trim()));
+          // Only rows saved with "Save to Summary" count — searching a module alone
+          // writes a daily late/undertime row with no totals (summarySaved: false).
+          savedSet = new Set(
+            Object.entries(meta)
+              .filter(([, m]) => m?.summarySaved !== false)
+              .map(([k]) => String(k).trim()),
+          );
         } catch {
           // Status is a nicety — a failure here must not blank the roster.
           if (reqId !== rosterReqRef.current) return;
@@ -2651,30 +2522,6 @@ const AttendanceModuleFacultyDesignated = ({
     [suspensionByDate, holidayByDate, leaveByDate, employeeBranch],
   );
 
-  const commitTardinessOverride = useCallback(
-    (date, part, normalizedOrNull) => {
-      setTardinessOverrides((prev) => {
-        const row = attendanceData.find((r) => r.date === date);
-        if (!row) return prev;
-        const colKey =
-          part === 'morning' ? '_morningTardiness' : '_afternoonTardiness';
-        const f = isFurloughForDate(date);
-        const sys = canonicalTardDisplay(getCellValue(row, colKey, f, null));
-        const next = { ...prev };
-        const cur = { ...(next[date] || {}) };
-        if (normalizedOrNull == null || normalizedOrNull === sys) {
-          delete cur[part];
-        } else {
-          cur[part] = normalizedOrNull;
-        }
-        if (!cur.morning && !cur.afternoon) delete next[date];
-        else next[date] = cur;
-        return next;
-      });
-    },
-    [attendanceData, isFurloughForDate],
-  );
-
   const commitRenderedOverride = useCallback((date, part, normalizedOrNull) => {
     setRenderedOverrides((prev) => {
       const next = { ...prev };
@@ -2789,9 +2636,24 @@ const AttendanceModuleFacultyDesignated = ({
              
       
       
-      const suspensionAdjustedRawRows = clampDesignatedRowsForPartialSuspension(
-        rawRows,
-        maps.suspensionByDate,
+      const cwsContext = await fetchCompressedWeekContext({
+        apiBaseUrl: API_BASE_URL,
+        getAuthHeaders,
+        employeeNumber,
+        startDate,
+        endDate,
+      });
+      // Compressed week (8 rendered hours when the week's flagged holiday /
+      // suspension falls on this employee's day off). Runs after the
+      // partial clamp; both only shorten officialTimeOUT.
+      const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+        clampDesignatedRowsForPartialSuspension(
+          clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
+          maps.suspensionByDate,
+          branch,
+        ),
+        cwsContext,
+        MODULE_TYPES.DESIGNATED_40HRS,
         branch,
       );
 
@@ -4527,10 +4389,6 @@ const AttendanceModuleFacultyDesignated = ({
                     onChange={(e) => {
                       setSelectedYear(e.target.value);
                       setSelectedMonth(null);
-                      showSnackbar(
-                        'Year changed — please click a month to load records.',
-                        'info',
-                      );
                     }}
                     sx={{
                       bgcolor: '#fff',
@@ -4799,7 +4657,7 @@ const AttendanceModuleFacultyDesignated = ({
                                 : {
                                     HOLIDAY: `3px solid ${T.holiday.border}`,
                                     'ON LEAVE': `3px solid ${T.leave.border}`,
-                                  }[statusLabel] || null
+                                  }[isHolidayStatusLabel(statusLabel) ? 'HOLIDAY' : statusLabel] || null
                               : null;
                           const statusRowBg =
                             !rowIsAbsent && !halfDayChrome && statusLabel
@@ -4808,7 +4666,7 @@ const AttendanceModuleFacultyDesignated = ({
                                 : {
                                     HOLIDAY: T.holiday.bg,
                                     'ON LEAVE': T.leave.bg,
-                                  }[statusLabel] || null
+                                  }[isHolidayStatusLabel(statusLabel) ? 'HOLIDAY' : statusLabel] || null
                               : null;
                           const rowBg = rowIsAbsent
                             ? alpha('#b71c1c', 0.08)
@@ -4982,39 +4840,6 @@ const AttendanceModuleFacultyDesignated = ({
                                         }
                                         onCommit={(v) =>
                                           commitRenderedOverride(
-                                            row.date,
-                                            part,
-                                            v,
-                                          )
-                                        }
-                                        onInvalid={(msg) =>
-                                          showSnackbar(msg, 'error')
-                                        }
-                                      />
-                                    );
-                                  }
-
-                                  if (
-                                    activeTab === 'regular' &&
-                                    (col.key === '_morningTardiness' ||
-                                      col.key === '_afternoonTardiness')
-                                  ) {
-                                    const part =
-                                      col.key === '_morningTardiness'
-                                        ? 'morning'
-                                        : 'afternoon';
-                                    return (
-                                      <EditableTardinessCell
-                                        key={col.key}
-                                        row={row}
-                                        part={part}
-                                        isFurlough={isFurlough}
-                                        isEven={isEven}
-                                        storedOverride={
-                                          tardinessOverrides[row.date]?.[part]
-                                        }
-                                        onCommit={(v) =>
-                                          commitTardinessOverride(
                                             row.date,
                                             part,
                                             v,
@@ -5461,14 +5286,6 @@ const AttendanceModuleFacultyDesignated = ({
                         border: `1px solid ${T.tardiness.border}`,
                       },
                       label: 'Tardiness totals',
-                    },
-                    {
-                      swatch: {
-                        bgcolor: 'rgba(109,35,35,0.08)',
-                        border: `1px solid ${T.accentBorder}`,
-                      },
-                      label:
-                        'Regular Time: AM/PM tardiness is system-calculated and editable (↻ restores system)',
                     },
                   ].map((item, i) => (
                     <Box

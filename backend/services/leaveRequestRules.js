@@ -3,7 +3,8 @@
  *
  *  - Leave is counted on working days only (Sec. 1 note): the employee's official-time
  *    schedule decides which weekdays are working days (Mon–Fri when none is on file);
- *    active holidays are never working days.
+ *    active whole-day holidays are never working days (a partial-day holiday,
+ *    e.g. "from 1:00 PM", is still a working day).
  *  - Sick leave may be charged to vacation leave when SL is exhausted, never the other
  *    way round (Sec. 56). Every other leave type is charged to its own balance.
  *    30-hour faculty (who earn service credits, not VL/SL) may also charge SC.
@@ -105,6 +106,7 @@ const fetchHolidaysBetween = async (start, end) => {
   const rows = await query(
     `SELECT description, title, date, date_start, date_end FROM holiday
       WHERE (status IS NULL OR status = 'Active')
+        AND COALESCE(holiday_type, 'whole_day') <> 'partial_day'
         AND (LEFT(date, 10) BETWEEN ? AND ?
              OR (date_start IS NOT NULL AND DATE(date_start) <= ? AND DATE(COALESCE(date_end, date_start)) >= ?))`,
     [start, end, end, start],

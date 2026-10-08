@@ -61,7 +61,6 @@ import API_BASE_URL from '../../apiConfig';
     Search,
     SearchOutlined,
     Assignment,
-    RestartAlt,
   } from '@mui/icons-material';
   import { useNavigate, useLocation } from 'react-router-dom';
   import useAttendanceWorkflow from '../../hooks/useAttendanceWorkflow';
@@ -130,7 +129,6 @@ import API_BASE_URL from '../../apiConfig';
     formatDurationHhMm,
     formatDurationMsToHhMm,
     normalizeDurationInput,
-    canonicalTardDisplay,
     displayDurationHhMm,
     sumDurationHhMm,
     parseClockToMinuteSec,
@@ -146,10 +144,16 @@ import API_BASE_URL from '../../apiConfig';
     fetchAttendanceCalendarMaps,
     getLeaveStatusLabelForDate,
     isSuspendedStatusLabel,
+    isHolidayStatusLabel,
     pickApplicableSuspension,
-    pickApplicableHoliday,
+    pickWholeDayHoliday,
+    clampRowsForPartialHoliday,
     fetchEmployeeBranch,
   } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
   import { getAuthHeaders } from '../../utils/auth';
   import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
   import {
@@ -648,7 +652,7 @@ const applyFacultyWholeDayOverrides = (rows, holidayByDate, suspensionByDate, em
       undertimeTotal: ZERO_HM,
       formattedfinalcalcFaculty: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -940,121 +944,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
       default:
         return row[colKey] ?? '—';
     }
-  };
-
-  /** Regular Time: system tardiness + optional HR override (same row shape as NonTeaching editable cell). */
-  const EditableRegularTardinessCell = ({
-    row,
-    isFurlough,
-    isEven,
-    storedOverride,
-    onCommit,
-    onInvalid,
-    halfDayReviewByDate = null,
-    reviewLocked = false,
-  }) => {
-    const systemVal = canonicalTardDisplay(getCellValue(row, '_tardiness', isFurlough, null, halfDayReviewByDate));
-    const [local, setLocal] = React.useState(() => canonicalTardDisplay(storedOverride ?? systemVal));
-    React.useEffect(() => {
-      setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-    }, [row.date, storedOverride, systemVal]);
-    const normalizedStored = storedOverride != null && String(storedOverride).trim() !== '' ? normalizeDurationInput(storedOverride) : null;
-    const hasAdjusted = Boolean(normalizedStored && normalizedStored !== systemVal);
-
-    const baseBg = isEven ? '#fff' : T.rowOdd;
-    const cellBg = hasAdjusted ? alpha(T.tardiness.color, 0.06) : baseBg;
-
-    const applyBlur = () => {
-      const trimmed = String(local).trim();
-      if (trimmed === '') {
-        onCommit(null);
-        setLocal(systemVal);
-        return;
-      }
-      const n = normalizeDurationInput(local);
-      if (!n) {
-        onInvalid('Use HH:MM or HH:MM:SS (e.g. 00:05:00).');
-        setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-        return;
-      }
-      if (n === systemVal) onCommit(null);
-      else onCommit(n);
-      setLocal(n);
-    };
-
-    return (
-      <TableCell
-        sx={{
-          borderBottom: `1px solid ${T.divider}`,
-          borderRight: `1px solid ${T.divider}`,
-          px: 0.75,
-          py: 0.5,
-          verticalAlign: 'middle',
-          bgcolor: cellBg,
-          transition: 'background-color 0.12s',
-          'tr:hover &': { bgcolor: `${T.rowHover} !important` },
-        }}
-      >
-        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 0.35, minWidth: 96 }}>
-        <TextField
-          size="small"
-          fullWidth
-          disabled={reviewLocked || isFurlough}
-          value={local}
-          onChange={(e) => setLocal(e.target.value)}
-          onBlur={applyBlur}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.target.blur();
-          }}
-          placeholder={systemVal}
-          inputProps={{
-            'aria-label': 'Regular time tardiness',
-            sx: {
-              fontFamily: T.recordFont,
-              fontSize: '0.78rem',
-              textAlign: 'center',
-              py: 0.65,
-            },
-          }}
-          InputProps={{
-            endAdornment: (
-              <InputAdornment position="end" sx={{ ml: 0 }}>
-                <Tooltip title="Use system calculation" placement="top" arrow>
-                  <span>
-                    <IconButton
-                      size="small"
-                      aria-label="Use system calculation"
-                      disabled={isFurlough}
-                      onClick={() => {
-                        onCommit(null);
-                        setLocal(systemVal);
-                      }}
-                      sx={{ p: 0.35, color: T.accentMid }}
-                    >
-                      <RestartAlt sx={{ fontSize: 17 }} />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </InputAdornment>
-            ),
-          }}
-          sx={{
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 1,
-              bgcolor: '#fff',
-              fontSize: '0.78rem',
-            },
-            '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder },
-          }}
-          />
-          {hasAdjusted && !isFurlough && (
-            <Typography sx={{ fontSize: '0.58rem', color: T.muted, textAlign: 'center', lineHeight: 1.2 }}>
-              System: {systemVal}
-            </Typography>
-          )}
-        </Box>
-      </TableCell>
-    );
   };
 
   // ─── Floating Totals Bar (unified style matching NonTeaching) ─────────────
@@ -1678,7 +1567,13 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
             );
             if (reqId !== rosterReqRef.current) return;
             const meta = savedRes.data?.metaByEmployee || {};
-            savedSet = new Set(Object.keys(meta).map((k) => String(k).trim()));
+            // Only rows saved with "Save to Summary" count — searching a module alone
+            // writes a daily late/undertime row with no totals (summarySaved: false).
+            savedSet = new Set(
+              Object.entries(meta)
+                .filter(([, m]) => m?.summarySaved !== false)
+                .map(([k]) => String(k).trim()),
+            );
           } catch {
             // Status is a nicety — a failure here must not blank the roster.
             if (reqId !== rosterReqRef.current) return;
@@ -1899,9 +1794,23 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
          // Shorten officialTimeOUT to the applicable partial-suspension cutoff
         // (never extending the original end) before this module's own
         // formulas run. maps.suspensionByDate itself is untouched.
-        const suspensionAdjustedRawRows = clampFacultyRowsForPartialSuspension(
-          rawRows,
-          maps.suspensionByDate,
+        const cwsContext = await fetchCompressedWeekContext({
+          apiBaseUrl: API_BASE_URL,
+          getAuthHeaders,
+          employeeNumber,
+          startDate,
+          endDate,
+        });
+        // Compressed week — only when an admin ticked Academic | 30 Hours
+        // on the holiday / suspension. Runs after the partial clamp.
+        const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+          clampFacultyRowsForPartialSuspension(
+            clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
+            maps.suspensionByDate,
+            branch,
+          ),
+          cwsContext,
+          MODULE_TYPES.FACULTY_30HRS,
           branch,
         );
 
@@ -2226,25 +2135,9 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
       [suspensionByDate, holidayByDate, leaveByDate, employeeBranch],
     );
 
-    const commitTardinessOverride = useCallback((date, normalizedOrNull) => {
-      setTardinessOverrides((prev) => {
-        const row = attendanceData.find((r) => r.date === date);
-        if (!row) return prev;
-        const f = isFurloughForDate(date);
-        const sys = canonicalTardDisplay(getCellValue(row, '_tardiness', f, null, halfDayReviewByDate));
-        const next = { ...prev };
-        if (normalizedOrNull == null || normalizedOrNull === sys) {
-          delete next[date];
-        } else {
-          next[date] = normalizedOrNull;
-        }
-        return next;
-      });
-    }, [attendanceData, isFurloughForDate, halfDayReviewByDate]);
-
     const getStatusStyle = (label) => {
       if (isSuspendedStatusLabel(label)) return { bgcolor: alpha('#d32f2f', 0.12), color: '#d32f2f', border: `1px solid ${alpha('#d32f2f', 0.4)}` };
-      if (label === 'HOLIDAY')        return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
+      if (isHolidayStatusLabel(label)) return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
       if (label === 'ON LEAVE')       return { bgcolor: alpha('#2e7d32', 0.12), color: '#2e7d32', border: `1px solid ${alpha('#2e7d32', 0.4)}` };
       return {};
     };
@@ -3035,7 +2928,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                   <FormControl sx={{ minWidth: 130 }} size="small">
                     <InputLabel sx={{ fontWeight: 600, fontSize: '0.8rem' }}>Year</InputLabel>
                     <Select value={selectedYear} label="Year"
-                      onChange={(e) => { setSelectedYear(e.target.value); setSelectedMonth(null); showSnackbar('Year changed — please click a month to load records.', 'info'); }}
+                      onChange={(e) => { setSelectedYear(e.target.value); setSelectedMonth(null); }}
                       sx={{ bgcolor: '#fff', borderRadius: 2, fontWeight: 600, fontSize: '0.85rem', '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder } }}>
                       {yearOptions.map((y) => <MenuItem key={y} value={y} sx={{ fontSize: '0.85rem' }}>{y}</MenuItem>)}
                     </Select>
@@ -3273,22 +3166,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                                     );
                                   }
 
-                                  if (activeTab === 'regular' && col.key === '_tardiness') {
-                                    return (
-                                      <EditableRegularTardinessCell
-                                        key={col.key}
-                                        row={row}
-                                        isFurlough={isFurlough}
-                                        isEven={isEven}
-                                        storedOverride={tardinessOverrides[row.date]}
-                                        halfDayReviewByDate={halfDayReviewByDate}
-                                        reviewLocked={getHalfDayUiStatus(row) === 'suggested'}
-                                        onCommit={(v) => commitTardinessOverride(row.date, v)}
-                                        onInvalid={(msg) => showSnackbar(msg, 'warning')}
-                                      />
-                                    );
-                                  }
-
                                   const tardOv = activeTab === 'regular' ? tardinessOverrides : null;
                                   const halfUiRow =
                                     !rowIsAbsent && !isFurlough
@@ -3359,7 +3236,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                       { swatch: { bgcolor: alpha(T.accent, 0.12), border: `1px solid ${alpha(T.accent, 0.3)}` }, label: 'Employee device punch-in/out' },
                       { swatch: { bgcolor: T.rendered.bg, border: `1px solid ${T.rendered.border}` },             label: 'Computed rendered time' },
                       { swatch: { bgcolor: T.tardiness.bg, border: `1px solid ${T.tardiness.border}` },           label: 'Computed tardiness' },
-                      { swatch: { bgcolor: 'rgba(109,35,35,0.08)', border: `1px solid ${T.accentBorder}` },         label: 'Regular Time: tardiness is system-calculated and editable (↻ restores system)' },
                       { swatch: { bgcolor: T.halfDay.bg, border: `1px solid ${T.halfDay.border}` }, label: 'Half day highlight' },
                       { swatch: { bgcolor: alpha('#b71c1c', 0.08), border: `1px solid ${alpha('#b71c1c', 0.55)}` }, label: 'Absent highlight' },
                       { swatch: { bgcolor: T.holiday.bg, border: `1px solid ${T.holiday.border}` },               label: 'Holiday' },

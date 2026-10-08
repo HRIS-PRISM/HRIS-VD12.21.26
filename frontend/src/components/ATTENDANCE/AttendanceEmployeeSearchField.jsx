@@ -57,6 +57,9 @@ const formatFullName = (fullName) => {
 };
 
 export const buildDisplayName = (e) => {
+  // Backend-built "Surname, First Middle" (department search with sort=surname)
+  const surnameFirst = String(e?.surnameFirst || '').replace(/\s+/g, ' ').trim();
+  if (surnameFirst) return surnameFirst;
   const last = (e?.lastName || '').trim();
   const first = (e?.firstName || '').trim();
   const mid = (e?.middleName || '').trim();
@@ -241,13 +244,18 @@ const AttendanceEmployeeSearchField = ({
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // 'department' = supervisor-scoped search (supervisors only see their own
+    // department), listed A–Z by surname. Used by Official Time.
     const url = searchApi === 'users'
       ? `${API_BASE_URL}/users/search`
-      : `${API_BASE_URL}/Remittance/employees/search`;
+      : searchApi === 'department'
+        ? `${API_BASE_URL}/Remittance/employees/department/search`
+        : `${API_BASE_URL}/Remittance/employees/search`;
 
-    const params = browseAll && !trimmed
-      ? {}
-      : { q: trimmed };
+    const params = {
+      ...(browseAll && !trimmed ? {} : { q: trimmed }),
+      ...(searchApi === 'department' ? { sort: 'surname' } : {}),
+    };
 
     axios
       .get(url, {

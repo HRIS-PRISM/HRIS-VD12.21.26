@@ -67,6 +67,9 @@ router.get(
   requireAdmin,
   (req, res) => {
     const { q } = req.query;
+    // ?sort=surname lists by last name and adds "Surname, First, Middle"
+    // (same contract as /employees/search).
+    const bySurname = String(req.query.sort || '').toLowerCase() === 'surname';
     const loggedInEmployeeNumber = req.user.employeeNumber;
 
     // First, determine the logged-in user's role
@@ -126,9 +129,14 @@ router.get(
        * ==========================================
        */
       let sql = `
-        SELECT 
+        SELECT
           u.employeeNumber,
-          ${getFullNameSQL()}
+          ${getFullNameSQL()}${bySurname ? `,
+          CONCAT_WS(', ',
+            NULLIF(TRIM(p.lastName), ''),
+            NULLIF(CONCAT_WS(' ', NULLIF(TRIM(p.firstName), ''), NULLIF(TRIM(p.nameExtension), '')), ''),
+            NULLIF(TRIM(p.middleName), '')
+          ) AS surnameFirst` : ''}
         FROM users u
         LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
         LEFT JOIN department_assignment da ON da.employeeNumber = u.employeeNumber
@@ -177,7 +185,10 @@ router.get(
         );
       }
 
-      sql += `
+      sql += bySurname
+        // blank surnames last, so the list starts at "A" surnames
+        ? ` ORDER BY (p.lastName IS NULL OR TRIM(p.lastName) = '') ASC, TRIM(p.lastName) ASC, p.firstName ASC LIMIT 50`
+        : `
         ORDER BY p.firstName ASC, p.lastName ASC
         LIMIT 50
       `;

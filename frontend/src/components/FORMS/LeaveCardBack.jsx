@@ -70,7 +70,6 @@ const LeaveCardBack = () => {
           orientation: 'landscape',
         },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (error) {
       console.error('Error generating PDF:', error);
       showSnackbar('Error generating PDF', 'error');
