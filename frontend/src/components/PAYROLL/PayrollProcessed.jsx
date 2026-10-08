@@ -54,6 +54,7 @@ import {
   Settings as SettingsIcon,
 } from '@mui/icons-material';
 import Appendix33LayoutDialog from './Appendix33LayoutDialog';
+import EmployeeIssueListDialog from './EmployeeIssueListDialog';
 import {
   Grid,
   Card,
@@ -74,6 +75,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import TextField from '@mui/material/TextField';
 import BusinessCenterIcon from '@mui/icons-material/BusinessCenter';
 import PendingIcon from '@mui/icons-material/Pending';
+import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
 // ─── Unified Design Tokens (matching PayrollProcess) ─────────────────────────
 const T = {
@@ -257,6 +259,7 @@ const PayrollProcessed = () => {
   // '' = all | `dept:CODE` | `emp:TYPE_NAME`
   const [exportInclude, setExportInclude] = useState('');
   const [exportScopes, setExportScopes] = useState({ departments: [], employmentTypes: [] });
+  const [skippedListOpen, setSkippedListOpen] = useState(false);
   const [exportAvailability, setExportAvailability] = useState({
     loading: false,
     count: null,
@@ -529,6 +532,7 @@ const PayrollProcessed = () => {
           available: Boolean(res.data?.available) && count > 0,
           // employees with payroll but no Budget Department — left out of the export
           skippedNoBudget: Number(res.data?.skippedNoBudget || 0),
+          skippedEmployees: Array.isArray(res.data?.skippedEmployees) ? res.data.skippedEmployees : [],
           error: res.data?.error || '',
         });
       } catch (err) {
@@ -1015,12 +1019,15 @@ const PayrollProcessed = () => {
       setOverlayLoading(false);
       const message = await readExportError(err);
       if (err?.response?.status === 404) {
-        setExportAvailability({
+        // keep the left-out list from the availability check so it can still be opened
+        setExportAvailability((prev) => ({
           loading: false,
           count: 0,
           available: false,
           error: message,
-        });
+          skippedNoBudget: prev.skippedNoBudget,
+          skippedEmployees: prev.skippedEmployees,
+        }));
         return;
       }
       setOpenExportAppendix33(false);
@@ -1624,13 +1631,17 @@ const PayrollProcessed = () => {
               sx={{ minWidth: 220, flex: 1 }}
               InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon sx={{ color: T.faint, fontSize: 18 }} /></InputAdornment>) }}
             />
-            <FormControl size="small" sx={{ minWidth: 160, flex: 1 }}>
-              <InputLabel sx={{ fontSize: '0.82rem', fontFamily: T.font }}>Department</InputLabel>
-              <Select value={selectedDepartment} onChange={handleDepartmentChange} label="Department" sx={filterSelectSx}>
-                <MenuItem value=""><em style={{ fontSize: '0.82rem', fontFamily: T.font }}>All Departments</em></MenuItem>
-                {departments.map((dept) => (<MenuItem key={dept.id} value={dept.code} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>{dept.description}</MenuItem>))}
-              </Select>
-            </FormControl>
+            <DepartmentAutocomplete
+              label="Department"
+              value={selectedDepartment}
+              onChange={(v) => handleDepartmentChange({ target: { value: v } })}
+              departments={departments}
+              displayField="description"
+              fontSize="0.82rem"
+              fullWidth={false}
+              sx={{ minWidth: 160, flex: 1 }}
+              inputSx={filterSelectSx}
+            />
             <FormControl size="small" sx={{ minWidth: 130, flex: '0 0 auto' }}>
               <InputLabel sx={{ fontSize: '0.82rem', fontFamily: T.font }}>Month</InputLabel>
               <Select value={selectedMonth} onChange={handleMonthChange} label="Month" sx={filterSelectSx}>
@@ -1990,6 +2001,22 @@ const PayrollProcessed = () => {
         </Box>
       </Modal>
 
+      {/* ── Employees left out of the download (no Budget Department) ── */}
+      <EmployeeIssueListDialog
+        open={skippedListOpen}
+        onClose={() => setSkippedListOpen(false)}
+        title={`${exportAvailability.skippedEmployees?.length || 0} employee${exportAvailability.skippedEmployees?.length === 1 ? '' : 's'} without a Budget Department`}
+        subtitle={`${monthOptions.find((m) => m.value === exportMonth)?.label || ''} ${exportYear} · ${exportIncludeLabel(exportInclude)} — left out of the payroll download until a Budget Department is set.`}
+        rows={exportAvailability.skippedEmployees || []}
+        columns={[
+          { key: 'name', label: 'Name' },
+          { key: 'employeeNumber', label: 'Employee No.' },
+          { key: 'department', label: 'Department' },
+          { key: 'employmentType', label: 'Employment Category' },
+        ]}
+        action={{ label: 'Open Department Assignment', route: '/department-assignment' }}
+      />
+
       {/* ── Appendix 33 Download Modal ── */}
       <Modal open={openExportAppendix33} onClose={() => setOpenExportAppendix33(false)}>
         <Box sx={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: { xs: '90%', sm: 480 }, bgcolor: T.surface, borderRadius: 3, boxShadow: '0 24px 80px rgba(0,0,0,0.18)', overflow: 'hidden', border: `2px solid ${T.accentBorder}`, fontFamily: T.font }}>
@@ -2078,6 +2105,11 @@ const PayrollProcessed = () => {
                 <Typography sx={{ fontSize: '0.76rem', color: T.muted, fontFamily: T.font }}>
                   {exportAvailability.error || `No finalized payroll found for ${monthOptions.find((m) => m.value === exportMonth)?.label || 'this month'} ${exportYear} in ${exportIncludeLabel(exportInclude)}. Choose a different period or include option.`}
                 </Typography>
+                {exportAvailability.skippedEmployees?.length > 0 && (
+                  <Button size="small" startIcon={<Visibility sx={{ fontSize: '15px !important' }} />} onClick={() => setSkippedListOpen(true)} sx={{ mt: 0.75, ml: -0.75, textTransform: 'none', fontSize: '0.76rem', fontWeight: 600, color: T.accent, fontFamily: T.font }}>
+                    View employees
+                  </Button>
+                )}
               </Alert>
             )}
             {!exportAvailability.loading && exportAvailability.count > 0 && (
@@ -2096,6 +2128,11 @@ const PayrollProcessed = () => {
                   {exportAvailability.skippedNoBudget} employee{exportAvailability.skippedNoBudget === 1 ? '' : 's'} will be left out — no Budget Department set yet.
                   Set it in Department Assignment to include them.
                 </Typography>
+                {exportAvailability.skippedEmployees?.length > 0 && (
+                  <Button size="small" startIcon={<Visibility sx={{ fontSize: '15px !important' }} />} onClick={() => setSkippedListOpen(true)} sx={{ mt: 0.75, ml: -0.75, textTransform: 'none', fontSize: '0.76rem', fontWeight: 600, color: T.accent, fontFamily: T.font }}>
+                    View employees
+                  </Button>
+                )}
               </Alert>
             )}
             {!exportAvailability.loading && exportAvailability.count == null && exportAvailability.error && (

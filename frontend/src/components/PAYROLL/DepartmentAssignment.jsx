@@ -29,6 +29,7 @@ import { styled, alpha } from '@mui/material/styles';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
 import { sortEmployeesByLastName } from '../../utils/sortEmployeesByLastName';
+import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
 // ── Design tokens ─────────────────────────────────────────────
 // Same maroon identity as before, with a calmer neutral scale around it so the
@@ -1238,12 +1239,13 @@ const DepartmentAssignment = () => {
 
   /**
    * One row per employee — assigned or not — with their department code and
-   * budget target. When an employee has several assignment rows, the most
-   * complete one wins.
+   * budget target. When an employee has several assignment rows, the newest one
+   * wins: that is the row payroll and the assign form read, so editing any other
+   * row would look like the change never saved.
    */
   const employeeStatusList = useMemo(() => {
     const byNum = new Map();
-    const score = (e) => (e.code ? 2 : 0) + (e.budgetCode ? 1 : 0) + (e.assignmentId ? 0.5 : 0);
+    const score = (e) => (e.assignmentId ? Number(e.assignmentId) : -1);
     const add = (row) => {
       const num = String(row?.employeeNumber ?? '').trim();
       if (!num) return;
@@ -1931,14 +1933,16 @@ const DepartmentAssignment = () => {
                         </MenuItem>
                       ))}
                     </FieldInput>
-                    <FieldInput select size="small" label="Department"
-                      value={filterDept} onChange={(e) => setFilterDept(e.target.value)}
-                      sx={{ flex: 1, minWidth: 130 }}>
-                      <MenuItem value="">All departments</MenuItem>
-                      {deptFilterOptions.map((c) => (
-                        <MenuItem key={c} value={c}>{c}</MenuItem>
-                      ))}
-                    </FieldInput>
+                    <DepartmentAutocomplete
+                      TextFieldComponent={FieldInput}
+                      label="Department"
+                      value={filterDept}
+                      onChange={setFilterDept}
+                      departments={deptFilterOptions}
+                      allLabel="All departments"
+                      fullWidth={false}
+                      sx={{ flex: 1, minWidth: 130 }}
+                    />
                     <FieldInput select size="small" label="Budget department"
                       value={filterBudget} onChange={(e) => setFilterBudget(e.target.value)}
                       SelectProps={{

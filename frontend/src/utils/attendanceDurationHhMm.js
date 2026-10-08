@@ -15,6 +15,7 @@ import {
   isHalfDayByTimeInOutOnly,
   hasNoPunchesTimeInOutOnly,
 } from './officialAttendanceFromDailyRows';
+import { loadDtrBreakDeductionIncluded } from './dtrFormatHelpers';
 
 /** Duration zero / display — hours + minutes only (no seconds). */
 export const ZERO_HM = '00:00';
@@ -124,6 +125,55 @@ export const computeEarlyLeaveUndertimeMinuteSec = (row) => {
   const departure = getEffectiveDepartureMinuteSec(row);
   if (departure == null) return null;
   return Math.max(0, offOut - departure);
+};
+
+/** Empty device / schedule clock (same sentinels as the Non-Teaching module). */
+const isEmptyPunchClock = (t) => {
+  if (t == null) return true;
+  const s = String(t).trim();
+  return (
+    !s
+    || s === '—'
+    || s === 'N/A'
+    || s === '00:00:00 AM'
+    || s === '00:00:00 PM'
+    || s === '00:00:00'
+  );
+};
+
+/** Official lunch window length (minute precision). */
+const getOfficialBreakDurationMinuteSec = (row) => {
+  const breakIn = parseClockToMinuteSec(row?.officialBreaktimeIN);
+  const breakOut = parseClockToMinuteSec(row?.officialBreaktimeOUT);
+  if (breakIn == null || breakOut == null) return 0;
+  let end = breakOut;
+  while (end <= breakIn) end += 12 * 3600;
+  return Math.max(0, end - breakIn);
+};
+
+/**
+ * Non-Teaching: Break IN and Break OUT are required on a full day (Time IN +
+ * Time OUT). If either punch is missing, deduct the official break duration
+ * once (charged on undertime). Half-day patterns are excluded.
+ * Same rule as AttendanceModuleNonTeaching.jsx.
+ *
+ * Honors the shared "Break 1:00" setting: 0 when it is turned off.
+ */
+export const computeMissingBreakDeductionMinuteSec = (row) =>
+  loadDtrBreakDeductionIncluded() ? computeMissingBreakMinuteSec(row) : 0;
+
+/** Official break length owed for a missing Break IN/OUT, ignoring the setting. */
+export const computeMissingBreakMinuteSec = (row) => {
+  if (isEmptyPunchClock(row?.officialBreaktimeIN) || isEmptyPunchClock(row?.officialBreaktimeOUT)) {
+    return 0;
+  }
+  if (isEmptyPunchClock(row?.timeIN) || isEmptyPunchClock(row?.timeOUT)) {
+    return 0;
+  }
+  const missingBreakIn = isEmptyPunchClock(row?.breaktimeIN);
+  const missingBreakOut = isEmptyPunchClock(row?.breaktimeOUT);
+  if (!missingBreakIn && !missingBreakOut) return 0;
+  return getOfficialBreakDurationMinuteSec(row);
 };
 
 export const getAmPmSlotLateMinuteSec = (row) =>
@@ -317,10 +367,10 @@ export const computeFaculty30MinuteBuckets = (
   });
 };
 
-/** Match Faculty 30hrs table Total Tardiness (lateTotal / final calc). */
+/** Match Faculty 30hrs table Total Tardiness (late + undertime / final calc). */
 export const getFaculty30TableLateMinuteSec = (row) => {
   if (row?.lateTotal != null && String(row.lateTotal).trim() !== '') {
-    return parseDurationToMinuteSec(row.lateTotal);
+    return parseDurationToMinuteSec(row.lateTotal) + parseDurationToMinuteSec(row.undertimeTotal);
   }
   if (
     row?.formattedfinalcalcFaculty != null &&

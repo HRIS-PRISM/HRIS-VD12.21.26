@@ -175,6 +175,8 @@ const SectionCard = styled(Card)({
   },
 });
 SectionCard.defaultProps = { elevation: 0, variant: "elevation" };
+// Calendar and Admin Panel share a height so the cards beneath them line up.
+const TOP_CARD_HEIGHT = 230;
 
 // ─── Panel header bar ─────────────────────────────────────────────────────────
 const PanelHeader = ({ icon: Icon, title, right }) => (
@@ -1177,17 +1179,7 @@ const useTime = () => {
 const AdminWireframeLoading = () => (
   <>
     <style>{shimmerKf}</style>
-    <Box
-      sx={{
-        py: -1,
-        px: { xs: -5, sm: -5, md: -5 },
-        width: "100vw",
-        maxWidth: "100%",
-        position: "relative",
-        left: "55%",
-        transform: "translateX(-53%)",
-      }}
-    >
+    <Box>
       {/* Header skeleton */}
       <Box
         sx={{
@@ -1246,7 +1238,7 @@ const AdminWireframeLoading = () => (
             sx={{
               flex: 1,
               height: 90,
-              borderRadius: "12px",
+              borderRadius: "16px",
               bgcolor: "#fff",
               border: "0.5px solid rgba(0,0,0,0.09)",
               p: 2,
@@ -1261,23 +1253,68 @@ const AdminWireframeLoading = () => (
       </Box>
       {/* Main grid skeleton */}
       <Grid container spacing={2}>
-        <Grid item xs={12} md={7}>
+        {/* LEFT — Facial Recognition */}
+        <Grid
+          item
+          xs={12}
+          md={4}
+          sx={{ height: { xs: "60vw", md: "calc(100vh - 360px)" } }}
+        >
           <Box
             sx={{
-              height: "calc(100vh - 400px)",
-              borderRadius: "12px",
+              height: "100%",
+              borderRadius: "16px",
               bgcolor: "#fff",
               border: "0.5px solid rgba(0,0,0,0.09)",
+              p: 2,
               animation: "blink 2s ease-in-out 0.15s infinite",
             }}
           >
-            <Bone w="100%" h="100%" r={12} />
+            <Bone w="50%" h={12} />
           </Box>
         </Grid>
-        <Grid item xs={12} md={5}>
+        {/* CENTER — Carousel & Audit */}
+        <Grid
+          item
+          xs={12}
+          md={3}
+          sx={{
+            height: { xs: "52vw", md: "calc(100vh - 360px)" },
+            display: "flex",
+            flexDirection: "column",
+            gap: 1.5,
+          }}
+        >
           <Box
-            sx={{ display: "flex", gap: 1.5, height: "calc(100vh - 400px)" }}
+            sx={{
+              flex: 1,
+              borderRadius: "16px",
+              animation: "blink 2s ease-in-out 0.15s infinite",
+            }}
           >
+            <Bone w="100%" h="100%" r={16} />
+          </Box>
+          <Box
+            sx={{
+              flex: 1,
+              borderRadius: "16px",
+              bgcolor: "#fff",
+              border: "0.5px solid rgba(0,0,0,0.09)",
+              p: 2,
+              animation: "blink 2s ease-in-out 0.2s infinite",
+            }}
+          >
+            <Bone w="50%" h={12} />
+          </Box>
+        </Grid>
+        {/* RIGHT */}
+        <Grid
+          item
+          xs={12}
+          md={5}
+          sx={{ height: { xs: "auto", md: "calc(100vh - 360px)" } }}
+        >
+          <Box sx={{ display: "flex", gap: 1.5, height: "100%" }}>
             {[1, 2].map((i) => (
               <Box
                 key={i}
@@ -1290,8 +1327,8 @@ const AdminWireframeLoading = () => (
               >
                 <Box
                   sx={{
-                    height: 200,
-                    borderRadius: "12px",
+                    height: TOP_CARD_HEIGHT,
+                    borderRadius: "16px",
                     bgcolor: "#fff",
                     border: "0.5px solid rgba(0,0,0,0.09)",
                     p: 2,
@@ -1303,7 +1340,7 @@ const AdminWireframeLoading = () => (
                 <Box
                   sx={{
                     flex: 1,
-                    borderRadius: "12px",
+                    borderRadius: "16px",
                     bgcolor: "#fff",
                     border: "0.5px solid rgba(0,0,0,0.09)",
                     p: 2,
@@ -2074,7 +2111,7 @@ const CompactCalendar = ({
   );
 
   return (
-    <SectionCard sx={{ flexShrink: 0, minHeight: 190, maxHeight: 230 }}>
+    <SectionCard sx={{ flexShrink: 0, height: TOP_CARD_HEIGHT }}>
       <PanelHeader
         icon={CalendarMonth}
         title={new Date(year, month).toLocaleDateString("en-US", {
@@ -2520,8 +2557,7 @@ const QuickActions = ({ settings, userRole }) => {
     <SectionCard
       sx={{
         flexShrink: 0,
-        minHeight: 180,
-        maxHeight: 220,
+        height: TOP_CARD_HEIGHT,
         overflow: "hidden",
       }}
     >
@@ -3944,8 +3980,8 @@ const AdminHome = () => {
           width: "100vw",
           maxWidth: "100%",
           position: "relative",
-          left: "50%",
-          transform: "translateX(-50%)",
+          left: "55%",
+          transform: "translateX(-53.5%)",
         }}
       >
         <AdminWireframeLoading />
@@ -4606,7 +4642,7 @@ const AdminHome = () => {
                     gap: 1.5,
                     minWidth: 0,
                     minHeight: 0,
-                    overflow: "hidden",
+                    overflow: "visible",
                   }}
                 >
                   <CompactCalendar
@@ -4636,7 +4672,7 @@ const AdminHome = () => {
                     gap: 1.5,
                     minWidth: 0,
                     minHeight: 0,
-                    overflow: "hidden",
+                    overflow: "visible",
                   }}
                 >
                   <QuickActions settings={settings} userRole={userRole} />

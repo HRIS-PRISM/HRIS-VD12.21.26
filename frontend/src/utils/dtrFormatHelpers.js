@@ -71,6 +71,75 @@ export const persistDtrDeductionsVisible = (visible) => {
   }
 };
 
+/* ── Missing-break deduction (1:00) ─────────────────────────────────────────
+ * Whether the official break length charged on U-time for a missing Break
+ * IN/OUT punch is counted on the DTR. Display only (saved values untouched),
+ * persisted per browser like the deductions toggle.
+ */
+export const DTR_BREAK_DEDUCTION_STORAGE_KEY = 'hris-dtr-break-deduction';
+
+export const defaultDtrBreakDeductionIncluded = () => true;
+
+export const loadDtrBreakDeductionIncluded = () => {
+  try {
+    const raw = localStorage.getItem(DTR_BREAK_DEDUCTION_STORAGE_KEY);
+    if (raw === null) return defaultDtrBreakDeductionIncluded();
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'boolean'
+      ? parsed
+      : defaultDtrBreakDeductionIncluded();
+  } catch {
+    /* ignore private mode / bad JSON */
+    return defaultDtrBreakDeductionIncluded();
+  }
+};
+
+export const persistDtrBreakDeductionIncluded = (included) => {
+  try {
+    localStorage.setItem(
+      DTR_BREAK_DEDUCTION_STORAGE_KEY,
+      JSON.stringify(Boolean(included)),
+    );
+  } catch {
+    /* ignore private mode / quota */
+  }
+};
+
+/* ── Deduction total: hours per day ─────────────────────────────────────────
+ * Work-day length used to turn the TOTAL LATE & U-TIME into days. Display
+ * only, persisted per browser like the deductions toggle.
+ */
+export const DTR_DEDUCTION_DAY_HOURS_STORAGE_KEY = 'hris-dtr-deduction-day-hours';
+
+export const DTR_DEDUCTION_DAY_HOURS_OPTIONS = [6, 8, 10];
+
+export const defaultDtrDeductionDayHours = () => 8;
+
+export const loadDtrDeductionDayHours = () => {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(DTR_DEDUCTION_DAY_HOURS_STORAGE_KEY),
+    );
+    return DTR_DEDUCTION_DAY_HOURS_OPTIONS.includes(parsed)
+      ? parsed
+      : defaultDtrDeductionDayHours();
+  } catch {
+    /* ignore private mode / bad JSON */
+    return defaultDtrDeductionDayHours();
+  }
+};
+
+export const persistDtrDeductionDayHours = (hours) => {
+  try {
+    localStorage.setItem(
+      DTR_DEDUCTION_DAY_HOURS_STORAGE_KEY,
+      JSON.stringify(hours),
+    );
+  } catch {
+    /* ignore private mode / quota */
+  }
+};
+
 /** Missing map means all marks stay on (pages that do not pass the setting). */
 export const isDtrIndicatorEnabled = (visibility, key) =>
   visibility == null || visibility[key] !== false;

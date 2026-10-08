@@ -3016,6 +3016,7 @@ const AttendanceModuleFacultyDesignated = ({
           officialTimeIN,
           officialTimeOUT,
         }) ?? 0;
+        // Designated does not require break punches — U-time is early leave only.
         formattedfinalcalcFacultyAM = formatDurationHhMm(arrivalLateSec);
         formattedfinalcalcFacultyPM = formatDurationHhMm(earlyLeaveSec);
 

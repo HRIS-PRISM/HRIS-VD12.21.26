@@ -13,6 +13,7 @@ import {
   isHalfDayPendingHrReview,
 } from './halfDayReview';
 import { isScheduledByOfficialTime } from './officialAttendanceFromDailyRows';
+import { loadDtrBreakDeductionIncluded } from './dtrFormatHelpers';
 
 const WEEKDAY_NAMES = [
   'Sunday',
@@ -205,7 +206,18 @@ export const rowsToByDateMap = (rows) => {
  * Bump when late/undertime formula changes so stored values recompute.
  * Values stay sticky when punches + official times are unchanged.
  */
-export const LATE_UNDERTIME_FORMULA_VERSION = 'v2-arrival-earlyleave';
+export const LATE_UNDERTIME_FORMULA_VERSION = 'v6-designated-no-break';
+
+/**
+ * True when any saved day carries an input hash from an older formula
+ * version — those values predate a rule change (e.g. missing-break
+ * deduction) and must be recomputed. Days without a hash are ignored.
+ */
+export const isDailyLateByDateStale = (byDate) =>
+  Object.values(byDate || {}).some((entry) => {
+    const hash = String(entry?.inputHash || '').trim();
+    return Boolean(hash) && !hash.startsWith(`${LATE_UNDERTIME_FORMULA_VERSION}|`);
+  });
 
 const normLateInputClock = (v) => {
   if (v == null) return '';
@@ -224,7 +236,23 @@ const normLateInputClock = (v) => {
   return s;
 };
 
-/** Fingerprint of inputs that drive late/undertime (not the computed result). */
+/** Hash suffix: the value was computed with the missing-break 1:00 turned off. */
+const NO_BREAK_DEDUCTION_HASH_TAG = 'nobreak';
+
+/**
+ * Whether a saved day's U-time already carries the missing-break charge.
+ * Untagged / legacy values were always computed with it.
+ */
+export const dailyLateIncludesBreakDeduction = (entry) =>
+  !String(entry?.inputHash || '')
+    .trim()
+    .endsWith(`|${NO_BREAK_DEDUCTION_HASH_TAG}`);
+
+/**
+ * Fingerprint of inputs that drive late/undertime (not the computed result).
+ * The "Break 1:00" setting is part of it, so a value saved under the other
+ * setting never gets reused as-is.
+ */
 export const buildLateUndertimeInputHash = (row) =>
   [
     LATE_UNDERTIME_FORMULA_VERSION,
@@ -236,6 +264,7 @@ export const buildLateUndertimeInputHash = (row) =>
     normLateInputClock(row?.officialBreaktimeIN),
     normLateInputClock(row?.officialBreaktimeOUT),
     normLateInputClock(row?.officialTimeOUT),
+    ...(loadDtrBreakDeductionIncluded() ? [] : [NO_BREAK_DEDUCTION_HASH_TAG]),
   ].join('|');
 
 /**
