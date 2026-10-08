@@ -131,8 +131,10 @@ import {
   fetchAttendanceCalendarMaps,
   getLeaveStatusLabelForDate,
   isSuspendedStatusLabel,
+  isHolidayStatusLabel,
   pickApplicableSuspension,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
 import {
@@ -481,7 +483,7 @@ const applyNonTeachingWholeDayOverrides = (rows, holidayByDate, suspensionByDate
       formattedfinalcalcFacultyAM: ZERO_HM,
       formattedfinalcalcFacultyPM: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -1199,7 +1201,9 @@ const EditableTardinessCell = ({
 // ─── Status chip ──────────────────────────────────────────────────────────
 const StatusChip = ({ label }) => {
   const styles = { 'WORK SUSPENDED': T.suspended, 'HOLIDAY': T.holiday, 'ON LEAVE': T.leave };
-  const s = isSuspendedStatusLabel(label) ? T.suspended : (styles[label] || {});
+  const s = isSuspendedStatusLabel(label)
+    ? T.suspended
+    : (styles[isHolidayStatusLabel(label) ? 'HOLIDAY' : label] || {});
   return (
     <Chip size="small" label={label}
       sx={{ fontWeight: 700, fontSize: '0.6rem', height: 'auto', minHeight: 16, py: 0.15, mt: 0.3,
@@ -1915,7 +1919,7 @@ const cwsContext = await fetchCompressedWeekContext({
 // clamp; both only shorten officialTimeOUT.
 const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
   clampNonTeachingRowsForPartialSuspension(
-    rawRows,
+    clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
     maps.suspensionByDate,
     branch,
   ),
@@ -2938,7 +2942,7 @@ setSuspensionByDate(scopedSuspensionByDate);
                           const isFurlough  = isFurloughForDate(row.date);
                           const isEven      = index % 2 === 0;
                           const rowIsAbsent = isAbsentAttendanceRow(row);
-                          const isHoliday = statusLabel === 'HOLIDAY';
+                          const isHoliday = isHolidayStatusLabel(statusLabel);
                           const halfUi =
                             !rowIsAbsent && !isFurlough
                               ? getHalfDayUiStatus(row)

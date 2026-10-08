@@ -137,6 +137,86 @@ export function pickApplicableHoliday(holidayByDate, date, employeeBranch) {
   return list[0];
 }
 
+/** Partial-day holiday ("holiday from 1:00 PM") with a usable cutoff time. */
+export function isPartialDayHoliday(holiday) {
+  return Boolean(
+    holiday &&
+      (holiday.holiday_type || 'whole_day') === 'partial_day' &&
+      holiday.effective_time,
+  );
+}
+
+/**
+ * Whole-day holiday for the date — the only kind that zeroes late/undertime
+ * and excludes the day from absences / totals.
+ */
+export function pickWholeDayHoliday(holidayByDate, date, employeeBranch) {
+  const list = holidaysOnDate(holidayByDate, date).filter(
+    (h) => calendarAppliesToBranch(h, employeeBranch) && !isPartialDayHoliday(h),
+  );
+  if (!list.length) return null;
+  list.sort((a, b) => preferScopedThenNewer(a, b, employeeBranch));
+  return list[0];
+}
+
+/** Partial-day holiday for the date, unless a whole-day holiday also applies. */
+export function pickPartialDayHoliday(holidayByDate, date, employeeBranch) {
+  if (pickWholeDayHoliday(holidayByDate, date, employeeBranch)) return null;
+  const list = holidaysOnDate(holidayByDate, date).filter(
+    (h) => calendarAppliesToBranch(h, employeeBranch) && isPartialDayHoliday(h),
+  );
+  if (!list.length) return null;
+  list.sort((a, b) => preferScopedThenNewer(a, b, employeeBranch));
+  return list[0];
+}
+
+/** "13:00", "13:00:00", "01:00:00 PM" → seconds since midnight (null if unparseable). */
+const clockToSec = (t) => {
+  const m = String(t ?? '').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const mer = (m[4] || '').toUpperCase();
+  if (mer) {
+    if (h === 12) h = 0;
+    if (mer === 'PM') h += 12;
+  }
+  return h * 3600 + Number(m[2]) * 60;
+};
+
+/** Seconds since midnight → "hh:mm:ss AM/PM" (format stored in officialtime). */
+const secToClock12 = (secs) => {
+  const h24 = Math.floor(secs / 3600) % 24;
+  const mm = Math.floor((secs % 3600) / 60);
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00 ${h24 >= 12 ? 'PM' : 'AM'}`;
+};
+
+/**
+ * Partial-day holiday: end the official day at the holiday's effective time
+ * (e.g. 1:00 PM) BEFORE the module formulas run, never extending the
+ * original end. Same approach as the partial-day suspension clamp; arrival
+ * late still counts and leaving before the cutoff is undertime.
+ */
+export function clampRowsForPartialHoliday(rows, holidayByDate, employeeBranch) {
+  return (rows || []).map((row) => {
+    const d = String(row?.date ?? '').trim().slice(0, 10);
+    const hol = pickPartialDayHoliday(holidayByDate, d, employeeBranch);
+    if (!hol) return row;
+    const inSec = clockToSec(row?.officialTimeIN);
+    let outSec = clockToSec(row?.officialTimeOUT);
+    let cutSec = clockToSec(hol.effective_time);
+    if (inSec == null || outSec == null || cutSec == null) return row;
+    while (outSec <= inSec) outSec += 12 * 3600;
+    while (cutSec <= inSec) cutSec += 12 * 3600;
+    if (cutSec >= outSec) return row;
+    return {
+      ...row,
+      officialTimeOUT: secToClock12(cutSec),
+      partialHolidayFrom: hol.effective_time,
+    };
+  });
+}
+
 /**
  * Pick the best suspension for a date. Optional appliesFn filters by personnel_scope.
  * Prefers branch-specific, then exact personnel scope over "all", then higher id.
@@ -185,6 +265,11 @@ export function getLeaveStatusLabelForDate(date, maps) {
     }
     return 'WORK SUSPENDED';
   }
+  const partialHoliday = pickPartialDayHoliday(holidayByDate, date, employeeBranch);
+  if (partialHoliday) {
+    const from = formatSuspensionEffectiveTime(partialHoliday.effective_time);
+    return from ? `HOLIDAY FROM ${from}` : 'HOLIDAY';
+  }
   if (pickApplicableHoliday(holidayByDate, date, employeeBranch)) {
     return 'HOLIDAY';
   }
@@ -196,6 +281,13 @@ export function getLeaveStatusLabelForDate(date, maps) {
     );
   }
   return '';
+}
+
+/** True for "HOLIDAY" and partial "HOLIDAY FROM 1:00 PM" status chips. */
+export function isHolidayStatusLabel(label) {
+  if (!label) return false;
+  const s = String(label);
+  return s === 'HOLIDAY' || s.startsWith('HOLIDAY FROM ');
 }
 
 /** True when a status chip should use the suspended (red) style. */

@@ -3607,7 +3607,8 @@
     }
 
     const query = `
-    SELECT id, title, about, description, date, date_start, date_end, image, status, branch, cws_scope
+    SELECT id, title, about, description, date, date_start, date_end, image, status, branch, cws_scope,
+      COALESCE(holiday_type, 'whole_day') AS holiday_type, effective_time
       FROM holiday
       WHERE
          (
@@ -3641,6 +3642,8 @@
           id: r.id,
           branch: r.branch !== null && r.branch !== undefined ? Number(r.branch) : null,
           cws_scope: r.cws_scope || null,
+          holiday_type: r.holiday_type || 'whole_day',
+          effective_time: r.effective_time || null,
         };
 
         if (start && end) {

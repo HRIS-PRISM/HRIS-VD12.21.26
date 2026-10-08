@@ -146,8 +146,10 @@ import API_BASE_URL from '../../apiConfig';
     fetchAttendanceCalendarMaps,
     getLeaveStatusLabelForDate,
     isSuspendedStatusLabel,
+    isHolidayStatusLabel,
     pickApplicableSuspension,
-    pickApplicableHoliday,
+    pickWholeDayHoliday,
+    clampRowsForPartialHoliday,
     fetchEmployeeBranch,
   } from './attendanceLeaveIntegration';
 import {
@@ -652,7 +654,7 @@ const applyFacultyWholeDayOverrides = (rows, holidayByDate, suspensionByDate, em
       undertimeTotal: ZERO_HM,
       formattedfinalcalcFaculty: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -1914,7 +1916,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
         // on the holiday / suspension. Runs after the partial clamp.
         const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
           clampFacultyRowsForPartialSuspension(
-            rawRows,
+            clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
             maps.suspensionByDate,
             branch,
           ),
@@ -2262,7 +2264,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
 
     const getStatusStyle = (label) => {
       if (isSuspendedStatusLabel(label)) return { bgcolor: alpha('#d32f2f', 0.12), color: '#d32f2f', border: `1px solid ${alpha('#d32f2f', 0.4)}` };
-      if (label === 'HOLIDAY')        return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
+      if (isHolidayStatusLabel(label)) return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
       if (label === 'ON LEAVE')       return { bgcolor: alpha('#2e7d32', 0.12), color: '#2e7d32', border: `1px solid ${alpha('#2e7d32', 0.4)}` };
       return {};
     };

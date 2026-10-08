@@ -344,6 +344,15 @@ db.query(ensureHolidayTableSQL, (err) => {
       if (e && e.code !== 'ER_DUP_FIELDNAME')
         console.error('Holiday migration cws_scope:', e.message);
     });
+    // Partial-day holiday (e.g. "holiday from 1:00 PM"), same shape as suspensions.
+    db.query("ALTER TABLE holiday ADD COLUMN holiday_type VARCHAR(32) NOT NULL DEFAULT 'whole_day'", (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration holiday_type:', e.message);
+    });
+    db.query('ALTER TABLE holiday ADD COLUMN effective_time TIME NULL', (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration effective_time:', e.message);
+    });
   }
 });
 

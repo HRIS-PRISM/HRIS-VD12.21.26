@@ -29,7 +29,8 @@ import {
 import {
   fetchAttendanceCalendarMaps,
   fetchEmployeeBranch,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   pickApplicableSuspension,
 } from '../components/ATTENDANCE/attendanceLeaveIntegration';
 import { resolveAttendanceModuleFromEmployment } from './earningsEmpCatRules';
@@ -112,7 +113,7 @@ const clampPartialSuspensionEndTimes = (
   });
 
 /**
- * Holiday (Active only, already filtered server-side) and whole-day
+ * Whole-day holiday (Active only, already filtered server-side) and whole-day
  * suspension: zero late/undertime for the day regardless of punches.
  * Never touches raw attendancerecord / overall_attendance_record.
 */
@@ -126,7 +127,7 @@ const applyHolidayAndWholeDaySuspensionOverrides = (
   (rows || []).map((row) => {
     const d = dateOnly(row.date);
     if (!d) return row;
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, lateTotal: ZERO, undertimeTotal: ZERO };
     }
     const susp = pickApplicableSuspension(
@@ -512,7 +513,7 @@ export async function computeAndApplyModuleLateUndertime({
   // shorten officialTimeOUT, so the earlier end wins.
   const rawRows = applyCompressedWeekEndTimes(
     clampPartialSuspensionEndTimes(
-      rawRowsFetched,
+      clampRowsForPartialHoliday(rawRowsFetched, holidayByDate, employeeBranch),
       suspensionByDate,
       employeeScope,
       employeeBranch,

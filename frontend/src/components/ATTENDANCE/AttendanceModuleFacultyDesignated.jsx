@@ -143,8 +143,10 @@ import {
   fetchAttendanceCalendarMaps,
   getLeaveStatusLabelForDate,
   isSuspendedStatusLabel,
+  isHolidayStatusLabel,
   pickApplicableSuspension,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
 import {
@@ -745,7 +747,7 @@ const applyDesignatedWholeDayOverrides = (rows, holidayByDate, suspensionByDate,
       formattedfinalcalcFacultyAM: ZERO_HM,
       formattedfinalcalcFacultyPM: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -864,7 +866,9 @@ const StatusChip = ({ label }) => {
     HOLIDAY: T.holiday,
     'ON LEAVE': T.leave,
   };
-  const s = isSuspendedStatusLabel(label) ? T.suspended : (styles[label] || {});
+  const s = isSuspendedStatusLabel(label)
+    ? T.suspended
+    : (styles[isHolidayStatusLabel(label) ? 'HOLIDAY' : label] || {});
   return (
     <Chip
       size="small"
@@ -2805,7 +2809,7 @@ const AttendanceModuleFacultyDesignated = ({
       // partial clamp; both only shorten officialTimeOUT.
       const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
         clampDesignatedRowsForPartialSuspension(
-          rawRows,
+          clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
           maps.suspensionByDate,
           branch,
         ),
@@ -4818,7 +4822,7 @@ const AttendanceModuleFacultyDesignated = ({
                                 : {
                                     HOLIDAY: `3px solid ${T.holiday.border}`,
                                     'ON LEAVE': `3px solid ${T.leave.border}`,
-                                  }[statusLabel] || null
+                                  }[isHolidayStatusLabel(statusLabel) ? 'HOLIDAY' : statusLabel] || null
                               : null;
                           const statusRowBg =
                             !rowIsAbsent && !halfDayChrome && statusLabel
@@ -4827,7 +4831,7 @@ const AttendanceModuleFacultyDesignated = ({
                                 : {
                                     HOLIDAY: T.holiday.bg,
                                     'ON LEAVE': T.leave.bg,
-                                  }[statusLabel] || null
+                                  }[isHolidayStatusLabel(statusLabel) ? 'HOLIDAY' : statusLabel] || null
                               : null;
                           const rowBg = rowIsAbsent
                             ? alpha('#b71c1c', 0.08)

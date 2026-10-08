@@ -603,6 +603,14 @@ const FlagBadges = ({ item }) => {
       />,
     );
   }
+  if (item.isHoliday && item.holiday_type === "partial_day" && item.effective_time) {
+    chips.push(
+      <DetailChip
+        key="hol-kind"
+        label={`From ${formatSuspensionEffectiveTime(item.effective_time)}`}
+      />,
+    );
+  }
   if (item.isSuspension || item.isHoliday) {
     chips.push(<DetailChip key="branch" label={branchLabel(item.branch)} />);
     if (parseCwsScope(item.cws_scope).length) {
@@ -712,6 +720,8 @@ const emptyHol = {
   image: null,
   branch: "all",
   cws_scope: [...CWS_DEFAULT_HOLIDAY_SCOPE],
+  holiday_type: "whole_day",
+  effective_time: "",
 };
 
 const [newAnnouncement, setNewAnnouncement] = useState(emptyAnn);
@@ -879,6 +889,10 @@ const handleAddHoliday = async () => {
     showSnackbar("Please fill in Title, Date Range, and Status.");
     return;
   }
+  if (newHoliday.holiday_type === "partial_day" && !newHoliday.effective_time) {
+    showSnackbar("Effective time is required for a partial-day holiday.");
+    return;
+  }
   setLoading(true);
   try {
     const fd = new FormData();
@@ -896,6 +910,11 @@ const handleAddHoliday = async () => {
         : String(newHoliday.branch),
     );
     fd.append("cws_scope", serializeCwsScope(newHoliday.cws_scope));
+    fd.append("holiday_type", newHoliday.holiday_type || "whole_day");
+    fd.append(
+      "effective_time",
+      newHoliday.holiday_type === "partial_day" ? newHoliday.effective_time || "" : "",
+    );
     if (newHoliday.image) fd.append("image", newHoliday.image);
     await axios.post(`${API_BASE_URL}/holiday`, fd, {
       headers: {
@@ -973,6 +992,8 @@ const allHolidaysMapped = holidays.map((h) => ({
   status: h.status || "Active",
   branch: h.branch ?? null,
   cws_scope: h.cws_scope ?? null,
+  holiday_type: h.holiday_type || "whole_day",
+  effective_time: h.effective_time || null,
   isHoliday: true,
 }));
 
@@ -1205,6 +1226,41 @@ const renderLeftPanel = () => {
               <MenuItem value="partial_day" sx={{ fontSize: '0.82rem' }}>Partial Day</MenuItem>
             </Select>
           </FormControl>
+        </Box>
+      )}
+
+      {isHol && (
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <FormSectionLabel icon={Info}>Holiday Type</FormSectionLabel>
+            <FormControl fullWidth size="small">
+              <Select
+                value={src.holiday_type || 'whole_day'}
+                onChange={(e) =>
+                  setSrc((p) => ({
+                    ...p,
+                    holiday_type: e.target.value,
+                    effective_time: e.target.value === 'whole_day' ? '' : p.effective_time,
+                  }))
+                }
+                sx={compactSelectSx}
+              >
+                <MenuItem value="whole_day" sx={{ fontSize: '0.82rem' }}>Whole Day</MenuItem>
+                <MenuItem value="partial_day" sx={{ fontSize: '0.82rem' }}>Partial Day</MenuItem>
+              </Select>
+            </FormControl>
+          </Box>
+          {src.holiday_type === 'partial_day' && (
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <FormSectionLabel icon={Info}>Effective From</FormSectionLabel>
+              <FieldInput
+                fullWidth size="small" type="time"
+                value={src.effective_time || ''}
+                onChange={(e) => setSrc((p) => ({ ...p, effective_time: e.target.value }))}
+                InputLabelProps={{ shrink: true }}
+              />
+            </Box>
+          )}
         </Box>
       )}
 
