@@ -579,11 +579,29 @@ export default function DTRTemplate({
         textColor: '#000',
         borderColor: '#2e7d32',
       };
-    const hol = holidays.find(
+    const matchingHolidays = holidays.filter(
       (h) =>
         isDateInRange(date, h.date_start || h.date, h.date_end || h.date) &&
         matchesCalendarBranch(h),
     );
+    const isPartialHol = (h) =>
+      (h.holiday_type || 'whole_day') === 'partial_day' && h.effective_time;
+    // A whole-day holiday wins over a partial one on the same date.
+    const hol =
+      matchingHolidays.find((h) => !isPartialHol(h)) || matchingHolidays[0];
+    if (hol && isPartialHol(hol))
+      return {
+        type: 'holiday',
+        holidayType: 'partial_day',
+        // Shares the partial-suspension row handling (punches kept, cutoff
+        // label in the day column, not excluded from totals).
+        suspensionType: 'partial_day',
+        effectiveTime: hol.effective_time,
+        label: `HOLIDAY FROM ${formatSuspensionEffectiveTime(hol.effective_time)}`,
+        bgColor: 'rgba(237,108,2,0.25)',
+        textColor: '#000',
+        borderColor: '#ed6c02',
+      };
     if (hol)
       return {
         type: 'holiday',
@@ -596,7 +614,6 @@ export default function DTRTemplate({
   };
 
   const needsWideDayCol =
-    isDtrIndicatorEnabled(indicatorVisibility, 'suspension') &&
     (() => {
       for (let i = 0; i < daysInSelectedMonth; i++) {
         const day = String(i + 1).padStart(2, '0');
@@ -608,8 +625,8 @@ export default function DTRTemplate({
         );
         const ind = getDateIndicator(ymd);
         if (
-          ind?.type === 'suspension' &&
-          ind?.suspensionType === 'partial_day'
+          ind?.suspensionType === 'partial_day' &&
+          isDtrIndicatorEnabled(indicatorVisibility, ind.type)
         ) {
           return true;
         }
@@ -1101,8 +1118,7 @@ export default function DTRTemplate({
     const calendarWm =
       indicator?.label &&
       (indicator.type === 'leave' ||
-        indicator.type === 'holiday' ||
-        (indicator.type === 'suspension' &&
+        ((indicator.type === 'holiday' || indicator.type === 'suspension') &&
           indicator.suspensionType !== 'partial_day'));
     const hasPunch = !dtrRawEmpty(rawVal);
     // Indicator is a note behind the punch; only fill empty cells with the label.
@@ -1229,8 +1245,10 @@ export default function DTRTemplate({
         : expectedYmd;
       const dateIndicator = outsideRange ? null : getDateIndicator(fullDate);
 
+      // Partial-day suspension OR partial-day holiday ("from 1:00 PM").
       const isPartialSuspensionRow =
-        dateIndicator?.type === 'suspension' &&
+        (dateIndicator?.type === 'suspension' ||
+          dateIndicator?.type === 'holiday') &&
         dateIndicator?.suspensionType === 'partial_day';
 
       const isNotScheduledDay = (() => {
@@ -1313,7 +1331,7 @@ export default function DTRTemplate({
       })();
       const showPartialSuspension =
         isPartialSuspensionRow &&
-        isDtrIndicatorEnabled(indicatorVisibility, 'suspension');
+        isDtrIndicatorEnabled(indicatorVisibility, dateIndicator.type);
       const indicator = showPartialSuspension
         ? null
         : resolveDtrRowIndicator(displayDateIndicator, {
@@ -1328,7 +1346,10 @@ export default function DTRTemplate({
           Boolean(fullDate && suggestedHalfDayDatesSet.has(fullDate)),
       });
       if (showPartialSuspension) {
-        rowTint = 'rgba(211,47,47,0.06)';
+        rowTint =
+          dateIndicator.type === 'holiday'
+            ? 'rgba(237,108,2,0.07)'
+            : 'rgba(211,47,47,0.06)';
       }
       const isNonWorkingDayRow =
         isDtrIndicatorEnabled(indicatorVisibility, 'nonWorkingDay') &&
@@ -1559,7 +1580,7 @@ export default function DTRTemplate({
 
       const cellIndicator = showPartialSuspension ? null : indicator;
       const partialSuspLabel = showPartialSuspension
-        ? `SUSP ${formatSuspensionEffectiveTime(dateIndicator.effectiveTime)}`
+        ? `${dateIndicator.type === 'holiday' ? 'HOL' : 'SUSP'} ${formatSuspensionEffectiveTime(dateIndicator.effectiveTime)}`
         : null;
       const savedComputed = outsideRange ? undefined : computedLateByDate[fullDate];
       // Missing-break 1:00 follows the shared setting (Non-Teaching only).
@@ -1578,8 +1599,9 @@ export default function DTRTemplate({
           : savedComputed;
       const isExcludedDay =
         rowIsAbsent ||
-        dateIndicator?.type === 'holiday' ||
-        (dateIndicator?.type === 'suspension' && !isPartialSuspensionRow) ||
+        ((dateIndicator?.type === 'holiday' ||
+          dateIndicator?.type === 'suspension') &&
+          !isPartialSuspensionRow) ||
         dateIndicator?.type === 'leave';
       const hasIncompletePunch = Boolean(
         record &&

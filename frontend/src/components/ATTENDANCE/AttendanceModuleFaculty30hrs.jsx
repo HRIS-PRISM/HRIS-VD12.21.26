@@ -146,10 +146,16 @@ import API_BASE_URL from '../../apiConfig';
     fetchAttendanceCalendarMaps,
     getLeaveStatusLabelForDate,
     isSuspendedStatusLabel,
+    isHolidayStatusLabel,
     pickApplicableSuspension,
-    pickApplicableHoliday,
+    pickWholeDayHoliday,
+    clampRowsForPartialHoliday,
     fetchEmployeeBranch,
   } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
   import { getAuthHeaders } from '../../utils/auth';
   import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
   import {
@@ -648,7 +654,7 @@ const applyFacultyWholeDayOverrides = (rows, holidayByDate, suspensionByDate, em
       undertimeTotal: ZERO_HM,
       formattedfinalcalcFaculty: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -1899,9 +1905,23 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
          // Shorten officialTimeOUT to the applicable partial-suspension cutoff
         // (never extending the original end) before this module's own
         // formulas run. maps.suspensionByDate itself is untouched.
-        const suspensionAdjustedRawRows = clampFacultyRowsForPartialSuspension(
-          rawRows,
-          maps.suspensionByDate,
+        const cwsContext = await fetchCompressedWeekContext({
+          apiBaseUrl: API_BASE_URL,
+          getAuthHeaders,
+          employeeNumber,
+          startDate,
+          endDate,
+        });
+        // Compressed week — only when an admin ticked Academic | 30 Hours
+        // on the holiday / suspension. Runs after the partial clamp.
+        const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+          clampFacultyRowsForPartialSuspension(
+            clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
+            maps.suspensionByDate,
+            branch,
+          ),
+          cwsContext,
+          MODULE_TYPES.FACULTY_30HRS,
           branch,
         );
 
@@ -2244,7 +2264,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
 
     const getStatusStyle = (label) => {
       if (isSuspendedStatusLabel(label)) return { bgcolor: alpha('#d32f2f', 0.12), color: '#d32f2f', border: `1px solid ${alpha('#d32f2f', 0.4)}` };
-      if (label === 'HOLIDAY')        return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
+      if (isHolidayStatusLabel(label)) return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
       if (label === 'ON LEAVE')       return { bgcolor: alpha('#2e7d32', 0.12), color: '#2e7d32', border: `1px solid ${alpha('#2e7d32', 0.4)}` };
       return {};
     };

@@ -131,10 +131,16 @@ import {
   fetchAttendanceCalendarMaps,
   getLeaveStatusLabelForDate,
   isSuspendedStatusLabel,
+  isHolidayStatusLabel,
   pickApplicableSuspension,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   fetchEmployeeBranch,
 } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
 import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
 import {
   loadDtrBreakDeductionIncluded,
@@ -477,7 +483,7 @@ const applyNonTeachingWholeDayOverrides = (rows, holidayByDate, suspensionByDate
       formattedfinalcalcFacultyAM: ZERO_HM,
       formattedfinalcalcFacultyPM: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -1195,7 +1201,9 @@ const EditableTardinessCell = ({
 // ─── Status chip ──────────────────────────────────────────────────────────
 const StatusChip = ({ label }) => {
   const styles = { 'WORK SUSPENDED': T.suspended, 'HOLIDAY': T.holiday, 'ON LEAVE': T.leave };
-  const s = isSuspendedStatusLabel(label) ? T.suspended : (styles[label] || {});
+  const s = isSuspendedStatusLabel(label)
+    ? T.suspended
+    : (styles[isHolidayStatusLabel(label) ? 'HOLIDAY' : label] || {});
   return (
     <Chip size="small" label={label}
       sx={{ fontWeight: 700, fontSize: '0.6rem', height: 'auto', minHeight: 16, py: 0.15, mt: 0.3,
@@ -1899,9 +1907,24 @@ if (rawRows.length === 0) {
    // Shorten officialTimeOUT to the applicable partial-suspension cutoff
 // (never extending the original end) before the module's own formulas run.
 // maps.suspensionByDate (full metadata) itself is untouched.
-const suspensionAdjustedRawRows = clampNonTeachingRowsForPartialSuspension(
-  rawRows,
-  maps.suspensionByDate,
+const cwsContext = await fetchCompressedWeekContext({
+  apiBaseUrl: API_BASE_URL,
+  getAuthHeaders,
+  employeeNumber,
+  startDate,
+  endDate,
+});
+// Compressed week (8 rendered hours when the week's flagged holiday /
+// suspension falls on this employee's day off). Runs after the partial
+// clamp; both only shorten officialTimeOUT.
+const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+  clampNonTeachingRowsForPartialSuspension(
+    clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
+    maps.suspensionByDate,
+    branch,
+  ),
+  cwsContext,
+  MODULE_TYPES.NON_TEACHING,
   branch,
 );
 
@@ -2919,7 +2942,7 @@ setSuspensionByDate(scopedSuspensionByDate);
                           const isFurlough  = isFurloughForDate(row.date);
                           const isEven      = index % 2 === 0;
                           const rowIsAbsent = isAbsentAttendanceRow(row);
-                          const isHoliday = statusLabel === 'HOLIDAY';
+                          const isHoliday = isHolidayStatusLabel(statusLabel);
                           const halfUi =
                             !rowIsAbsent && !isFurlough
                               ? getHalfDayUiStatus(row)

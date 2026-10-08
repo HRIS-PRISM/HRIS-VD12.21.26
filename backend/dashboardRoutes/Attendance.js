@@ -3487,7 +3487,7 @@
       COALESCE(personnel_scope, 'all') AS personnel_scope,
       COALESCE(suspension_type, 'whole_day') AS suspension_type,
       effective_time,
-      branch
+      branch, cws_scope
       FROM suspensions
       WHERE
         (date IS NOT NULL AND date BETWEEN ? AND ?)
@@ -3527,6 +3527,7 @@
           suspension_type: r.suspension_type || 'whole_day',
           effective_time: r.effective_time || null,
           branch: r.branch !== null && r.branch !== undefined ? Number(r.branch) : null,
+          cws_scope: r.cws_scope || null,
         };
 
         if (start && end) {
@@ -3606,7 +3607,8 @@
     }
 
     const query = `
-    SELECT id, title, about, description, date, date_start, date_end, image, status, branch
+    SELECT id, title, about, description, date, date_start, date_end, image, status, branch, cws_scope,
+      COALESCE(holiday_type, 'whole_day') AS holiday_type, effective_time
       FROM holiday
       WHERE
          (
@@ -3639,6 +3641,9 @@
           reason,
           id: r.id,
           branch: r.branch !== null && r.branch !== undefined ? Number(r.branch) : null,
+          cws_scope: r.cws_scope || null,
+          holiday_type: r.holiday_type || 'whole_day',
+          effective_time: r.effective_time || null,
         };
 
         if (start && end) {

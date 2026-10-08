@@ -85,6 +85,7 @@ const fetchHolidayDates = async (year, month) => {
   const rows = await query(
     `SELECT date, date_start, date_end FROM holiday
      WHERE (status IS NULL OR status = 'Active')
+       AND COALESCE(holiday_type, 'whole_day') <> 'partial_day'
        AND (date BETWEEN ? AND ? OR (date_start IS NOT NULL AND DATE(date_start) <= ? AND DATE(COALESCE(date_end, date_start)) >= ?))`,
     [start, end, end, start],
   ).catch(() => []);
