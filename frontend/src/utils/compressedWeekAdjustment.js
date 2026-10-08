@@ -89,6 +89,67 @@ const addDays = (ymd, n) => {
 
 const dateOnly = (val) => (val ? String(val).slice(0, 10) : '');
 
+// ─── Form preview ───────────────────────────────────────────────────────────
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "2026-09-01".."2026-09-04" → "Sep 1–4"; across months → "Aug 31 – Sep 3". */
+const formatShortRange = (a, b) => {
+  const [, am, ad] = a.split('-').map(Number);
+  const [, bm, bd] = b.split('-').map(Number);
+  if (a === b) return `${MONTH_SHORT[am - 1]} ${ad}`;
+  if (am === bm) return `${MONTH_SHORT[am - 1]} ${ad}–${bd}`;
+  return `${MONTH_SHORT[am - 1]} ${ad} – ${MONTH_SHORT[bm - 1]} ${bd}`;
+};
+
+/** Consecutive days → "Sep 1–4"; gaps → "Dec 28–30"; across months → "Dec 28 – Jan 1". */
+const formatDayList = (days) => {
+  const runs = [];
+  days.forEach((d) => {
+    const last = runs[runs.length - 1];
+    if (last && addDays(last[1], 1) === d) last[1] = d;
+    else runs.push([d, d]);
+  });
+  return runs.map(([a, b]) => formatShortRange(a, b)).join(', ');
+};
+
+/**
+ * Plain-language preview of which days become 8-hour days, for the
+ * standard 4-day schedules (Mon–Thu / Tue–Fri), from a holiday/suspension
+ * date range. One line per Mon–Fri date in the range (max 4).
+ *
+ * @returns {Array<{ key: string, text: string, changes: boolean }>}
+ */
+export const describeCwsWeeks = (dateStart, dateEnd) => {
+  const start = dateOnly(dateStart);
+  const end = dateOnly(dateEnd || dateStart);
+  if (!ymdToUtc(start) || !ymdToUtc(end) || end < start) return [];
+  const out = [];
+  for (let d = start; d <= end && out.length < 4; d = addDays(d, 1)) {
+    const wd = weekdayIndex(d);
+    if (wd === 0 || wd === 6) continue;
+    const monday = mondayOf(d);
+    const label = `${WEEKDAY_NAMES[wd].slice(0, 3)} ${formatShortRange(d, d)}`;
+    if (wd === 1 || wd === 5) {
+      // Mon holiday → Tue–Fri employees; Fri holiday → Mon–Thu employees. Their
+      // workdays that week, minus any date that is itself in this range.
+      const first = wd === 1 ? 1 : 0;
+      const days = [0, 1, 2, 3]
+        .map((i) => addDays(monday, first + i))
+        .filter((x) => x < start || x > end);
+      if (!days.length) continue;
+      out.push({
+        key: d,
+        text: `${formatDayList(days)}: ${wd === 1 ? 'Tue–Fri' : 'Mon–Thu'} employees work 8 hrs`,
+        changes: true,
+      });
+    } else {
+      out.push({ key: d, text: `${label}: everyone is scheduled — no 8-hr days`, changes: false });
+    }
+  }
+  return out;
+};
+
 // ─── Clock helpers ──────────────────────────────────────────────────────────
 
 const DAY_SEC = 24 * 3600;

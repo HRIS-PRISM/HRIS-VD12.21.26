@@ -704,6 +704,8 @@ const Holiday = () => {
                   <CwsScopeCheckboxes
                     value={newHoliday.cws_scope}
                     onChange={(next) => setNewHoliday({ ...newHoliday, cws_scope: next })}
+                    dateStart={newHoliday.date_start}
+                    dateEnd={newHoliday.date_end}
                     accent={accentColor}
                   />
                 </Grid>
@@ -1217,6 +1219,8 @@ const Holiday = () => {
                 <CwsScopeCheckboxes
                   value={editForm.cws_scope}
                   onChange={(next) => setEditForm({ ...editForm, cws_scope: next })}
+                  dateStart={editForm.date_start}
+                  dateEnd={editForm.date_end}
                   accent={accentColor}
                 />
               </Grid>

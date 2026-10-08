@@ -1162,6 +1162,46 @@ const renderLeftPanel = () => {
         </Box>
       )}
 
+      {/* Date range — side by side */}
+      <Box>
+        <FormSectionLabel icon={CalendarToday}>Date Range *</FormSectionLabel>
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <FieldInput
+            fullWidth
+            size="small"
+            label="Start"
+            name="date_start"
+            type="date"
+            value={src.date_start}
+            onChange={onChange}
+            InputLabelProps={{ shrink: true }}
+          />
+          <FieldInput
+            fullWidth
+            size="small"
+            label="End"
+            name="date_end"
+            type="date"
+            value={src.date_end}
+            onChange={onChange}
+            InputLabelProps={{ shrink: true }}
+          />
+        </Box>
+      </Box>
+
+      {(isSusp || isHol) && (
+        <Box>
+          <FormSectionLabel icon={Info}>Compressed Week (8 hours)</FormSectionLabel>
+          <CwsScopeCheckboxes
+            value={src.cws_scope}
+            onChange={(next) => setSrc((p) => ({ ...p, cws_scope: next }))}
+            dateStart={src.date_start}
+            dateEnd={src.date_end}
+            accent={T.accent}
+          />
+        </Box>
+      )}
+
       {(isSusp || isHol) && (
       <Box sx={{ display: "flex", gap: 1 }}>
       {isSusp && (
@@ -1275,44 +1315,6 @@ const renderLeftPanel = () => {
           />
         </Box>
       )}
-
-      {(isSusp || isHol) && (
-        <Box>
-          <FormSectionLabel icon={Info}>Compressed Week (8 hours)</FormSectionLabel>
-          <CwsScopeCheckboxes
-            value={src.cws_scope}
-            onChange={(next) => setSrc((p) => ({ ...p, cws_scope: next }))}
-            accent={T.accent}
-          />
-        </Box>
-      )}
-
-      {/* Date range — side by side */}
-      <Box>
-        <FormSectionLabel icon={CalendarToday}>Date Range *</FormSectionLabel>
-        <Box sx={{ display: "flex", gap: 1 }}>
-          <FieldInput
-            fullWidth
-            size="small"
-            label="Start"
-            name="date_start"
-            type="date"
-            value={src.date_start}
-            onChange={onChange}
-            InputLabelProps={{ shrink: true }}
-          />
-          <FieldInput
-            fullWidth
-            size="small"
-            label="End"
-            name="date_end"
-            type="date"
-            value={src.date_end}
-            onChange={onChange}
-            InputLabelProps={{ shrink: true }}
-          />
-        </Box>
-      </Box>
 
       {/* Status (holiday only) */}
       {isHol && (
