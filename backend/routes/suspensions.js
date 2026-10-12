@@ -11,6 +11,7 @@ const {
 const { authenticateToken, requireAdmin } = require("../middleware/auth");
 const { parseBranchField } = require("../utils/branchScope");
 const { parseCwsScopeField } = require("../utils/cwsScope");
+const { insertNotificationsBulk, deleteNotificationsFor } = require("../utils/bulkNotifications");
 
 // GET all suspensions (normalize date_start/date_end for backward compat)
 router.get("/api/suspensions", (req, res) => {
@@ -118,63 +119,133 @@ router.post(
           userParams = [branch];
         }
 
+        // The 201 below is sent right away; notifications are written in the background.
         db.query(userSql, userParams, (userErr, users) => {
           if (userErr) {
             console.error(
               "Error fetching users for suspension notifications:",
               userErr.message,
             );
-            return res.status(201).json({
-              message: "Suspension created successfully",
-              id: suspensionId,
-            });
+            return;
           }
-          const employeeNumbers = Array.from(
-            new Set(
-              (users || [])
-                .map((u) => String(u.employeeNumber || "").trim())
-                .filter(Boolean),
-            ),
-          );
-          if (employeeNumbers.length === 0) {
-            return res.status(201).json({
-              message: "Suspension created successfully",
-              id: suspensionId,
-            });
-          }
-          let completed = 0;
-          employeeNumbers.forEach((empNum) => {
-            db.query(
-              "INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link) VALUES (?, ?, 0, ?, ?)",
-              [empNum, notificationDescription, "suspension", `/suspension/${suspensionId}`],
-              (notifErr) => {
-                if (notifErr) {
-                  db.query(
-                    "INSERT INTO notifications (employeeNumber, description, read_status) VALUES (?, ?, 0)",
-                    [empNum, notificationDescription],
-                    () => {},
-                  );
-                }
-              completed++;
-                if (completed === employeeNumbers.length) {
-                  notifyMultipleUsers(
-                    employeeNumbers,
-                    "notificationCreated",
-                    {
-                      notification_type: "suspension",
-                      description: notificationDescription,
-                    },
-                  );
-                }
-              },
+          insertNotificationsBulk(
+            (users || []).map((u) => u.employeeNumber),
+            {
+              description: notificationDescription,
+              type: "suspension",
+              link: `/suspension/${suspensionId}`,
+            },
+          )
+            .then(({ inserted, employeeNumbers }) => {
+              console.log(`Created ${inserted} suspension notifications`);
+              if (employeeNumbers.length > 0) {
+                notifyMultipleUsers(employeeNumbers, "notificationCreated", {
+                  notification_type: "suspension",
+                  description: notificationDescription,
+                });
+              }
+            })
+            .catch((e) =>
+              console.error("Suspension notifications failed:", e.message),
             );
-          });
         });
 
         res.status(201).json({
           message: "Suspension created successfully",
           id: suspensionId,
         });
+      },
+    );
+  },
+);
+
+// PUT: Update suspension (same fields as POST; image only replaced when a new one is sent)
+router.put(
+  "/api/suspensions/:id",
+  authenticateToken,
+  requireAdmin,
+  upload.single("image"),
+  (req, res) => {
+    const { id } = req.params;
+    if (isNaN(id)) {
+      return res.status(400).json({ error: "Invalid ID format" });
+    }
+    const { title, about, date_start, date_end, reason } = req.body;
+    const image = req.file ? `/uploads/${req.file.filename}` : null;
+    const date = date_start || date_end || null;
+    const branch = parseBranchField(req.body.branch);
+    const cws_scope = parseCwsScopeField(req.body.cws_scope);
+
+    const ALLOWED_SCOPES = new Set(["all", "academic", "non_teaching"]);
+    const personnel_scope = ALLOWED_SCOPES.has(req.body.personnel_scope)
+      ? req.body.personnel_scope
+      : "all";
+
+    const ALLOWED_TYPES = new Set(["whole_day", "partial_day"]);
+    const suspension_type = ALLOWED_TYPES.has(req.body.suspension_type)
+      ? req.body.suspension_type
+      : "whole_day";
+
+    let effective_time = null;
+    if (suspension_type === "partial_day") {
+      if (!req.body.effective_time) {
+        return res.status(400).json({
+          error:
+            "effective_time is required when suspension_type is partial_day",
+        });
+      }
+      effective_time = req.body.effective_time;
+    }
+
+    const fields = [
+      "title = ?",
+      "about = ?",
+      "date = ?",
+      "date_start = ?",
+      "date_end = ?",
+      "reason = ?",
+      "personnel_scope = ?",
+      "suspension_type = ?",
+      "effective_time = ?",
+      "branch = ?",
+      "cws_scope = ?",
+    ];
+    const params = [
+      title || "",
+      about || "",
+      date,
+      date_start || null,
+      date_end || null,
+      reason || "",
+      personnel_scope,
+      suspension_type,
+      effective_time,
+      branch,
+      cws_scope,
+    ];
+    if (image) {
+      fields.push("image = ?");
+      params.push(image);
+    }
+    params.push(id);
+
+    db.query(
+      `UPDATE suspensions SET ${fields.join(", ")} WHERE id = ?`,
+      params,
+      (err, result) => {
+        if (err) {
+          console.error("Error updating suspension:", err);
+          return res.status(500).json({ error: "Internal server error" });
+        }
+        if (result.affectedRows === 0) {
+          return res.status(404).json({ error: "Suspension not found" });
+        }
+        broadcastToRoles(
+          ["administrator", "superadmin", "technical"],
+          "adminDashboardUpdated",
+          { source: "suspensions", action: "updated", suspensionId: id },
+        );
+        res.json({ message: "Suspension updated successfully" });
       },
     );
   },
@@ -208,6 +279,7 @@ router.delete(
         if (delErr) {
           return res.status(500).json({ error: "Internal server error" });
         }
+        deleteNotificationsFor(`/suspension/${id}`);
         broadcastToRoles(
           ["administrator", "superadmin", "technical"],
           "adminDashboardUpdated",

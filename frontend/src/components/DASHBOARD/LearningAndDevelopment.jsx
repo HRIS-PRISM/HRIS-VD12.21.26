@@ -2234,7 +2234,7 @@ const LearningAndDevelopment = () => {
 
           <Snackbar
             open={snackbar.open}
-            autoHideDuration={3000}
+            autoHideDuration={4000}
             onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
           >

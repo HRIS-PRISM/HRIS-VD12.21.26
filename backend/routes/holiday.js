@@ -9,6 +9,7 @@ const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { parseBranchField } = require('../utils/branchScope');
 const { parseCwsScopeField } = require('../utils/cwsScope');
+const { insertNotificationsBulk, deleteNotificationsFor } = require('../utils/bulkNotifications');
 
 /** whole_day | partial_day; partial needs an effective time ("13:00"). */
 function parseHolidayType(body) {
@@ -42,37 +43,20 @@ function notifyEmployeesForHoliday(holidayId, branch, notificationDescription, r
       console.error('Error fetching users for holiday notifications:', userErr.message);
       return finishOk();
     }
-    const employeeNumbers = Array.from(
-      new Set(
-        (users || [])
-          .map((u) => String(u.employeeNumber || '').trim())
-          .filter(Boolean),
-      ),
-    );
-    if (employeeNumbers.length === 0) return finishOk();
-    let completed = 0;
-    employeeNumbers.forEach((empNum) => {
-      db.query(
-        'INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link) VALUES (?, ?, 0, ?, ?)',
-        [empNum, notificationDescription, 'holiday', `/holiday/${holidayId}`],
-        (notifErr) => {
-          if (notifErr) {
-            db.query(
-              'INSERT INTO notifications (employeeNumber, description, read_status) VALUES (?, ?, 0)',
-              [empNum, notificationDescription],
-              () => {},
-            );
-          }
-          completed++;
-          if (completed === employeeNumbers.length) {
-            notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
-              notification_type: 'holiday',
-              description: notificationDescription,
-            });
-          }
-        },
-      );
-    });
+    insertNotificationsBulk(
+      (users || []).map((u) => u.employeeNumber),
+      { description: notificationDescription, type: 'holiday', link: `/holiday/${holidayId}` },
+    )
+      .then(({ inserted, employeeNumbers }) => {
+        console.log(`Created ${inserted} holiday notifications`);
+        if (employeeNumbers.length > 0) {
+          notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
+            notification_type: 'holiday',
+            description: notificationDescription,
+          });
+        }
+      })
+      .catch((e) => console.error('Holiday notifications failed:', e.message));
     finishOk();
   });
 }
@@ -258,6 +242,7 @@ router.delete('/holiday/:id', authenticateToken, requireAdmin, (req, res) => {
         return res.status(404).json({ error: 'Holiday record not found' });
       }
 
+      deleteNotificationsFor(`/holiday/${id}`);
       notifyPayrollChanged('deleted', { module: 'holiday', holidayId: id });
 
       broadcastToRoles(

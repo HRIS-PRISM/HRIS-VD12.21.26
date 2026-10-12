@@ -67,7 +67,8 @@ router.get('/payroll-jo', authenticateToken, requireAdmin, (req, res) => {
     oar.overallRenderedOfficialTime,
     oar.overallRenderedOfficialTimeTardiness AS hms,
     COALESCE(rt.sss, '0') AS sssContribution,
-    COALESCE(rt.pagibig, '0') AS pagibigContribution
+    COALESCE(rt.pagibig, '0') AS pagibigContribution,
+    COALESCE(ph.PhilHealthContribution, 0) AS philhealthContribution
   FROM payroll_processing p
   LEFT JOIN person_table pt ON TRIM(pt.agencyEmployeeNum) REGEXP '^[0-9]+$' AND TRIM(pt.agencyEmployeeNum) = p.employeeNumber
   LEFT JOIN (
@@ -92,6 +93,13 @@ router.get('/payroll-jo', authenticateToken, requireAdmin, (req, res) => {
     AND oar.endDate = p.endDate
   LEFT JOIN remittance_table rt 
     ON TRIM(rt.employeeNumber) REGEXP '^[0-9]+$' AND CAST(TRIM(rt.employeeNumber) AS UNSIGNED) = p.employeeNumber
+  -- Latest PhilHealth contribution, same source as the regular payroll.
+  LEFT JOIN (
+    SELECT employeeNumber, MAX(id) AS max_id
+    FROM philhealth
+    GROUP BY employeeNumber
+  ) ph_max ON ph_max.employeeNumber = p.employeeNumber
+  LEFT JOIN philhealth ph ON ph.employeeNumber = p.employeeNumber AND ph.id = ph_max.max_id
   WHERE p.rh IS NOT NULL AND p.rh != ""
   ORDER BY p.dateCreated DESC
 `;
@@ -697,7 +705,7 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
   const insertQuery = `
     INSERT INTO payroll_processed (
       employeeNumber, department, startDate, endDate, name, position,
-      grossSalary, h, m, s, netSalary, sss, rh, abs
+      grossSalary, h, m, s, netSalary, sss, rh, abs, pagibigFundCont, PhilHealthContribution
     ) VALUES ?
   `;
 
@@ -717,6 +725,8 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
     row.sssContribution || row.sss || 0, // Support both field names
     row.rh || 0,
     row.abs || 0,
+    row.pagibigContribution || 0,
+    row.philhealthContribution || 0,
   ]);
 
   db.query(insertQuery, [values], (err, result) => {

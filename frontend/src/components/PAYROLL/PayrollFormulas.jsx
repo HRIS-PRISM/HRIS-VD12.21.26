@@ -790,10 +790,14 @@ const PayrollFormulas = () => {
                 )}
 
                 {editingFormula && hasChanged && (
-                  <Box sx={{ p: 1.75, borderRadius: 2, bgcolor: '#fff8e1', border: '1px solid rgba(255,160,0,0.4)', display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                  <Box
+                    onClick={() => setVerificationChecked((p) => !p)}
+                    sx={{ p: 1.75, borderRadius: 2, bgcolor: '#fff8e1', border: '1px solid rgba(255,160,0,0.4)', display: 'flex', alignItems: 'center', gap: 1.25, cursor: 'pointer', userSelect: 'none' }}
+                  >
                     <Checkbox
                       checked={verificationChecked}
                       onChange={(e) => setVerificationChecked(e.target.checked)}
+                      onClick={(e) => e.stopPropagation()}
                       size="small"
                       sx={{ color: '#e65100', '&.Mui-checked': { color: '#e65100' }, p: 0 }}
                     />

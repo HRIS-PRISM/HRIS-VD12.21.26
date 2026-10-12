@@ -1,11 +1,49 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const { authenticateToken, logAudit, requireAdmin } = require('../middleware/auth');
+const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
 const { getResolved } = require('../services/payrollTemplate/positionOverrides');
 const { notifyPayrollChanged } = require('../socket/socketService');
 
-router.use(authenticateToken, requireAdmin);
+// GET the department one employee is assigned to — the row the system uses
+// (latest), with the department's full name. For the Home / HomeAdmin header:
+// employees may read their own, admins anyone's. Declared before the admin-only
+// guard below so regular employees can reach it.
+router.get(
+  '/api/department-assignment/employee/:employeeNumber',
+  authenticateToken,
+  requireSelfOrAdmin('employeeNumber'),
+  (req, res) => {
+    db.query(
+      `SELECT da.code, dt.description
+         FROM department_assignment da
+         LEFT JOIN department_table dt ON dt.code = da.code
+        WHERE da.employeeNumber = ?
+        ORDER BY da.id DESC
+        LIMIT 1`,
+      [req.params.employeeNumber],
+      (err, rows) => {
+        if (err) return res.status(500).json({ error: 'Internal server error' });
+        if (!rows.length) return res.status(404).json({ message: 'No department assignment' });
+        res.json({ code: rows[0].code, name: rows[0].description || rows[0].code });
+      },
+    );
+  },
+);
+
+// Admin-only — scoped to this router's own paths. The router is mounted at '/',
+// so an unscoped router.use() would also block non-admins from every route
+// mounted after it (notifications, leave, profile, …).
+router.use(
+  [
+    '/api/department-table',
+    '/api/department-assignment',
+    '/api/department-assignment-duplicates',
+    '/api/department-assignment-status',
+  ],
+  authenticateToken,
+  requireAdmin,
+);
 
 // Payroll budget target: optional override telling the Appendix 33 export which
 // tab an employee's pay is charged to. Two kinds of target are allowed, chosen in

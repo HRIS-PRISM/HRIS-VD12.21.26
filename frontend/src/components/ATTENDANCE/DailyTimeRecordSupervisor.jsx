@@ -1055,7 +1055,7 @@ const DailyTimeRecordSupervisor = () => {
       <LoadingOverlay open={loading || printing} message={printing ? printStatus : (loadPhase || 'Loading…')} />
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={5000}
+        autoHideDuration={4000}
         onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >

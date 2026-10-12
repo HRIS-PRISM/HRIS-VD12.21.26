@@ -3223,6 +3223,18 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
             dates: [leave_date],
           });
         } catch (_n) {}
+        // Reversed from the Leave module: put back a DTR row this request filled.
+        try {
+          await restoreAttendanceLeaveFill({
+            employeeNumber,
+            leave_date,
+            requestId,
+            actorEmployeeNumber,
+            reason: `leave request ${newStatus === 3 ? "denied" : "cancelled"}`,
+          });
+        } catch (fillErr) {
+          console.error("[leave] restore leave fill:", fillErr.message);
+        }
         const { chargeCode, restored, availableBefore, availableAfter } = result;
         const chargeDesc = await getLeaveDescription(chargeCode);
         const txMsg = `${actorDisplay} restored ${restored} hrs to ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (reversal).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, -restored)}`;
@@ -3267,6 +3279,557 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
     console.error("[leave] transition side effects:", e.message);
   }
 };
+
+// ============================================================
+// Attendance Fill Leave (Attendance Modification → FILL REMARKS)
+//
+// HR fills one DTR day as leave in a single step: a leave_request is filed and moved
+// straight to "Approved by HR" through transitionLeaveRequest, so credits, the ledger,
+// the payroll lock and the DTR "on leave" handling are the same as a normal approval.
+// The attendancerecord row gets the official schedule plus a `leave_fill` JSON that keeps
+// the row as it was before (null when the fill created the row).
+// Void cancels that request (the normal reversal restores the credits) and puts the row
+// back. Cancelling/denying the request from the Leave module restores the row the same way.
+// ============================================================
+const LEAVE_FILL_TIME_FIELDS = ["timeIN", "breaktimeIN", "breaktimeOUT", "timeOUT"];
+
+const leaveFillQuery = (sql, params = []) =>
+  new Promise((resolve, reject) => {
+    db.query(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
+  });
+
+const parseLeaveFill = (raw) => {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? v : null;
+  } catch (_e) {
+    return null;
+  }
+};
+
+const fetchAttendanceRowForFill = async (employeeNumber, date) => {
+  const rows = await leaveFillQuery(
+    `SELECT id, timeIN, breaktimeIN, breaktimeOUT, timeOUT, remarks, autofill_remarks, leave_fill
+       FROM attendancerecord WHERE personID = ? AND date = ? LIMIT 1`,
+    [employeeNumber, date],
+  );
+  return rows?.[0] || null;
+};
+
+/** Official schedule for the date (same lookup as syncApprovedLeaveToAttendanceRecord). */
+const fetchOfficialTimeForFill = async (employeeNumber, date) => {
+  const rows = await leaveFillQuery(
+    `SELECT officialTimeIN, officialTimeOUT, officialBreaktimeIN, officialBreaktimeOUT
+       FROM officialtime
+      WHERE employeeID = ? AND day = DAYNAME(?) AND ? BETWEEN startDate AND endDate
+      ORDER BY startDate DESC LIMIT 1`,
+    [employeeNumber, date, date],
+  );
+  const ot = rows?.[0];
+  if (!ot || punchFieldEmpty(ot.officialTimeIN) || punchFieldEmpty(ot.officialTimeOUT)) return null;
+  return {
+    timeIN: ot.officialTimeIN,
+    breaktimeIN: ot.officialBreaktimeIN || null,
+    breaktimeOUT: ot.officialBreaktimeOUT || null,
+    timeOUT: ot.officialTimeOUT,
+  };
+};
+
+/** "08:00:00 AM" / "08:00 AM" / "13:00:00" → minutes after midnight (null if unreadable). */
+const clockToMinutes = (v) => {
+  const m = String(v || "").trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+  if (!m) return null;
+  let h = parseInt(m[1], 10) % (m[3] ? 12 : 24);
+  if (m[3] && m[3].toUpperCase() === "PM") h += 12;
+  return h * 60 + parseInt(m[2], 10);
+};
+
+const scheduleHours = (inV, outV, brkIn, brkOut) => {
+  const a = clockToMinutes(inV);
+  const b = clockToMinutes(outV);
+  if (a == null || b == null || b <= a) return 0;
+  const bi = clockToMinutes(brkIn);
+  const bo = clockToMinutes(brkOut);
+  const brk = bi != null && bo != null && bo > bi ? bo - bi : 0;
+  return Number(((b - a - brk) / 60).toFixed(2));
+};
+
+const WEEKDAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/** The official-time week in force on `date`: hours per weekday and the weekly total. */
+const fetchOfficialWeekForFill = async (employeeNumber, date) => {
+  const rows = await leaveFillQuery(
+    `SELECT day, officialTimeIN, officialTimeOUT, officialBreaktimeIN, officialBreaktimeOUT, startDate
+       FROM officialtime
+      WHERE employeeID = ? AND ? BETWEEN startDate AND endDate
+      ORDER BY startDate DESC`,
+    [employeeNumber, date],
+  );
+  const byDay = new Map();
+  (rows || []).forEach((r) => {
+    if (!byDay.has(r.day)) byDay.set(r.day, r); // latest version per weekday
+  });
+  const days = WEEKDAY_ORDER.filter((d) => byDay.has(d))
+    .map((d) => {
+      const r = byDay.get(d);
+      return { day: d, hours: scheduleHours(r.officialTimeIN, r.officialTimeOUT, r.officialBreaktimeIN, r.officialBreaktimeOUT) };
+    })
+    .filter((d) => d.hours > 0);
+  return { days, weeklyHours: Number(days.reduce((s, d) => s + d.hours, 0).toFixed(2)) };
+};
+
+const CSC_CATEGORY_LABELS = {
+  non_academic: "Non-Academic",
+  academic_40: "Academic — 40 hours",
+  academic_30: "Academic — 30 hours",
+  jo_cos: "Job Order / COS",
+};
+
+/** Adjustment Report rows (same table the Attendance Modification save writes). */
+const writeLeaveFillAdjustmentLog = (approvedBy, { personID, date, operationType, remarks, changes }) => {
+  const rows = (changes || []).filter((c) => String(c.before ?? "") !== String(c.after ?? ""));
+  if (!rows.length) return;
+  const typeOf = { timeIN: "Time In", breaktimeIN: "Breaktime In", breaktimeOUT: "Breaktime Out", timeOUT: "Time Out" };
+  const values = rows.map(({ field, before, after }) => [
+    String(personID),
+    String(date),
+    null,
+    field,
+    typeOf[field] || "Manual Entry",
+    before || null,
+    after || null,
+    operationType,
+    remarks || null,
+    null,
+    approvedBy || null,
+  ]);
+  db.query(
+    `INSERT INTO attendance_adjustment_log
+       (personID, originalDate, dayOfWeek, fieldName, adjustmentType,
+        valueBefore, valueAfter, operationType, remarks, autofill_remarks, approvedBy)
+     VALUES ?`,
+    [values],
+    (err) => {
+      if (err) console.error("[leave-fill] adjustment log:", err.message);
+    },
+  );
+};
+
+/** Non-empty times/remarks of a row — what `leave_fill.previous` keeps for Void. */
+const LEAVE_FILL_SNAPSHOT_FIELDS = [...LEAVE_FILL_TIME_FIELDS, "remarks", "autofill_remarks"];
+const snapshotForFill = (row) =>
+  Object.fromEntries(
+    LEAVE_FILL_SNAPSHOT_FIELDS.map((k) => [k, row?.[k]]).filter(([, v]) => v != null && String(v).trim() !== ""),
+  );
+
+/**
+ * The fill's leave details, read from its leave_request (leave_fill itself only keeps the
+ * request id, who filled it and the pre-fill times).
+ */
+const fetchLeaveFillInfo = async (requestId) => {
+  const rows = await leaveFillQuery(
+    `SELECT lr.id, lr.status, lr.leave_code, lr.deduction_charge_to, lr.deduction_applied_hours,
+            lr.deduction_balance_before_hours, lr.deduction_balance_after_hours, lr.created_at,
+            lt.leave_description, ltc.leave_description AS charge_description
+       FROM leave_request lr
+       LEFT JOIN leave_table lt ON TRIM(lt.leave_code) = TRIM(lr.leave_code)
+       LEFT JOIN leave_table ltc ON TRIM(ltc.leave_code) = TRIM(lr.deduction_charge_to)
+      WHERE lr.id = ? LIMIT 1`,
+    [requestId],
+  );
+  return rows?.[0] || null;
+};
+
+/**
+ * Put the attendancerecord row back to how it was before the leave fill.
+ * When `requestId` is given, only a fill made by that leave request is restored.
+ * Safe to call twice: the second call finds no fill and does nothing.
+ */
+const restoreAttendanceLeaveFill = async ({ employeeNumber, leave_date, requestId = null, actorEmployeeNumber = null, reason = "" }) => {
+  const emp = String(employeeNumber || "").trim();
+  const date = toMysqlDateOnly(leave_date);
+  if (!emp || !date) return { restored: false };
+  const row = await fetchAttendanceRowForFill(emp, date);
+  const fill = parseLeaveFill(row?.leave_fill);
+  if (!row || !fill) return { restored: false };
+  if (requestId != null && Number(fill.leave_request_id) !== Number(requestId)) return { restored: false };
+  const info = await fetchLeaveFillInfo(fill.leave_request_id).catch(() => null);
+
+  // Fields missing from `previous` were empty before the fill. The row is always kept so
+  // the void reason stays on record; empty times read as a day without punches.
+  const prev = fill.previous || {};
+  const voidReason = String(reason || "").trim() || "Voided";
+  await leaveFillQuery(
+    `UPDATE attendancerecord
+        SET timeIN = ?, breaktimeIN = ?, breaktimeOUT = ?, timeOUT = ?,
+            remarks = ?, autofill_remarks = ?, leave_fill = NULL, leave_fill_void_reason = ?
+      WHERE id = ?`,
+    [
+      prev?.timeIN ?? null,
+      prev?.breaktimeIN ?? null,
+      prev?.breaktimeOUT ?? null,
+      prev?.timeOUT ?? null,
+      prev?.remarks ?? null,
+      prev?.autofill_remarks ?? null,
+      voidReason,
+      row.id,
+    ],
+  );
+
+  writeLeaveFillAdjustmentLog(actorEmployeeNumber, {
+    personID: emp,
+    date,
+    operationType: "UPDATE",
+    remarks: `Leave fill voided (${info?.leave_code || "leave"} · leave_request #${fill.leave_request_id}) · ${voidReason}`,
+    changes: LEAVE_FILL_TIME_FIELDS.map((f) => ({ field: f, before: row[f], after: prev[f] ?? null })),
+  });
+  try {
+    notifyAttendanceChanged("updated", {
+      scope: "leave-fill-voided",
+      personIDs: [emp],
+      dates: [date],
+      recordIds: [row.id],
+    });
+  } catch (_n) {}
+  return { restored: true, voidReason };
+};
+
+/**
+ * Everything the Fill Leave dropdown and modal need for one employee/day, computed by
+ * the same functions the approval uses (balances are the server's, not the browser's).
+ */
+const buildAttendanceFillContext = async (employeeNumber, date) => {
+  const [profile, leaveRows, { hoursPerDay, rateSource }, employmentTypeName, employeeName] = await Promise.all([
+    leaveRules.fetchEmployeeProfile(employeeNumber),
+    leaveFillQuery("SELECT leave_code, leave_description, gender_restriction FROM leave_table ORDER BY leave_code").catch(() =>
+      leaveFillQuery("SELECT leave_code, leave_description FROM leave_table ORDER BY leave_code"),
+    ),
+    resolveHoursPerDay(employeeNumber),
+    fetchEmploymentTypeName(employeeNumber),
+    getEmployeeFullName(employeeNumber),
+  ]);
+
+  const types = (leaveRows || [])
+    .map((r) => ({
+      code: String(r.leave_code || "").trim().toUpperCase(),
+      description: r.leave_description || r.leave_code,
+      gender_restriction: r.gender_restriction || null,
+    }))
+    .filter((t) => t.code && !leaveRules.genderMismatch(t.gender_restriction, profile.sex));
+
+  const chargeCodesByType = {};
+  const allCodes = new Set();
+  types.forEach((t) => {
+    chargeCodesByType[t.code] = leaveRules.allowedChargeCodes(t.code, profile.categoryCode);
+    chargeCodesByType[t.code].forEach((c) => allCodes.add(c));
+  });
+  const balanceHours = {};
+  await Promise.all(
+    [...allCodes].map(async (c) => {
+      const h = await getRemainingForChargeCode(employeeNumber, c).catch(() => 0);
+      balanceHours[c] = Number((Number(h) || 0).toFixed(4));
+    }),
+  );
+  const descByCode = Object.fromEntries(types.map((t) => [t.code, t.description]));
+
+  const [nonWorking, officialTime, officialWeek, existingRequest, payrollLockedMonths, row] = await Promise.all([
+    leaveRules.findNonWorkingDates(employeeNumber, [date]),
+    fetchOfficialTimeForFill(employeeNumber, date),
+    fetchOfficialWeekForFill(employeeNumber, date),
+    getFiledLeaveRequestForDate({ employeeNumber, leave_date: date }),
+    leaveRules.findPayrollLockedMonths(employeeNumber, [date]),
+    fetchAttendanceRowForFill(employeeNumber, date),
+  ]);
+  const holiday = (nonWorking || []).find((n) => n.kind === "holiday") || null;
+
+  return {
+    employeeNumber,
+    employeeName: employeeName || "",
+    leave_date: date,
+    employmentTypeName: employmentTypeName || profile.categoryLabel || null,
+    cscCategory: profile.categoryCode,
+    cscCategoryLabel: CSC_CATEGORY_LABELS[profile.categoryCode] || null,
+    noLeaveBenefits: profile.isJobOrder,
+    hoursPerDay: Number((Number(hoursPerDay) || 8).toFixed(4)),
+    rateSource: rateSource || null,
+    holiday,
+    officialTime,
+    officialDayHours: officialTime
+      ? scheduleHours(officialTime.timeIN, officialTime.timeOUT, officialTime.breaktimeIN, officialTime.breaktimeOUT)
+      : 0,
+    officialWeek,
+    existingRequest: existingRequest
+      ? { id: existingRequest.id, leave_code: existingRequest.leave_code, status: Number(existingRequest.status), leave_description: existingRequest.leave_description }
+      : null,
+    payrollLockedMonths,
+    alreadyFilled: !!parseLeaveFill(row?.leave_fill),
+    leaveTypes: types.map((t) => ({
+      code: t.code,
+      description: t.description,
+      remaining_hours: balanceHours[t.code] ?? 0,
+      allowed_charge_codes: chargeCodesByType[t.code],
+    })),
+    balances: Object.fromEntries(
+      [...allCodes].map((c) => [c, { code: c, description: descByCode[c] || c, remaining_hours: balanceHours[c] ?? 0 }]),
+    ),
+  };
+};
+
+const readFillParams = (src) => ({
+  emp: String(src?.employeeNumber || "").trim(),
+  date: toMysqlDateOnly(src?.leave_date || src?.date),
+});
+
+// Leave types (with current balances) and day checks for the Fill Leave dropdown + modal.
+router.get("/leave_request/attendance-fill/options", requireAdmin, async (req, res) => {
+  const { emp, date } = readFillParams(req.query);
+  if (!emp || !date) return res.status(400).json({ error: "employeeNumber and date (YYYY-MM-DD) are required" });
+  try {
+    res.json(await buildAttendanceFillContext(emp, date));
+  } catch (e) {
+    sendLeaveError(res, e, "Failed to load leave fill options");
+  }
+});
+
+// Fill a DTR day as HR-approved leave and deduct the chosen balance.
+router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => {
+  const { emp, date } = readFillParams(req.body);
+  const code = String(req.body?.leave_code || "").trim().toUpperCase();
+  const chargeTo = String(req.body?.charge_to || code).trim().toUpperCase();
+  const { deduction_hours, rate_decimal } = req.body || {};
+  const overrideReason = String(req.body?.override_reason || "").trim();
+  const actorEmployeeNumber = getActorEmployeeNumber(req);
+  if (!emp || !date || !code) {
+    return res.status(400).json({ error: "employeeNumber, leave_date and leave_code are required" });
+  }
+
+  let requestId = null;
+  try {
+    const ctx = await buildAttendanceFillContext(emp, date);
+    const leaveType = ctx.leaveTypes.find((t) => t.code === code);
+    if (ctx.noLeaveBenefits) {
+      await leaveRules.assertEligibleToFile(emp, { leave_code: code });
+    }
+    if (!leaveType) throw new LeaveRuleError(400, "UNKNOWN_LEAVE_TYPE", `Leave type "${code}" is not available for this employee.`);
+    if (ctx.holiday) {
+      throw new LeaveRuleError(400, "NON_WORKING_DAY", `${date} is a holiday (${ctx.holiday.reason}). Leave is not counted on holidays.`);
+    }
+    if (!ctx.officialTime) {
+      throw new LeaveRuleError(400, "NO_OFFICIAL_TIME", `No official time on ${date}, so there is no workday to fill as leave.`);
+    }
+    if (ctx.alreadyFilled) throw new LeaveRuleError(409, "ALREADY_FILLED", `${date} is already filled as leave. Void it first.`);
+    if (ctx.existingRequest) {
+      throw new LeaveRuleError(
+        409,
+        "DUPLICATE_LEAVE_DATE",
+        `A ${ctx.existingRequest.leave_description || ctx.existingRequest.leave_code} request (${LEAVE_STATUS_LABELS[ctx.existingRequest.status] || "open"}) already exists for ${date}. Handle it in Leave Requests.`,
+      );
+    }
+    await leaveRules.assertNotPayrollLocked(emp, [date], "fill leave");
+    leaveRules.assertChargeAllowed(code, chargeTo, ctx.cscCategory);
+
+    const before = await fetchAttendanceRowForFill(emp, date);
+
+    const ins = await leaveFillQuery(
+      "INSERT INTO leave_request (employeeNumber, leave_code, leave_date, status, created_at) VALUES (?, ?, ?, 0, NOW())",
+      [emp, code, date],
+    );
+    requestId = ins.insertId;
+
+    const decision_context = { charge_to: chargeTo, override_reason: overrideReason || null, source: "attendance_fill" };
+    let result;
+    try {
+      result = await transitionLeaveRequest({
+        req,
+        requestId,
+        newStatus: 2,
+        actorEmployeeNumber,
+        isAdmin: true,
+        deductionInput: { deduction_hours, rate_decimal, charge_to: chargeTo, decision_context },
+      });
+    } catch (e) {
+      // Nothing was deducted (the transition rolled back), so drop the pending row.
+      await leaveFillQuery("DELETE FROM leave_request WHERE id = ? AND status = 0", [requestId]).catch(() => {});
+      throw e;
+    }
+
+    // Only what leave_request does not already hold: the link, who filled, pre-fill times.
+    const previous = snapshotForFill(before);
+    const fill = {
+      leave_request_id: requestId,
+      filled_by: actorEmployeeNumber,
+      ...(Object.keys(previous).length ? { previous } : {}),
+    };
+    const ot = ctx.officialTime;
+    try {
+      if (before) {
+        await leaveFillQuery(
+          "UPDATE attendancerecord SET timeIN = ?, breaktimeIN = ?, breaktimeOUT = ?, timeOUT = ?, leave_fill = ?, leave_fill_void_reason = NULL WHERE id = ?",
+          [ot.timeIN, ot.breaktimeIN, ot.breaktimeOUT, ot.timeOUT, JSON.stringify(fill), before.id],
+        );
+      } else {
+        await leaveFillQuery(
+          `INSERT INTO attendancerecord (personID, date, day, timeIN, breaktimeIN, breaktimeOUT, timeOUT, leave_fill)
+           VALUES (?, ?, DAYNAME(?), ?, ?, ?, ?, ?)`,
+          [emp, date, date, ot.timeIN, ot.breaktimeIN, ot.breaktimeOUT, ot.timeOUT, JSON.stringify(fill)],
+        );
+      }
+    } catch (writeErr) {
+      // Keep credits and DTR in step: undo the approval (restores the credits).
+      console.error("[leave-fill] attendance write:", writeErr.message);
+      try {
+        const undo = await transitionLeaveRequest({ req, requestId, newStatus: 4, actorEmployeeNumber, isAdmin: true });
+        await runLeaveTransitionSideEffects({ result: undo, actorEmployeeNumber, mode: "single" });
+      } catch (undoErr) {
+        console.error(`[leave-fill] could not undo leave_request:${requestId}:`, undoErr.message);
+      }
+      throw new LeaveRuleError(500, "FILL_WRITE_FAILED", "Could not update the attendance record. The deduction was undone.");
+    }
+
+    writeLeaveFillAdjustmentLog(actorEmployeeNumber, {
+      personID: emp,
+      date,
+      operationType: before ? "UPDATE" : "INSERT",
+      remarks: `Leave fill: ${leaveType.description} (${code})${result.chargeCode !== code ? ` charged to ${result.chargeCode}` : ""} · −${(result.delta / 8).toFixed(3)}d · leave_request #${requestId}`,
+      changes: LEAVE_FILL_TIME_FIELDS.map((f) => ({ field: f, before: before ? before[f] : null, after: ot[f] })),
+    });
+
+    // Ledger/decision logs and DTR sync (the sync skips: the row now has the schedule).
+    await runLeaveTransitionSideEffects({ result, actorEmployeeNumber, mode: "single", decision_context });
+    try {
+      const actorName = await getEmployeeFullName(actorEmployeeNumber);
+      await insertTransactionLog(
+        emp,
+        `${formatUserDisplayName(actorEmployeeNumber, actorName)} filled ${date} as ${leaveType.description} (${code}) from Attendance Modification (leave request #${requestId}).`,
+        actorEmployeeNumber,
+      );
+    } catch (_l) {}
+    try {
+      notifyAttendanceChanged("updated", { scope: "leave-fill", personIDs: [emp], dates: [date] });
+    } catch (_n) {}
+    emitLeaveChange("leaveRequestChanged");
+    emitLeaveChange("leaveAssignmentChanged");
+
+    res.json({
+      message: "Leave filled",
+      leave_date: date,
+      // Same shape the attendance view endpoints return for the row.
+      row: {
+        timeIN: ot.timeIN,
+        breaktimeIN: ot.breaktimeIN,
+        breaktimeOUT: ot.breaktimeOUT,
+        timeOUT: ot.timeOUT,
+        leave_fill: JSON.stringify(fill),
+        leave_fill_code: code,
+        leave_fill_description: leaveType.description,
+        leave_fill_charge_to: result.chargeCode,
+        leave_fill_void_reason: null,
+      },
+      deducted_hours: result.delta,
+    });
+  } catch (e) {
+    if (!(e instanceof LeaveRuleError) && !(e instanceof leaveRules.LeaveRequestRuleError)) {
+      console.error("[leave-fill]", e?.message);
+    }
+    sendLeaveError(res, e, "Failed to fill leave");
+  }
+});
+
+// Details for the View dialog: the stored fill, its leave request, and whether Void is allowed.
+router.get("/leave_request/attendance-fill/detail", requireAdmin, async (req, res) => {
+  const { emp, date } = readFillParams(req.query);
+  if (!emp || !date) return res.status(400).json({ error: "employeeNumber and date (YYYY-MM-DD) are required" });
+  try {
+    const row = await fetchAttendanceRowForFill(emp, date);
+    const fill = parseLeaveFill(row?.leave_fill);
+    if (!fill) return res.status(404).json({ error: "This day is not filled as leave." });
+    const [info, payrollLockedMonths, filledByName] = await Promise.all([
+      fetchLeaveFillInfo(fill.leave_request_id),
+      leaveRules.findPayrollLockedMonths(emp, [date]),
+      fill.filled_by ? getEmployeeFullName(fill.filled_by) : Promise.resolve(""),
+    ]);
+    const status = info ? Number(info.status) : null;
+    const num = (v) => (v == null ? null : Number(v));
+    res.json({
+      leave_date: date,
+      leave_fill: {
+        leave_request_id: fill.leave_request_id,
+        leave_code: info?.leave_code || null,
+        leave_description: info?.leave_description || info?.leave_code || null,
+        charge_to: info?.deduction_charge_to || null,
+        charge_description: info?.charge_description || info?.deduction_charge_to || null,
+        deduction_hours: num(info?.deduction_applied_hours),
+        balance_before_hours: num(info?.deduction_balance_before_hours),
+        balance_after_hours: num(info?.deduction_balance_after_hours),
+        filled_by: fill.filled_by || null,
+        filled_by_name: fill.filled_by ? formatUserDisplayName(fill.filled_by, filledByName) : null,
+        filled_at: info?.created_at || null,
+        previous: fill.previous || {},
+      },
+      current: Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, row[f] ?? null])),
+      request: info ? { id: info.id, status, status_label: LEAVE_STATUS_LABELS[status] || String(status) } : null,
+      payrollLockedMonths,
+      canVoid: payrollLockedMonths.length === 0,
+    });
+  } catch (e) {
+    sendLeaveError(res, e, "Failed to load leave fill");
+  }
+});
+
+// Void a leave fill: cancel its HR-approved request (credits restored) and restore the DTR row.
+router.post("/leave_request/attendance-fill/void", requireAdmin, async (req, res) => {
+  const { emp, date } = readFillParams(req.body);
+  const reason = String(req.body?.reason || "").trim();
+  const actorEmployeeNumber = getActorEmployeeNumber(req);
+  if (!emp || !date) return res.status(400).json({ error: "employeeNumber and leave_date are required" });
+  if (!reason) return res.status(400).json({ error: "A reason is required to void a leave fill." });
+  try {
+    const row = await fetchAttendanceRowForFill(emp, date);
+    const fill = parseLeaveFill(row?.leave_fill);
+    if (!fill) throw new LeaveRuleError(404, "NOT_FILLED", "This day is not filled as leave.");
+    await leaveRules.assertNotPayrollLocked(emp, [date], "void this leave fill");
+
+    // Read before the reversal, which clears the request's deduction fields.
+    const info = await fetchLeaveFillInfo(fill.leave_request_id);
+    let result = null;
+    if (info && Number(info.status) === 2) {
+      result = await transitionLeaveRequest({
+        req,
+        requestId: Number(fill.leave_request_id),
+        newStatus: 4,
+        actorEmployeeNumber,
+        isAdmin: true,
+      });
+    }
+    // Restore first (with the void reason); the side effects below then find nothing to restore.
+    const restoredFill = await restoreAttendanceLeaveFill({ employeeNumber: emp, leave_date: date, actorEmployeeNumber, reason });
+    if (result) await runLeaveTransitionSideEffects({ result, actorEmployeeNumber, mode: "single" });
+
+    try {
+      const actorName = await getEmployeeFullName(actorEmployeeNumber);
+      await insertTransactionLog(
+        emp,
+        `${formatUserDisplayName(actorEmployeeNumber, actorName)} voided the ${info?.leave_description || info?.leave_code || "leave"} leave fill for ${date} (leave request #${fill.leave_request_id}). Reason: ${reason}`,
+        actorEmployeeNumber,
+      );
+    } catch (_l) {}
+    emitLeaveChange("leaveRequestChanged");
+    emitLeaveChange("leaveAssignmentChanged");
+
+    res.json({
+      message: "Leave fill voided",
+      leave_date: date,
+      restored_hours: result?.restored ?? 0,
+      charge_to: result?.chargeCode || info?.deduction_charge_to || null,
+      previous: fill.previous || {},
+      void_reason: restoredFill?.voidReason || reason,
+    });
+  } catch (e) {
+    sendLeaveError(res, e, "Failed to void leave fill");
+  }
+});
 
 // ============================================================
 // POST /leave_request
