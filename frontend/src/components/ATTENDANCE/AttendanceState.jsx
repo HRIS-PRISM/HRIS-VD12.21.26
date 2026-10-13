@@ -52,7 +52,7 @@ import {
   AttendanceFilterDateControls,
   AttendanceFilterSummaryBox,
   filterPanelScrollSx,
-  AttendanceFilterStickyFooter,
+  AttendanceFilterFooter,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
@@ -1928,6 +1928,7 @@ const AllAttendanceRecord = () => {
 
   // ─── Left panel ────────────────────────────────────────────────────────
   const renderLeftPanel = () => (
+    <>
     <Box sx={filterPanelScrollSx}>
       <AttendanceEmployeeSearchSection selected={Boolean(displayEmployee)}>
         <AttendanceEmployeeSearchField
@@ -2016,8 +2017,9 @@ const AllAttendanceRecord = () => {
             </Typography>
           )}
         </Box>
+    </Box>
 
-      <AttendanceFilterStickyFooter>
+      <AttendanceFilterFooter>
         <AccentButton
           variant="contained"
           fullWidth
@@ -2037,8 +2039,8 @@ const AllAttendanceRecord = () => {
         >
           Fetch Records
         </AccentButton>
-      </AttendanceFilterStickyFooter>
-    </Box>
+      </AttendanceFilterFooter>
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────

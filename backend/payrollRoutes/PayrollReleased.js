@@ -4,6 +4,7 @@ const router = express.Router();
 const { notifyPayrollChanged, notifyMultipleUsers } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, isAdminRole } = require('../middleware/auth');
 const { insertNotificationsBulk } = require('../utils/bulkNotifications');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
@@ -363,7 +364,15 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
               'CREATE',
               'payroll_released',
               record.id,
-              record.employeeNumber
+              record.employeeNumber,
+              auditDiff('create', null, {
+                period: `${record.startDate} to ${record.endDate}`,
+                grossSalary: record.grossSalary,
+                totalDeductions: record.totalDeductions,
+                netSalary: record.netSalary,
+                pay1st: record.pay1st,
+                pay2nd: record.pay2nd,
+              }),
             );
           }
 
@@ -422,8 +431,9 @@ router.get('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) 
 
 
 // DELETE released payroll record (if needed for admin purposes)
-router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/released-payroll/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_released', id);
   const query = 'DELETE FROM payroll_released WHERE id = ?';
 
 
@@ -442,7 +452,8 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, re
 
 
     // Audit log: deleting released payroll record
-    logAudit(req.user, 'delete', 'payroll_released', id);
+    logAudit(req.user, 'delete', 'payroll_released', id, before?.employeeNumber || null,
+      auditDiff('delete', before, null));
 
     notifyPayrollChanged('deleted', { module: 'payroll-released', id });
 

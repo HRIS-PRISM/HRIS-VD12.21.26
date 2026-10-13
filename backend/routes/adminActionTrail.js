@@ -67,11 +67,19 @@ router.get(
     const query = `
       SELECT
         aat.*,
-        TRIM(CONCAT(p1.firstName, ' ', COALESCE(p1.middleName, ''), ' ', p1.lastName)) AS actorName,
-        TRIM(CONCAT(p2.firstName, ' ', COALESCE(p2.middleName, ''), ' ', p2.lastName)) AS targetName
+        COALESCE(
+          NULLIF(TRIM(CONCAT(p1.firstName, ' ', COALESCE(p1.middleName, ''), ' ', p1.lastName)), ''),
+          u1.username
+        ) AS actorName,
+        COALESCE(
+          NULLIF(TRIM(CONCAT(p2.firstName, ' ', COALESCE(p2.middleName, ''), ' ', p2.lastName)), ''),
+          u2.username
+        ) AS targetName
       FROM admin_action_trail aat
       LEFT JOIN person_table p1 ON p1.agencyEmployeeNum = aat.employeeNumber
       LEFT JOIN person_table p2 ON p2.agencyEmployeeNum = aat.targetEmployeeNumber
+      LEFT JOIN users u1 ON u1.employeeNumber = aat.employeeNumber
+      LEFT JOIN users u2 ON u2.employeeNumber = aat.targetEmployeeNumber
       ${whereClause}
       ORDER BY aat.timestamp DESC
       LIMIT 5000

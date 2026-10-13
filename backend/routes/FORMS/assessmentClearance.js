@@ -3,6 +3,20 @@ const router = express.Router();
 const db = require('../../db');
 const { authenticateToken, logAudit } = require('../../middleware/auth');
 const socketService = require('../../socket/socketService');
+const { auditDiff, fetchAuditRow } = require('../../utils/auditChanges');
+
+const CLEARANCE_FIELDS = [
+  'date', 'school_year_from', 'school_year_to', 'name', 'position', 'department',
+  'college_dean', 'director_of_instruction', 'ecc_administrator', 'date_signed',
+  'email_address', 'telephone_cellphone', 'date_fully_accomplished',
+  'vacation_address', 'deadline_of_submission',
+];
+/** The row as it is saved (blank → null, semesters → 1/0), for the audit before/after. */
+const clearanceAuditRow = (body) => ({
+  ...Object.fromEntries(CLEARANCE_FIELDS.map((f) => [f, body[f] || null])),
+  first_semester: body.first_semester ? 1 : 0,
+  second_semester: body.second_semester ? 1 : 0,
+});
 
 // GET all assessment clearance records
 router.get('/api/assessment-clearance', authenticateToken, (req, res) => {
@@ -124,7 +138,8 @@ router.post('/api/assessment-clearance', authenticateToken, (req, res) => {
       }
 
       try {
-        logAudit(req.user, 'Create', 'assessment_clearance', result.insertId, null);
+        logAudit(req.user, 'Create', 'assessment_clearance', result.insertId, null,
+          auditDiff('create', null, clearanceAuditRow(req.body)));
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -145,12 +160,13 @@ router.post('/api/assessment-clearance', authenticateToken, (req, res) => {
 });
 
 // PUT: Update assessment clearance record
-router.put('/api/assessment-clearance/:id', authenticateToken, (req, res) => {
+router.put('/api/assessment-clearance/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;
 
   if (isNaN(id)) {
     return res.status(400).json({ error: 'Invalid ID format' });
   }
+  const before = await fetchAuditRow('assessment_clearance', id);
 
   const {
     date,
@@ -225,7 +241,8 @@ router.put('/api/assessment-clearance/:id', authenticateToken, (req, res) => {
       }
 
       try {
-        logAudit(req.user, 'Update', 'assessment_clearance', id, null);
+        logAudit(req.user, 'Update', 'assessment_clearance', id, null,
+          auditDiff('update', before, clearanceAuditRow(req.body)));
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -243,12 +260,13 @@ router.put('/api/assessment-clearance/:id', authenticateToken, (req, res) => {
 });
 
 // DELETE: Delete assessment clearance record
-router.delete('/api/assessment-clearance/:id', authenticateToken, (req, res) => {
+router.delete('/api/assessment-clearance/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;
 
   if (isNaN(id)) {
     return res.status(400).json({ error: 'Invalid ID format' });
   }
+  const before = await fetchAuditRow('assessment_clearance', id);
 
   const sql = `DELETE FROM assessment_clearance WHERE id = ?`;
 
@@ -263,7 +281,8 @@ router.delete('/api/assessment-clearance/:id', authenticateToken, (req, res) => 
     }
 
     try {
-      logAudit(req.user, 'Delete', 'assessment_clearance', id, null);
+      logAudit(req.user, 'Delete', 'assessment_clearance', id, null,
+        auditDiff('delete', before, null));
     } catch (e) {
       console.error('Audit log error:', e);
     }

@@ -39,6 +39,16 @@ import { getUserInfo } from '../utils/auth';
 import AccessDenied from './AccessDenied';
 import { useSocket } from '../contexts/SocketContext';
 import {
+  buildAuditDescription,
+  extractAuditChanges,
+  formatAuditChangesText,
+  formatAuditDescriptionText,
+  auditTargetName,
+  exportSourceColumns,
+} from '../utils/auditSentence';
+import AuditChangesCell from './AuditChangesCell';
+import AuditDescriptionCell from './AuditDescriptionCell';
+import {
   downloadStyledExcel,
   excelTimestamp,
   excelExporterName,
@@ -157,24 +167,35 @@ const shortActionLabel = (action) => {
   // Keep common two-word verbs readable
   if (
     words.length >= 2 &&
-    ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE'].includes(first)
+    ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE', 'ACCESS', 'FAILED', 'LOGGED'].includes(first)
   ) {
     return `${first} ${words[1].toUpperCase()}`.slice(0, 28);
   }
   return first.slice(0, 22);
 };
 
-const buildTrailSummary = (log) => {
-  const action = String(log.action || '').trim();
-  if (action.includes('|')) return action;
-  const module = formatModuleName(log.table_name);
-  const record = log.record_id ? ` #${log.record_id}` : '';
-  return action ? `${action} on ${module}${record}` : `Action on ${module}${record}`;
+/** Live socket rows lack joined names — borrow them from rows already loaded. */
+const fillNamesFromLoaded = (newLog, loaded) => {
+  const nameOf = (emp) => {
+    if (!emp) return null;
+    for (const l of loaded) {
+      if (l.employeeNumber === emp && l.actorName) return l.actorName;
+      if (l.targetEmployeeNumber === emp && l.targetName) return l.targetName;
+    }
+    return null;
+  };
+  return {
+    ...newLog,
+    actorName: newLog.actorName || nameOf(newLog.employeeNumber),
+    targetName: newLog.targetName || nameOf(newLog.targetEmployeeNumber),
+  };
 };
+
 
 const getActionColor = (action) => {
   if (!action) return T.accent;
   const a = action.toUpperCase();
+  if (a.includes('FAILED') || a.includes('ACCESS DENIED')) return '#c62828';
   if (['DELETE', 'REMOVE', 'DESTROY'].some((k) => a.includes(k)))
     return '#c62828';
   if (['UPDATE', 'EDIT', 'MODIFY', 'CHANGE'].some((k) => a.includes(k)))
@@ -235,7 +256,7 @@ const AdminActionTrail = () => {
         const params = {};
         if (actionFilter.trim()) params.action = actionFilter.trim();
         if (moduleFilter.trim()) params.module = moduleFilter.trim();
-        if (employeeFilter.trim()) params.employeeNumber = employeeFilter.trim();
+        // Employee # / name search is applied client-side (server only matches numbers)
         if (roleFilter.trim()) params.actor_role = roleFilter.trim();
         if (dateFilter) {
           params.dateFrom = dateFilter;
@@ -245,7 +266,11 @@ const AdminActionTrail = () => {
           ...getAuthHeaders(),
           params,
         });
-        setLogs(Array.isArray(response.data) ? response.data : []);
+        setLogs(
+          Array.isArray(response.data)
+            ? response.data.map((log) => ({ ...log, targetName: auditTargetName(log) }))
+            : [],
+        );
       } catch (error) {
         console.error('Error loading admin action trail:', error);
         setLogs([]);
@@ -260,7 +285,7 @@ const AdminActionTrail = () => {
         setRefreshing(false);
       }
     },
-    [actionFilter, moduleFilter, employeeFilter, roleFilter, dateFilter],
+    [actionFilter, moduleFilter, roleFilter, dateFilter],
   );
 
   useEffect(() => {
@@ -281,7 +306,8 @@ const AdminActionTrail = () => {
     const handleNew = (newLog) => {
       setLogs((prev) => {
         if (prev.some((l) => l.id === newLog.id)) return prev;
-        return [newLog, ...prev];
+        const filled = fillNamesFromLoaded(newLog, prev);
+        return [{ ...filled, targetName: auditTargetName(filled) }, ...prev];
       });
     };
     socket.on('adminActionTrailCreated', handleNew);
@@ -376,7 +402,12 @@ const AdminActionTrail = () => {
           { key: 'target', header: 'Target', width: 150 },
           { key: 'targetEmployeeNumber', header: 'Target Emp. No.', width: 110, kind: 'mono' },
           { key: 'recordId', header: 'Record ID', width: 80, kind: 'mono' },
-          { key: 'summary', header: 'Summary', width: 460, kind: 'wrap' },
+          { key: 'changes', header: 'Changes (Before → After)', width: 300, kind: 'wrap' },
+          { key: 'summary', header: 'Summary', width: 400, kind: 'wrap' },
+          { key: 'result', header: 'Result', width: 140 },
+          { key: 'endpoint', header: 'Endpoint', width: 220, kind: 'mono' },
+          { key: 'ip', header: 'IP Address', width: 120, kind: 'mono' },
+          { key: 'device', header: 'Device', width: 160 },
         ],
         rows: filteredLogs.map((log) => ({
           when: formatTimestamp(log.timestamp || log.created_at),
@@ -388,7 +419,9 @@ const AdminActionTrail = () => {
           target: log.targetName || '—',
           targetEmployeeNumber: log.targetEmployeeNumber || '—',
           recordId: log.record_id || '—',
-          summary: buildTrailSummary(log).replace(/\s*\|\s*/g, '\n'),
+          changes: formatAuditChangesText(extractAuditChanges(log)) || '—',
+          summary: formatAuditDescriptionText(buildAuditDescription(log)),
+          ...exportSourceColumns(log),
         })),
       });
       setToast({ message: 'Export downloaded', type: 'success' });
@@ -742,19 +775,20 @@ const AdminActionTrail = () => {
                 sx={{
                   width: '100%',
                   tableLayout: 'fixed',
-                  minWidth: 900,
+                  minWidth: 1150,
                 }}
               >
                 <TableHead>
                   <TableRow>
                     {[
-                      { label: 'When', w: '10%' },
-                      { label: 'Actor', w: '13%' },
-                      { label: 'Role', w: '10%' },
-                      { label: 'Action', w: '11%' },
-                      { label: 'Module', w: '13%' },
-                      { label: 'Target', w: '11%' },
-                      { label: 'Summary', w: '32%' },
+                      { label: 'When', w: '9%' },
+                      { label: 'Actor', w: '12%' },
+                      { label: 'Role', w: '9%' },
+                      { label: 'Action', w: '9%' },
+                      { label: 'Module', w: '10%' },
+                      { label: 'Target', w: '12%' },
+                      { label: 'Changes', w: '18%' },
+                      { label: 'Summary', w: '21%' },
                     ].map((h) => (
                       <TableCell key={h.label} sx={{ ...headCellSx, width: h.w }}>
                         {h.label}
@@ -765,7 +799,7 @@ const AdminActionTrail = () => {
                 <TableBody>
                   {pagedLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} align="center" sx={{ py: 8 }}>
+                      <TableCell colSpan={8} align="center" sx={{ py: 8 }}>
                         <History
                           sx={{
                             fontSize: 40,
@@ -792,7 +826,7 @@ const AdminActionTrail = () => {
                   ) : (
                     pagedLogs.map((log) => {
                       const actionColor = getActionColor(log.action);
-                      const summary = buildTrailSummary(log);
+                      const summary = buildAuditDescription(log);
                       const actionLabel = shortActionLabel(log.action);
                       return (
                         <TableRow
@@ -932,35 +966,41 @@ const AdminActionTrail = () => {
                             </Typography>
                           </TableCell>
                           <TableCell sx={{ px: 1.5, py: 1.1 }}>
+                            {log.targetName ? (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.78rem',
+                                  color: T.text,
+                                  lineHeight: 1.2,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={log.targetName}
+                              >
+                                {log.targetName}
+                              </Typography>
+                            ) : null}
                             <Typography
                               sx={{
-                                fontSize: '0.78rem',
-                                color: T.text,
+                                fontFamily: "'JetBrains Mono', monospace",
+                                fontSize: log.targetName ? '0.65rem' : '0.72rem',
+                                color: log.targetName ? T.faint : T.muted,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                               }}
-                              title={
-                                log.targetName ||
-                                log.targetEmployeeNumber ||
-                                ''
-                              }
                             >
-                              {log.targetName || log.targetEmployeeNumber || '—'}
+                              {log.targetEmployeeNumber
+                                ? `#${log.targetEmployeeNumber}`
+                                : '—'}
                             </Typography>
                           </TableCell>
                           <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
-                            <Typography
-                              sx={{
-                                fontSize: '0.75rem',
-                                color: T.muted,
-                                lineHeight: 1.45,
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                              }}
-                            >
-                              {summary.replace(/\s*\|\s*/g, '\n')}
-                            </Typography>
+                            <AuditChangesCell changes={extractAuditChanges(log)} />
+                          </TableCell>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            <AuditDescriptionCell description={summary} />
                           </TableCell>
                         </TableRow>
                       );

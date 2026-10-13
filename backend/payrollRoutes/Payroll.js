@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin, logAudit } = require('../middleware/auth');
+const { auditDiff, diffRows, fetchAuditRow, fetchAuditRowWhere } = require('../utils/auditChanges');
 // ─────────────────────────────────────────────
 // UTILITY: time helpers
 // ─────────────────────────────────────────────
@@ -377,8 +378,19 @@ router.put(
   '/payroll-with-remittance/:employeeNumber/:startDate/:endDate',
   authenticateToken,
   requireAdmin,
-  (req, res) => {
+  async (req, res) => {
     const { employeeNumber, startDate, endDate } = req.params;
+    // Audit snapshot: payroll row + remittance deductions as they were before this save
+    const [beforePayroll, beforeRemittance] = await Promise.all([
+      fetchAuditRowWhere(
+        'SELECT * FROM payroll_processing WHERE employeeNumber = ? AND startDate = ? AND endDate = ? LIMIT 1',
+        [employeeNumber, startDate, endDate],
+      ),
+      fetchAuditRowWhere(
+        'SELECT * FROM remittance_table WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
+        [employeeNumber],
+      ),
+    ]);
     const {
       name,
       rateNbc584,
@@ -672,7 +684,29 @@ router.put(
                               employeeNumber,
                             });
                             try {
-                              logAudit(req.user, 'UPDATE', 'payroll_processing', employeeNumber, employeeNumber);
+                              const payrollAfter = {
+                                department, name, rateNbc584, rateNbc594, nbcDiffl597, grossSalary, abs,
+                                h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
+                                totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
+                                pay1stCompute, pay2ndCompute, rtIns, ec,
+                              };
+                              const remittanceFields = [
+                                'nbc594', 'increment', 'gsisSalaryLoan', 'gsisPolicyLoan', 'gfal',
+                                'gsisArrears', 'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan',
+                                'pagibigFundCont', 'pagibig2', 'multiPurpLoan', 'liquidatingCash',
+                                'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl', 'gbk',
+                              ];
+                              const remittanceAfter = Object.fromEntries(
+                                remittanceFields.map((f) => [f, req.body[f] || 0]),
+                              );
+                              logAudit(req.user, 'UPDATE', 'payroll_processing', idResult?.[0]?.id ?? null, employeeNumber, {
+                                operation: 'update',
+                                period: `${startDate} to ${endDate}`,
+                                changes: [
+                                  ...diffRows('update', beforePayroll, payrollAfter),
+                                  ...diffRows(beforeRemittance ? 'update' : 'create', beforeRemittance, remittanceAfter),
+                                ],
+                              });
                             } catch (e) { console.error('Audit log error:', e); }
                             res.json({
                               message: 'Payroll record updated successfully',
@@ -696,8 +730,9 @@ router.delete(
   '/payroll-with-remittance/:id/:employeeNumber',
   authenticateToken,
   requireAdmin,
-  (req, res) => {
+  async (req, res) => {
     const { id, employeeNumber } = req.params;
+    const before = await fetchAuditRow('payroll_processing', id);
 
     const query = `
       DELETE FROM payroll_processing
@@ -722,7 +757,8 @@ router.delete(
         employeeNumber,
       });
       try {
-        logAudit(req.user, 'DELETE', 'payroll_processing', id, employeeNumber);
+        logAudit(req.user, 'DELETE', 'payroll_processing', id, employeeNumber,
+          auditDiff('delete', before, null));
       } catch (e) { console.error('Audit log error:', e); }
       res.json({ message: 'Payroll record deleted successfully' });
     });
@@ -883,7 +919,10 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
 
         // ── audit log per new record ──────────────────────────────────────
         try {
-          logAudit(req.user, 'ADD', 'payroll_processing', employeeNumber, employeeNumber);
+          logAudit(req.user, 'ADD', 'payroll_processing', null, employeeNumber,
+            auditDiff('create', null, {
+              startDate, endDate, department: departmentCode, name: nameForRow, abs: absForRow, h, m, s,
+            }));
         } catch (e) { console.error('Audit log error:', e); }
       } else if (bodyAbs !== null && Number(bodyAbs) > 0) {
         /** Incremental ABSTRACT sends: add only the selected rows' abs onto the existing regular payroll row. */
@@ -907,7 +946,10 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
               );
             newCount++;
             try {
-              logAudit(req.user, 'UPDATE', 'payroll_processing', reg.id, employeeNumber);
+              logAudit(req.user, 'UPDATE', 'payroll_processing', reg.id, employeeNumber,
+                auditDiff('update', { abs: prevA }, { abs: newAbs }, {
+                  labels: { abs: `Absences (${startDate} – ${endDate})` },
+                }));
             } catch (e) { console.error('Audit log error:', e); }
           }
         }
@@ -920,7 +962,12 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
       count: newCount,
     });
     try {
-      logAudit(req.user, 'ADD', 'payroll_processing', null, null);
+      logAudit(req.user, 'ADD', 'payroll_processing', null, null, {
+        operation: 'create',
+        changes: [
+          { field: 'records', label: 'Payroll rows added / updated', old: null, new: `${newCount} of ${attendanceData.length} submitted` },
+        ],
+      });
     } catch (e) { console.error('Audit log error:', e); }
     res
       .status(200)
@@ -1059,7 +1106,15 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
     await connection.commit();
 
     try {
-      logAudit(req.user, 'ADD', 'payroll_processed', null, null);
+      logAudit(req.user, 'ADD', 'payroll_processed', null, null, {
+        operation: 'create',
+        changes: payrollData.map((entry) => ({
+          field: String(entry.employeeNumber || ''),
+          label: `${entry.name || 'Employee'} (#${entry.employeeNumber || '—'}) · ${entry.startDate || ''} – ${entry.endDate || ''}`,
+          old: null,
+          new: `Gross ${entry.grossSalary ?? 0} · Net ${entry.netSalary ?? 0}`,
+        })),
+      });
     } catch (e) { console.error('Audit log error:', e); }
 
     res.json({
@@ -1088,7 +1143,7 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
     await connection.beginTransaction();
 
     const [rows] = await connection.query(
-      'SELECT employeeNumber, startDate, endDate FROM payroll_processed WHERE id = ? LIMIT 1',
+      'SELECT * FROM payroll_processed WHERE id = ? LIMIT 1',
       [id],
     );
 
@@ -1115,7 +1170,8 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
     notifyPayrollChanged('deleted', { module: 'payroll-processed', id });
 
     try {
-      logAudit(req.user, 'DELETE', 'payroll_processed', id, employeeNumber);
+      logAudit(req.user, 'DELETE', 'payroll_processed', id, employeeNumber,
+        auditDiff('delete', rows[0], null));
     } catch (e) { console.error('Audit log error:', e); }
 
     res.json({

@@ -1,8 +1,5 @@
 import API_BASE_URL from "../../apiConfig";
 import {
-  logOfficialTimeAdd,
-  logOfficialTimeDelete,
-  logOfficialTimeEdit,
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
 import React, {
@@ -2381,12 +2378,6 @@ const OfficialTimeForm = ({
         ...getAuthHeaders(),
         params: { startDate, endDate },
       });
-      logOfficialTimeDelete({
-        targetEmployeeNumber: employeeID,
-        targetName: selectedEmployee?.name || employeeID,
-        periodStart: startDate,
-        periodEnd: endDate,
-      });
       showToast(deleteScheduleTarget.wasActive ? "Active official time deleted." : "Inactive official time deleted.");
       setDeleteScheduleTarget(null);
       setShowViewScheduleModal(false);
@@ -2493,7 +2484,6 @@ const OfficialTimeForm = ({
       setLastSaved(new Date());
       showToast("Official time saved successfully.");
       setShowScheduleModal(false);
-      logOfficialTimeAdd({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: draftStartDate, periodEnd: draftEndDate, academicYear: academicYearForBackend });
       const res = await axios.get(`${API_BASE_URL}/officialtimetable/${employeeID}`, officialTimeGetConfig(true));
       const allRows = res.data || [];
       stampServerRecords(allRows);
@@ -2583,7 +2573,6 @@ const OfficialTimeForm = ({
         getAuthHeaders(),
       );
       showToast("Schedule updated successfully.");
-      logOfficialTimeEdit({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: newStartDate, periodEnd: newEndDate || normalizeDateStr(viewScheduleInfo.endDate) });
       setIsEditingViewSchedule(false);
       setEditViewRecords([]);
       setEditViewEndDate(""); setEditViewStartDate("");

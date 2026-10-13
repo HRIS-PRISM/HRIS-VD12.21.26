@@ -154,6 +154,11 @@ const logCtoBalanceChange = async ({
     details: {
       ...details,
       transaction_message: msg,
+      period: fmtPeriod(period_year, period_month),
+      operation: "update",
+      changes: hasBal
+        ? [{ field: "remaining", label: "CTO remaining (hrs)", old: b0.toFixed(3), new: b1.toFixed(3) }]
+        : [],
       ...(hasBal
         ? {
             balance_before_remaining: b0,

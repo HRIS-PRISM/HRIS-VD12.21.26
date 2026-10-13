@@ -137,6 +137,14 @@ app.use(express.json({ limit: '50mb' }));
 app.use(bodyparser.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+// Audit trail: every data-changing or refused request is logged (unless its route already
+// wrote a detailed entry), and every entry records the caller's IP address and device.
+app.use(
+  require('./utils/auditRequestContext').createAuditTrailMiddleware(
+    require('./middleware/auth').logAudit,
+  ),
+);
+
 // Static file serving
 app.use('/uploads', express.static('uploads'));
 

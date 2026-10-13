@@ -2,7 +2,8 @@ const db = require("../db");
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
-const { requireAdmin } = require('../middleware/auth');
+const { requireAdmin, logAudit } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 // Authentication middleware
 function authenticateToken(req, res, next) {
@@ -16,20 +17,29 @@ function authenticateToken(req, res, next) {
   });
 }
 
-// Audit logging
-function logAudit(user, action, tableName, recordId, targetEmployeeNumber = null) {
-  const auditQuery = `
-    INSERT INTO audit_log (employeeNumber, action, table_name, record_id, targetEmployeeNumber, timestamp)
-    VALUES (?, ?, ?, ?, ?, NOW())
-  `;
-  const employeeNumber =
-    user && typeof user === 'object' && user.employeeNumber
-      ? user.employeeNumber
-      : user || null;
-  db.query(auditQuery, [employeeNumber, action, tableName, recordId, targetEmployeeNumber], (err) => {
-    if (err) console.error('Error inserting audit log:', err);
+/** 'Regular | Teaching' for an employment_type_config id — audit values read as names, not ids. */
+const employmentTypeLabel = (typeId) =>
+  new Promise((resolve) => {
+    if (typeId === null || typeId === undefined || typeId === '') return resolve(null);
+    db.query(
+      'SELECT parentGroup, typeName FROM employment_type_config WHERE id = ? LIMIT 1',
+      [typeId],
+      (err, rows) => {
+        if (err || !rows?.length) return resolve(String(typeId));
+        resolve(`${rows[0].parentGroup} | ${rows[0].typeName}`);
+      },
+    );
   });
-}
+
+/** Audit an employment category change as Employment Type: old name → new name. */
+const logEmploymentCategoryAudit = async (req, action, operation, id, employeeNumber, oldTypeId, newTypeId) => {
+  const [oldLabel, newLabel] = await Promise.all([
+    employmentTypeLabel(oldTypeId),
+    employmentTypeLabel(newTypeId),
+  ]);
+  logAudit(req.user, action, 'employment_category', id, employeeNumber,
+    auditDiff(operation, { employmentType: oldLabel }, { employmentType: newLabel }));
+};
 
 // ============================================================
 // EMPLOYMENT TYPE CONFIG ROUTES (Dynamic types management)
@@ -96,7 +106,10 @@ router.post('/employment-type-config', authenticateToken, requireAdmin, (req, re
         console.error('Error creating employment type config:', err);
         return res.status(500).json({ message: 'Error creating employment type config' });
       }
-      logAudit(req.user, 'create', 'employment_type_config', result.insertId, null);
+      logAudit(req.user, 'create', 'employment_type_config', result.insertId, null,
+        auditDiff('create', null, {
+          parentGroup: parentGroup.trim(), typeName: typeName.trim(), colorHex: finalColor, sortOrder: sortOrder || 0,
+        }));
       res.status(201).json({
         message: 'Employment type created successfully',
         id: result.insertId,
@@ -111,9 +124,10 @@ router.post('/employment-type-config', authenticateToken, requireAdmin, (req, re
 });
 
 // UPDATE employment type config
-router.put('/employment-type-config/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/employment-type-config/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { parentGroup, typeName, colorHex, sortOrder, isActive } = req.body;
+  const before = await fetchAuditRow('employment_type_config', id);
 
   if (!parentGroup || !parentGroup.trim())
     return res.status(400).json({ error: 'Parent group is required' });
@@ -145,7 +159,14 @@ router.put('/employment-type-config/:id', authenticateToken, requireAdmin, (req,
         if (result.affectedRows === 0)
           return res.status(404).json({ message: 'Employment type not found' });
 
-        logAudit(req.user, 'update', 'employment_type_config', id, null);
+        logAudit(req.user, 'update', 'employment_type_config', id, null,
+          auditDiff('update', before, {
+            parentGroup: parentGroup.trim(),
+            typeName: typeName.trim(),
+            colorHex: finalColor,
+            sortOrder: sortOrder !== undefined ? sortOrder : 0,
+            isActive: isActive !== undefined ? isActive : 1,
+          }));
         res.json({
           message: 'Employment type updated successfully',
           id: parseInt(id),
@@ -161,8 +182,9 @@ router.put('/employment-type-config/:id', authenticateToken, requireAdmin, (req,
 });
 
 // DELETE employment type config
-router.delete('/employment-type-config/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/employment-type-config/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('employment_type_config', id);
 
   const checkUsageSql = `SELECT COUNT(*) as count FROM employment_category WHERE employmentCategory = ?`;
   db.query(checkUsageSql, [id], (err, results) => {
@@ -185,7 +207,8 @@ router.delete('/employment-type-config/:id', authenticateToken, requireAdmin, (r
       if (result.affectedRows === 0)
         return res.status(404).json({ message: 'Employment type not found' });
 
-      logAudit(req.user, 'delete', 'employment_type_config', id, null);
+      logAudit(req.user, 'delete', 'employment_type_config', id, null,
+        auditDiff('delete', before, null));
       res.json({ message: 'Employment type deleted successfully', deletedId: parseInt(id) });
     });
   });
@@ -274,7 +297,11 @@ router.get('/employment-category/:employeeNumber', authenticateToken, (req, res)
     // Background eligibility checks (payroll submission) pass ?quiet=1 — they are
     // not someone viewing the record, so they would only flood the audit log.
     const quiet = String(req.query.quiet || '') === '1';
-    if (!quiet) logAudit(req.user, 'view', 'employment_category', results[0].id, employeeNumber);
+    if (!quiet) {
+      logAudit(req.user, 'Viewed Employment Category', 'employment_category', results[0].id, employeeNumber, {
+        employment_type: results[0].categoryLabel || null,
+      });
+    }
     res.json(results[0]);
   });
 });
@@ -374,7 +401,7 @@ router.post('/employment-category', authenticateToken, requireAdmin, (req, res) 
             if (updateErr) console.error('Error updating users table:', updateErr);
           });
 
-          logAudit(req.user, 'create', 'employment_category', result.insertId, employeeNumber);
+          logEmploymentCategoryAudit(req, 'create', 'create', result.insertId, employeeNumber, null, employmentCategory);
           res.status(201).json({
             message: 'Employment category created successfully',
             id: result.insertId,
@@ -404,13 +431,14 @@ router.put('/employment-category/:id', authenticateToken, requireAdmin, (req, re
     if (typeResults.length === 0)
       return res.status(404).json({ error: 'Employment type not found or inactive' });
 
-    const checkSql = `SELECT employeeNumber FROM employment_category WHERE id = ?`;
+    const checkSql = `SELECT employeeNumber, employmentCategory FROM employment_category WHERE id = ?`;
     db.query(checkSql, [id], (err, results) => {
       if (err) return res.status(500).json({ message: 'Error checking record' });
       if (results.length === 0)
         return res.status(404).json({ message: 'Employment category not found' });
 
       const oldEmployeeNumber = results[0].employeeNumber;
+      const oldTypeId = results[0].employmentCategory;
 
       const performUpdate = () => {
         const updateSql = `
@@ -431,7 +459,7 @@ router.put('/employment-category/:id', authenticateToken, requireAdmin, (req, re
             if (updateErr) console.error('Error updating users table:', updateErr);
           });
 
-          logAudit(req.user, 'update', 'employment_category', id, employeeNumber);
+          logEmploymentCategoryAudit(req, 'update', 'update', id, employeeNumber, oldTypeId, employmentCategory);
           res.json({
             message: 'Employment category updated successfully',
             id,
@@ -472,7 +500,7 @@ router.post('/employee-category', authenticateToken, requireAdmin, (req, res) =>
       return res.status(404).json({ error: 'Employment type not found or inactive' });
 
     // Upsert — update if exists, otherwise insert
-    const checkSql = `SELECT id FROM employment_category WHERE employeeNumber = ?`;
+    const checkSql = `SELECT id, employmentCategory FROM employment_category WHERE employeeNumber = ?`;
     db.query(checkSql, [employeeNumber], (err, existing) => {
       if (err) return res.status(500).json({ message: 'Error checking existing record' });
 
@@ -490,7 +518,8 @@ router.post('/employee-category', authenticateToken, requireAdmin, (req, res) =>
             if (updateErr) console.error('Error updating users table:', updateErr);
           });
 
-          logAudit(req.user, 'update', 'employment_category', existing[0].id, employeeNumber);
+          logEmploymentCategoryAudit(req, 'update', 'update', existing[0].id, employeeNumber,
+            existing[0].employmentCategory, employmentCategory);
           res.json({ message: 'Employment category updated successfully', employeeNumber, employmentCategory });
         });
       } else {
@@ -506,7 +535,7 @@ router.post('/employee-category', authenticateToken, requireAdmin, (req, res) =>
             if (updateErr) console.error('Error updating users table:', updateErr);
           });
 
-          logAudit(req.user, 'create', 'employment_category', result.insertId, employeeNumber);
+          logEmploymentCategoryAudit(req, 'create', 'create', result.insertId, employeeNumber, null, employmentCategory);
           res.status(201).json({
             message: 'Employment category created successfully',
             id: result.insertId,
@@ -526,7 +555,7 @@ router.delete('/employment-category/:id', authenticateToken, requireAdmin, (req,
   if (!id || isNaN(id))
     return res.status(400).json({ error: 'Invalid ID provided' });
 
-  const getEmployeeNumberSql = `SELECT employeeNumber FROM employment_category WHERE id = ?`;
+  const getEmployeeNumberSql = `SELECT employeeNumber, employmentCategory FROM employment_category WHERE id = ?`;
   db.query(getEmployeeNumberSql, [id], (err, results) => {
     if (err) return res.status(500).json({ message: 'Error fetching record' });
     if (results.length === 0)
@@ -548,7 +577,8 @@ router.delete('/employment-category/:id', authenticateToken, requireAdmin, (req,
         if (updateErr) console.error('Error updating users table:', updateErr);
       });
 
-      logAudit(req.user, 'delete', 'employment_category', id, employeeNumber);
+      logEmploymentCategoryAudit(req, 'delete', 'delete', id, employeeNumber,
+        results[0].employmentCategory, null);
       res.json({
         message: 'Employment category deleted successfully',
         deletedId: id,
@@ -622,11 +652,34 @@ router.get(
   },
 );
 
+/** { ABSENCE: 'SL, VL', HALF_DAY: '', TARDINESS: 'VL' } — the policy as leave codes, for the audit diff. */
+const deductionPolicySnapshot = (employmentCategoryId) =>
+  new Promise((resolve) => {
+    db.query(
+      `SELECT d.deduction_context, COALESCE(lt.leave_code, d.leave_type_id) AS code
+         FROM employment_category_deduction_types d
+         LEFT JOIN leave_table lt ON lt.id = d.leave_type_id
+        WHERE d.employment_category_id = ?
+        ORDER BY code`,
+      [employmentCategoryId],
+      (err, rows) => {
+        const out = Object.fromEntries(DEDUCTION_CONTEXTS.map((c) => [c, '']));
+        if (!err) {
+          (rows || []).forEach((r) => {
+            const c = String(r.deduction_context || '').toUpperCase();
+            if (c in out) out[c] = out[c] ? `${out[c]}, ${r.code}` : String(r.code);
+          });
+        }
+        resolve(out);
+      },
+    );
+  });
+
 router.put(
   '/employment-category-deduction-types/:employmentCategoryId',
   authenticateToken,
   requireAdmin,
-  (req, res) => {
+  async (req, res) => {
     const id = parseInt(req.params.employmentCategoryId, 10);
     if (!Number.isFinite(id) || id < 1)
       return res.status(400).json({ error: 'Invalid employment category id' });
@@ -645,6 +698,20 @@ router.put(
         tuples.push([id, tid, ctx]);
       }
     }
+
+    const policyBefore = await deductionPolicySnapshot(id);
+    const logPolicyAudit = async () => {
+      const policyAfter = await deductionPolicySnapshot(id);
+      logAudit(req.user, 'update', 'employment_category_deduction_types', id, null,
+        auditDiff('update', policyBefore, policyAfter, {
+          labels: {
+            ABSENCE: 'Charged on absence',
+            HALF_DAY: 'Charged on half day',
+            TARDINESS: 'Charged on tardiness',
+          },
+          extra: { employment_type: await employmentTypeLabel(id) },
+        }));
+    };
 
     db.query(
       'SELECT id FROM employment_type_config WHERE id = ? LIMIT 1',
@@ -672,13 +739,7 @@ router.put(
             }
 
             if (tuples.length === 0) {
-              logAudit(
-                req.user,
-                'update',
-                'employment_category_deduction_types',
-                id,
-                null,
-              );
+              logPolicyAudit();
               return res.json({
                 message: 'Policy saved (no leave types selected)',
                 employment_category_id: id,
@@ -701,13 +762,7 @@ router.put(
                   });
                 return res.status(500).json({ message: 'Error saving policy' });
               }
-              logAudit(
-                req.user,
-                'update',
-                'employment_category_deduction_types',
-                id,
-                null,
-              );
+              logPolicyAudit();
               res.json({
                 message: 'Deduction policy saved',
                 employment_category_id: id,

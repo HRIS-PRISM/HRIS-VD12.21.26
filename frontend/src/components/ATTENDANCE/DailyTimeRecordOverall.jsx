@@ -91,7 +91,7 @@ import {
   AttendanceFilterToggleRow,
   applyQuickDateRange,
   filterPanelScrollSx,
-  AttendanceFilterStickyFooter,
+  AttendanceFilterFooter,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
@@ -4853,6 +4853,7 @@ const DailyTimeRecordFaculty = ({
   }, [selectedEmployee, personID, employeeName]);
 
   const renderLeftPanelContent = () => (
+    <>
     <Box sx={filterPanelScrollSx}>
       <AttendanceFilterSectionLabel icon={AccessTime}>View Mode</AttendanceFilterSectionLabel>
       <AttendanceFilterToggleRow
@@ -5157,9 +5158,10 @@ const DailyTimeRecordFaculty = ({
           )}
         </Box>
       )} */}
+    </Box>
 
-      {/* Search stays pinned to the panel's bottom edge so it never needs scrolling to. */}
-      <AttendanceFilterStickyFooter>
+      {/* Search sits in a footer under the scrolling filters so it never needs scrolling to. */}
+      <AttendanceFilterFooter>
         {viewMode === 'multiple' ? (
           <AccentButton
             variant="contained"
@@ -5213,8 +5215,8 @@ const DailyTimeRecordFaculty = ({
             Search
           </AccentButton>
         )}
-      </AttendanceFilterStickyFooter>
-    </Box>
+      </AttendanceFilterFooter>
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────

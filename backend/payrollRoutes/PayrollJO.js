@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 // =========================
 // CRUD ROUTES
@@ -354,7 +355,18 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
       'insert',
       'Payroll Processing (JO)',
       result.insertId,
-      employeeNumber
+      employeeNumber,
+      auditDiff('create', null, {
+        startDate,
+        endDate,
+        h: h || 0,
+        m: m || 0,
+        s: s || 0,
+        rh: Number(rh) || 0,
+        rm: rm || null,
+        rs: rs || null,
+        department: department || null,
+      }),
     );
 
     notifyPayrollChanged('created', {
@@ -379,8 +391,9 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
 });
 
 // UPDATE JO payroll record
-router.put('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_processing', id);
   const {
     employeeNumber,
     name,
@@ -432,7 +445,10 @@ router.put('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
       if (result.affectedRows === 0)
         return res.status(404).json({ message: 'Payroll record not found' });
 
-      logAudit(req.user, 'Update', 'payroll_processing_jo', id, employeeNumber);
+      logAudit(req.user, 'Update', 'payroll_processing_jo', id, employeeNumber,
+        auditDiff('update', before, {
+          employeeNumber, name, startDate, endDate, h, m, s, rh, rm, rs, grossSalary, netSalary,
+        }));
       notifyPayrollChanged('updated', {
         module: 'payroll-jo',
         id,
@@ -444,8 +460,9 @@ router.put('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
 });
 
 // DELETE JO payroll record
-router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_processing', id);
   const sql = `DELETE FROM payroll_processing WHERE id = ?`;
 
   db.query(sql, [id], (err, result) => {
@@ -457,7 +474,8 @@ router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => 
     if (result.affectedRows === 0)
       return res.status(404).json({ message: 'Payroll record not found' });
 
-    logAudit(req.user, 'Delete', 'payroll_processing_jo', id, null);
+    logAudit(req.user, 'Delete', 'payroll_processing_jo', id, before?.employeeNumber || null,
+      auditDiff('delete', before, null));
     notifyPayrollChanged('deleted', { module: 'payroll-jo', id });
     res.json({ message: 'JO payroll record deleted successfully' });
   });
@@ -473,7 +491,7 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
   }
 
   // First, check if remittance record exists for this employee
-  const checkSql = `SELECT id FROM remittance_table WHERE employeeNumber = ?`;
+  const checkSql = `SELECT id, sss, pagibig FROM remittance_table WHERE employeeNumber = ?`;
   
   db.query(checkSql, [employeeNumber], (err, result) => {
     if (err) {
@@ -496,7 +514,8 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
             logAudit(req.user, 'Insert Failed', 'remittance_table', null, employeeNumber);
             return res.status(500).json({ message: 'Error creating remittance record' });
           }
-          logAudit(req.user, 'Create', 'remittance_table', insertResult.insertId, employeeNumber);
+          logAudit(req.user, 'Create', 'remittance_table', insertResult.insertId, employeeNumber,
+            auditDiff('create', null, { sss: sssContribution || 0, pagibig: pagibigContribution || 0 }));
           notifyPayrollChanged('updated', {
             module: 'remittance',
             employeeNumber,
@@ -520,7 +539,8 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
             logAudit(req.user, 'Update Failed', 'remittance_table', result[0].id, employeeNumber);
             return res.status(500).json({ message: 'Error updating remittance record' });
           }
-          logAudit(req.user, 'Update', 'remittance_table', result[0].id, employeeNumber);
+          logAudit(req.user, 'Update', 'remittance_table', result[0].id, employeeNumber,
+            auditDiff('update', result[0], { sss: sssContribution || 0, pagibig: pagibigContribution || 0 }));
           notifyPayrollChanged('updated', {
             module: 'remittance',
             employeeNumber,
@@ -707,7 +727,16 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
       'create',
       'payroll_processed',
       result.insertId,
-      employeeNumbers
+      employeeNumbers,
+      {
+        operation: 'create',
+        changes: payrollData.map((row) => ({
+          field: String(row.employeeNumber || ''),
+          label: `${row.name || 'Employee'} (#${row.employeeNumber || '—'}) · ${row.startDate || ''} – ${row.endDate || ''}`,
+          old: null,
+          new: `Gross ${row.grossAmount || row.grossSalary || 0} · Net ${row.netSalary || 0}`,
+        })),
+      },
     );
 
     // Update status in payroll_processing to 1 (processed)
@@ -752,7 +781,18 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
         'status_update',
         'payroll_processing',
         result.insertId,
-        employeeNumbers
+        employeeNumbers,
+        {
+          operation: 'update',
+          changes: [
+            {
+              field: 'status',
+              label: `Status (${updateResult.affectedRows} payroll row(s))`,
+              old: 'Pending',
+              new: 'Processed',
+            },
+          ],
+        },
       );
 
       notifyPayrollChanged('finalized', {

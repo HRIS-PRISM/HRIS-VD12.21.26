@@ -158,6 +158,7 @@ import EarningsManagement from "./components/LEAVE/EarningsManagement";
 import RecordsPanel from "./components/LEAVE/RecordsPanel";
 import OfficialTimeFormSupervisor from "./components/ATTENDANCE/OfficialTimeFormSupervisor";
 import { adminPage, allUserPage, superTechPage, technicalPage, ADMIN_ROUTE_ROLES } from "./utils/gatedRoutes";
+import { recordServerLogout } from "./utils/auth";
 
 
 function applySystemCSSVariables(s) {
@@ -623,6 +624,7 @@ function App() {
   };
 
   const handleLogout = () => {
+    recordServerLogout("manual");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
     setIdleWarning(false);
@@ -633,6 +635,7 @@ function App() {
 
   const handleAutoLogout = () => {
     setIdleWarning(false);
+    recordServerLogout("idle-timeout");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
     clearTimers();

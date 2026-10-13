@@ -3,7 +3,7 @@ import { RichTextView } from "./shared/RichTextEditor";
 import { richTextToPlain } from "../utils/richText";
 import { EVENT_TYPE_COLORS, withAlpha } from "../constants/eventTypeColors";
 import { isStillShowing } from "../utils/carouselVisibility";
-import { getAuthHeaders } from "../utils/auth";
+import { getAuthHeaders, recordServerLogout } from "../utils/auth";
 import {
   employeeNumbersMatch,
   extractNotificationList,
@@ -3641,6 +3641,7 @@ const AdminHome = () => {
   });
   const handleLogout = () => {
     setLogoutOpen(true);
+    recordServerLogout("manual");
     setTimeout(() => {
       localStorage.removeItem("token");
       window.location.href = "/";

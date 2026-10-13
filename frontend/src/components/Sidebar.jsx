@@ -97,7 +97,7 @@ import {
 import { useNavigate, Link } from "react-router-dom";
 import axios from "axios";
 import logo from "../assets/logo.PNG";
-import { getAuthHeaders } from "../utils/auth";
+import { getAuthHeaders, recordServerLogout } from "../utils/auth";
 import usePageAccesses from "../hooks/usePageAccesses";
 import useIsJobOrder from "../hooks/useIsJobOrder";
 import {
@@ -726,6 +726,7 @@ const Sidebar = ({
 
   const handleLogout = () => {
     setLogoutOpen(true);
+    recordServerLogout("manual");
 
     setTimeout(() => {
       localStorage.removeItem("token");

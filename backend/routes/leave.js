@@ -11,6 +11,7 @@ const {
   employeeNumbersMatch,
 } = require("../middleware/auth");
 const { notifyAttendanceChanged } = require("../socket/socketService");
+const { auditDiff, diffRows, fetchAuditRow } = require("../utils/auditChanges");
 const {
   SALARY_VALUE: DEDUCTION_SALARY,
   buildHalfDayPolicySuggestionCore,
@@ -1196,6 +1197,12 @@ const auditLeaveBalanceAdjustment = ({
         used_hours: newUsed,
       },
       assignment_row_id: assignmentRowId,
+      ...auditDiff(
+        "update",
+        { remaining_hours: oldRemaining, used_hours: oldUsed },
+        { remaining_hours: newRemaining, used_hours: newUsed },
+        { labels: { remaining_hours: `${leave_code} remaining (hrs)`, used_hours: `${leave_code} used (hrs)` } },
+      ),
     };
     logAudit(
       { employeeNumber: actorEmployeeNumber },
@@ -1284,7 +1291,8 @@ router.post("/leave_table", requireAdmin, (req, res) => {
         }
         return res.status(500).json({ error: "Failed to create leave type" });
       }
-      logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Insert', 'leave_table', result.insertId, null);
+      logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Insert', 'leave_table', result.insertId, null,
+        auditDiff('create', null, { leave_code, leave_description, leave_hours: hoursVal, gender_restriction: genderVal }));
       res.json({
         id: result.insertId,
         leave_code,
@@ -1295,8 +1303,9 @@ router.post("/leave_table", requireAdmin, (req, res) => {
   );
 });
 
-router.put("/leave_table/:id", requireAdmin, (req, res) => {
+router.put("/leave_table/:id", requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow("leave_table", id);
   const { leave_code, leave_description, leave_hours, gender_restriction } = req.body;
   const hoursVal = normalizeLeaveTableHours(leave_hours);
   const genderVal =
@@ -1329,19 +1338,22 @@ router.put("/leave_table/:id", requireAdmin, (req, res) => {
         }
         return res.status(500).json({ error: "Failed to update leave type" });
       }
-      logAudit({ employeeNumber: getActorEmployeeNumber(req) }, "Update", "leave_table", id, null);
+      logAudit({ employeeNumber: getActorEmployeeNumber(req) }, "Update", "leave_table", id, null,
+        auditDiff("update", before, { leave_code, leave_description, leave_hours: hoursVal, gender_restriction: genderVal }));
       res.json({ id, leave_code, leave_description, leave_hours: hoursVal });
     },
   );
 });
 
-router.delete("/leave_table/:id", requireAdmin, (req, res) => {
+router.delete("/leave_table/:id", requireAdmin, async (req, res) => {
+  const before = await fetchAuditRow("leave_table", req.params.id);
   db.query("DELETE FROM leave_table WHERE id = ?", [req.params.id], (err) => {
     if (err) {
       logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete Failed', 'leave_table', req.params.id, null);
       return res.status(500).json({ error: "Failed to delete leave type" });
     }
-    logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete', 'leave_table', req.params.id, null);
+    logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete', 'leave_table', req.params.id, null,
+      auditDiff('delete', before, null));
     res.json({ message: "Leave type deleted successfully" });
   });
 });
@@ -1554,6 +1566,14 @@ if (existing.length > 0) {
         "leave_assignment",
         insertedId,
         employeeNumber,
+        auditDiff("create", null, {
+          leave_code,
+          period: `${currentYear}${semester ? ` · ${semester}` : ""}`,
+          allocated_hours: fields.allocated_hours,
+          carried_forward_hours: fields.carried_forward_hours,
+          total_hours: fields.total_hours,
+          remaining_hours: fields.remaining_hours,
+        }),
       );
       await insertTransactionLog(
         String(employeeNumber),
@@ -1707,6 +1727,18 @@ try {
         "leave_assignment",
         id,
         working.employeeNumber,
+        auditDiff("update", row, {
+          leave_code: working.leave_code,
+          employeeNumber: working.employeeNumber,
+          total_hours: recomputed.total_hours,
+          remaining_hours: recomputed.remaining_hours,
+          used_hours: recomputed.used_hours,
+          carried_forward_hours: recomputed.carried_forward_hours,
+          allocated_hours: recomputed.allocated_hours,
+          period_year: newYear,
+          period_semester: newSemester,
+          earning_status: recomputed.earning_status,
+        }),
       );
       await insertTransactionLog(
         String(working.employeeNumber),
@@ -1748,7 +1780,7 @@ router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
   const actorEmpNum = getActorEmployeeNumber(req);
   // Fetch first so we have employee info for logging
   db.query(
-    `SELECT la.employeeNumber, la.leave_code,
+    `SELECT la.*,
             (SELECT COUNT(*) FROM leave_credit_usage lcu WHERE lcu.leave_assignment_id = la.id) AS ledger_lines,
             (SELECT COUNT(*) FROM leave_earnings le
               WHERE le.employee_number = la.employeeNumber AND TRIM(le.leave_code) = TRIM(la.leave_code)
@@ -1792,7 +1824,8 @@ router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
                 );
                 const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
                 const empDisplay = formatUserDisplayName(String(targetRecord.employeeNumber), empName);
-                logAudit({ employeeNumber: actorEmpNum }, `Delete Leave Assignment - ${leaveDesc}`, 'leave_assignment', req.params.id, targetRecord.employeeNumber);
+                logAudit({ employeeNumber: actorEmpNum }, `Delete Leave Assignment - ${leaveDesc}`, 'leave_assignment', req.params.id, targetRecord.employeeNumber,
+                  auditDiff('delete', targetRecord, null, { skip: ['ledger_lines', 'applied_earnings'] }));
                 await insertTransactionLog(String(targetRecord.employeeNumber), `${actorDisplay} deleted ${leaveDesc} assignment for ${empDisplay}`, actorEmpNum);
               } catch (e) { console.error('[leave] Delete assignment log error:', e.message); }
             })();
@@ -2122,6 +2155,18 @@ const voidPeriodHandler = async (req, res) => {
         "leave_assignment",
         voidId,
         emp,
+        {
+          operation: "update",
+          period: periodLbl,
+          changes: [
+            { field: "remaining_hours", label: `${leaveCode} remaining (hrs)`, old: beforeRemaining.toFixed(3), new: summary.remainingAfter.toFixed(3) },
+            { field: "ledger", label: "Deduction lines voided", old: null, new: String(summary.ledgerLines) },
+            { field: "earnings", label: "Earnings voided", old: null, new: String(summary.earnings) },
+            { field: "half_days", label: "Half-day decisions voided", old: null, new: String(summary.halfDays) },
+            { field: "attendance", label: "Attendance results removed", old: null, new: String(summary.attendanceRemoved) },
+            { field: "shortfall", label: "Salary shortfalls removed", old: null, new: String(summary.shortfallRemoved) },
+          ],
+        },
       );
       await insertTransactionLog(
         String(emp),
@@ -3293,12 +3338,29 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         denied: "Leave Request Denied",
         cancelled: "Cancel Leave Request",
       }[statusToLeaveAction(newStatus)] || "Update Leave Request";
+    const transitionChanges = [
+      {
+        field: "status",
+        label: `Status (${leave_date ? String(leave_date).slice(0, 10) : "leave"})`,
+        old: LEAVE_STATUS_LABELS[result.oldStatus] ?? String(result.oldStatus ?? ""),
+        new: LEAVE_STATUS_LABELS[newStatus] ?? String(newStatus),
+      },
+    ];
+    if (result.kind === "deduct" || result.kind === "restore") {
+      transitionChanges.push({
+        field: "balance",
+        label: `${result.chargeCode} balance (hrs)`,
+        old: result.availableBefore != null ? Number(result.availableBefore).toFixed(3) : null,
+        new: result.availableAfter != null ? Number(result.availableAfter).toFixed(3) : null,
+      });
+    }
     logAudit(
       { employeeNumber: actorEmployeeNumber },
       `${auditActionStr} - ${leaveDesc}`,
       "leave_request",
       requestId,
       employeeNumber,
+      { operation: "update", changes: transitionChanges },
     );
   } catch (e) {
     console.error("[leave] transition side effects:", e.message);
@@ -3724,6 +3786,26 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
     // Ledger/decision logs and DTR sync (the sync skips: the row now has the schedule).
     await runLeaveTransitionSideEffects({ result, actorEmployeeNumber, mode: "single", decision_context });
     try {
+      logAudit(
+        { employeeNumber: actorEmployeeNumber },
+        `Filled Leave | ${date} | ${leaveType.description} (${code})`,
+        "Attendance Leave Fill",
+        requestId,
+        emp,
+        {
+          operation: before ? "update" : "create",
+          changes: [
+            ...diffRows(
+              before ? "update" : "create",
+              before ? Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, before[f]])) : null,
+              Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, ot[f]])),
+            ).map((c) => ({ ...c, date })),
+            { field: "leave", label: "Charged to", date, old: null, new: `${result.chargeCode} · −${(result.delta / 8).toFixed(3)} day(s)` },
+          ],
+        },
+      );
+    } catch (_a) {}
+    try {
       const actorName = await getEmployeeFullName(actorEmployeeNumber);
       await insertTransactionLog(
         emp,
@@ -3835,6 +3917,27 @@ router.post("/leave_request/attendance-fill/void", requireAdmin, async (req, res
     // Restore first (with the void reason); the side effects below then find nothing to restore.
     const restoredFill = await restoreAttendanceLeaveFill({ employeeNumber: emp, leave_date: date, actorEmployeeNumber, reason });
     if (result) await runLeaveTransitionSideEffects({ result, actorEmployeeNumber, mode: "single" });
+
+    try {
+      const prev = fill.previous || {};
+      logAudit(
+        { employeeNumber: actorEmployeeNumber },
+        `Voided Leave Fill | ${date} | ${info?.leave_description || info?.leave_code || "Leave"}`,
+        "Attendance Leave Fill",
+        Number(fill.leave_request_id) || null,
+        emp,
+        {
+          operation: "update",
+          void_reason: reason,
+          remarks: reason,
+          changes: diffRows(
+            "update",
+            Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, row?.[f] ?? null])),
+            Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, prev[f] ?? null])),
+          ).map((c) => ({ ...c, date })),
+        },
+      );
+    } catch (_a) {}
 
     try {
       const actorName = await getEmployeeFullName(actorEmployeeNumber);
@@ -3994,6 +4097,16 @@ router.post("/leave_request", async (req, res) => {
         "leave_request",
         null,
         emp,
+        {
+          operation: "create",
+          changes: dates.map((d) => ({
+            field: "date",
+            label: leave_description,
+            date: String(d).slice(0, 10),
+            old: null,
+            new: "Pending",
+          })),
+        },
       );
     } catch (logErr) {
       console.error("[leave_request] submit log:", logErr.message);
@@ -4285,7 +4398,7 @@ router.delete("/leave_request/:id", requireAdmin, (req, res) => {
   const actorEmpNum = getActorEmployeeNumber(req);
   // Fetch first so we have employee info for logging
   db.query(
-    `SELECT lr.employeeNumber, lr.leave_code, lr.status, lt.leave_description,
+    `SELECT lr.employeeNumber, lr.leave_code, lr.leave_date, lr.status, lt.leave_description,
             (SELECT COUNT(*) FROM leave_credit_usage lcu
               WHERE lcu.source_type = 'LEAVE_REQUEST' AND lcu.source_id = lr.id) AS ledger_lines
      FROM leave_request lr LEFT JOIN leave_table lt ON lr.leave_code = lt.leave_code WHERE lr.id = ?`,
@@ -4306,7 +4419,12 @@ router.delete("/leave_request/:id", requireAdmin, (req, res) => {
           return res.status(500).json({ error: "Failed to delete leave request" });
         }
         if (targetRecord) {
-          logAudit({ employeeNumber: actorEmpNum }, 'Delete Leave Request', 'leave_request', req.params.id, targetRecord.employeeNumber);
+          logAudit({ employeeNumber: actorEmpNum }, 'Delete Leave Request', 'leave_request', req.params.id, targetRecord.employeeNumber,
+            auditDiff('delete', {
+              leave_type: targetRecord.leave_description || targetRecord.leave_code,
+              leave_date: targetRecord.leave_date,
+              status: LEAVE_STATUS_LABELS[targetRecord.status] ?? String(targetRecord.status),
+            }, null));
           try {
             const [empName, actorName] = await Promise.all([
               getEmployeeFullName(String(targetRecord.employeeNumber)),

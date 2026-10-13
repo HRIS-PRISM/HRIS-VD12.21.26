@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { authenticateToken, logAudit } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 const AUDIT_LOGS_COMPONENT_IDENTIFIER = 'audit-logs';
 
@@ -66,11 +67,19 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
     const query = `
       SELECT
         al.*,
-        TRIM(CONCAT(p1.firstName, ' ', COALESCE(p1.middleName, ''), ' ', p1.lastName)) AS actorName,
-        TRIM(CONCAT(p2.firstName, ' ', COALESCE(p2.middleName, ''), ' ', p2.lastName)) AS targetName
+        COALESCE(
+          NULLIF(TRIM(CONCAT(p1.firstName, ' ', COALESCE(p1.middleName, ''), ' ', p1.lastName)), ''),
+          u1.username
+        ) AS actorName,
+        COALESCE(
+          NULLIF(TRIM(CONCAT(p2.firstName, ' ', COALESCE(p2.middleName, ''), ' ', p2.lastName)), ''),
+          u2.username
+        ) AS targetName
       FROM audit_log al
       LEFT JOIN person_table p1 ON p1.agencyEmployeeNum = al.employeeNumber
       LEFT JOIN person_table p2 ON p2.agencyEmployeeNum = al.targetEmployeeNumber
+      LEFT JOIN users u1 ON u1.employeeNumber = al.employeeNumber
+      LEFT JOIN users u2 ON u2.employeeNumber = al.targetEmployeeNumber
       ORDER BY al.timestamp DESC
     `;
 
@@ -81,7 +90,10 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
       }
 
       try {
-        logAudit(req.user, 'View', 'audit_log', null, null);
+        logAudit(req.user, 'Viewed Audit Trail', 'audit_log', null, null, {
+          records_shown: Array.isArray(result) ? result.length : 0,
+          role: req.user?.role || null,
+        });
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -92,8 +104,10 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
 });
 
 // DELETE audit log
-router.delete('/audit-logs/:id', authenticateToken, (req, res) => {
+router.delete('/audit-logs/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;
+  // Keep a copy of the entry being removed so the deletion itself is traceable
+  const before = await fetchAuditRow('audit_log', id);
   canAccessAuditLogs(req, (accessErr, hasAccess) => {
     if (accessErr) {
       console.error('Error checking audit log delete access:', accessErr);
@@ -121,7 +135,13 @@ router.delete('/audit-logs/:id', authenticateToken, (req, res) => {
       }
 
       try {
-        logAudit(req.user, 'Delete', 'audit_log', id, null);
+        logAudit(req.user, 'Delete', 'audit_log', id, before?.targetEmployeeNumber || null,
+          auditDiff('delete', before && {
+            employeeNumber: before.employeeNumber,
+            action: before.action,
+            table_name: before.table_name,
+            logged_at: before.timestamp,
+          }, null, { labels: { employeeNumber: 'Done by', table_name: 'Module', logged_at: 'Logged at' } }));
       } catch (e) {
         console.error('Audit log error:', e);
       }

@@ -919,6 +919,20 @@ const express = require("express");
         { ...payload, targetEmployeeNumber },
       );
     }
+    // Before → after for the audit trail's Changes column
+    const changes = [];
+    if ((oldStatus != null || newStatus != null) && String(oldStatus ?? "") !== String(newStatus ?? "")) {
+      changes.push({ field: "status", label: "Status", old: oldStatus ?? null, new: newStatus ?? null });
+    }
+    const balMatch = /Balance updated:\s*(-?[\d.]+)\s*hrs\s*→\s*(-?[\d.]+)\s*hrs/i.exec(
+      typeof extras.transaction_message === "string" ? extras.transaction_message : "",
+    );
+    if (balMatch) {
+      const code = String(payload?.leave_code || payload?.sc_type || type || "").trim().toUpperCase();
+      changes.push({ field: "balance", label: `${code || "Leave"} balance (hrs)`, old: balMatch[1], new: balMatch[2] });
+    }
+    const periodYear = payload?.period_year;
+    const periodMonth = payload?.period_month;
     let details;
     try {
       details = JSON.stringify({
@@ -928,6 +942,9 @@ const express = require("express");
         old_status: oldStatus,
         new_status: newStatus,
         payload,
+        operation: "update",
+        changes,
+        ...(periodYear ? { period: `${periodYear}${periodMonth ? `-${String(periodMonth).padStart(2, "0")}` : ""}` } : {}),
         ...extras,
       });
     } catch (e) {
@@ -1501,6 +1518,15 @@ const stats = {
               return acc;
             }, {}),
             updated_by: actor,
+            operation: "update",
+            changes: Object.keys(updateFields)
+              .filter((key) => String(oldRecord[key] ?? "") !== String(updateFields[key] ?? ""))
+              .map((key) => ({
+                field: key,
+                label: key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+                old: oldRecord[key] ?? null,
+                new: updateFields[key] ?? null,
+              })),
           };
           logAudit(
             { employeeNumber: actor },

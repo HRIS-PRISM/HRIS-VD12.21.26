@@ -3,6 +3,19 @@ const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+
+/** Deduction columns as saved (blank → 0), for the audit before/after. */
+const REMITTANCE_FIELDS = [
+  'liquidatingCash', 'gsisSalaryLoan', 'gsisPolicyLoan', 'gfal', 'gsisArrears',
+  'cpl', 'mpl', 'mplLite', 'emergencyLoan', 'nbc594', 'increment', 'sss',
+  'pagibig', 'pagibigFundCont', 'pagibig2', 'multiPurpLoan',
+  'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'gsl', 'rel', 'gbk',
+];
+const remittanceAuditRow = (body) => ({
+  employeeNumber: body.employeeNumber,
+  ...Object.fromEntries(REMITTANCE_FIELDS.map((f) => [f, body[f] || 0])),
+});
 
 const getFullNameSQL = () => {
   return `CONCAT_WS(' ',
@@ -447,7 +460,8 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
         }
 
         try {
-          logAudit(req.user, 'Insert', 'remittance_table', result.insertId, employeeNumber);
+          logAudit(req.user, 'Insert', 'remittance_table', result.insertId, employeeNumber,
+            auditDiff('create', null, remittanceAuditRow(req.body)));
         } catch (e) {
           console.error('Audit log error:', e);
         }
@@ -467,8 +481,9 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
   });
 });
 
-router.put('/employee-remittance/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('remittance_table', id);
   const {
     employeeNumber,
     liquidatingCash,
@@ -602,7 +617,8 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, (req, re
         }
 
         try {
-          logAudit(req.user, 'Update', 'remittance_table', id, employeeNumber);
+          logAudit(req.user, 'Update', 'remittance_table', id, employeeNumber,
+            auditDiff('update', before, remittanceAuditRow(req.body)));
         } catch (e) {
           console.error('Audit log error:', e);
         }
@@ -619,8 +635,9 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, (req, re
   });
 });
 
-router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('remittance_table', id);
   const sql = 'DELETE FROM remittance_table WHERE id = ?';
 
   db.query(sql, [id], (err, result) => {
@@ -639,7 +656,8 @@ router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, (req,
     }
 
     try {
-      logAudit(req.user, 'Delete', 'remittance_table', id, null);
+      logAudit(req.user, 'Delete', 'remittance_table', id, before?.employeeNumber || null,
+        auditDiff('delete', before, null));
     } catch (e) {
       console.error('Audit log error:', e);
     }

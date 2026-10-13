@@ -45,7 +45,17 @@ import { getUserInfo } from '../utils/auth';
 import usePageAccess from '../hooks/usePageAccess';
 import AccessDenied from './AccessDenied';
 import { useSocket } from '../contexts/SocketContext';
-import { buildDashboardAuditSentence } from '../utils/dashboardAuditFormat';
+import {
+  buildAuditDescription,
+  extractAuditChanges,
+  formatAuditChangesText,
+  formatAuditDescriptionText,
+  auditTargetName,
+  exportSourceColumns,
+  auditOutcome,
+} from '../utils/auditSentence';
+import AuditChangesCell from './AuditChangesCell';
+import AuditDescriptionCell from './AuditDescriptionCell';
 import {
   downloadStyledExcel,
   excelTimestamp,
@@ -264,6 +274,9 @@ const shouldShowAuditLogEntry = (log) => {
 };
 
 const ACTION_MAP = {
+  // Security events first so "Failed login: …" is not read as another action
+  'ACCESS DENIED': ['ACCESS DENIED'],
+  'LOGIN / LOGOUT': ['LOGIN', 'LOGGED IN', 'LOGGED OUT', 'VERIFICATION CODE'],
   DELETED: ['DELETE', 'REMOVE', 'DESTROY'],
   REVERSED: ['RESTORE', 'REVERS'],
   DEDUCTED: ['DEDUCT', 'TARDINESS'],
@@ -276,6 +289,7 @@ const ACTION_MAP = {
   APPROVED: ['APPROVE'],
   APPLIED: ['APPLIED'],
   REJECTED: ['REJECT'],
+  SUBMITTED: ['SUBMIT', 'SAVED'],
 };
 
 const normalizeAction = (action) => {
@@ -331,47 +345,35 @@ const shortActionLabel = (action) => {
   const first = words[0].toUpperCase();
   if (
     words.length >= 2 &&
-    ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE'].includes(first)
+    ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE', 'ACCESS', 'FAILED', 'LOGGED'].includes(first)
   ) {
     return `${first} ${words[1].toUpperCase()}`.slice(0, 28);
   }
   return first.slice(0, 22);
 };
 
-const formatDetailText = (text) =>
-  String(text || '—').replace(/\s*\|\s*/g, '\n');
-
-const parseAuditDetailsSafe = (raw) => {
-  if (!raw) return null;
-  if (typeof raw === 'object') return raw;
-  if (typeof raw !== 'string') return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
+/** Live socket rows lack joined names — borrow them from rows already loaded. */
+const fillNamesFromLoaded = (newLog, loaded) => {
+  const nameOf = (emp) => {
+    if (!emp) return null;
+    for (const l of loaded) {
+      if (l.employeeNumber === emp && l.actorName) return l.actorName;
+      if (l.targetEmployeeNumber === emp && l.targetName) return l.targetName;
+    }
     return null;
-  }
+  };
+  return {
+    ...newLog,
+    actorName: newLog.actorName || nameOf(newLog.employeeNumber),
+    targetName: newLog.targetName || nameOf(newLog.targetEmployeeNumber),
+  };
 };
 
-const buildLogDescription = (log) => {
-  const details = parseAuditDetailsSafe(log?.details_json) || {};
-  const txMsg =
-    typeof details.transaction_message === 'string' &&
-    details.transaction_message.trim();
-  if (txMsg) return txMsg;
-  if (details.module_type === 'dashboard') {
-    return buildDashboardAuditSentence(log);
-  }
-  const action = log?.action || 'Action';
-  const module = formatModuleName(log?.table_name);
-  const target = log?.targetEmployeeNumber
-    ? ` (Target: ${log.targetEmployeeNumber})`
-    : '';
-  return `${action} on ${module}${target}`;
-};
 
 const getActionColor = (action) => {
   if (!action) return T.accent;
   const a = action.toUpperCase();
+  if (a.includes('FAILED') || a.includes('ACCESS DENIED')) return '#c62828';
   if (['DELETE', 'REMOVE', 'DESTROY'].some((k) => a.includes(k)))
     return '#c62828';
   if (a.includes('REJECT')) return '#b91c1c';
@@ -432,6 +434,7 @@ const AuditLogs = () => {
   const [moduleFilter, setModuleFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('');
+  const [resultFilter, setResultFilter] = useState('');
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(true);
@@ -597,7 +600,11 @@ const AuditLogs = () => {
         );
 
         if (response.data && Array.isArray(response.data)) {
-          setAuditLogs(response.data.filter(shouldShowAuditLogEntry));
+          setAuditLogs(
+            response.data
+              .filter(shouldShowAuditLogEntry)
+              .map((log) => ({ ...log, targetName: auditTargetName(log) })),
+          );
         } else {
           setAuditLogs([]);
         }
@@ -626,7 +633,8 @@ const AuditLogs = () => {
       if (!shouldShowAuditLogEntry(newLog)) return;
       setAuditLogs((prev) => {
         if (prev.some((l) => l.id === newLog.id)) return prev;
-        return [newLog, ...prev];
+        const filled = fillNamesFromLoaded(newLog, prev);
+        return [{ ...filled, targetName: auditTargetName(filled) }, ...prev];
       });
     };
 
@@ -642,7 +650,7 @@ const AuditLogs = () => {
 
   useEffect(() => {
     setPage(0);
-  }, [actionFilter, moduleFilter, dateFilter, employeeFilter]);
+  }, [actionFilter, moduleFilter, dateFilter, employeeFilter, resultFilter]);
 
   const uniqueActions = useMemo(
     () =>
@@ -681,9 +689,13 @@ const AuditLogs = () => {
       const q = employeeFilter.toLowerCase().trim();
       if (q) {
         filtered = filtered.filter((log) => {
-          const actorCol = String(log.employeeNumber || '').toLowerCase();
-          const targetCol = String(log.targetEmployeeNumber || '').toLowerCase();
-          return actorCol.includes(q) || targetCol.includes(q);
+          return [
+            log.employeeNumber,
+            log.actorName,
+            log.targetEmployeeNumber,
+            log.targetName,
+            exportSourceColumns(log).ip,
+          ].some((v) => String(v || '').toLowerCase().includes(q));
         });
       }
     }
@@ -709,6 +721,10 @@ const AuditLogs = () => {
       });
     }
 
+    if (resultFilter) {
+      filtered = filtered.filter((log) => auditOutcome(log) === resultFilter);
+    }
+
     filtered.sort((a, b) => {
       const dateA = new Date(a.timestamp || 0);
       const dateB = new Date(b.timestamp || 0);
@@ -724,6 +740,7 @@ const AuditLogs = () => {
     actionFilter,
     moduleFilter,
     dateFilter,
+    resultFilter,
   ]);
 
   const pagedLogs = useMemo(() => {
@@ -780,6 +797,7 @@ const AuditLogs = () => {
       if (employeeFilter) filterParts.push(`Employee: ${employeeFilter}`);
       if (actionFilter) filterParts.push(`Action: ${actionFilter}`);
       if (moduleFilter) filterParts.push(`Module: ${formatModuleName(moduleFilter)}`);
+      if (resultFilter) filterParts.push(`Result: ${resultFilter}`);
       if (dateFilter) filterParts.push(`Date: ${dateFilter}`);
 
       downloadStyledExcel({
@@ -795,19 +813,30 @@ const AuditLogs = () => {
         filtersLabel: filterParts.length ? filterParts.join(' | ') : 'None',
         columns: [
           { key: 'when', header: 'When', width: 130, kind: 'mono' },
+          { key: 'employeeName', header: 'Employee', width: 160 },
           { key: 'employeeNumber', header: 'Employee No.', width: 110, kind: 'mono' },
           { key: 'action', header: 'Action', width: 120, kind: 'action' },
           { key: 'module', header: 'Module', width: 150 },
-          { key: 'target', header: 'Target', width: 110, kind: 'mono' },
-          { key: 'description', header: 'Description', width: 460, kind: 'wrap' },
+          { key: 'targetName', header: 'Target', width: 150 },
+          { key: 'target', header: 'Target Emp. No.', width: 110, kind: 'mono' },
+          { key: 'changes', header: 'Changes (Before → After)', width: 300, kind: 'wrap' },
+          { key: 'description', header: 'Description', width: 400, kind: 'wrap' },
+          { key: 'result', header: 'Result', width: 140 },
+          { key: 'endpoint', header: 'Endpoint', width: 220, kind: 'mono' },
+          { key: 'ip', header: 'IP Address', width: 120, kind: 'mono' },
+          { key: 'device', header: 'Device', width: 160 },
         ],
         rows: filteredLogs.map((log) => ({
           when: formatTimestamp(log.timestamp || log.created_at),
+          employeeName: log.actorName || '—',
           employeeNumber: log.employeeNumber || '—',
           action: shortActionLabel(log.action),
           module: formatModuleName(log.table_name),
+          targetName: log.targetName || '—',
           target: log.targetEmployeeNumber || '—',
-          description: formatDetailText(buildLogDescription(log)),
+          changes: formatAuditChangesText(extractAuditChanges(log)) || '—',
+          description: formatAuditDescriptionText(buildAuditDescription(log)),
+          ...exportSourceColumns(log),
         })),
       });
       setToast({ message: 'Export downloaded', type: 'success' });
@@ -1308,7 +1337,7 @@ const AuditLogs = () => {
             />
             <FieldInput
               size="small"
-              placeholder="Search employee #…"
+              placeholder="Search employee #, name or IP…"
               value={employeeFilter}
               onChange={(e) => setEmployeeFilter(e.target.value)}
               sx={{ minWidth: 160, flex: 1, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
@@ -1351,6 +1380,18 @@ const AuditLogs = () => {
               ))}
             </FieldInput>
             <FieldInput
+              select
+              size="small"
+              value={resultFilter}
+              onChange={(e) => setResultFilter(e.target.value)}
+              sx={{ minWidth: 130, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
+            >
+              <MenuItem value="">All Results</MenuItem>
+              <MenuItem value="success">Successful</MenuItem>
+              <MenuItem value="failed">Failed</MenuItem>
+              <MenuItem value="denied">Access denied</MenuItem>
+            </FieldInput>
+            <FieldInput
               type="date"
               size="small"
               value={dateFilter}
@@ -1388,18 +1429,19 @@ const AuditLogs = () => {
                 sx={{
                   width: '100%',
                   tableLayout: 'fixed',
-                  minWidth: 900,
+                  minWidth: 1100,
                 }}
               >
                 <TableHead>
                   <TableRow>
                     {[
-                      { label: 'When', w: '12%' },
-                      { label: 'Employee', w: '12%' },
-                      { label: 'Action', w: '13%' },
-                      { label: 'Module', w: '15%' },
-                      { label: 'Target', w: '12%' },
-                      { label: 'Description', w: '36%' },
+                      { label: 'When', w: '9%' },
+                      { label: 'Employee', w: '13%' },
+                      { label: 'Action', w: '9%' },
+                      { label: 'Module', w: '11%' },
+                      { label: 'Target', w: '13%' },
+                      { label: 'Changes', w: '19%' },
+                      { label: 'Description', w: '26%' },
                     ].map((h) => (
                       <TableCell key={h.label} sx={{ ...headCellSx, width: h.w }}>
                         {h.label}
@@ -1410,7 +1452,7 @@ const AuditLogs = () => {
                 <TableBody>
                   {pagedLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} align="center" sx={{ py: 8 }}>
+                      <TableCell colSpan={7} align="center" sx={{ py: 8 }}>
                         <History
                           sx={{
                             fontSize: 40,
@@ -1439,7 +1481,7 @@ const AuditLogs = () => {
                   ) : (
                     pagedLogs.map((log) => {
                       const actionColor = getActionColor(log.action);
-                      const description = buildLogDescription(log);
+                      const description = buildAuditDescription(log);
                       const actionLabel = shortActionLabel(log.action);
                       const { date, time } = formatTimestampParts(
                         log.timestamp || log.created_at,
@@ -1483,10 +1525,23 @@ const AuditLogs = () => {
                           <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
                             <Typography
                               sx={{
-                                fontFamily: "'JetBrains Mono', monospace",
-                                fontSize: '0.75rem',
                                 fontWeight: 600,
+                                fontSize: '0.8rem',
                                 color: T.text,
+                                lineHeight: 1.2,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={log.actorName || ''}
+                            >
+                              {log.actorName || '—'}
+                            </Typography>
+                            <Typography
+                              sx={{
+                                fontFamily: "'JetBrains Mono', monospace",
+                                fontSize: '0.65rem',
+                                color: T.faint,
                               }}
                             >
                               #{log.employeeNumber || '—'}
@@ -1536,32 +1591,41 @@ const AuditLogs = () => {
                             </Typography>
                           </TableCell>
                           <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            {log.targetName ? (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.78rem',
+                                  color: T.text,
+                                  lineHeight: 1.2,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={log.targetName}
+                              >
+                                {log.targetName}
+                              </Typography>
+                            ) : null}
                             <Typography
                               sx={{
                                 fontFamily: "'JetBrains Mono', monospace",
-                                fontSize: '0.72rem',
-                                color: T.muted,
+                                fontSize: log.targetName ? '0.65rem' : '0.72rem',
+                                color: log.targetName ? T.faint : T.muted,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                               }}
-                              title={log.targetEmployeeNumber || ''}
                             >
-                              {log.targetEmployeeNumber || '—'}
+                              {log.targetEmployeeNumber
+                                ? `#${log.targetEmployeeNumber}`
+                                : '—'}
                             </Typography>
                           </TableCell>
                           <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
-                            <Typography
-                              sx={{
-                                fontSize: '0.75rem',
-                                color: T.muted,
-                                lineHeight: 1.45,
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                              }}
-                            >
-                              {formatDetailText(description)}
-                            </Typography>
+                            <AuditChangesCell changes={extractAuditChanges(log)} />
+                          </TableCell>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            <AuditDescriptionCell description={description} />
                           </TableCell>
                         </TableRow>
                       );

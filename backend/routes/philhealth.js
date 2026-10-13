@@ -4,6 +4,7 @@ const db = require('../db');
 const jwt = require('jsonwebtoken');
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { logAudit, authenticateToken, requireAdmin } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 const getActorEmployeeNumber = (req, fallback = null) => {
   if (req.user?.employeeNumber) return String(req.user.employeeNumber);
@@ -30,7 +31,8 @@ router.post('/api/philhealth', authenticateToken, requireAdmin, (req, res) => {
       logAudit({ employeeNumber: getActorEmployeeNumber(req, employeeNumber) }, 'Insert Failed', 'philhealth', null, employeeNumber);
       return res.status(500).json({ error: err.message });
     }
-    logAudit({ employeeNumber: getActorEmployeeNumber(req, employeeNumber) }, 'Insert', 'philhealth', results.insertId, employeeNumber);
+    logAudit({ employeeNumber: getActorEmployeeNumber(req, employeeNumber) }, 'Insert', 'philhealth', results.insertId, employeeNumber,
+      auditDiff('create', null, { employeeNumber, PhilHealthContribution }));
     notifyPayrollChanged('created', {
       module: 'philhealth',
       employeeNumber,
@@ -52,9 +54,10 @@ router.get('/api/philhealth', authenticateToken, requireAdmin, (req, res) => {
 });
 
 // PUT: Update PhilHealth contribution
-router.put('/api/philhealth/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/api/philhealth/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { employeeNumber, PhilHealthContribution } = req.body;
+  const before = await fetchAuditRow('philhealth', id);
 
   const query =
     'UPDATE philhealth SET employeeNumber = ?, PhilHealthContribution = ? WHERE id = ?';
@@ -69,7 +72,8 @@ router.put('/api/philhealth/:id', authenticateToken, requireAdmin, (req, res) =>
       if (results.affectedRows === 0) {
         return res.status(404).json({ message: 'Contribution not found' });
       }
-      logAudit({ employeeNumber: getActorEmployeeNumber(req, employeeNumber) }, 'Update', 'philhealth', id, employeeNumber);
+      logAudit({ employeeNumber: getActorEmployeeNumber(req, employeeNumber) }, 'Update', 'philhealth', id, employeeNumber,
+        auditDiff('update', before, { employeeNumber, PhilHealthContribution }));
       notifyPayrollChanged('updated', {
         module: 'philhealth',
         id,
@@ -81,8 +85,9 @@ router.put('/api/philhealth/:id', authenticateToken, requireAdmin, (req, res) =>
 });
 
 // DELETE: Delete PhilHealth contribution
-router.delete('/api/philhealth/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/api/philhealth/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('philhealth', id);
 
   const query = 'DELETE FROM philhealth WHERE id = ?';
   db.query(query, [id], (err, results) => {
@@ -93,7 +98,8 @@ router.delete('/api/philhealth/:id', authenticateToken, requireAdmin, (req, res)
     if (results.affectedRows === 0) {
       return res.status(404).json({ message: 'Contribution not found' });
     }
-    logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete', 'philhealth', id, null);
+    logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete', 'philhealth', id, before?.employeeNumber || null,
+      auditDiff('delete', before, null));
     notifyPayrollChanged('deleted', { module: 'philhealth', id });
     res.json({ message: 'PhilHealth contribution deleted successfully' });
   });

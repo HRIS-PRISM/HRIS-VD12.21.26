@@ -5,6 +5,32 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const transporter = require('../config/email');
 const { twoFACodes } = require('../utils/verificationCodes');
+const { logAudit, authenticateToken } = require('../middleware/auth');
+
+/** Sign-in events for the audit trail (never the password or code itself). */
+const auditAuth = (employeeNumber, action, outcome, extra = {}) => {
+  try {
+    logAudit(
+      { employeeNumber: employeeNumber ? String(employeeNumber) : null },
+      action,
+      'Authentication',
+      null,
+      employeeNumber ? String(employeeNumber) : null,
+      { outcome, ...extra },
+    );
+  } catch (e) {
+    console.error('[auth] audit error:', e.message);
+  }
+};
+
+/** Employee number behind an email (2FA steps only send the email). */
+const employeeNumberForEmail = (email) =>
+  new Promise((resolve) => {
+    if (!email) return resolve(null);
+    db.query('SELECT employeeNumber FROM users WHERE email = ? LIMIT 1', [email], (err, rows) =>
+      resolve(err || !rows?.length ? null : rows[0].employeeNumber),
+    );
+  });
 
 // LOGIN
 router.post('/login', (req, res) => {
@@ -28,13 +54,18 @@ router.post('/login', (req, res) => {
 
   db.query(query, [employeeNumber], async (err, result) => {
     if (err) return res.status(500).send(err);
-    if (result.length === 0)
+    if (result.length === 0) {
+      auditAuth(employeeNumber, 'Failed login: unknown employee number', 'failed');
       return res.status(400).send({ message: 'User not found' });
+    }
 
     const user = result[0];
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch)
+    if (!isMatch) {
+      auditAuth(user.employeeNumber, 'Failed login: wrong password', 'failed');
       return res.status(400).send({ message: 'Invalid credentials' });
+    }
+    auditAuth(user.employeeNumber, 'Login password verified', 'success');
 
     res.status(200).send({
       email: user.email,
@@ -164,9 +195,11 @@ router.post('/send-2fa-code', async (req, res) => {
                 </div>
               `,
             });
+            auditAuth(employeeNumber, 'Sent login verification code', 'success');
             res.json({ message: 'Verification code sent' });
           } catch (err) {
             console.error('Email send error:', err);
+            auditAuth(employeeNumber, 'Failed to send login verification code', 'failed');
             res.status(500).json({ error: 'Failed to send email' });
           }
         });
@@ -176,11 +209,13 @@ router.post('/send-2fa-code', async (req, res) => {
 });
 
 // Verify 2FA code
-router.post('/verify-2fa-code', (req, res) => {
+router.post('/verify-2fa-code', async (req, res) => {
   const { email, code } = req.body;
   const record = twoFACodes[email];
+  const emp = await employeeNumberForEmail(email);
 
   if (!record) {
+    auditAuth(emp, 'Failed verification code: no code requested', 'failed');
     return res
       .status(400)
       .json({ error: 'No code found. Please request again.' });
@@ -188,16 +223,35 @@ router.post('/verify-2fa-code', (req, res) => {
 
   if (Date.now() > record.expiresAt) {
     delete twoFACodes[email];
+    auditAuth(emp, 'Failed verification code: expired', 'failed');
     return res
       .status(400)
       .json({ error: 'Code expired. Please request a new one.' });
   }
 
   if (record.code !== code) {
+    auditAuth(emp, 'Failed verification code: wrong code', 'failed');
     return res.status(400).json({ error: 'Invalid code' });
   }
 
+  auditAuth(emp, 'Verification code accepted', 'success');
   res.json({ verified: true });
+});
+
+// LOGOUT — closes the session row and records the sign-out
+router.post('/logout', authenticateToken, (req, res) => {
+  const token = String(req.headers.authorization || '').split(' ')[1] || null;
+  const emp = req.user?.employeeNumber || null;
+  db.query(
+    'UPDATE auth_sessions SET is_active = 0, last_activity = NOW() WHERE session_token = ?',
+    [token],
+    (err) => {
+      if (err) console.error('[auth] logout session update:', err.message);
+      const idle = String(req.body?.reason || '') === 'idle-timeout';
+      auditAuth(emp, idle ? 'Logged out (session timed out from inactivity)' : 'Logged out', 'success');
+      res.json({ ok: true });
+    },
+  );
 });
 
 // Complete 2FA login
@@ -227,6 +281,7 @@ router.post('/complete-2fa-login', (req, res) => {
     }
 
     if (result.length === 0) {
+      auditAuth(employeeNumber, 'Failed login: account not found for this email', 'failed');
       return res.status(404).json({ error: 'User not found' });
     }
 
@@ -345,6 +400,7 @@ router.post('/complete-2fa-login', (req, res) => {
       );
     }
 
+    auditAuth(user.employeeNumber, 'Logged in', 'success', { role: user.role });
     res.json({
       token,
       role: user.role,

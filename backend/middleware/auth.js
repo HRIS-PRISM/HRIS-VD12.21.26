@@ -5,6 +5,7 @@ const {
   broadcastNewAdminActionTrail,
 } = require('../socket/socketService');
 const { PAGE_ACCESS_ACTIVE_SQL } = require('../utils/pageAccess');
+const { sourceFor, noteAudited } = require('../utils/auditRequestContext');
 const {
   resolveCanonicalEmployeeNumber,
   fetchSupervisorDepartments,
@@ -98,6 +99,10 @@ const ADMIN_TRAIL_INCLUDE = [
   'adjust',
   'transfer',
   'carr', // carry, carried
+  // System-wide request capture (utils/auditRequestContext): "Submitted …", "Access denied: …"
+  'submit',
+  'access denied:',
+  'saved',
 ];
 
 function shouldTrailAdminAction(action, tableName = '') {
@@ -503,25 +508,48 @@ function logAudit(
       ? String(user.role).toLowerCase()
       : null;
 
+  // record_id holds numeric ids only; a period ("2026-10-01 to 2026-10-31") or other
+  // reference is kept as text in details.record_ref instead of being cut to "2026".
   let safeRecordId = null;
+  let recordRef = null;
   if (recordId !== undefined && recordId !== null && recordId !== '') {
-    const n =
-      typeof recordId === 'bigint' ? Number(recordId) : parseInt(recordId, 10);
-    if (Number.isFinite(n) && n > 0) safeRecordId = n;
+    const raw = typeof recordId === 'bigint' ? String(recordId) : String(recordId).trim();
+    if (/^\d+$/.test(raw) && Number(raw) > 0 && Number(raw) <= 2147483647) safeRecordId = Number(raw);
+    else recordRef = raw.slice(0, 200);
   }
 
-  let detailsJson = null;
+  // Every entry records where it came from (IP + device) for the security trail
+  let detailsObj = null;
   if (details != null) {
     if (typeof details === 'string') {
-      detailsJson = details;
-    } else {
       try {
-        detailsJson = JSON.stringify(details);
-      } catch (e) {
-        detailsJson = JSON.stringify({
-          error: 'Failed to serialize audit details',
-        });
+        const parsed = JSON.parse(details);
+        detailsObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { message: details };
+      } catch {
+        detailsObj = { message: details };
       }
+    } else if (typeof details === 'object') {
+      detailsObj = Array.isArray(details) ? { items: details } : { ...details };
+    }
+  }
+  const source = sourceFor(employeeNumber);
+  if (source || recordRef) {
+    detailsObj = {
+      ...(detailsObj || {}),
+      ...(recordRef && detailsObj?.record_ref == null ? { record_ref: recordRef } : {}),
+      ...(source && !detailsObj?._source ? { _source: source } : {}),
+    };
+  }
+  noteAudited(employeeNumber);
+
+  let detailsJson = null;
+  if (detailsObj != null) {
+    try {
+      detailsJson = JSON.stringify(detailsObj);
+    } catch (e) {
+      detailsJson = JSON.stringify({
+        error: 'Failed to serialize audit details',
+      });
     }
   }
 

@@ -7,6 +7,29 @@
     getLatestAttendanceRecordInfo,
   } = require('../socket/attendanceRecordInfoSocketApi');
   const { logAudit } = require('../middleware/auth');
+  const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+
+  /** Overall attendance totals worth showing before → after (the big JSON columns are left out). */
+  const OVERALL_AUDIT_LABELS = {
+    overallRenderedOfficialTime: 'Rendered (official time)',
+    overallRenderedOfficialTimeTardiness: 'Tardiness (official time)',
+    overallTotalOfficialSchedule: 'Official schedule total',
+    totalRenderedTimeMorning: 'Rendered morning',
+    totalRenderedTimeAfternoon: 'Rendered afternoon',
+    totalRenderedHonorarium: 'Rendered honorarium',
+    totalRenderedServiceCredit: 'Rendered service credit',
+    totalRenderedOvertime: 'Rendered overtime',
+    absentDays: 'Absent days',
+    halfDays: 'Half days',
+    absentTime: 'Absent time',
+    halfDayShortfallTime: 'Half-day shortfall',
+    lateTotalTime: 'Late total',
+    absentDates: 'Absent dates',
+    halfDayDates: 'Half-day dates',
+    computation_module_type: 'Computation',
+    edit_remarks: 'Edit remarks',
+  };
+  const OVERALL_AUDIT_FIELDS = Object.keys(OVERALL_AUDIT_LABELS);
   const { syncAggregatedDeviceDays } = require('../services/deviceAttendanceSyncService');
 
   function authenticateToken(req, res, next) {
@@ -711,8 +734,9 @@
   router.post('/api/update-attendance', authenticateToken, (req, res) => {
     const { records } = req.body;
 
-    const promises = records.map((record) => {
+    const promises = records.map(async (record) => {
       const sql = `UPDATE attendancerecord SET timeIN = ?, breaktimeIN = ?, breaktimeOUT = ?, timeOUT = ? WHERE id = ?`;
+      const before = await fetchAuditRow('attendancerecord', record.id);
       return new Promise((resolve, reject) => {
         db.query(
           sql,
@@ -725,12 +749,20 @@
           ],
           (err) => {
             if (err) return reject(err);
+            const audit = auditDiff('update', before, {
+              timeIN: record.timeIN,
+              breaktimeIN: record.breaktimeIN,
+              breaktimeOUT: record.breaktimeOUT,
+              timeOUT: record.timeOUT,
+            });
+            const day = before?.date || record.date || null;
             logAudit(
               req.user,
               'update',
               'Attendance Module',
               record.id,
               record.personID,
+              { ...audit, changes: audit.changes.map((c) => ({ ...c, date: day })) },
             );
             resolve();
           },
@@ -1067,12 +1099,19 @@
             results.find(
               (r) => r.personID === record.personID && r.date === record.date,
             ).status = 'saved';
+            const audit = auditDiff('create', null, {
+              timeIN: record.timeIN,
+              breaktimeIN: record.breaktimeIN,
+              breaktimeOUT: record.breaktimeOUT,
+              timeOUT: record.timeOUT,
+            });
             logAudit(
               req.user,
               'create',
               'Attendance Management',
               record.date,
               record.personID,
+              { ...audit, changes: audit.changes.map((c) => ({ ...c, date: record.date })) },
             );
           });
           return { results, saved: toInsert };
@@ -2005,7 +2044,11 @@
       }
 
       const existingId = await findOverallByExactPeriod(pid, sd, ed);
+      const overallAfter = Object.fromEntries(
+        OVERALL_AUDIT_FIELDS.filter((f) => f !== 'edit_remarks').map((f) => [f, req.body[f] ?? null]),
+      );
       if (existingId) {
+        const overallBefore = await fetchAuditRow('overall_attendance_record', existingId);
         await new Promise((resolve, reject) => {
           db.query(
             `UPDATE overall_attendance_record SET
@@ -2072,6 +2115,10 @@
           'Attendance Module (Non-Teaching/30hrs/40hrs)',
           `${sd} to ${ed}`,
           pid,
+          auditDiff('update', overallBefore, overallAfter, {
+            labels: OVERALL_AUDIT_LABELS,
+            extra: { period_start: sd, period_end: ed },
+          }),
         );
         notifyAttendanceChanged('overall-updated', {
           scope: 'overall_attendance_record',
@@ -2144,6 +2191,10 @@
         'Attendance Module (Non-Teaching/30hrs/40hrs)',
         `${sd} to ${ed}`,
         pid,
+        auditDiff('create', null, overallAfter, {
+          labels: OVERALL_AUDIT_LABELS,
+          extra: { period_start: sd, period_end: ed },
+        }),
       );
       notifyAttendanceChanged('overall-created', {
         scope: 'overall_attendance_record',
@@ -2427,7 +2478,8 @@
   router.put(
     '/api/overall_attendance_record/:id',
     authenticateToken,
-    (req, res) => {
+    async (req, res) => {
+      const overallBefore = await fetchAuditRow('overall_attendance_record', req.params.id);
       const {
         personID, startDate, endDate,
         totalRenderedTimeMorning, totalRenderedTimeMorningTardiness,
@@ -2542,7 +2594,21 @@
                 'AttendanceSummary',
                 `${startDate} to ${endDate}`,
                 personID,
-                remark ? { remarks: remark } : null,
+                auditDiff(
+                  'update',
+                  overallBefore,
+                  Object.fromEntries(
+                    OVERALL_AUDIT_FIELDS.filter((f) => f !== 'edit_remarks' && f in req.body).map((f) => [f, req.body[f] ?? null]),
+                  ),
+                  {
+                    labels: OVERALL_AUDIT_LABELS,
+                    extra: {
+                      ...(remark ? { remarks: remark } : {}),
+                      period_start: startDate,
+                      period_end: endDate,
+                    },
+                  },
+                ),
               );
               notifyAttendanceChanged('overall-updated', {
                 scope: 'overall_attendance_record',
@@ -2560,8 +2626,9 @@
   router.delete(
     '/api/overall_attendance_record/:id/:personID',
     authenticateToken,
-    (req, res) => {
+    async (req, res) => {
       const { id, personID } = req.params;
+      const overallBefore = await fetchAuditRow('overall_attendance_record', id);
 
       const query = `DELETE FROM overall_attendance_record WHERE id = ? AND personID = ?`;
 
@@ -2582,6 +2649,15 @@
           'AttendanceSummary',
           id,
           personID,
+          auditDiff(
+            'delete',
+            overallBefore &&
+              Object.fromEntries(
+                ['startDate', 'endDate', ...OVERALL_AUDIT_FIELDS].map((f) => [f, overallBefore[f] ?? null]),
+              ),
+            null,
+            { labels: { startDate: 'Period start', endDate: 'Period end', ...OVERALL_AUDIT_LABELS } },
+          ),
         );
         notifyAttendanceChanged('overall-deleted', {
           scope: 'overall_attendance_record',

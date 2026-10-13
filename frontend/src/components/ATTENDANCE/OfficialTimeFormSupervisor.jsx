@@ -18,8 +18,6 @@
 
 import API_BASE_URL from "../../apiConfig";
 import {
-  logOfficialTimeAdd,
-  logOfficialTimeEdit,
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
 import { normalizeRole } from "../../utils/pageAccessUtils";
@@ -2384,7 +2382,6 @@ const handleSelectChangedEmployee = useCallback((emp) => {
       setLastSaved(new Date());
       showToast("Official time saved successfully.");
       setShowScheduleModal(false);
-      logOfficialTimeAdd({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: draftStartDate, periodEnd: draftEndDate, academicYear: academicYearForBackend });
       const res = await axios.get(`${API_BASE_URL}/officialtimetable/${employeeID}`, officialTimeGetConfig(true));
       const allRows = res.data || [];
       stampServerRecords(allRows);
@@ -2439,7 +2436,6 @@ const handleSelectChangedEmployee = useCallback((emp) => {
         getAuthHeaders(),
       );
       showToast("Schedule updated successfully.");
-      logOfficialTimeEdit({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: normalizeDateStr(viewScheduleInfo.startDate), periodEnd: newEndDate || normalizeDateStr(viewScheduleInfo.endDate) });
       setIsEditingViewSchedule(false);
       setEditViewRecords([]);
       setEditViewEndDate("");

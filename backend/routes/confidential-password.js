@@ -61,7 +61,11 @@ router.post('/api/confidential-password', authenticateToken, requireSuperAdmin, 
 
           // Log audit
           try {
-            logAudit(req.user, 'Update', 'confidential_password', results[0].id, null);
+            // The password itself is never written to the audit trail — only that it changed
+            logAudit(req.user, 'Update', 'confidential_password', results[0].id, null, {
+              operation: 'update',
+              changes: [{ field: 'password', label: 'Confidential password', old: '••••••', new: '•••••• (changed)' }],
+            });
           } catch (e) {
             console.error('Audit log error:', e);
           }
@@ -82,7 +86,10 @@ router.post('/api/confidential-password', authenticateToken, requireSuperAdmin, 
 
           // Log audit
           try {
-            logAudit(req.user, 'Create', 'confidential_password', insertResult.insertId, null);
+            logAudit(req.user, 'Create', 'confidential_password', insertResult.insertId, null, {
+              operation: 'create',
+              changes: [{ field: 'password', label: 'Confidential password', old: null, new: '•••••• (set)' }],
+            });
           } catch (e) {
             console.error('Audit log error:', e);
           }

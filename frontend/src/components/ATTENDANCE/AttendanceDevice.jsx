@@ -106,7 +106,7 @@ import {
   attendanceMainPanelHeightSx,
   useAttendanceCompactPage,
   filterPanelScrollSx,
-  AttendanceFilterStickyFooter,
+  AttendanceFilterFooter,
 } from './attendanceFilterLayout';
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
 import AttendancePunchStatusSidebar from './AttendancePunchStatusSidebar';
@@ -2557,6 +2557,7 @@ const goToComputationModule = async (selectedComputationType) => {
 
   // ─── Left panel content — compact, no scroll ──────────────────────────
   const renderLeftPanel = () => (
+    <>
     <Box sx={filterPanelScrollSx}>
       {/* View Mode toggle */}
       <FormSectionLabel icon={People}>View Mode</FormSectionLabel>
@@ -2797,9 +2798,10 @@ const goToComputationModule = async (selectedComputationType) => {
           </Box>
         </Box>
       )}
+    </Box>
 
       {viewMode === 'single' && (
-        <AttendanceFilterStickyFooter>
+        <AttendanceFilterFooter>
           <Button
             variant="contained"
             fullWidth
@@ -2819,9 +2821,9 @@ const goToComputationModule = async (selectedComputationType) => {
           >
             Fetch Records
           </Button>
-        </AttendanceFilterStickyFooter>
+        </AttendanceFilterFooter>
       )}
-    </Box>
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────

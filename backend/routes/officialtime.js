@@ -10,7 +10,8 @@ let express,
   xlsx,
   fs,
   fillExemptAttendance,
-  notifyAttendanceChanged;
+  notifyAttendanceChanged,
+  diffRows;
 try {
   express = require("express");
   router = express.Router();
@@ -21,6 +22,7 @@ try {
   ({ notifyAttendanceChanged } = require("../socket/socketService"));
   xlsx = require("xlsx");
   fs = require("fs");
+  ({ diffRows } = require("../utils/auditChanges"));
 } catch (depErr) {
   console.error(
     "[officialtime] FATAL: Failed to load dependency —",
@@ -36,6 +38,66 @@ try {
   module.exports = fallback;
   return;
 }
+
+// ── Audit: per-day before → after of a schedule ──────────────────────────────
+const OT_AUDIT_LABELS = {
+  officialTimeIN: "Time IN",
+  officialBreaktimeIN: "Break IN",
+  officialBreaktimeOUT: "Break OUT",
+  officialTimeOUT: "Time OUT",
+  officialHonorariumTimeIN: "Honorarium IN",
+  officialHonorariumTimeOUT: "Honorarium OUT",
+  officialServiceCreditTimeIN: "Service Credit IN",
+  officialServiceCreditTimeOUT: "Service Credit OUT",
+  officialOverTimeIN: "Overtime IN",
+  officialOverTimeOUT: "Overtime OUT",
+  breaktime: "Breaktime",
+};
+const OT_AUDIT_FIELDS = Object.keys(OT_AUDIT_LABELS);
+
+/** Rows of one schedule (any shape with .day + time fields) → { Monday: {…}, … } */
+const scheduleByDay = (rows) => {
+  const out = {};
+  (rows || []).forEach((r) => {
+    if (!r || !r.day) return;
+    out[r.day] = Object.fromEntries(OT_AUDIT_FIELDS.map((f) => [f, r[f] ?? null]));
+  });
+  return out;
+};
+
+/** "Monday · Time IN: 8:00 AM → 7:30 AM" style changes between two schedules. */
+const scheduleAuditChanges = (beforeRows, afterRows, period = {}) => {
+  const before = scheduleByDay(beforeRows);
+  const after = scheduleByDay(afterRows);
+  const days = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort(
+    (a, b) => DAYS_ORDER.indexOf(a) - DAYS_ORDER.indexOf(b),
+  );
+  const changes = [];
+  if (period.before || period.after) {
+    changes.push(
+      ...diffRows(period.before ? "update" : "create", period.before || null, period.after || {}, {
+        labels: { startDate: "Start date", endDate: "End date" },
+      }),
+    );
+  }
+  days.forEach((day) => {
+    const op = !before[day] ? "create" : !after[day] ? "delete" : "update";
+    diffRows(op, before[day] || null, after[day] || null, { labels: OT_AUDIT_LABELS }).forEach(
+      (c) => changes.push({ ...c, label: `${day} · ${c.label}` }),
+    );
+  });
+  return changes;
+};
+
+/** Active schedule rows for an employee (or one period), for the "before" snapshot. */
+const fetchScheduleRows = (employeeID, where = "status = 'active'", params = []) =>
+  new Promise((resolve) => {
+    db.query(
+      `SELECT * FROM officialtime WHERE employeeID = ? AND ${where}`,
+      [employeeID, ...params],
+      (err, rows) => resolve(err ? [] : rows || []),
+    );
+  });
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // #15: 10 MB hard cap
@@ -1545,6 +1607,9 @@ router.post("/officialtimetable", authenticateToken, async (req, res) => {
     r.breaktime ?? null,
   ]);
 
+  // Audit "before": the schedule this save replaces (it is set inactive below)
+  const previousSchedule = await fetchScheduleRows(employeeID);
+
   let conn;
   // #1: Transaction
   try {
@@ -1568,6 +1633,22 @@ router.post("/officialtimetable", authenticateToken, async (req, res) => {
       [values],
     );
     await commitTransaction(conn);
+
+    try {
+      const prev = previousSchedule[0];
+      logAudit(req.user, "Saved official time schedule", "Official Time", null, employeeID, {
+        operation: previousSchedule.length ? "update" : "create",
+        period_start: normDate(startDate),
+        period_end: normDate(endDate),
+        academic_year: academicYearVal,
+        changes: scheduleAuditChanges(previousSchedule, records, {
+          before: prev ? { startDate: normDate(prev.startDate), endDate: normDate(prev.endDate) } : null,
+          after: { startDate: normDate(startDate), endDate: normDate(endDate) },
+        }),
+      });
+    } catch (e) {
+      console.error("Audit log error:", e);
+    }
 
     if (saveSupervisorHistory === true) {
       try {
@@ -4038,6 +4119,12 @@ router.delete(
         });
       }
 
+      const deletedSchedule = await fetchScheduleRows(
+        employeeID,
+        `DATE(startDate) = ? AND DATE(endDate) = ?${isAdminBypass ? "" : " AND LOWER(status) = 'inactive'"}`,
+        [startDate, endDate],
+      );
+
       const result = await new Promise((resolve, reject) => {
         db.query(
           `DELETE FROM officialtime
@@ -4063,18 +4150,25 @@ router.delete(
           "Delete",
           "Official Time",
           employeeID,
-          null,
-          buildOfficialTimeActionAuditDetails({
-            source: "delete-inactive-schedule",
-            employeeID,
-            affectedEmployeeNumbers: [employeeID],
-            startDate,
-            endDate,
-            rowCount: deletedCount,
-            notes: activeCount > 0
-              ? "Deleted ACTIVE official time period (admin)"
-              : "Deleted inactive official time period",
-          }),
+          employeeID,
+          {
+            ...buildOfficialTimeActionAuditDetails({
+              source: "delete-inactive-schedule",
+              employeeID,
+              affectedEmployeeNumbers: [employeeID],
+              startDate,
+              endDate,
+              rowCount: deletedCount,
+              notes: activeCount > 0
+                ? "Deleted ACTIVE official time period (admin)"
+                : "Deleted inactive official time period",
+            }),
+            operation: "delete",
+            changes: scheduleAuditChanges(deletedSchedule, [], {
+              before: { startDate, endDate },
+              after: { startDate: null, endDate: null },
+            }),
+          },
         );
       } catch (e) {
         console.error("Audit log error:", e);
@@ -4250,6 +4344,12 @@ router.put(
         }
       }
 
+      const scheduleBefore = await fetchScheduleRows(
+        employeeID,
+        `startDate = ? AND endDate = ?${statusClause}`,
+        [lookupStartDate, lookupEndDate],
+      );
+
       let updatedCount = 0;
       for (const r of records) {
         const result = await new Promise((resolve, reject) => {
@@ -4285,6 +4385,28 @@ router.put(
         return res.status(404).json({
           message: `No active rows were updated for employee ${employeeID}. Ensure the selected schedule still exists and is active.`,
         });
+      }
+
+      try {
+        logAudit(req.user, "Edited official time schedule", "Official Time", null, employeeID, {
+          operation: "update",
+          period_start: normalizedStartDate,
+          period_end: normalizedEndDate,
+          changes: scheduleAuditChanges(
+            scheduleBefore,
+            // Days not in this edit keep their old times
+            [
+              ...scheduleBefore.filter((b) => !records.some((r) => r.day === b.day)),
+              ...records,
+            ],
+            {
+              before: { startDate: lookupStartDate, endDate: lookupEndDate },
+              after: { startDate: normalizedStartDate, endDate: normalizedEndDate },
+            },
+          ),
+        });
+      } catch (e) {
+        console.error("Audit log error:", e);
       }
 
       if (saveSupervisorHistory === true) {
@@ -4665,6 +4787,13 @@ router.post("/officialtime/patterns", authenticateToken, async (req, res) => {
     try {
       logAudit(req.user, "Create", "official_time_patterns", result.insertId, null, {
         name: value.name,
+        operation: "create",
+        changes: diffRows("create", null, {
+          name: value.name,
+          days: value.days.join(", "),
+          time_in: value.timeIn,
+          time_out: value.timeOut,
+        }),
       });
     } catch {
       /* audit is best-effort */
@@ -4723,7 +4852,23 @@ router.delete("/officialtime/patterns/:id", authenticateToken, async (req, res) 
     if (!row) return res.status(404).json({ error: "Pattern not found." });
     await patternQuery("DELETE FROM official_time_patterns WHERE id = ?", [id]);
     try {
-      logAudit(req.user, "Delete", "official_time_patterns", id, null, { name: row.name });
+      logAudit(req.user, "Delete", "official_time_patterns", id, null, {
+        name: row.name,
+        operation: "delete",
+        changes: diffRows("delete", {
+          name: row.name,
+          days: (() => {
+            try {
+              const d = JSON.parse(row.days);
+              return Array.isArray(d) ? d.join(", ") : row.days;
+            } catch {
+              return row.days;
+            }
+          })(),
+          time_in: row.time_in,
+          time_out: row.time_out,
+        }, null),
+      });
     } catch {
       /* audit is best-effort */
     }
