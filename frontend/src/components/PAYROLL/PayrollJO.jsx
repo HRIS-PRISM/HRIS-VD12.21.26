@@ -1,6 +1,7 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
   Table,
@@ -246,6 +247,7 @@ const ExcelTableCell = ({ children, ...props }) => (
 
 const PayrollJO = () => {
   const { settings } = useSystemSettings();
+  const navigate = useNavigate();
 
   const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo');
 
@@ -365,13 +367,15 @@ const PayrollJO = () => {
     minutes,
     sss,
     pagibig,
+    philhealth,
   ) => {
     const totalDeduction = computeTotalDeduction(ratePerDay, hours, minutes);
     return (
       (parseFloat(grossAmount) || 0) -
       totalDeduction -
       (parseFloat(sss) || 0) -
-      (parseFloat(pagibig) || 0)
+      (parseFloat(pagibig) || 0) -
+      (parseFloat(philhealth) || 0)
     );
   };
   const formatCurrency = (amount) =>
@@ -495,6 +499,7 @@ const PayrollJO = () => {
               item.m,
               item.sssContribution,
               item.pagibigContribution,
+              item.philhealthContribution,
             ) || 0,
           ),
         0,
@@ -646,6 +651,7 @@ const PayrollJO = () => {
         const s = parseInt(row.s) || 0;
         const sssContribution = parseFloat(row.sssContribution) || 0;
         const pagibigContribution = parseFloat(row.pagibigContribution) || 0;
+        const philhealthContribution = parseFloat(row.philhealthContribution) || 0;
         const rh = parseFloat(row.rh) || 0;
         const ratePerDay = parseFloat(row.ratePerDay) || 0;
         return {
@@ -667,10 +673,12 @@ const PayrollJO = () => {
             m,
             sssContribution,
             pagibigContribution,
+            philhealthContribution,
           ),
           sssContribution,
           sss: sssContribution,
           pagibigContribution,
+          philhealthContribution,
           rh,
           abs: computeTotalDeduction(ratePerDay, h, m),
         };
@@ -683,10 +691,11 @@ const PayrollJO = () => {
       setLoadingOverlay(false);
       setSuccessAction('processing payroll');
       setSuccessOpen(true);
-      fetchFinalizedPayroll();
       setSelectedRows([]);
-      fetchPayrollData();
-      setTimeout(() => setSuccessOpen(false), 1500);
+      setTimeout(() => {
+        setSuccessOpen(false);
+        navigate('/payroll-processed-jo');
+      }, 1500);
     } catch (error) {
       console.error('Error exporting payroll:', error);
       setLoadingOverlay(false);
@@ -806,6 +815,7 @@ const PayrollJO = () => {
       'Total Deduction': computeTotalDeduction(row.ratePerDay, row.h, row.m),
       'SSS Contribution': row.sssContribution || 0,
       'PAGIBIG Contribution': row.pagibigContribution || 0,
+      'PhilHealth Contribution': row.philhealthContribution || 0,
       'Net Amount': computeNetAmount(
         row.grossAmount,
         row.ratePerDay,
@@ -813,6 +823,7 @@ const PayrollJO = () => {
         row.m,
         row.sssContribution,
         row.pagibigContribution,
+        row.philhealthContribution,
       ),
     }));
     const worksheet = XLSX.utils.json_to_sheet(excelData);
@@ -1870,8 +1881,9 @@ const PayrollJO = () => {
                     <Checkbox
                       size="small"
                       sx={{
-                        color: T.accentBorder,
-                        '&.Mui-checked': { color: T.accent },
+                        color: '#fff',
+                        '&.Mui-checked': { color: '#fff' },
+                        '&.MuiCheckbox-indeterminate': { color: '#fff' },
                         p: 0,
                       }}
                       indeterminate={(() => {
@@ -2032,7 +2044,7 @@ const PayrollJO = () => {
                   >
                     Deductions
                   </TableCell>
-                  {['SSS', 'PAGIBIG', 'Net Amount'].map((h) => (
+                  {['SSS', 'PAGIBIG', 'PhilHealth', 'Net Amount'].map((h) => (
                     <TableCell
                       key={h}
                       rowSpan={2}
@@ -2116,7 +2128,7 @@ const PayrollJO = () => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={24} align="center" sx={{ py: 6 }}>
+                    <TableCell colSpan={25} align="center" sx={{ py: 6 }}>
                       <CircularProgress sx={{ color: T.accent }} />
                     </TableCell>
                   </TableRow>
@@ -2142,6 +2154,7 @@ const PayrollJO = () => {
                         row.m,
                         row.sssContribution,
                         row.pagibigContribution,
+                        row.philhealthContribution,
                       );
                       return (
                         <TableRow
@@ -2285,6 +2298,11 @@ const PayrollJO = () => {
                           <ExcelTableCell sx={{ borderBottom: 'none' }}>
                             {row.pagibigContribution
                               ? formatCurrency(row.pagibigContribution)
+                              : '—'}
+                          </ExcelTableCell>
+                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
+                            {parseFloat(row.philhealthContribution)
+                              ? formatCurrency(row.philhealthContribution)
                               : '—'}
                           </ExcelTableCell>
                           <ExcelTableCell
@@ -2476,7 +2494,7 @@ const PayrollJO = () => {
                   },
                 }}
               >
-                Export Payroll Records
+                Process Payroll Records
               </AccentButton>
             </Box>
           </Slide>

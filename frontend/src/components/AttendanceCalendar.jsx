@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Box, Typography, IconButton, Table, TableHead, TableBody, TableRow, TableCell } from "@mui/material";
-import { CalendarMonth, ArrowBackIosNew, ArrowForwardIos, AccessTime } from "@mui/icons-material";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Box, Typography, IconButton, Tooltip } from "@mui/material";
+import { CalendarMonth, ArrowBackIosNew, ArrowForwardIos, AccessTime, InfoOutlined } from "@mui/icons-material";
 import axios from "axios";
 import API_BASE_URL from "../apiConfig";
 import { fetchAttendanceCalendarMaps } from "./ATTENDANCE/attendanceLeaveIntegration";
@@ -17,6 +17,11 @@ import {
   dtrTimeValueEmpty,
 } from "../utils/dtrFormatHelpers";
 import { isDtrAbsentRow, MODULE_TYPES } from "../utils/halfDayReview";
+import { EVENT_TYPE_COLORS } from "../constants/eventTypeColors";
+
+/* dot colors for the calendar mode (same as Home's notes / events) */
+const MARK_COLORS = { notes: "#ff9800", events: "#4caf50", announcement: EVENT_TYPE_COLORS.announcement };
+const MARK_LABELS = { notes: "My note", events: "My event", announcement: "Announcement" };
 
 const T = {
   accent:       "#6d2323",
@@ -120,9 +125,48 @@ const Chip = ({ code }) => {
   );
 };
 
+export { CHIPS as ATTENDANCE_CHIPS, Chip as AttendanceChip };
+
+/* ─── official time badge ──────────────────────────────────────────── */
+const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+// Official Time is stored either 12-hour ("05:00:00 PM") or 24-hour ("17:00:00").
+const fmt12 = (v) => {
+  const m = String(v || "").trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?$/);
+  if (!m) return "";
+  const h = Number(m[1]);
+  const ap = m[3] ? m[3].toUpperCase() : h >= 12 ? "PM" : "AM";
+  return `${h % 12 || 12}:${m[2]} ${ap}`;
+};
+/** { label, detail, none } for the employee's Official Time (per weekday). */
+const describeOfficialTime = (officialTimes) => {
+  const days = WEEKDAY_NAMES
+    .map((day) => {
+      const t = officialTimes?.[day];
+      const tin = fmt12(t?.officialTimeIN);
+      const tout = fmt12(t?.officialTimeOUT);
+      const blank = !tin || !tout || (tin === "12:00 AM" && tout === "12:00 AM");
+      return blank ? null : { day, text: `${tin} – ${tout}` };
+    })
+    .filter(Boolean);
+  if (!days.length) return { label: "No official time", detail: "No Official Time assigned yet.", none: true };
+  const unique = [...new Set(days.map((d) => d.text))];
+  const detail = days.map((d) => `${d.day.slice(0, 3)} ${d.text}`).join(" · ");
+  if (unique.length === 1) return { label: unique[0], detail, none: false };
+  const todayName = WEEKDAY_NAMES[(new Date().getDay() + 6) % 7];
+  const today = days.find((d) => d.day === todayName);
+  return { label: `${(today || days[0]).text} · varies`, detail, none: false };
+};
+
 /* ─── component ────────────────────────────────────────────────────── */
-export default function AttendanceCalendar({ employeeNumber, holidays = [] }) {
-  const [cursor,        setCursor]        = useState(() => new Date());
+/**
+ * Attendance status for each day of one month — the same sources and rules the
+ * DTR uses (attendancerecord, leave / suspension / holiday maps, Official Time,
+ * computed late). Shared by the attendance strip below and Home's merged calendar.
+ *
+ * Returns { loading, getCode(iso) } where getCode gives "P" | "A" | "L" | "VL" |
+ * "SL" | "H" | "NWD" | "" (blank = no punch recorded, not counted as absent).
+ */
+export function useAttendanceMonth(employeeNumber, year, month, holidays = []) {
   const [loading,       setLoading]       = useState(false);
   const [punches,       setPunches]       = useState([]);       // attendancerecord rows (same source as DTR)
   const [lateByDate,    setLateByDate]    = useState({});        // { iso: { lateTotal, undertimeTotal } } — same as DTR
@@ -131,12 +175,6 @@ export default function AttendanceCalendar({ employeeNumber, holidays = [] }) {
   const [apiHols,       setApiHols]       = useState({});
   const [officialTimes, setOfficialTimes] = useState({});         // { Monday: {...}, ..., Saturday: {...} } — same as DTR
 
-  const year  = cursor.getFullYear();
-  const month = cursor.getMonth();
-
-  const monthLabel  = useMemo(() => new Date(year, month, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }), [year, month]);
-  const daysInMonth = useMemo(() => new Date(year, month + 1, 0).getDate(), [year, month]);
-  const todayISO    = useMemo(() => toISODate(new Date()), []);
 
   const range = useMemo(() => ({
     startDate: toISODate(new Date(year, month, 1)),
@@ -304,6 +342,49 @@ export default function AttendanceCalendar({ employeeNumber, holidays = [] }) {
     return isLateTotalNonZero(lateTotal) ? "L" : "P";
   };
 
+  /** "holiday" | "suspension" | "leave" | null — what kind of day it is, regardless of the code. */
+  const getDayType = (iso) => getDateIndicator(iso).indicator?.type || null;
+
+  const titlesOf = (entry) =>
+    (Array.isArray(entry) ? entry : entry ? [entry] : [])
+      .map((e) => String(e?.title || e?.description || "").trim())
+      .filter(Boolean);
+  /** Name(s) of the day's holiday / suspension, e.g. "Bonifacio Day" — "" otherwise. */
+  const getDayLabel = (iso) => {
+    const type = getDayType(iso);
+    const titles =
+      type === "suspension" ? titlesOf(suspension?.[iso])
+      : type === "holiday" ? [...titlesOf(apiHols?.[iso]), ...titlesOf(propHolMap.get(iso))]
+      : [];
+    const unique = [...new Set(titles)];
+    return unique.length ? unique.join(" · ") : type === "suspension" ? "Suspension" : type === "holiday" ? "Holiday" : "";
+  };
+
+  return { loading, getCode, getDayType, getDayLabel, officialTimes };
+}
+
+export default function AttendanceCalendar({
+  employeeNumber,
+  holidays = [],
+  variant = "strip",  // "strip" | "calendar"
+  onDayClick,         // calendar mode: (iso) => void
+  markersFor,         // calendar mode: (iso) => { notes, events, announcement }
+  hideLeave = false,  // no VL / SL (Job Orders have no leave)
+}) {
+  const [cursor, setCursor] = useState(() => new Date());
+  const year  = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const { loading, getCode, getDayType, getDayLabel, officialTimes } = useAttendanceMonth(employeeNumber, year, month, holidays);
+  const officialTime = describeOfficialTime(officialTimes);
+  // Calendar mode keeps the focus on attendance: holidays / suspensions are shown
+  // as a tinted day, non-working days as weekend shading — badges are only these:
+  const isCalendar = variant === "calendar";
+  const badgeCodes = ["P", "L", "A", ...(hideLeave ? [] : ["VL", "SL"])];
+
+  const monthLabel  = useMemo(() => new Date(year, month, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }), [year, month]);
+  const daysInMonth = useMemo(() => new Date(year, month + 1, 0).getDate(), [year, month]);
+  const todayISO    = useMemo(() => toISODate(new Date()), []);
+
   const days = useMemo(() =>
     Array.from({ length: daysInMonth }, (_, i) => {
       const d    = i + 1;
@@ -314,10 +395,25 @@ export default function AttendanceCalendar({ employeeNumber, holidays = [] }) {
     }),
   [daysInMonth, year, month, todayISO]);
 
+  // Month summary — doubles as the legend.
+  const codes  = days.map(({ iso }) => getCode(iso));
+  const counts = codes.reduce((acc, c) => (c ? { ...acc, [c]: (acc[c] || 0) + 1 } : acc), {});
+
+  // Keep today in view when the strip scrolls.
+  const stripRef = useRef(null);
+  const todayRef = useRef(null);
+  useEffect(() => {
+    const strip = stripRef.current;
+    const tile  = todayRef.current;
+    if (!strip) return;
+    strip.scrollLeft = tile ? tile.offsetLeft - strip.clientWidth / 2 + tile.offsetWidth / 2 : 0;
+  }, [year, month, loading]);
+
   const navBtn = (dir) => (
     <IconButton
       size="small"
       onClick={() => setCursor(new Date(year, month + dir, 1))}
+      aria-label={dir === -1 ? "Previous month" : "Next month"}
       sx={{
         width: 24, height: 24, borderRadius: "6px",
         border: `1px solid ${T.accentBorder}`,
@@ -346,19 +442,12 @@ export default function AttendanceCalendar({ employeeNumber, holidays = [] }) {
       outline: "none",
       boxShadow: "0 1px 2px rgba(15,23,42,0.04), 0 4px 12px rgba(15,23,42,0.06), 0 14px 28px rgba(15,23,42,0.07) !important",
       overflow: "hidden",
-      transition: "box-shadow 0.22s ease, transform 0.22s ease",
-      willChange: "transform, box-shadow",
-      "&:hover": {
-        transform: "translateY(-2px)",
-        boxShadow: "0 0 0 1.5px rgba(109,35,35,0.22), 0 6px 16px rgba(15,23,42,0.08), 0 20px 40px rgba(15,23,42,0.12) !important",
-      },
     }}>
 
       {/* ── HEADER ── */}
       <Box sx={{
         px: 1.75, py: 1.1,
         display: "flex", alignItems: "center", gap: 1,
-        bgcolor: "#fff",
         borderBottom: `1px solid ${T.divider}`,
         flexShrink: 0,
         minHeight: 44,
@@ -369,144 +458,207 @@ export default function AttendanceCalendar({ employeeNumber, holidays = [] }) {
         <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.text, lineHeight: 1, flexShrink: 0, letterSpacing: "-0.01em" }}>
           My Attendance
         </Typography>
+        <Tooltip arrow title="Same as your DTR. A blank day means no biometric punch was recorded — it is not counted as absent.">
+          <InfoOutlined sx={{ fontSize: 14, color: T.faint, cursor: "help" }} />
+        </Tooltip>
         <Box sx={{ flex: 1 }} />
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           {navBtn(-1)}
-          <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.text, minWidth: 92, textAlign: "center" }}>
+          <Typography sx={{ fontSize: "0.74rem", fontWeight: 800, color: T.accent, minWidth: 96, textAlign: "center" }}>
             {loading ? "…" : monthLabel}
           </Typography>
           {navBtn(1)}
         </Box>
-        <Box sx={{
-          display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.4,
-          ml: 0.5, px: 1, py: 0.35, borderRadius: "99px",
-          bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`,
-          flexShrink: 0,
-        }}>
-          <AccessTime sx={{ fontSize: 11, color: T.accent }} />
-          <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: T.accent, whiteSpace: "nowrap" }}>
-            8:00 AM – 5:00 PM
-          </Typography>
-        </Box>
-      </Box>
-
-      {/* ── TABLE (hugs content; scroll horizontally only) ── */}
-      <Box sx={{
-        overflowX: "auto",
-        overflowY: "hidden",
-        flexShrink: 0,
-        minWidth: 0,
-        width: "100%",
-        "&::-webkit-scrollbar": { height: 5 },
-        "&::-webkit-scrollbar-thumb": { bgcolor: "rgba(109,35,35,0.35)", borderRadius: 3 },
-        "&::-webkit-scrollbar-track": { bgcolor: "rgba(109,35,35,0.06)" },
-      }}>
-        <Table size="small" sx={{
-          borderCollapse: "separate",
-          borderSpacing: 0,
-          tableLayout: "fixed",
-          width: "max-content",
-          "& th, & td": { boxSizing: "border-box" },
-        }}>
-          <colgroup>
-            <col style={{ width: 120 }} />
-            {days.map(({ d }) => <col key={d} style={{ width: 32 }} />)}
-          </colgroup>
-
-          <TableHead>
-            <TableRow>
-              <TableCell sx={{
-                bgcolor: T.accent, color: "#fff", fontWeight: 700, fontSize: "0.7rem",
-                pl: 1.25, pr: 1, py: 0.85,
-                borderRight: "1px solid rgba(255,255,255,0.22)",
-                position: "sticky", left: 0, zIndex: 4,
-                boxShadow: "2px 0 6px rgba(0,0,0,0.12)",
-              }}>
-                Employee
-              </TableCell>
-
-              {days.map(({ d, dow, isToday, isWeekend }) => (
-                <TableCell key={d} sx={{
-                  bgcolor: isToday ? "#8B4545" : T.accent,
-                  color: "#fff", textAlign: "center",
-                  p: "4px 1px", lineHeight: 1.1,
-                  borderRight: "1px solid rgba(255,255,255,0.12)",
-                }}>
-                  <Box sx={{ fontSize: "0.55rem", fontWeight: 600, color: isWeekend ? "rgba(255,200,200,0.85)" : "rgba(255,255,255,0.72)" }}>
-                    {["Su","M","T","W","Th","F","Sa"][dow]}
-                  </Box>
-                  <Box sx={{ fontSize: "0.72rem", color: "#fff", fontWeight: 800 }}>{d}</Box>
-                </TableCell>
-              ))}
-            </TableRow>
-          </TableHead>
-
-          <TableBody>
-            <TableRow sx={{ "&:hover td:not(:first-of-type)": { bgcolor: T.accentFaint } }}>
-              <TableCell sx={{
-                pl: 1.25, pr: 1, py: 1.1,
-                borderRight: `1px solid ${T.accentBorder}`,
-                position: "sticky", left: 0, bgcolor: "#fff", zIndex: 3,
-                boxShadow: "2px 0 6px rgba(0,0,0,0.06)",
-              }}>
-                <Typography sx={{ fontWeight: 700, fontSize: "0.78rem", color: T.text, lineHeight: 1.25 }}>
-                  My attendance
-                </Typography>
-                {employeeNumber && (
-                  <Typography sx={{ fontSize: "0.62rem", color: T.faint, mt: 0.15 }}>#{employeeNumber}</Typography>
-                )}
-              </TableCell>
-
-              {days.map(({ d, iso, isToday }) => (
-                <TableCell key={d}
-                  title={CHIPS[getCode(iso)]?.label}
-                  sx={{
-                    textAlign: "center", verticalAlign: "middle", p: "6px 1px",
-                    borderRight: `1px solid ${T.divider}`,
-                    bgcolor: isToday ? "rgba(109,35,35,0.04)" : "#fff",
-                  }}
-                >
-                  <Chip code={getCode(iso)} />
-                </TableCell>
-              ))}
-            </TableRow>
-          </TableBody>
-        </Table>
-      </Box>
-
-      {/* ── LEGEND ── */}
-      <Box sx={{
-        mt: "auto",
-        px: 1.5, py: 1,
-        display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px 10px",
-        borderTop: `1px solid ${T.divider}`,
-        bgcolor: "#fff", flexShrink: 0,
-      }}>
-        {Object.entries(CHIPS).map(([code, { bg, fg, label }]) => (
-          <Box key={code} sx={{ display: "flex", alignItems: "center", gap: "4px" }}>
-            <Box sx={{
-              width: 18, height: 16, borderRadius: "3px",
-              bgcolor: bg, color: fg, fontSize: "0.55rem", fontWeight: 800,
-              display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-            }}>{code}</Box>
-            <Typography sx={{ fontSize: "0.62rem", color: T.muted, lineHeight: 1, whiteSpace: "nowrap" }}>
-              {label}
+        {/* Employee's Official Time (same schedule the DTR uses) */}
+        <Tooltip arrow title={loading ? "" : `Official Time: ${officialTime.detail}`}>
+          <Box sx={{
+            display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.4,
+            ml: 0.5, px: 1, py: 0.35, borderRadius: "99px",
+            bgcolor: officialTime.none ? "rgba(0,0,0,0.04)" : T.accentFaint,
+            border: `1px solid ${officialTime.none ? T.divider : T.accentBorder}`,
+            flexShrink: 0,
+          }}>
+            <AccessTime sx={{ fontSize: 11, color: officialTime.none ? T.faint : T.accent }} />
+            <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: officialTime.none ? T.faint : T.accent, whiteSpace: "nowrap" }}>
+              {loading ? "…" : officialTime.label}
             </Typography>
           </Box>
-        ))}
+        </Tooltip>
       </Box>
 
-      {/* ── FOOTER NOTE ── */}
+      {/* ── MONTH SUMMARY (also the legend) ── */}
       <Box sx={{
-        px: 1.5, py: 0.75,
-        borderTop: `1px solid ${T.divider}`,
-        bgcolor: "#fff", flexShrink: 0,
+        px: 1.75, pt: 1.25, pb: 0.5,
+        display: "flex", flexWrap: "wrap", gap: 0.75,
+        flexShrink: 0,
       }}>
-        <Typography sx={{ fontSize: "0.6rem", color: T.faint, lineHeight: 1.4 }}>
-          Blank cells = no biometric punch recorded — not counted as absent.
-        </Typography>
+        {Object.entries(CHIPS)
+          .filter(([code]) => (isCalendar ? badgeCodes.includes(code) : !(hideLeave && (code === "VL" || code === "SL"))))
+          .map(([code, { bg, fg, label }]) => {
+          const n = counts[code] || 0;
+          return (
+            <Box key={code} sx={{
+              display: "inline-flex", alignItems: "center", gap: 0.6,
+              pl: 0.4, pr: 0.9, py: 0.3, borderRadius: "8px",
+              bgcolor: n ? bg : "rgba(0,0,0,0.03)",
+              opacity: n ? 1 : 0.55,
+            }}>
+              <Box sx={{
+                minWidth: 22, height: 18, px: 0.4, borderRadius: "5px",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: "0.58rem", fontWeight: 800,
+                bgcolor: "#fff", color: fg,
+              }}>{code}</Box>
+              <Typography sx={{ fontSize: "0.66rem", fontWeight: 600, color: n ? fg : T.muted, whiteSpace: "nowrap" }}>
+                {label}
+              </Typography>
+              <Typography sx={{ fontSize: "0.7rem", fontWeight: 800, color: n ? fg : T.faint }}>{n}</Typography>
+            </Box>
+          );
+        })}
+        {isCalendar && (
+          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1.25, ml: "auto", pl: 1 }}>
+            {[["holiday", "Holiday"], ["suspension", "Suspension"]].map(([k, label]) => (
+              <Box key={k} sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                <Box sx={{ width: 12, height: 10, borderRadius: "3px", bgcolor: `${EVENT_TYPE_COLORS[k]}24`, border: `1px solid ${EVENT_TYPE_COLORS[k]}66` }} />
+                <Typography sx={{ fontSize: "0.64rem", color: T.muted, whiteSpace: "nowrap" }}>{label}</Typography>
+              </Box>
+            ))}
+          </Box>
+        )}
+        {isCalendar && markersFor && (
+          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 1.25, pl: 1 }}>
+            {Object.keys(MARK_COLORS).map((k) => (
+              <Box key={k} sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                <Box sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: MARK_COLORS[k] }} />
+                <Typography sx={{ fontSize: "0.64rem", color: T.muted, whiteSpace: "nowrap" }}>{MARK_LABELS[k]}</Typography>
+              </Box>
+            ))}
+          </Box>
+        )}
       </Box>
 
+      {variant === "calendar" ? (
+        /* ── MONTH CALENDAR (Mon–Sun) ── */
+        <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", px: 1.75, pt: 0.75, pb: 1.5 }}>
+          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 0.6, mb: 0.5 }}>
+            {["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].map((w, i) => (
+              <Typography key={w} sx={{ textAlign: "center", fontSize: "0.58rem", fontWeight: 700, letterSpacing: "0.06em", color: i >= 5 ? T.faint : T.accent }}>
+                {w}
+              </Typography>
+            ))}
+          </Box>
+          <Box sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gridAutoRows: "minmax(32px, 1fr)", gap: 0.6 }}>
+            {Array.from({ length: (new Date(year, month, 1).getDay() + 6) % 7 }).map((_, i) => (
+              <Box key={`lead-${i}`} />
+            ))}
+            {days.map(({ d, iso, isToday, isWeekend }, i) => {
+              const code = codes[i];
+              const marks = markersFor ? markersFor(iso) : null;
+              const dayType = getDayType(iso);
+              const tint = dayType === "holiday" || dayType === "suspension" ? EVENT_TYPE_COLORS[dayType] : null;
+              const showBadge = badgeCodes.includes(code);
+              return (
+                <Box
+                  key={iso}
+                  title={tint ? `${dayType === "holiday" ? "Holiday" : "Suspension"}: ${getDayLabel(iso)}` : CHIPS[code]?.label || (isToday ? "Today" : undefined)}
+                  onClick={onDayClick ? () => onDayClick(iso) : undefined}
+                  sx={{
+                    position: "relative",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    pt: 1.25,
+                    borderRadius: "10px",
+                    border: `1px solid ${isToday ? T.accent : tint ? `${tint}66` : T.divider}`,
+                    bgcolor: tint ? `${tint}1f` : isToday ? T.accentFaint : isWeekend ? "rgba(0,0,0,0.02)" : "#fff",
+                    cursor: onDayClick ? "pointer" : "default",
+                    transition: "border-color 0.15s, background-color 0.15s",
+                    "&:hover": onDayClick ? { borderColor: T.accentBorder, bgcolor: T.accentFaint } : {},
+                  }}
+                >
+                  {marks && (marks.notes > 0 || marks.events > 0 || marks.announcement) && (
+                    <Box sx={{ position: "absolute", top: 7, right: 8, display: "flex", gap: "3px" }}>
+                      {marks.announcement && <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: MARK_COLORS.announcement }} />}
+                      {marks.notes > 0 && <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: MARK_COLORS.notes }} />}
+                      {marks.events > 0 && <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: MARK_COLORS.events }} />}
+                    </Box>
+                  )}
+                  <Typography sx={{
+                    position: "absolute", top: 5, left: 8,
+                    fontSize: "0.68rem", lineHeight: 1,
+                    fontWeight: isToday ? 800 : 600,
+                    color: isToday ? T.accent : isWeekend ? T.faint : T.text,
+                  }}>
+                    {d}
+                  </Typography>
+                  {showBadge && <Chip code={code} />}
+                  {tint && !showBadge && (
+                    <Typography sx={{
+                      px: 1, textAlign: "center",
+                      fontSize: "0.64rem", fontWeight: 700, lineHeight: 1.25, color: tint,
+                      display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
+                      wordBreak: "break-word",
+                    }}>
+                      {getDayLabel(iso)}
+                    </Typography>
+                  )}
+                </Box>
+              );
+            })}
+          </Box>
+        </Box>
+      ) : (
+      /* ── DAY STRIP ── */
+      <Box
+        ref={stripRef}
+        sx={{
+          flex: 1,
+          minHeight: 84,
+          display: "flex",
+          alignItems: "center",
+          gap: 0.6,
+          px: 1.75, py: 1.25,
+          overflowX: "auto",
+          overflowY: "hidden",
+          scrollBehavior: "smooth",
+          "&::-webkit-scrollbar": { height: 5 },
+          "&::-webkit-scrollbar-thumb": { bgcolor: "rgba(109,35,35,0.25)", borderRadius: 3 },
+          "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
+        }}
+      >
+        {days.map(({ d, dow, iso, isToday, isWeekend }, i) => {
+          const code = codes[i];
+          return (
+            <Box
+              key={iso}
+              ref={isToday ? todayRef : undefined}
+              title={CHIPS[code]?.label || (isToday ? "Today" : undefined)}
+              sx={{
+                flex: "0 0 auto",
+                width: 42,
+                height: 78,
+                display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+                gap: 0.6,
+                borderRadius: "10px",
+                border: `1.5px solid ${isToday ? T.accent : "transparent"}`,
+                bgcolor: isToday ? T.accentFaint : isWeekend ? "rgba(0,0,0,0.025)" : "transparent",
+              }}
+            >
+              <Typography sx={{ fontSize: "0.56rem", fontWeight: 700, letterSpacing: "0.04em", color: isWeekend ? T.faint : T.muted, lineHeight: 1 }}>
+                {["Su", "M", "T", "W", "Th", "F", "Sa"][dow]}
+              </Typography>
+              <Typography sx={{ fontSize: "0.86rem", fontWeight: 800, color: isToday ? T.accent : isWeekend ? T.faint : T.text, lineHeight: 1 }}>
+                {d}
+              </Typography>
+              {code
+                ? <Chip code={code} />
+                : <Box sx={{ width: 28, height: 24, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <Box sx={{ width: 4, height: 4, borderRadius: "50%", bgcolor: "rgba(0,0,0,0.12)" }} />
+                  </Box>}
+            </Box>
+          );
+        })}
+      </Box>
+      )}
     </Box>
   );
 }

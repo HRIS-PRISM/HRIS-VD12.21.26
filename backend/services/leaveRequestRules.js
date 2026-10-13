@@ -268,6 +268,7 @@ module.exports = {
   findNonWorkingDates,
   describeCalendar,
   fetchEmployeeProfile,
+  genderMismatch,
   assertEligibleToFile,
   filingNotices,
   findPayrollLockedMonths,

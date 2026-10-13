@@ -1,4 +1,6 @@
 import API_BASE_URL from "../../apiConfig";
+import RichTextEditor, { RichTextView } from "../shared/RichTextEditor";
+import { richTextToPlain } from "../../utils/richText";
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import {
@@ -172,7 +174,7 @@ const Holiday = () => {
   const filteredData = data.filter(
     (item) =>
       (item.title || item.description || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (item.about || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+      richTextToPlain(item.about).toLowerCase().includes(searchQuery.toLowerCase()) ||
       (item.status || "").toLowerCase().includes(searchQuery.toLowerCase())
   );
 
@@ -550,14 +552,11 @@ const Holiday = () => {
                   />
                 </Grid>
                 <Grid item xs={12} md={6}>
-                  <ModernTextField
-                    fullWidth
-                    label="About"
-                    name="about"
+                  <RichTextEditor
                     value={newHoliday.about}
-                    onChange={handleNewChange}
-                    multiline
-                    rows={2}
+                    onChange={(html) => setNewHoliday((p) => ({ ...p, about: html }))}
+                    placeholder="About"
+                    minHeight={48}
                   />
                 </Grid>
                 <Grid item xs={12} md={3}>
@@ -886,7 +885,7 @@ const Holiday = () => {
                               )}
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ color: settings?.textPrimaryColor || '#6D2323', width: "18%" }}>
-                              {(item.about || "").slice(0, 50)}{(item.about && item.about.length > 50) ? "…" : ""}
+                              {(() => { const t = richTextToPlain(item.about); return t.length > 50 ? `${t.slice(0, 50)}…` : t; })()}
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ width: "10%" }}>
                               {item.image ? (
@@ -1018,7 +1017,7 @@ const Holiday = () => {
                 </Grid>
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>About</Typography>
-                  <Typography variant="body1" sx={{ mt: 0.5 }}>{editForm.about || "—"}</Typography>
+                  <RichTextView value={editForm.about} fallback="—" sx={{ mt: 0.5, fontSize: "1rem" }} />
                 </Grid>
                 <Grid item xs={12} md={6}>
                   <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Date Start</Typography>
@@ -1068,14 +1067,11 @@ const Holiday = () => {
                 />
               </Grid>
               <Grid item xs={12}>
-                <ModernTextField
-                  fullWidth
-                  label="About"
-                  name="about"
+                <RichTextEditor
                   value={editForm.about || ""}
-                  onChange={(e) => setEditForm({ ...editForm, about: e.target.value })}
-                  multiline
-                  rows={2}
+                  onChange={(html) => setEditForm((p) => ({ ...p, about: html }))}
+                  placeholder="About"
+                  minHeight={56}
                 />
               </Grid>
               <Grid item xs={12} md={6}>

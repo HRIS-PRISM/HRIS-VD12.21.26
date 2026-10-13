@@ -655,6 +655,11 @@ db.query(ensureAttendanceComputationViewStateSQL, (err) => {
 const ensureAttendanceRecordRemarksColumns = [
   `ALTER TABLE attendancerecord ADD COLUMN remarks TEXT NULL COMMENT 'Manual adjustment remarks for this day'`,
   `ALTER TABLE attendancerecord ADD COLUMN autofill_remarks TEXT NULL COMMENT 'Auto-filled adjustment remarks'`,
+  // Fill Leave (Attendance Modification): JSON with the leave type, the HR-approved
+  // leave_request it created, the deduction, and the row as it was before the fill
+  // (restored on Void). See routes/leave.js "Attendance Fill Leave".
+  `ALTER TABLE attendancerecord ADD COLUMN leave_fill LONGTEXT NULL COMMENT 'Fill Leave: leave type, deduction and pre-fill snapshot (JSON)'`,
+  `ALTER TABLE attendancerecord ADD COLUMN leave_fill_void_reason TEXT NULL COMMENT 'Fill Leave: reason the last leave fill on this day was voided'`,
 ];
 ensureAttendanceRecordRemarksColumns.forEach((sql) => {
   db.query(sql, (err) => {

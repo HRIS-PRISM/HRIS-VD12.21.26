@@ -937,7 +937,16 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
 
 router.get('/payroll-processed', authenticateToken, requireAdmin, (req, res) => {
   const query = `
-    SELECT pp.*, COALESCE(ec.employmentCategory, -1) AS employmentCategory
+    SELECT pp.*, COALESCE(ec.employmentCategory, -1) AS employmentCategory,
+      -- Job Order rows are the ones processed from a payroll_processing row with
+      -- rendered hours (rh) — the same rule the JO payroll list uses.
+      CASE WHEN pp.rh > 0 OR EXISTS (
+        SELECT 1 FROM payroll_processing p
+        WHERE p.employeeNumber = pp.employeeNumber
+          AND p.startDate = pp.startDate
+          AND p.endDate = pp.endDate
+          AND p.rh IS NOT NULL AND p.rh != ''
+      ) THEN 1 ELSE 0 END AS isJobOrder
     FROM payroll_processed pp
     LEFT JOIN employment_category ec ON CAST(pp.employeeNumber AS CHAR) = CAST(ec.employeeNumber AS CHAR)
     ORDER BY pp.dateCreated DESC

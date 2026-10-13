@@ -3,7 +3,16 @@ const router = express.Router();
 const db = require('../db');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 
-router.use(authenticateToken, requireAdmin);
+// Admin-only — scoped to this router's own paths. The router is mounted at '/',
+// so an unscoped router.use() would also block non-admins from every route
+// mounted after it (notifications, leave, profile, …).
+router.use(
+  [
+    '/employee-remittance',
+  ],
+  authenticateToken,
+  requireAdmin,
+);
 
 // GET all employee remittance
 router.get('/employee-remittance', (req, res) => {

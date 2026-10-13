@@ -2838,7 +2838,7 @@ const goToComputationModule = async (selectedComputationType) => {
         {/* Snackbar */}
         <Snackbar
           open={snackbar.open}
-          autoHideDuration={5000}
+          autoHideDuration={4000}
           onClose={handleCloseSnackbar}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         >

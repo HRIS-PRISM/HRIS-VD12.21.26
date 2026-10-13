@@ -99,6 +99,7 @@ import axios from "axios";
 import logo from "../assets/logo.PNG";
 import { getAuthHeaders } from "../utils/auth";
 import usePageAccesses from "../hooks/usePageAccesses";
+import useIsJobOrder from "../hooks/useIsJobOrder";
 import {
   ALL_COMPONENT_IDENTIFIERS,
   getComponentIdentifierForRoute,
@@ -247,9 +248,23 @@ const Sidebar = ({
   const normalizedUserRole = normalizeRole(userRole);
   const accessMapReady = Object.keys(accessMap).length > 0;
 
+  // Job Order / Contract of Service employees: Regular DTR only, and no leave
+  // (no leave benefits) — same "jo_cos" rule Leave Request uses.
+  const isJobOrder = useIsJobOrder(resolvedEmployeeNumber);
+  const JOB_ORDER_HIDDEN_ROUTES = [
+    "/daily_time_record_honorarium",
+    "/daily_time_record_service_credits",
+    "/daily_time_record_overtime",
+    "/leave-request-user",
+  ];
+
   const shouldShowMenuItem = (route) => {
     if (route === "/home" || route === "/admin-home" || route === "/profile") {
       return true;
+    }
+
+    if (isJobOrder && JOB_ORDER_HIDDEN_ROUTES.includes(route)) {
+      return false;
     }
 
     if (accessLoading && !accessMapReady) {

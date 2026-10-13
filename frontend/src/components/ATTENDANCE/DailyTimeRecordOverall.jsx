@@ -1663,11 +1663,16 @@ const DailyTimeRecordFaculty = ({
     return computationModuleTypeByEmployee[key] || null;
   }, [personID, computedLateByEmployee, computationModuleTypeByEmployee]);
 
+  // Period shown on the DTR (e.g. 1–15 picked under Print Period) — the Compute & Save
+  // drawer and the saved summary follow it instead of the whole searched month.
+  const dtrPeriodStart = printRangeStart || startDate;
+  const dtrPeriodEnd = printRangeEnd || endDate;
+
   const hubDrawerInitialContext = useMemo(
     () => ({
       employeeNumber: personID || '',
-      startDate: startDate || '',
-      endDate: endDate || '',
+      startDate: dtrPeriodStart || '',
+      endDate: dtrPeriodEnd || '',
       selectedYear,
       selectedMonth,
       fullName: employeeName || selectedEmployee?.fullName || '',
@@ -1681,8 +1686,8 @@ const DailyTimeRecordFaculty = ({
     }),
     [
       personID,
-      startDate,
-      endDate,
+      dtrPeriodStart,
+      dtrPeriodEnd,
       selectedYear,
       selectedMonth,
       employeeName,
@@ -5223,7 +5228,7 @@ const DailyTimeRecordFaculty = ({
       {renderDtrOptionsMenu()}
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={5000}
+        autoHideDuration={4000}
         onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
@@ -5804,8 +5809,8 @@ const DailyTimeRecordFaculty = ({
                           <DtrSavedSummaryPanel
                             key={summaryRefreshKey}
                             personID={personID}
-                            startDate={startDate}
-                            endDate={endDate}
+                            startDate={dtrPeriodStart}
+                            endDate={dtrPeriodEnd}
                           />
                         )}
 

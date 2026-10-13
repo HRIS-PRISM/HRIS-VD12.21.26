@@ -10,6 +10,11 @@ const { authenticateToken, logAudit, requireAdmin } = require('../middleware/aut
 // Configure multer for handling file uploads
 const upload = multer({ storage: multer.memoryStorage() });
 
+// The client names each PDF ("SURNAME, FIRSTNAME MIDDLE - PERIOD PAYSLIP.pdf"); keep that name.
+// Multer decodes it as latin1, so re-read it as UTF-8 (names like PEÑA).
+const attachmentName = (file, fallback) =>
+  file?.originalname ? Buffer.from(file.originalname, 'latin1').toString('utf8') : fallback;
+
 // ✅ GET all users
 router.get('/users', authenticateToken, requireAdmin, (req, res) => {
   const sql = 'SELECT username AS name, email, employeeNumber FROM users';
@@ -90,7 +95,7 @@ router.post(
           text: `Dear ${name},\n\nPlease find your payslip attached. We encourage you to review the details carefully.\n\nIf you have any questions, notice mismatches and errors, or require further clarification, kindly reach out to the\nHR team at earisthrmstesting@gmail.com or go to the HR Office. Your concerns will be addressed promptly.\n\nWe sincerely appreciate your hard work and contributions to the Institution. Thank you for your continued dedication.\n\nBest regards,\nEARIST HR Testing Team`,
           attachments: [
             {
-              filename: `${name}_payslip.pdf`,
+              filename: attachmentName(pdfFile, `${name}_payslip.pdf`),
               content: pdfFile.buffer,
             },
           ],
@@ -229,12 +234,12 @@ EARIST HR Testing Team`,
   `,
           attachments: [
             {
-              filename: `${name}_payslip_${new Date()
+              filename: attachmentName(pdfFile, `${name}_payslip_${new Date()
                 .toLocaleDateString('en-US', {
                   month: 'short',
                   year: 'numeric',
                 })
-                .replace(' ', '_')}.pdf`,
+                .replace(' ', '_')}.pdf`),
               content: pdfFile.buffer,
             },
           ],

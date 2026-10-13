@@ -143,7 +143,7 @@ const ExcelTableCell = ({ children, ...props }) => (
 // ─────────────────────────────────────────────────────────────────────────────
 const PayrollProcessed = () => {
   const { settings } = useSystemSettings();
-  const { hasAccess, loading: accessLoading } = usePageAccess('payroll-processed');
+  const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo'); // same access as Job Order Payroll
 
   const [finalizedData, setFinalizedData] = useState([]);
   const [filteredFinalizedData, setFilteredFinalizedData] = useState([]);
@@ -243,7 +243,7 @@ const PayrollProcessed = () => {
   const fetchFinalizedPayroll = async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
-      const joData = res.data.filter((item) => item.employmentCategory === 0);
+      const joData = res.data.filter((item) => Number(item.isJobOrder) === 1);
       setFinalizedData(joData);
       setFilteredFinalizedData(joData);
       const totalNet = joData.reduce((sum, item) => sum + parseFloat(item.netSalary || 0), 0);
@@ -387,7 +387,7 @@ const PayrollProcessed = () => {
     return (
       <AccessDenied
         title="Access Denied"
-        message="You do not have permission to access Payroll Processed. Contact your administrator to request access."
+        message="You do not have permission to access Payroll Processed Job Order. Contact your administrator to request access."
         returnPath="/admin-home"
         returnButtonText="Return to Home"
       />
@@ -622,7 +622,7 @@ const PayrollProcessed = () => {
                   <TableCell padding="checkbox" sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 2, bgcolor: alpha(T.accent, 0.03) }}>
                     <Checkbox
                       size="small"
-                      sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent }, p: 0 }}
+                      sx={{ color: '#fff', '&.Mui-checked': { color: '#fff' }, '&.MuiCheckbox-indeterminate': { color: '#fff' }, p: 0 }}
                       indeterminate={(() => {
                         const pageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
                         const selectable = pageRows.filter((r) => !releasedIdSet.has(getRecordKey(r)));
@@ -644,7 +644,7 @@ const PayrollProcessed = () => {
                       }}
                     />
                   </TableCell>
-                  {['No.', 'Department', 'Employee #', 'Start Date', 'End Date', 'Name', 'Position', 'Gross Salary', 'Rendered Days & Hours', 'ABS', 'H', 'M', 'SSS', 'PAGIBIG', 'Net Salary', 'Date Submitted'].map((label) => (
+                  {['No.', 'Department', 'Employee #', 'Start Date', 'End Date', 'Name', 'Position', 'Gross Salary', 'Rendered Days & Hours', 'ABS', 'H', 'M', 'SSS', 'PAGIBIG', 'PhilHealth', 'Net Salary', 'Date Submitted'].map((label) => (
                     <TableCell key={label} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font }}>
                       {label}
                     </TableCell>
@@ -660,7 +660,7 @@ const PayrollProcessed = () => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={20} align="center" sx={{ py: 6 }}>
+                    <TableCell colSpan={21} align="center" sx={{ py: 6 }}>
                       <CircularProgress sx={{ color: T.accent }} />
                     </TableCell>
                   </TableRow>
@@ -720,6 +720,7 @@ const PayrollProcessed = () => {
                           <ExcelTableCell sx={{ textAlign: 'center' }}>{row.m || 0}</ExcelTableCell>
                           <ExcelTableCell>{row.sss ? Number(row.sss).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}</ExcelTableCell>
                           <ExcelTableCell>{Number(row.pagibig || row.pagibigFundCont || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</ExcelTableCell>
+                          <ExcelTableCell>{Number(row.PhilHealthContribution || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</ExcelTableCell>
                           <ExcelTableCell sx={{ fontWeight: 800, color: '#2e7d32' }}>
                             {row.netSalary ? Number(row.netSalary).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
                           </ExcelTableCell>

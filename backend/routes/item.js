@@ -4,7 +4,16 @@ const db = require('../db');
 const { authenticateToken, logAudit, requireAdmin } = require('../middleware/auth');
 const { notifyPayrollChanged } = require('../socket/socketService');
 
-router.use(authenticateToken, requireAdmin);
+// Admin-only — scoped to this router's own paths. The router is mounted at '/',
+// so an unscoped router.use() would also block non-admins from every route
+// mounted after it (notifications, leave, profile, …).
+router.use(
+  [
+    '/api/item-table',
+  ],
+  authenticateToken,
+  requireAdmin,
+);
 const {
   fillExemptAttendanceForEmployeeOfficialRanges,
 } = require('../services/autoAttendanceService');

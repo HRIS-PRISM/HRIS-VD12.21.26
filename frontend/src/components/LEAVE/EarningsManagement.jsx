@@ -4920,7 +4920,7 @@ const EarningsManagement = () => {
 
       <Snackbar
         open={manualAbstractSnackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={() =>
           setManualAbstractSnackbar((s) => ({ ...s, open: false }))
         }
