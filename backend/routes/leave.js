@@ -22,6 +22,7 @@ const {
   fetchLedgerSumForAssignment,
 } = require("../services/leaveCreditUsageService");
 const attendanceWriter = require("../services/attendanceResultWriter");
+const { reverseLateEarningCarry } = require("../services/lateEarningCarry");
 const { getCtoCreditRunningTotals } = require("../services/ctoCreditRunningTotals");
 const { appendCtoDeductionSnapshotRowAsync } = require("../services/ctoLedgerSnapshots");
 const {
@@ -813,6 +814,7 @@ const applyHoursDeltaAcrossAssignments = async ({
   requestId = null,
   reason,
   sourceType = null,
+  metadata = null,
   conn: outerConn = null,
   afterCommit = null,
 }) => {
@@ -883,6 +885,7 @@ const applyHoursDeltaAcrossAssignments = async ({
       source_type: resolvedSourceType,
       source_id: requestId,
       remarks: reason || null,
+      metadata,
       created_by: createdBy,
     });
     const refreshed = await refreshLeaveAssignmentCacheFromLedger(conn, current.id);
@@ -929,6 +932,7 @@ const reverseLeaveRequestLedger = async ({
   employeeNumber,
   actorEmployeeNumber,
   reason,
+  metadata = null,
   afterCommit = null,
   req = null,
 }) => {
@@ -960,7 +964,7 @@ const reverseLeaveRequestLedger = async ({
       source_type: "LEAVE_REQUEST",
       source_id: requestId,
       remarks: reason || null,
-      metadata: { reversal: true },
+      metadata: { ...(metadata || {}), reversal: true },
       created_by: String(actorEmployeeNumber || "unknown"),
     });
     const refreshed = await refreshLeaveAssignmentCacheFromLedger(conn, line.leave_assignment_id);
@@ -1614,6 +1618,19 @@ router.put("/leave_assignment/:id", requireAdmin, async (req, res) => {
       return res.status(400).json({ error: "This assignment is commuted and cannot be modified" });
     }
 
+    // Later periods opened from this one's balance; editing it now would leave them out of
+    // step. Only the current period can be edited — correct older months there.
+    const siblingRows = (await queryAsync(
+      `SELECT * FROM leave_assignment WHERE employeeNumber = ? AND TRIM(leave_code) = TRIM(?)`,
+      [row.employeeNumber, row.leave_code],
+    )).map(normalizeAssignmentRow);
+    if (!assertPeriodIsCurrentDisplay(row, siblingRows).ok) {
+      return res.status(409).json({
+        error: "Previous periods are read-only. Make the correction in the current period.",
+        code: "PREVIOUS_PERIOD_READ_ONLY",
+      });
+    }
+
     const newAllocated =
       allocated_hours !== undefined && allocated_hours !== ""
         ? parseDbHours(allocated_hours)
@@ -1967,13 +1984,17 @@ const voidPeriodHandler = async (req, res) => {
 
       // 2) Earnings (positive earned/adjustments and the negative deduction entries).
       const [earnRows] = await conn.execute(
-        `SELECT id FROM leave_earnings
+        `SELECT * FROM leave_earnings
          WHERE employee_number = ? AND TRIM(leave_code) = TRIM(?) AND period_year <=> ?
            AND voided_at IS NULL AND earn_status IN ('approved','pending')
          FOR UPDATE`,
         [emp, leaveCode, py],
       );
       const earningIds = earnRows.map((r) => r.id);
+      // Late earnings carried into periods outside this chain (e.g. next year): take them back.
+      for (const er of earnRows) {
+        await reverseLateEarningCarry(conn, er, { skipIds: chainIds });
+      }
       if (earningIds.length) {
         await conn.execute(
           `UPDATE leave_earnings SET voided_at = NOW(), voided = 1, is_applied = 0 WHERE id IN (${ph(earningIds)})`,
@@ -2842,6 +2863,8 @@ const transitionLeaveRequest = async ({
   actorEmployeeNumber,
   isAdmin,
   deductionInput = {},
+  // Optional wording/tags for the restore ledger line when an approval is reversed.
+  reversalInput = {},
 }) => {
   const { deduction_hours, rate_decimal, charge_to, decision_context } = deductionInput;
   const conn = await getPromiseConnection();
@@ -2974,6 +2997,7 @@ const transitionLeaveRequest = async ({
           deltaHours: delta,
           requestId,
           reason: `HR Approved — deducted ${delta} hours from ${chargeCode} balance`,
+          metadata: decision_context?.source ? { source: decision_context.source } : null,
           conn,
           afterCommit,
         });
@@ -3014,7 +3038,7 @@ const transitionLeaveRequest = async ({
       const chargeCode = String(request.deduction_charge_to || "").trim() || leave_code;
       const recorded = parseFloat(request.deduction_applied_hours);
       const recordedHours = Number.isFinite(recorded) && recorded > 0 ? recorded : 0;
-      const reason = `HR approval reversed (${newStatus === 3 ? "denied" : "cancelled"})`;
+      const reason = reversalInput.reason || `HR approval reversed (${newStatus === 3 ? "denied" : "cancelled"})`;
       const availableBefore = await getRemainingForChargeCode(employeeNumber, chargeCode);
       let restored = 0;
 
@@ -3078,6 +3102,7 @@ const transitionLeaveRequest = async ({
           employeeNumber,
           actorEmployeeNumber,
           reason,
+          metadata: reversalInput.metadata || null,
           afterCommit,
           req,
         });
@@ -3801,6 +3826,10 @@ router.post("/leave_request/attendance-fill/void", requireAdmin, async (req, res
         newStatus: 4,
         actorEmployeeNumber,
         isAdmin: true,
+        reversalInput: {
+          reason: `Leave fill voided · ${reason}`,
+          metadata: { source: "attendance_fill_void", void_reason: reason },
+        },
       });
     }
     // Restore first (with the void reason); the side effects below then find nothing to restore.

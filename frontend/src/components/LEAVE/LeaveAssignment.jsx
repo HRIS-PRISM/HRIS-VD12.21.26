@@ -25,6 +25,7 @@ import {
   Info as InfoIcon, Settings as SettingsIcon, FilterList as FilterListIcon,
   Domain as DomainIcon, Work as WorkIcon,
   East as ForwardIcon,
+  LockOutlined as LockOutlinedIcon,
   TrendingUp as EarnIcon,
   Pending as PendingIcon,
   CurrencyExchange as CommutationIcon,
@@ -750,6 +751,8 @@ const getColumnGroupSx = (groupPos, { isHeader = false, isCurrent = false } = {}
 };
 
 const BALANCE_HRS_EPS = 0.02;
+/** Logged-in roles that may hard-delete an (unused) leave period. */
+const DELETE_PERIOD_ROLES = ["technical", "superadmin"];
 
 const getCommutedHours = (period) => {
   if (!period) return 0;
@@ -1215,11 +1218,21 @@ const VoidedStatusChip = ({ size = "sm" }) => (
   </Box>
 );
 
-const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = false, isPeriodVoidedRow = false }) => {
-  const [auditTrailOpen, setAuditTrailOpen] = useState(false);
+const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurrentPeriod = false, isPeriodVoidedRow = false }) => {
+  const [auditTrailOpen, setAuditTrailOpen] = useState(true);
+  // Show/hide the record table; remembered in this browser so the choice sticks across periods.
+  const [recordOpen, setRecordOpen] = useState(() => {
+    try { return localStorage.getItem("leaveTxnRecordOpen") !== "0"; } catch { return true; }
+  });
+  const toggleRecordOpen = () => {
+    setRecordOpen((o) => {
+      try { localStorage.setItem("leaveTxnRecordOpen", o ? "0" : "1"); } catch { /* ignore */ }
+      return !o;
+    });
+  };
 
   useEffect(() => {
-    setAuditTrailOpen(false);
+    setAuditTrailOpen(true);
   }, [history?.period_year, history?.period_semester, history?.leave_code]);
 
   if (loading && !history) {
@@ -1233,7 +1246,7 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = fal
   if (!history) {
     return (
       <Typography sx={{ fontSize: "0.72rem", color: T.faint, fontFamily: T.poppins, py: 1 }}>
-        Could not load period transaction record.
+        Could not load period transaction record{error ? `: ${error}` : "."}
       </Typography>
     );
   }
@@ -1294,13 +1307,20 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = fal
                   <TableCell sx={{ whiteSpace: "nowrap" }}>
                     {voided && line.voided_at ? formatLeaveTxnDate(line.voided_at) : formatLeaveTxnDate(line.created_at)}
                   </TableCell>
-                  <TableCell sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{eventLabel}</TableCell>
+                  <TableCell sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                    {eventLabel}
+                    {line.event_detail && (
+                      <Typography sx={{ fontSize: "0.58rem", fontWeight: 400, color: T.muted, fontFamily: T.poppins, whiteSpace: "normal", maxWidth: 260 }}>
+                        {line.event_detail}
+                      </Typography>
+                    )}
+                  </TableCell>
                   {isEarning ? (
                     <>
                       <TableCell sx={{ color: T.faint }}>—</TableCell>
                       <TableCell sx={{ color: T.faint }}>—</TableCell>
                       <TableCell>{fmtLedgerAmt(line.post_deduction, { voided })}</TableCell>
-                      <TableCell>{fmtLedgerAmt(line.earnings_delta, { prefix: "+", voided })}</TableCell>
+                      <TableCell>{fmtLedgerAmt(Math.abs(toNum(line.earnings_delta)), { prefix: toNum(line.earnings_delta) < 0 ? "−" : "+", voided })}</TableCell>
                       <TableCell>{fmtLedgerAmt(line.remaining_balance, { voided })}</TableCell>
                     </>
                   ) : (
@@ -1308,7 +1328,7 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = fal
                       <TableCell>{fmtLedgerAmt(line.current_balance, { voided })}</TableCell>
                       <TableCell>
                         {toNum(line.deducted_delta) > 0
-                          ? fmtLedgerAmt(line.deducted_delta, { prefix: "−", voided })
+                          ? fmtLedgerAmt(line.deducted_delta, { prefix: "−", voided: voided || !!line.reversed })
                           : fmtLedgerAmt(line.deducted, { voided })}
                       </TableCell>
                       <TableCell>{fmtLedgerAmt(line.post_deduction, { voided })}</TableCell>
@@ -1319,6 +1339,12 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = fal
                   <TableCell>
                     {voided ? (
                       <Chip label="Voided" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: VOIDED_ROW.bg, color: T.faint, fontFamily: T.poppins }} />
+                    ) : line.reversed ? (
+                      <Tooltip title="This deduction was reversed; the restore line below puts the credits back." placement="top" arrow>
+                        <Chip label={line.status_label || "Voided"} size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: "rgba(211,47,47,0.08)", color: "#c62828", fontFamily: T.poppins }} />
+                      </Tooltip>
+                    ) : line.status_label === "Restored" ? (
+                      <Chip label="Restored" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: "rgba(2,136,209,0.1)", color: "#0277bd", fontFamily: T.poppins }} />
                     ) : line.is_active ? (
                       <Chip label="Active" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: CURRENT.faint, color: CURRENT.dark, fontFamily: T.poppins }} />
                     ) : isEarning ? (
@@ -1347,13 +1373,26 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = fal
             This period has been voided — amounts shown for audit only.
           </Typography>
         )}
-        {!isCurrentPeriod && !isPeriodVoidedRow && (
-          <Typography sx={{ fontSize: "0.62rem", color: T.faint, fontFamily: T.poppins, fontStyle: "italic" }}>
-            Historical period — read-only transaction record.
-          </Typography>
-        )}
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, ml: "auto" }}>
+          {!isCurrentPeriod && !isPeriodVoidedRow && (
+            <Typography sx={{ fontSize: "0.62rem", color: T.faint, fontFamily: T.poppins, fontStyle: "italic" }}>
+              Historical period — read-only transaction record.
+            </Typography>
+          )}
+          <Tooltip title={recordOpen ? "Hide transaction record" : "Show transaction record"} placement="top">
+            <IconButton
+              size="small"
+              onClick={toggleRecordOpen}
+              aria-label={recordOpen ? "Hide transaction record" : "Show transaction record"}
+              aria-expanded={recordOpen}
+              sx={{ p: 0.4, color: T.muted, border: `1px solid ${T.divider}`, borderRadius: "6px", "&:hover": { bgcolor: "rgba(0,0,0,0.04)", color: T.text } }}
+            >
+              {recordOpen ? <ExpandLessIcon sx={{ fontSize: 16 }} /> : <ExpandMoreIcon sx={{ fontSize: 16 }} />}
+            </IconButton>
+          </Tooltip>
+        </Box>
       </Box>
-      {currentLines.length === 0 ? (
+      {!recordOpen ? null : currentLines.length === 0 ? (
         <Typography sx={{ fontSize: "0.72rem", color: T.faint, fontFamily: T.poppins, mb: 1.5 }}>
           No active transactions recorded for this period.
         </Typography>
@@ -1361,7 +1400,7 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, isCurrentPeriod = fal
         renderTxnTable(currentLines)
       )}
 
-      {voidedLines.length > 0 && (
+      {recordOpen && voidedLines.length > 0 && (
         <Box sx={{ mt: 1.5 }}>
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", mb: 0.75 }}>
             <Typography sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: T.poppins }}>
@@ -1415,7 +1454,8 @@ const LeavePeriodTableRow = ({
   onEditPeriod,
   onDeletePeriod,
   commuteLoadingId, voidLoadingId, earningsList,
-  expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, payrollLocked = false, voidPayrollLocked = false,
+  expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, historyError = null, payrollLocked = false, voidPayrollLocked = false,
+  deleteBlocked = false,
 }) => {
   const isLocked = isCommutedLocked(period);
   const isVoided = isPeriodVoided(period);
@@ -1540,37 +1580,58 @@ const LeavePeriodTableRow = ({
         <BalanceRowPlain>
           {(!isLocked && !isVoided && onEditPeriod) && (
             <Box sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 0.5, width: "100%", minWidth: 96 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={(e) => { e.stopPropagation(); onEditPeriod(period); }}
-                startIcon={<EditIcon sx={{ fontSize: "14px !important" }} />}
-                sx={{
-                  textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins,
-                  py: 0.4, px: 1.5, minWidth: 96, width: "100%",
-                  borderColor: T.accentBorder, color: T.accent,
-                  bgcolor: "transparent",
-                  "&:hover": { borderColor: T.accent, bgcolor: alpha(T.accent, 0.04) },
-                }}
-              >
-                Edit
-              </Button>
-              {onDeletePeriod && (
+              {isCurrent ? (
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={(e) => { e.stopPropagation(); onDeletePeriod(period); }}
-                  startIcon={<DeleteIcon sx={{ fontSize: "14px !important" }} />}
+                  onClick={(e) => { e.stopPropagation(); onEditPeriod(period); }}
+                  startIcon={<EditIcon sx={{ fontSize: "14px !important" }} />}
                   sx={{
                     textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins,
                     py: 0.4, px: 1.5, minWidth: 96, width: "100%",
-                    borderColor: "#c62828", color: "#c62828",
+                    borderColor: T.accentBorder, color: T.accent,
                     bgcolor: "transparent",
-                    "&:hover": { borderColor: "#b71c1c", bgcolor: "rgba(198,40,40,0.06)" },
+                    "&:hover": { borderColor: T.accent, bgcolor: alpha(T.accent, 0.04) },
                   }}
                 >
-                  Delete
+                  Edit
                 </Button>
+              ) : (
+                // Later periods opened from this balance, so it stays as it was.
+                <Tooltip title="Previous period, read-only. Make corrections in the current period." placement="top" arrow>
+                  <Box sx={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 0.5, py: 0.4, px: 1.5, minWidth: 96, borderRadius: 1, border: `1px dashed ${T.divider}`, color: T.muted, cursor: "default" }}>
+                    <LockOutlinedIcon sx={{ fontSize: 13 }} />
+                    <Typography sx={{ fontSize: "0.7rem", fontWeight: 600, fontFamily: T.poppins }}>Read-only</Typography>
+                  </Box>
+                </Tooltip>
+              )}
+              {onDeletePeriod && (
+                <Tooltip
+                  title={deleteBlocked
+                    ? "This period has deductions or earnings, so it can't be deleted. Use Void to roll it back and keep its history."
+                    : "Delete this unused period"}
+                  placement="top"
+                  arrow
+                >
+                  <span style={{ display: "block", width: "100%" }}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={deleteBlocked}
+                      onClick={(e) => { e.stopPropagation(); onDeletePeriod(period); }}
+                      startIcon={<DeleteIcon sx={{ fontSize: "14px !important" }} />}
+                      sx={{
+                        textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins,
+                        py: 0.4, px: 1.5, minWidth: 96, width: "100%",
+                        borderColor: "#c62828", color: "#c62828",
+                        bgcolor: "transparent",
+                        "&:hover": { borderColor: "#b71c1c", bgcolor: "rgba(198,40,40,0.06)" },
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
               {isCurrent && !isLocked && !isVoided && (onVoidPeriod || (remHrs > 0 && onTransferPeriod)) && (
                 <Box sx={{ display: "grid", gap: 0.5 }}>
@@ -1663,6 +1724,7 @@ const LeavePeriodTableRow = ({
             history={periodHistory}
             unit={unit}
             loading={historyLoading}
+            error={historyError}
             isCurrentPeriod={isCurrent}
             isPeriodVoidedRow={isVoided}
           />
@@ -1735,6 +1797,7 @@ const EmployeeLeavesModal = ({
   onTogglePeriodExpand,
   periodHistoryCache = {},
   historyLoadingKeys = {},
+  historyErrorKeys = {},
   expandedPeriodKeys = {},
   isPeriodLockedForPayroll = null,
 }) => {
@@ -1789,10 +1852,12 @@ const EmployeeLeavesModal = ({
     };
     const key = leavePeriodHistoryKey(enrichedPeriod);
     const sem = enrichedPeriod.period_semester ?? enrichedPeriod.period_month;
-    // Determine employee category and allow delete only for technical roles
-    const empCatForPeriod = empCatMap[enrichedPeriod.employeeNumber?.toString()] || null;
-    const techKeywords = /\b(technical|tech|it|engineer|developer)\b/i;
-    const allowDelete = empCatForPeriod && empCatForPeriod.label && techKeywords.test(empCatForPeriod.label);
+    // Delete is for technical / superadmin users (the logged-in user, not the employee viewed).
+    const allowDelete = DELETE_PERIOD_ROLES.includes(String(localStorage.getItem("role") || "").toLowerCase());
+    // The server refuses periods with posted deductions or earnings (they must be voided instead).
+    const deleteBlocked =
+      toNum(enrichedPeriod.used_hours) > BALANCE_HRS_EPS ||
+      toNum(enrichedPeriod.remaining_hours) > toNum(enrichedPeriod.total_hours) + BALANCE_HRS_EPS;
     return {
       period: enrichedPeriod,
       unit,
@@ -1804,6 +1869,7 @@ const EmployeeLeavesModal = ({
       onVoidPeriod,
       onEditPeriod,
       onDeletePeriod: allowDelete ? onDeletePeriod : undefined,
+      deleteBlocked,
       commuteLoadingId,
       voidLoadingId,
       earningsList,
@@ -1811,6 +1877,7 @@ const EmployeeLeavesModal = ({
       onToggleExpand: onTogglePeriodExpand,
       periodHistory: periodHistoryCache[key] ?? null,
       historyLoading: !!historyLoadingKeys[key],
+      historyError: historyErrorKeys[key] || null,
       payrollLocked: isPeriodLockedForPayroll
         ? isPeriodLockedForPayroll(employeeLeaves.employeeNumber, period.period_year, sem)
         : false,
@@ -2891,8 +2958,13 @@ const LeaveAssignment = () => {
   const [periodHistoryCache, setPeriodHistoryCache] = useState({});
   const [expandedPeriodKeys, setExpandedPeriodKeys] = useState({});
   const [historyLoadingKeys, setHistoryLoadingKeys] = useState({});
+  const [historyErrorKeys,   setHistoryErrorKeys]   = useState({});
   const periodHistoryCacheRef = useRef({});
   const historyFetchInflightRef = useRef({});
+  const expandedPeriodsRef = useRef({}); // key → period, for refetching open records after a leave change
+  const refreshPeriodHistoriesRef = useRef(() => {});
+  const refreshOpenModalRef = useRef(() => false);
+  const [ledgerRefreshTick, setLedgerRefreshTick] = useState(0);
   const periodHistoryPrefetchKeyRef = useRef(null);
   const [employeeAssignments, setEmployeeAssignments] = useState([]);
 
@@ -3092,7 +3164,7 @@ assignments.forEach((a) => {
       finally { if (!cancelled) setCreditUsageLoading(false); }
     })();
     return () => { cancelled = true; };
-  }, [editAssignment?.id]);
+  }, [editAssignment?.id, ledgerRefreshTick]);
 
   const fetchAssignments = async () => {
     try { const r = await axios.get(`${API_BASE_URL}/leaveRoute/leave_assignment`); setAssignments(Array.isArray(r.data) ? r.data : []); setError(""); }
@@ -3118,8 +3190,12 @@ assignments.forEach((a) => {
   });
 
   const refreshLeaveAssignmentData = useCallback(() => {
-    fetchAssignmentsRef.current();
+    // The open employee modal renders its own snapshot of the periods, so refresh that
+    // (it reloads the assignment list too); otherwise just reload the list.
+    if (!refreshOpenModalRef.current()) fetchAssignmentsRef.current();
     fetchApprovedEarningsRef.current();
+    refreshPeriodHistoriesRef.current();
+    setLedgerRefreshTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
@@ -3317,12 +3393,18 @@ assignments.forEach((a) => {
         if (selectedLeaveTypeInModal) { const r = grouped[selectedLeaveTypeInModal.leave_code]; if (r) setSelectedLeaveTypeInModal(r); }
       }
       setSuccessAction("delete"); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 1000);
-    } catch (err) { setError("Error deleting: " + (err.response?.data?.error || err.message)); }
+    } catch (err) {
+      const msg = "Could not delete: " + (err.response?.data?.error || err.message);
+      setError(msg);
+      // From inside the employee modal the page-level error is hidden behind it, so say it here.
+      if (!closeOuter) window.alert(msg);
+    }
   };
 
   const handleDeletePeriod = async (period) => {
     await handleDelete(period.id, false);
   };
+
 
   const refreshModalState = useCallback(async (empNum, leaveCode) => {
     const token = localStorage.getItem("token");
@@ -3348,6 +3430,15 @@ assignments.forEach((a) => {
 
     return grouped;
   }, []);
+
+  useEffect(() => {
+    refreshOpenModalRef.current = () => {
+      const emp = selectedEmployeeLeaves?.employeeNumber;
+      if (!employeeLeavesModalOpen || !emp) return false;
+      refreshModalState(emp, selectedLeaveTypeInModal?.leave_code).catch(() => fetchAssignmentsRef.current());
+      return true;
+    };
+  });
 
   const handleOpenCommutationWarning = useCallback((period) => {
     if (!period?.id) return;
@@ -3387,7 +3478,7 @@ assignments.forEach((a) => {
     if (!period?.employeeNumber || !period?.leave_code) return null;
     const key = leavePeriodHistoryKey(period);
     if (!force && periodHistoryCacheRef.current[key]) return periodHistoryCacheRef.current[key];
-    if (historyFetchInflightRef.current[key]) return historyFetchInflightRef.current[key];
+    if (!force && historyFetchInflightRef.current[key]) return historyFetchInflightRef.current[key];
 
     setHistoryLoadingKeys((prev) => ({ ...prev, [key]: true }));
     const promise = (async () => {
@@ -3404,8 +3495,17 @@ assignments.forEach((a) => {
         });
         periodHistoryCacheRef.current[key] = r.data;
         setPeriodHistoryCache((prev) => ({ ...prev, [key]: r.data }));
+        setHistoryErrorKeys((prev) => {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
         return r.data;
-      } catch {
+      } catch (err) {
+        const msg = err?.response?.data?.error || err?.message || "Request failed";
+        const status = err?.response?.status;
+        setHistoryErrorKeys((prev) => ({ ...prev, [key]: status ? `${msg} (HTTP ${status})` : msg }));
         return null;
       } finally {
         setHistoryLoadingKeys((prev) => ({ ...prev, [key]: false }));
@@ -3420,9 +3520,11 @@ assignments.forEach((a) => {
     const key = leavePeriodHistoryKey(period);
     if (expandedPeriodKeys[key]) {
       setExpandedPeriodKeys((prev) => ({ ...prev, [key]: false }));
+      delete expandedPeriodsRef.current[key];
       return;
     }
     setExpandedPeriodKeys((prev) => ({ ...prev, [key]: true }));
+    expandedPeriodsRef.current[key] = period;
     await fetchPeriodHistory(period);
   }, [expandedPeriodKeys, fetchPeriodHistory]);
 
@@ -3438,8 +3540,22 @@ assignments.forEach((a) => {
     };
     const key = leavePeriodHistoryKey(enriched);
     setExpandedPeriodKeys((prev) => ({ ...prev, [key]: true }));
+    expandedPeriodsRef.current[key] = enriched;
     await fetchPeriodHistory(enriched);
   }, [fetchPeriodHistory]);
+
+  // A leave change elsewhere (e.g. Fill Leave in Attendance Modification) makes cached records stale:
+  // refetch the open ones in place and drop the rest so they reload when expanded.
+  const refreshPeriodHistories = useCallback(() => {
+    const open = expandedPeriodsRef.current;
+    Object.keys(periodHistoryCacheRef.current).forEach((k) => {
+      if (!open[k]) delete periodHistoryCacheRef.current[k];
+    });
+    setPeriodHistoryCache((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => open[k])));
+    Object.values(open).forEach((p) => fetchPeriodHistory(p, { force: true }));
+  }, [fetchPeriodHistory]);
+
+  useEffect(() => { refreshPeriodHistoriesRef.current = refreshPeriodHistories; }, [refreshPeriodHistories]);
 
   const [voidConfirmPeriod, setVoidConfirmPeriod] = useState(null);
 
@@ -4195,7 +4311,9 @@ assignments.forEach((a) => {
               setSelectedEmployeeLeaves(null);
               setSelectedLeaveTypeInModal(null);
               setExpandedPeriodKeys({});
-              setPeriodHistoryCache({});
+              expandedPeriodsRef.current = {};
+              // Clear the ref too: a stale ref entry makes fetchPeriodHistory skip the request on reopen.
+              clearPeriodHistoryCache();
             }}
             employeeLeaves={selectedEmployeeLeaves}
             leaveTypes={leaveTypes}
@@ -4215,6 +4333,7 @@ assignments.forEach((a) => {
             onTogglePeriodExpand={togglePeriodExpand}
             periodHistoryCache={periodHistoryCache}
             historyLoadingKeys={historyLoadingKeys}
+            historyErrorKeys={historyErrorKeys}
             expandedPeriodKeys={expandedPeriodKeys}
             isPeriodLockedForPayroll={isPeriodLockedForPayroll}
             approvedEarnings={approvedEarnings}

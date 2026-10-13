@@ -46,6 +46,7 @@ const {
   assertCtoPeriodIsCurrentDisplay,
 } = require('../utils/ctoBalanceUtils');
 const { notifyEarningsChanged } = require('../socket/socketService');
+const { getPromiseConnection, refreshLeaveAssignmentCacheFromLedger } = require('../services/leaveCreditUsageService');
 
 let io;
 router.setSocketIO = (socketIO) => { io = socketIO; };
@@ -1004,6 +1005,19 @@ router.delete('/leave_commutation/:id', authenticateToken, requireAdmin, async (
     );
     if (row.leave_assignment_id) {
       await unmarkAssignmentCommuted(row.leave_assignment_id);
+      // Commuting set remaining_hours to 0 directly; rebuild it from the ledger (the commutation
+      // line is voided above) so the credits really come back.
+      const conn = await getPromiseConnection();
+      try {
+        await conn.beginTransaction();
+        await refreshLeaveAssignmentCacheFromLedger(conn, row.leave_assignment_id);
+        await conn.commit();
+      } catch (e) {
+        await conn.rollback();
+        throw e;
+      } finally {
+        conn.release();
+      }
     }
     if (row.service_credit_id) {
       await unmarkServiceCreditCommuted(row.service_credit_id);
@@ -1023,6 +1037,16 @@ router.delete('/leave_commutation/:id', authenticateToken, requireAdmin, async (
       id,
       row.employeeNumber,
     );
+    try {
+      const [actorName, empName] = await Promise.all([
+        getEmployeeFullName(actorEmpNum),
+        getEmployeeFullName(row.employeeNumber),
+      ]);
+      await insertTransactionLog(
+        row.employeeNumber,
+        `${formatUserDisplayName(actorEmpNum, actorName)} cancelled leave commutation #${id} for ${formatUserDisplayName(row.employeeNumber, empName)}; the commuted credits were returned to the balance.`,
+      );
+    } catch (_l) { /* non-fatal */ }
 
     emitChange('leaveCommutationChanged');
     emitChange('leaveAssignmentChanged');

@@ -674,6 +674,24 @@ const ensureAttendanceRecordRemarksColumns = [
   `ALTER TABLE attendancerecord ADD COLUMN leave_fill LONGTEXT NULL COMMENT 'Fill Leave: leave type, deduction and pre-fill snapshot (JSON)'`,
   `ALTER TABLE attendancerecord ADD COLUMN leave_fill_void_reason TEXT NULL COMMENT 'Fill Leave: reason the last leave fill on this day was voided'`,
 ];
+// Late leave earning carried into later periods (services/lateEarningCarry.js).
+db.query(
+  `ALTER TABLE leave_earnings ADD COLUMN late_carry TEXT NULL COMMENT 'Late earning: later leave_assignment ids it was carried into (JSON)'`,
+  (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') console.error('leave_earnings.late_carry ensure:', err.message);
+  },
+);
+// Earnings void: who voided it and why (routes/earningsRoutes.js guardEarningVoid).
+['leave_earnings', 'sc_earnings', 'cto_earnings'].forEach((table) => {
+  [
+    `ALTER TABLE ${table} ADD COLUMN void_reason TEXT NULL COMMENT 'Reason given when the approved earning was voided'`,
+    `ALTER TABLE ${table} ADD COLUMN voided_by VARCHAR(100) NULL COMMENT 'Who voided the earning'`,
+  ].forEach((sql) => {
+    db.query(sql, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table} void columns ensure:`, err.message);
+    });
+  });
+});
 ensureAttendanceRecordRemarksColumns.forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME') {

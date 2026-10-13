@@ -412,6 +412,10 @@ const LeaveInputColumn = ({
   onBalanceChanged,
   refreshKey: externalRefreshKey,
   onRecordsRefresh,
+  onPosted,
+  onAdjustmentNeeded,
+  earnPools = [],
+  onSelectPool,
 }) => {
   const [leaveTypes, setLeaveTypes] = useState([]);
   const [assignmentMap, setAssignmentMap] = useState({});
@@ -425,7 +429,6 @@ const LeaveInputColumn = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [periodClosed, setPeriodClosed] = useState(null); // { requestedMonth, suggestedMonth }
   const [refreshKey, setRefreshKey] = useState(0);
   /** CSC accrual proposal from the server (1.25 d less leave without pay, by category). */
   const [proposal, setProposal] = useState(null);
@@ -434,31 +437,12 @@ const LeaveInputColumn = ({
   const calDays = getCalendarDays(year, month);
   const employeeGender = employee?.sex || employee?.gender || null;
 
+  // Only SL and VL accrue (backend EARNABLE_LEAVE_CODES); other leave types cannot be earned here.
   const visibleLeaveTypes = useMemo(
     () =>
-      leaveTypes.filter((lt) => isLeaveAllowedForGender(lt, employeeGender)),
+      leaveTypes.filter((lt) => SL_VL_AUTO_CODES.includes(lt.leave_code) && isLeaveAllowedForGender(lt, employeeGender)),
     [leaveTypes, employeeGender],
   );
-
-  const hiddenLeaveTypesForPrompt = useMemo(() => {
-    return leaveTypes
-      .filter((lt) => !isLeaveAllowedForGender(lt, employeeGender))
-      .map((lt) => {
-        const r = getLeaveGenderRestriction(lt);
-        const who =
-          r === "male"
-            ? "Male employees only"
-            : r === "female"
-              ? "Female employees only"
-              : "Gender restricted";
-        return {
-          code: lt.leave_code,
-          description: (lt.leave_description || "").trim(),
-          who,
-          restriction: r,
-        };
-      });
-  }, [leaveTypes, employeeGender]);
 
   useEffect(() => {
     axios
@@ -644,17 +628,18 @@ const LeaveInputColumn = ({
     }
     setLoading(true);
     setError("");
-    setPeriodClosed(null);
     const token = localStorage.getItem("token");
     let created = 0;
+    let closed = null;
 
     const failures = [];
+    const posted = [];
     for (const lt of activeLeaves) {
       const status = existingEarnedByCode[String(lt.leave_code).toUpperCase()];
       if (status === "approved" || status === "pending") continue;
       const postHrs = toNum(earnedHours[lt.leave_code]);
       try {
-        await axios.post(
+        const r = await axios.post(
           `${API_BASE_URL}/api/earnings/leave`,
           {
             employeeNumber: employee.employeeNumber,
@@ -669,14 +654,11 @@ const LeaveInputColumn = ({
           { headers: { Authorization: `Bearer ${token}` } },
         );
         created++;
+        if (r.data?.id) posted.push({ type: "leave", id: r.data.id, code: lt.leave_code, hours: postHrs, note: `${monthName(month)} ${year} earning` });
       } catch (e) {
         const d = e?.response?.data;
         if (d?.code === "PERIOD_CLOSED") {
-          setPeriodClosed({
-            requestedMonth: d.requested_month,
-            suggestedMonth: d.suggested_month,
-          });
-          setError(d.error || "This period is already closed.");
+          closed = { requestedMonth: d.requested_month, suggestedMonth: d.suggested_month };
           break;
         }
         failures.push(`${lt.leave_code}: ${d?.error || e.message}`);
@@ -684,6 +666,33 @@ const LeaveInputColumn = ({
     }
     setLoading(false);
     if (failures.length) setError(failures.join(" · "));
+
+    // Month closed: the approval modal first offers to post the rest as an adjustment.
+    if (closed) {
+      const postedCodes = new Set(posted.map((p) => p.code));
+      const rest = activeLeaves.filter((lt) => {
+        const st = existingEarnedByCode[String(lt.leave_code).toUpperCase()];
+        return st !== "approved" && st !== "pending" && !postedCodes.has(lt.leave_code);
+      });
+      if (onAdjustmentNeeded && closed.suggestedMonth && rest.length) {
+        onAdjustmentNeeded({
+          requestedMonth: closed.requestedMonth,
+          suggestedMonth: closed.suggestedMonth,
+          year,
+          preview: rest.map((lt) => ({ code: lt.leave_code, hours: toNum(earnedHours[lt.leave_code]) })),
+          alreadyPosted: posted,
+          submit: () => applyAsAdjustment(closed, rest),
+        });
+      } else {
+        setError("This period is already closed.");
+      }
+      if (created > 0) {
+        setRefreshKey((k) => k + 1);
+        if (onRecordsRefresh) onRecordsRefresh();
+      }
+      return;
+    }
+
     if (created > 0) {
       setSuccess(
         `${created} leave earning(s) submitted for ${monthName(month)} ${year}.`,
@@ -696,34 +705,35 @@ const LeaveInputColumn = ({
       setOverrideReason("");
       setRefreshKey((k) => k + 1);
       if (onRecordsRefresh) onRecordsRefresh();
+      if (onPosted && posted.length) onPosted(posted);
       setTimeout(() => setSuccess(""), 3500);
     } else {
-      if (!periodClosed && !failures.length) {
+      if (!failures.length) {
         setError("All selected leave earnings are already submitted (pending/approved).");
       }
     }
   };
 
-  const applyAsAdjustment = async () => {
-    if (!employee || !periodClosed?.suggestedMonth) return;
+  /** Posts `leaves` as ADJUSTMENT entries to the open month; returns them for the approval modal (throws on error). */
+  const applyAsAdjustment = async (closedInfo, leaves) => {
+    if (!employee || !closedInfo?.suggestedMonth) return [];
     const token = localStorage.getItem("token");
-    const fromLabel = monthName(periodClosed.requestedMonth);
-    const toLabel = monthName(periodClosed.suggestedMonth);
+    const fromLabel = monthName(closedInfo.requestedMonth);
+    const toLabel = monthName(closedInfo.suggestedMonth);
     setLoading(true);
     setError("");
     try {
       let created = 0;
-      for (const lt of activeLeaves) {
-        const status = existingEarnedByCode[String(lt.leave_code).toUpperCase()];
-        if (status === "approved" || status === "pending") continue;
-        await axios.post(
+      const posted = [];
+      for (const lt of leaves) {
+        const r = await axios.post(
           `${API_BASE_URL}/api/earnings/leave`,
           {
             employeeNumber: employee.employeeNumber,
             leave_code: lt.leave_code,
             earned_hours: toNum(earnedHours[lt.leave_code]),
             period_year: parseInt(year, 10) || new Date().getFullYear(),
-            period_month: parseInt(periodClosed.suggestedMonth, 10),
+            period_month: parseInt(closedInfo.suggestedMonth, 10),
             entry_type: "ADJUSTMENT",
             remarks: remarks
               ? `ADJUSTMENT (missed ${fromLabel}) • ${remarks}`
@@ -732,17 +742,28 @@ const LeaveInputColumn = ({
           { headers: { Authorization: `Bearer ${token}` } },
         );
         created++;
+        if (r.data?.id) {
+          posted.push({
+            type: "leave",
+            id: r.data.id,
+            code: lt.leave_code,
+            hours: toNum(earnedHours[lt.leave_code]),
+            note: `Adjustment · missed ${fromLabel}, posted to ${toLabel} ${year}`,
+          });
+        }
       }
-      if (typeof onRedirectMonth === "function") {
-        onRedirectMonth(periodClosed.suggestedMonth);
-      }
-      setPeriodClosed(null);
+      const defaults = accrualDefaults();
+      setEarnedHours(defaults);
+      setEarnedDraft({});
+      setUserTouched(Object.fromEntries(Object.keys(defaults).filter((c) => defaults[c] > 0).map((c) => [c, true])));
+      setRemarks("");
+      setOverrideReason("");
       setSuccess(`${created} adjustment(s) submitted for ${toLabel} ${year}.`);
       setRefreshKey((k) => k + 1);
       if (onRecordsRefresh) onRecordsRefresh();
+      if (typeof onRedirectMonth === "function") onRedirectMonth(closedInfo.suggestedMonth);
       setTimeout(() => setSuccess(""), 3500);
-    } catch (e) {
-      setError(e?.response?.data?.error || "Failed to submit adjustment.");
+      return posted;
     } finally {
       setLoading(false);
     }
@@ -826,7 +847,6 @@ const LeaveInputColumn = ({
 
   const sortedLeaves = [...visibleLeaveTypes].sort((a, b) => a.leave_code.localeCompare(b.leave_code));
   const baseLeaves = SL_VL_AUTO_CODES.map((c) => sortedLeaves.find((lt) => lt.leave_code === c)).filter(Boolean);
-  const otherLeaves = sortedLeaves.filter((lt) => !SL_VL_AUTO_CODES.includes(lt.leave_code));
 
   const renderCard = (lt, big) => {
     const code = lt.leave_code;
@@ -1066,166 +1086,6 @@ const LeaveInputColumn = ({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0, p: "4px 2px 2px" }}>
-      <Dialog
-        open={!!periodClosed}
-        onClose={() => setPeriodClosed(null)}
-        maxWidth="xs"
-        fullWidth
-        PaperProps={{
-          sx: {
-            borderRadius: 3,
-            overflow: "hidden",
-            border: `1px solid rgba(109,35,35,0.12)`,
-            boxShadow: "0 18px 60px rgba(0,0,0,0.18), 0 2px 10px rgba(0,0,0,0.08)",
-          },
-        }}
-      >
-        <DialogTitle
-          sx={{
-            fontFamily: T.poppins,
-            fontWeight: 800,
-            fontSize: "0.95rem",
-            color: T.accent,
-            pb: 1.25,
-            pt: 1.6,
-            px: 2.5,
-            bgcolor: "#fff",
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            borderBottom: "1px solid rgba(0,0,0,0.08)",
-          }}
-        >
-          <Box
-            sx={{
-              width: 28,
-              height: 28,
-              borderRadius: 2,
-              bgcolor: "rgba(109,35,35,0.08)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <WarnIcon sx={{ fontSize: 16, color: T.accent }} />
-          </Box>
-          Period closed
-        </DialogTitle>
-        <DialogContent sx={{ px: 2.25, pt: 2, pb: 0 }}>
-          <Typography
-            sx={{
-              fontSize: "0.82rem",
-              lineHeight: 1.6,
-              color: "#333",
-              fontFamily: T.poppins,
-              mb: 1.25,
-            }}
-          >
-            This payroll period is already closed. To keep balances correct, please post the
-            missed earning as an <strong>adjustment</strong> in the suggested period.
-          </Typography>
-
-          {periodClosed?.suggestedMonth && (
-            <Box
-              sx={{
-                borderRadius: 2,
-                border: "1px solid rgba(0,0,0,0.10)",
-                bgcolor: "rgba(0,0,0,0.015)",
-                overflow: "hidden",
-                mb: 0.5,
-              }}
-            >
-              <Box
-                sx={{
-                  px: 1.75,
-                  py: 1.05,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 1.25,
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontSize: "0.7rem",
-                    fontWeight: 800,
-                    color: T.muted,
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  Suggested period
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: "0.78rem",
-                    fontWeight: 900,
-                    color: T.accent,
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  {monthName(periodClosed.suggestedMonth)} {year}
-                </Typography>
-              </Box>
-              <Box
-                sx={{
-                  px: 1.75,
-                  py: 1,
-                  borderTop: "1px solid rgba(0,0,0,0.06)",
-                  bgcolor: "#fff",
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontSize: "0.72rem",
-                    color: T.muted,
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  This will be saved as <strong>ADJUSTMENT</strong>.
-                </Typography>
-              </Box>
-            </Box>
-          )}
-        </DialogContent>
-        <DialogActions
-          sx={{
-            px: 2.5,
-            pb: 2.25,
-            pt: 1.75,
-            gap: 1,
-            bgcolor: "#fff",
-          }}
-        >
-          <Button
-            onClick={() => setPeriodClosed(null)}
-            sx={{
-              textTransform: "none",
-              color: T.muted,
-              fontFamily: T.poppins,
-              fontWeight: 700,
-            }}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={applyAsAdjustment}
-            variant="contained"
-            disabled={!periodClosed?.suggestedMonth}
-            sx={{
-              bgcolor: T.accent,
-              textTransform: "none",
-              fontFamily: T.poppins,
-              fontWeight: 700,
-              borderRadius: 2,
-              px: 2,
-              "&:hover": { bgcolor: T.accentDark },
-            }}
-          >
-            Add as Adjustment to {periodClosed?.suggestedMonth ? `${monthName(periodClosed.suggestedMonth)} ${year}` : "current period"}
-          </Button>
-        </DialogActions>
-      </Dialog>
       {!employeeGender && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.4, mb: 0.75 }}>
           <WarningIcon sx={{ fontSize: 12, color: "#e65100" }} />
@@ -1250,20 +1110,27 @@ const LeaveInputColumn = ({
           {baseLeaves.map((lt) => renderCard(lt, true))}
         </Box>
       )}
-      {otherLeaves.length > 0 && (
+      {/* Other leave types cannot be earned; SC and CTO are the other credits that can. */}
+      {earnPools.length > 0 && (
         <>
           <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins, mt: 1.75, mb: 1 }}>
-            Other leaves
-            {hiddenLeaveTypesForPrompt.length > 0 && (
-              <Tooltip title={hiddenLeaveTypesForPrompt.map((r) => `${r.code} (${r.who})`).join(" · ")} arrow>
-                <Box component="span" sx={{ ml: 0.75, fontSize: "0.62rem", color: T.faint, cursor: "help" }}>
-                  · {hiddenLeaveTypesForPrompt.length} hidden by gender
-                </Box>
-              </Tooltip>
-            )}
+            Other credits
           </Typography>
-          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))", gap: "7px" }}>
-            {otherLeaves.map((lt) => renderCard(lt, false))}
+          <Box sx={{ display: "flex", gap: "9px", flexWrap: "wrap" }}>
+            {earnPools.map((pool) => {
+              const Icon = pool.icon;
+              return (
+                <Button
+                  key={pool.id}
+                  variant="outlined"
+                  onClick={() => onSelectPool && onSelectPool(pool.index)}
+                  startIcon={Icon ? <Icon sx={{ fontSize: 16 }} /> : null}
+                  sx={{ flex: "1 1 160px", justifyContent: "flex-start", textTransform: "none", fontFamily: T.poppins, fontWeight: 700, fontSize: "0.78rem", color: T.accent, borderColor: alpha(T.accent, 0.3), borderRadius: "11px", py: 1, "&:hover": { borderColor: T.accent, bgcolor: alpha(T.accent, 0.06) } }}
+                >
+                  Earn {pool.label} →
+                </Button>
+              );
+            })}
           </Box>
         </>
       )}

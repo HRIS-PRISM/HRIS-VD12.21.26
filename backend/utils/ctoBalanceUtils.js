@@ -228,9 +228,10 @@ const computeCtoBalances = (period, { earningsList } = {}) => {
     };
   }
 
+  // Opening (earned_hours) less usage plus approved earnings: usage beyond the opening comes out of earnings.
   const remainingBalance = period?.voided_at
     ? 0
-    : Math.max(0, totalHours + earnedBalance);
+    : Math.max(0, otEarned - usedHrs + earnedBalance);
 
   return {
     otEarned,
@@ -382,12 +383,14 @@ const isCtoEarningLedgerRow = (row) => {
   return /\bcto_earning:\d+\b/i.test(r) && !/\bcto_earning_reversal:/i.test(r);
 };
 
+// Only promise connections (mysql2/promise: no .promise() method) may use execute() here. On the
+// callback pool execute() already runs the statement without returning a promise, so falling back
+// to query() ran every statement twice (duplicate period rows and usage lines).
+const isPromiseConn = (dbConn) => !!dbConn && typeof dbConn.execute === "function" && typeof dbConn.promise !== "function";
+
 const queryAsync = (dbConn, sql, params = []) => {
-  if (dbConn && typeof dbConn.execute === "function") {
-    const ret = dbConn.execute(sql, params);
-    if (ret && typeof ret.then === "function") {
-      return ret.then(([rows]) => rows || []);
-    }
+  if (isPromiseConn(dbConn)) {
+    return dbConn.execute(sql, params).then(([rows]) => rows || []);
   }
   return new Promise((resolve, reject) => {
     dbConn.query(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || [])));
@@ -395,11 +398,8 @@ const queryAsync = (dbConn, sql, params = []) => {
 };
 
 const execAsync = (dbConn, sql, params = []) => {
-  if (dbConn && typeof dbConn.execute === "function") {
-    const ret = dbConn.execute(sql, params);
-    if (ret && typeof ret.then === "function") {
-      return ret.then(([result]) => result);
-    }
+  if (isPromiseConn(dbConn)) {
+    return dbConn.execute(sql, params).then(([result]) => result);
   }
   return new Promise((resolve, reject) => {
     dbConn.query(sql, params, (err, result) => (err ? reject(err) : resolve(result)));

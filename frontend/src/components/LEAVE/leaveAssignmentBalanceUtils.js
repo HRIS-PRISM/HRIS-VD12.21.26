@@ -347,7 +347,8 @@ export const getApprovedEarningsHoursForPeriod = (earningsList, period, { applie
 
 /**
  * Running-ledger balance breakdown for one assignment period.
- * allocated_hours = Current Balance; total_hours = Post-Deduction; remaining = total + earned.
+ * allocated_hours = Current Balance; total_hours = Post-Deduction;
+ * remaining = allocated - used + earned (usage beyond the opening balance comes out of earnings).
  */
 export const computeAssignmentBalances = (period, { earningsList } = {}) => {
   const usedHrs = toNum(period?.used_hours);
@@ -355,7 +356,7 @@ export const computeAssignmentBalances = (period, { earningsList } = {}) => {
   const postDeduction = Math.max(0, toNum(period?.total_hours) || (currentBalance - usedHrs));
   const voided = isPeriodVoided(period);
   const earnedBalance = voided ? 0 : getApprovedEarningsHoursForPeriod(earningsList, period);
-  const remainingBalance = voided ? 0 : Math.max(0, postDeduction + earnedBalance);
+  const remainingBalance = voided ? 0 : Math.max(0, currentBalance - usedHrs + earnedBalance);
 
   return {
     currentBalance,
