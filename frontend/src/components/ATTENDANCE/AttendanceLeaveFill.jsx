@@ -312,7 +312,7 @@ export const FillLeaveButton = ({ onClick }) => (
 
 /** FILL column button for a leave-filled day — opens the leave details (view / void). */
 export const LeaveFillChip = ({ fill, onClick }) => (
-  <Tooltip title="View leave details" placement="top">
+  <Tooltip title="Click to view details or void this leave" placement="top">
     <Box
       component="button"
       type="button"
@@ -333,9 +333,14 @@ export const LeaveFillChip = ({ fill, onClick }) => (
       <Box component="span" sx={{ px: 0.6, borderRadius: '5px', bgcolor: T.leave, color: '#fff', fontSize: '0.6rem', fontWeight: 800, lineHeight: 1.7, flexShrink: 0 }}>
         {fill.charge_to && fill.charge_to !== fill.leave_code ? `${fill.leave_code}→${fill.charge_to}` : fill.leave_code}
       </Box>
-      <Typography noWrap sx={{ fontSize: '0.72rem', fontWeight: 700, color: T.leave, fontFamily: T.font, lineHeight: 1.2, flex: 1, minWidth: 0 }}>
-        {fill.leave_description || fill.leave_code}
-      </Typography>
+      <Box sx={{ flex: 1, minWidth: 0, py: 0.3 }}>
+        <Typography noWrap sx={{ fontSize: '0.72rem', fontWeight: 700, color: T.leave, fontFamily: T.font, lineHeight: 1.2 }}>
+          {fill.leave_description || fill.leave_code}
+        </Typography>
+        <Typography noWrap sx={{ fontSize: '0.58rem', fontWeight: 500, color: alpha(T.leave, 0.75), fontFamily: T.font, lineHeight: 1.2 }}>
+          Click to view details
+        </Typography>
+      </Box>
       <VisibilityOutlined sx={{ fontSize: 16, color: T.leave, flexShrink: 0 }} />
     </Box>
   </Tooltip>

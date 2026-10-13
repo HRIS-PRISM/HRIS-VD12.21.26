@@ -196,59 +196,83 @@ const REMARK_VARIANT_STYLES = {
   restore: { color: '#1976d2', bg: 'rgba(33,150,243,0.1)', ink: '#0d47a1' },
 };
 
-/** Click to expand/collapse remark detail inline */
-const CollapsibleRemarkDetail = ({ text, summary, variant = 'edit' }) => {
+/**
+ * Click to expand/collapse remark detail inline.
+ * `inline`: one-row pill with the full text; only when it overflows does it get a chevron,
+ * and it then expands in place (wraps) instead of repeating the text in a second box.
+ */
+const CollapsibleRemarkDetail = ({ text, summary, variant = 'edit', inline = false }) => {
   const [open, setOpen] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const textRef = useRef(null);
   const full = String(text || '').trim();
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!inline || !el || open) return undefined;
+    const measure = () => setOverflowing(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [inline, open, full]);
+
   if (!full) return null;
 
   const style = REMARK_VARIANT_STYLES[variant] || REMARK_VARIANT_STYLES.edit;
-  const preview = summary || (full.length > 32 ? `${full.slice(0, 32)}…` : full);
+  const preview = inline ? full : summary || (full.length > 32 ? `${full.slice(0, 32)}…` : full);
+  const clickable = !inline || overflowing || open;
+  const expandedInPlace = inline && open;
 
   return (
     <Box sx={{ minWidth: 0, maxWidth: '100%' }}>
-      <Tooltip title={open ? '' : full} placement="top" enterDelay={400}>
+      <Tooltip title={open || (inline && !overflowing) ? '' : full} placement="top" enterDelay={400}>
         <Box
-          onClick={() => setOpen((p) => !p)}
+          onClick={clickable ? () => setOpen((p) => !p) : undefined}
           sx={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: expandedInPlace ? 'flex-start' : 'center',
             gap: 0.5,
             pl: 1.25,
             pr: 0.6,
-            height: 26,
-            borderRadius: '999px',
+            py: expandedInPlace ? 0.6 : 0,
+            minHeight: 26,
+            height: expandedInPlace ? 'auto' : 26,
+            borderRadius: expandedInPlace ? '10px' : '999px',
             bgcolor: style.bg,
-            cursor: 'pointer',
+            cursor: clickable ? 'pointer' : 'default',
             width: '100%',
             minWidth: 0,
             boxSizing: 'border-box',
             transition: 'background-color 0.15s',
-            '&:hover': { bgcolor: alpha(style.color, 0.16) },
+            '&:hover': clickable ? { bgcolor: alpha(style.color, 0.16) } : {},
           }}
         >
           <Typography
+            ref={textRef}
             sx={{
               fontSize: '0.64rem',
               fontWeight: 600,
               color: style.ink || T.text,
               fontFamily: T.font,
-              lineHeight: 1.2,
+              lineHeight: expandedInPlace ? 1.5 : 1.2,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              whiteSpace: expandedInPlace ? 'normal' : 'nowrap',
+              wordBreak: expandedInPlace ? 'break-word' : 'normal',
               flex: 1,
               minWidth: 0,
             }}
           >
             {preview}
           </Typography>
-          {open
+          {clickable && (open
             ? <ExpandLess sx={{ fontSize: 15, color: style.color, flexShrink: 0 }} />
-            : <ExpandMore sx={{ fontSize: 15, color: style.color, flexShrink: 0 }} />}
+            : <ExpandMore sx={{ fontSize: 15, color: style.color, flexShrink: 0 }} />)}
         </Box>
       </Tooltip>
-      <Collapse in={open} timeout="auto" unmountOnExit>
+      <Collapse in={open && !inline} timeout="auto" unmountOnExit>
         <Box
           sx={{
             mt: 0.5,
@@ -1005,7 +1029,7 @@ const RemarksCell = ({
 }) => (
   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
     {!leaveFill && leaveVoidReason && (
-      <CollapsibleRemarkDetail variant="state" summary="Leave fill voided" text={`Leave fill voided · ${leaveVoidReason}`} />
+      <CollapsibleRemarkDetail variant="state" inline text={`Leave fill voided · ${leaveVoidReason}`} />
     )}
     {isAutoFilled && pendingAutofillRemarks && (
       <CollapsibleRemarkDetail variant="autofill" text={pendingAutofillRemarks} />
