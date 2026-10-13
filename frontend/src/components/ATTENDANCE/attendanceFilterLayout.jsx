@@ -81,10 +81,14 @@ export function useAttendanceCompactPage() {
   }, []);
 }
 
-/** Keeps document scroll on attendance module pages (matches DTR pages). */
+/**
+ * Keeps document scroll on attendance module pages (matches DTR pages).
+ * `height: auto` overrides index.css `body { height: 100vh }`: MUI dialogs set body overflow hidden
+ * while open, which clipped a fixed-height body and snapped the page back to the top on close.
+ */
 export const ATTENDANCE_PAGE_SCROLL_CSS = `
   html { overflow-y: auto; }
-  body { min-height: 100vh; }
+  body { height: auto; min-height: 100vh; }
 `;
 
 /** Clear body scroll lock left by LoadingOverlay after fetch / when results appear. */
@@ -685,6 +689,32 @@ export const AttendanceFilterToggleRow = ({ options, value, onChange }) => (
 /** Full filter card body wrapper (for top-stacked filter cards) */
 export const AttendanceFilterCardBody = ({ children, scroll = false }) => (
   <Box sx={scroll ? { ...filterPanelScrollSx, px: 2, py: 1 } : filterPanelBoxSx}>
+    {children}
+  </Box>
+);
+
+/**
+ * Keeps the filter's Search button in view: pinned to the bottom of the scrolling
+ * filter panel (filterPanelScrollSx). Must be that panel's last direct child.
+ */
+export const AttendanceFilterStickyFooter = ({ children, sx = {} }) => (
+  <Box
+    sx={{
+      position: 'sticky',
+      bottom: 0,
+      zIndex: 2,
+      flexShrink: 0,
+      mt: 'auto',
+      mx: -2,
+      mb: -1,
+      px: 2,
+      pt: 1.25,
+      pb: 1.5,
+      bgcolor: '#fff',
+      borderTop: `1px solid ${FILTER_T.divider}`,
+      ...sx,
+    }}
+  >
     {children}
   </Box>
 );

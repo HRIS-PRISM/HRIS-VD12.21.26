@@ -268,6 +268,19 @@ db.query('ALTER TABLE audit_log ADD COLUMN details_json LONGTEXT NULL', (err) =>
   }
 });
 
+// Attendance Summary edits require a remark (see migrations/add_overall_edit_remarks.sql)
+[
+  'ALTER TABLE overall_attendance_record ADD COLUMN edit_remarks TEXT NULL',
+  'ALTER TABLE overall_attendance_record ADD COLUMN edited_by VARCHAR(64) NULL',
+  'ALTER TABLE overall_attendance_record ADD COLUMN edited_at DATETIME NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') {
+      console.error('Overall attendance edit remarks migration:', err.message);
+    }
+  });
+});
+
 // Ensure auth_sessions table exists
 const ensureAuthSessionsTableSQL = `
   CREATE TABLE IF NOT EXISTS auth_sessions (

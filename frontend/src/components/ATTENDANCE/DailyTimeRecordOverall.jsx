@@ -91,6 +91,7 @@ import {
   AttendanceFilterToggleRow,
   applyQuickDateRange,
   filterPanelScrollSx,
+  AttendanceFilterStickyFooter,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
@@ -4121,7 +4122,7 @@ const DailyTimeRecordFaculty = ({
         className="table-wrapper"
         style={{ position: 'relative', width: '100%', maxWidth: '100%', minWidth: 0 }}
       >
-        <DtrFitPreview>
+        <DtrFitPreview enlargeable>
           <DTRTemplate
             {...buildDtrTemplateProps(
               user.records,
@@ -5103,22 +5104,6 @@ const DailyTimeRecordFaculty = ({
             <Typography sx={{ fontSize: '0.64rem', color: T.muted, mt: 0.5, lineHeight: 1.35 }}>
               Only these employees are loaded. Pick the month and filters, then click Search.
             </Typography>
-            <AccentButton
-              variant="contained"
-              fullWidth
-              onClick={handleBatchSearch}
-              disabled={loadingAllUsers || !startDate || !endDate}
-              startIcon={<SearchOutlined sx={{ fontSize: '16px !important' }} />}
-              sx={{
-                mt: 1.25,
-                bgcolor: T.accent,
-                color: '#fff',
-                boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
-                '&:hover': { bgcolor: T.accentDark },
-              }}
-            >
-              Search
-            </AccentButton>
             {/* {batchSearchPending && !loadingAllUsers && startDate && endDate && (
               <Typography sx={{ fontSize: '0.66rem', color: T.accent, fontWeight: 600, mt: 0.5, lineHeight: 1.35 }}>
                 {allUsersDTR.length
@@ -5173,9 +5158,25 @@ const DailyTimeRecordFaculty = ({
         </Box>
       )} */}
 
-      {/* Individual-only: employee number field */}
-      {viewMode === 'single' && (
-        <Box sx={{ mt: 2.5 }}>
+      {/* Search stays pinned to the panel's bottom edge so it never needs scrolling to. */}
+      <AttendanceFilterStickyFooter>
+        {viewMode === 'multiple' ? (
+          <AccentButton
+            variant="contained"
+            fullWidth
+            onClick={handleBatchSearch}
+            disabled={loadingAllUsers || !startDate || !endDate}
+            startIcon={<SearchOutlined sx={{ fontSize: '16px !important' }} />}
+            sx={{
+              bgcolor: T.accent,
+              color: '#fff',
+              boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
+              '&:hover': { bgcolor: T.accentDark },
+            }}
+          >
+            Search
+          </AccentButton>
+        ) : (
           <AccentButton
             variant="contained"
             fullWidth
@@ -5211,8 +5212,8 @@ const DailyTimeRecordFaculty = ({
           >
             Search
           </AccentButton>
-        </Box>
-      )}
+        )}
+      </AttendanceFilterStickyFooter>
     </Box>
   );
 
@@ -5781,7 +5782,7 @@ const DailyTimeRecordFaculty = ({
                                         minWidth: 0,
                                       }}
                                     >
-                                      <DtrFitPreview>
+                                      <DtrFitPreview enlargeable>
                                         {renderDTRTablePair(
                                           records,
                                           employeeName,

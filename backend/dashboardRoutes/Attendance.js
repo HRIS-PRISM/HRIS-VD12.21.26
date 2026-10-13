@@ -2447,9 +2447,13 @@
         daily_late_undertime,
         computation_module_type,
         half_day_review,
+        editRemarks,
       } = req.body;
 
       const { id } = req.params;
+      // Only Attendance Summary's manual Edit sends a remark; module re-saves leave the last one in place.
+      const remark = String(editRemarks ?? '').trim().slice(0, 1000) || null;
+      const editorNumber = remark ? (req.user?.employeeNumber || null) : null;
 
       const dailyJson =
         daily_late_undertime != null
@@ -2494,7 +2498,10 @@
         absentDates = ?, halfDayDates = ?,
         daily_late_undertime = COALESCE(?, daily_late_undertime),
         computation_module_type = COALESCE(?, computation_module_type),
-        half_day_review = COALESCE(?, half_day_review)
+        half_day_review = COALESCE(?, half_day_review),
+        edit_remarks = COALESCE(?, edit_remarks),
+        edited_by = IF(? IS NULL, edited_by, ?),
+        edited_at = IF(? IS NULL, edited_at, NOW())
         WHERE id = ?
       `;
 
@@ -2519,6 +2526,9 @@
               dailyJson,
               computation_module_type ?? null,
               reviewJson,
+              remark,
+              remark, editorNumber,
+              remark,
               id,
             ],
             (error, results) => {
@@ -2532,6 +2542,7 @@
                 'AttendanceSummary',
                 `${startDate} to ${endDate}`,
                 personID,
+                remark ? { remarks: remark } : null,
               );
               notifyAttendanceChanged('overall-updated', {
                 scope: 'overall_attendance_record',

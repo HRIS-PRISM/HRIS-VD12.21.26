@@ -14,7 +14,6 @@ import API_BASE_URL from '../../apiConfig';
     InputAdornment,
     Avatar,
     IconButton,
-    Tooltip,
     Fade,
     Alert,
     alpha,
@@ -107,6 +106,9 @@ import API_BASE_URL from '../../apiConfig';
     countSuggestedHalfDays,
   } from '../../utils/halfDayReview';
   import HalfDayReviewDialog from './HalfDayReviewDialog';
+  import HalfDayReviewActions from './HalfDayReviewActions';
+  import AttendanceDateTile from './AttendanceDateTile';
+  import UnresolvedHalfDaysDialog, { withoutReviewedHalfDay } from './UnresolvedHalfDaysDialog';
   import AttendanceRosterSidebar, { pad2, rosterDisplayName } from './AttendanceRosterSidebar';
   import { buildDisplayName } from './attendanceModuleEmployeeSearch';
   import {
@@ -1107,170 +1109,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           </Collapse>
         </Paper>
       </Box>
-    );
-  };
-
-  const parseUnresolvedHalfDayDateParts = (iso) => {
-    const raw = String(iso ?? '').slice(0, 10);
-    if (!raw) return { iso: raw, longLabel: raw };
-    const parsed = new Date(`${raw}T12:00:00`);
-    if (Number.isNaN(parsed.getTime())) return { iso: raw, longLabel: raw };
-    const longLabel = parsed.toLocaleDateString('en-US', {
-      month: 'long',
-      day: '2-digit',
-      year: 'numeric',
-    });
-    return { iso: raw, longLabel };
-  };
-
-  const UnresolvedHalfDaysDialog = ({ dates, onClose }) => {
-    const open = Array.isArray(dates) && dates.length > 0;
-    return (
-      <Dialog
-        open={open}
-        onClose={onClose}
-        maxWidth="xs"
-        fullWidth
-        PaperProps={{
-          sx: {
-            borderRadius: '14px',
-            overflow: 'hidden',
-            boxShadow: `0 24px 48px ${alpha(T.accent, 0.2)}`,
-          },
-        }}
-      >
-        <Box
-          sx={{
-            px: 2.5, py: 2,
-            bgcolor: T.accent,
-            display: 'flex', alignItems: 'flex-start', gap: 1.5,
-          }}
-        >
-          <Box
-            sx={{
-              width: 42, height: 42, borderRadius: '10px',
-              bgcolor: alpha('#fff', 0.14),
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <WarningIcon sx={{ fontSize: 22, color: '#FEF9E1' }} />
-          </Box>
-          <Box sx={{ flex: 1, minWidth: 0, pt: 0.15 }}>
-            <Typography sx={{ color: '#FEF9E1', fontWeight: 800, fontSize: '1rem', lineHeight: 1.2 }}>
-              Unresolved Half Days
-            </Typography>
-            <Typography sx={{ color: alpha('#FEF9E1', 0.82), fontSize: '0.74rem', mt: 0.35 }}>
-              Review required before saving to summary.
-            </Typography>
-          </Box>
-          <IconButton
-            onClick={onClose}
-            size="small"
-            sx={{
-              color: alpha('#FEF9E1', 0.9),
-              bgcolor: alpha('#fff', 0.1),
-              '&:hover': { bgcolor: alpha('#fff', 0.18) },
-            }}
-          >
-            <CloseIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-        </Box>
-
-        <Box sx={{ px: 2.5, pt: 2, pb: 1 }}>
-          <Typography sx={{ fontSize: '0.82rem', color: T.muted, mb: 1.5, lineHeight: 1.6 }}>
-            The following dates are flagged as half days but have not been reviewed yet:
-          </Typography>
-
-          <Box
-            sx={{
-              mx: -2.5,
-              mb: 1.5,
-              borderLeft: `1px solid ${T.accentBorder}`,
-              borderRight: `1px solid ${T.accentBorder}`,
-              borderTop: `1px solid ${T.accentBorder}`,
-              borderBottom: `1px solid ${T.accentBorder}`,
-            }}
-          >
-            {(dates || []).map((d, index) => {
-              const { iso, longLabel } = parseUnresolvedHalfDayDateParts(d);
-              return (
-              <Box
-                key={d}
-                sx={{
-                  bgcolor: T.accentFaint,
-                  ...(index > 0 ? { borderTop: `1px solid ${T.accentBorder}` } : {}),
-                }}
-              >
-                <Box
-                  sx={{
-                    display: 'flex', alignItems: 'center', gap: 1.25,
-                    px: 2.5, py: 0.85,
-                  }}
-                >
-                  <CalendarToday sx={{ fontSize: 13, color: T.accentMid, flexShrink: 0 }} />
-                  <Typography
-                    component="div"
-                    sx={{
-                      fontSize: '0.82rem', fontWeight: 600,
-                      color: T.text,
-                      fontVariantNumeric: 'tabular-nums',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <Box component="span" sx={{ fontWeight: 700 }}>{iso}</Box>
-                    <Box component="span" sx={{ color: T.faint, mx: 0.75 }}>|</Box>
-                    <Box component="span" sx={{ color: T.muted }}>{longLabel}</Box>
-                  </Typography>
-                </Box>
-              </Box>
-              );
-            })}
-          </Box>
-
-          <Box
-            sx={{
-              display: 'flex', alignItems: 'flex-start', gap: 1,
-              px: 1.25, py: 1,
-              borderRadius: '8px',
-              bgcolor: '#fafafa',
-              borderLeft: `3px solid ${alpha(T.accent, 0.45)}`,
-              border: `1px solid ${T.divider}`,
-              mb: 2,
-            }}
-          >
-            <InfoIcon sx={{ fontSize: 13, color: T.accentMid, mt: 0.2, flexShrink: 0 }} />
-            <Typography sx={{ fontSize: '0.75rem', color: T.muted, lineHeight: 1.55 }}>
-              Approve or deny each half day (enter rendered time or tardiness) before saving to summary or proceeding to the next step.
-            </Typography>
-          </Box>
-        </Box>
-
-        <Box
-          sx={{
-            px: 2.5, py: 1.75,
-            bgcolor: T.accentFaint,
-            borderTop: `1px solid ${T.divider}`,
-            display: 'flex', justifyContent: 'flex-end',
-          }}
-        >
-          <button
-            onClick={onClose}
-            style={{
-              background: T.accent, color: '#fff',
-              border: 'none', borderRadius: '8px',
-              padding: '8px 24px',
-              fontWeight: 700, fontSize: '0.82rem',
-              fontFamily: 'inherit', cursor: 'pointer',
-              transition: 'background 0.15s',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = T.accentDark; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = T.accent; }}
-          >
-            OK
-          </button>
-        </Box>
-      </Dialog>
     );
   };
 
@@ -2331,6 +2169,12 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
       setHalfDayReviewDialog({ row, mode });
     }, []);
 
+    /** Approve / Deny from the Unresolved Half Days modal — opens the same review dialog as the table row. */
+    const reviewUnresolvedHalfDay = useCallback((date, mode) => {
+      const row = attendanceData.find((r) => r.date === date);
+      if (row) openHalfDayDialog(row, mode);
+    }, [attendanceData, openHalfDayDialog]);
+
     useEffect(() => {
       if (!employeeNumber || !startDate || !endDate || !attendanceData.length) return;
       if (persistDebounceRef.current) clearTimeout(persistDebounceRef.current);
@@ -2877,7 +2721,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
               minWidth: 0,
             }}
           >
-          <Box sx={{ minWidth: 0, width: '100%' }}>
+          <Box sx={{ minWidth: 0, width: '100%', '& > :last-child': { mb: 0 } }}>
           {/* ── Controls Card — hidden in DTR sliding drawer ── */}
           {!embedded && (
           <SectionCard sx={{ mb: 2 }}>
@@ -3061,86 +2905,42 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                                         transition: 'background-color 0.12s',
                                       }}
                                     >
-                                      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.25 }}>
-                                        <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 0.75 }}>
-                                          <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, lineHeight: 1.2 }}>
-                                            {row.date}
-                                          </Typography>
-                                          {!rowIsAbsent && halfUi && (
-                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto' }}>
-                                              {halfUi === 'approved' ? (
-                                                <Box/>                                                 
-                                              ) : halfUi === 'rejected' ? (
-                                                <Box/>
-                                              ) : (
-                                                <>
-                                                  <Tooltip title="Approve half day — enter rendered time" placement="top" arrow>
-                                                    <IconButton
-                                                      size="small"
-                                                      onClick={() => openHalfDayDialog(row, 'approve')}
-                                                      sx={{
-                                                        p: 0.4,
-                                                        borderRadius: '4px',
-                                                        border: `1px solid ${T.divider}`,
-                                                        bgcolor: 'transparent',
-                                                        color: T.faint,
-                                                        '&:hover': { bgcolor: T.halfDay.bg, borderColor: T.halfDay.border },
-                                                      }}
-                                                    >
-                                                      <Box sx={{
-                                                        width: 13, height: 13, borderRadius: '2px',
-                                                        border: `2px solid ${T.faint}`,
-                                                        bgcolor: 'transparent',
-                                                      }} />
-                                                    </IconButton>
-                                                  </Tooltip>
-                                                  <Tooltip title="Deny half day — enter tardiness for Late Total" placement="top" arrow>
-                                                    <IconButton
-                                                      size="small"
-                                                      onClick={() => openHalfDayDialog(row, 'reject')}
-                                                      sx={{
-                                                        p: 0.4,
-                                                        borderRadius: '4px',
-                                                        border: `1px solid ${T.divider}`,
-                                                        bgcolor: 'transparent',
-                                                        color: T.faint,
-                                                        '&:hover': { bgcolor: alpha(T.accent, 0.08), borderColor: T.accentBorder },
-                                                      }}
-                                                    >
-                                                      <CloseIcon sx={{ fontSize: 13 }} />
-                                                    </IconButton>
-                                                  </Tooltip>
-                                                </>
-                                              )}
-                                            </Box>
+                                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <AttendanceDateTile date={row.date} day={row.day} />
+                                        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5, minWidth: 0 }}>
+                                          {rowIsAbsent && (
+                                            <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
+                                          )}
+                                          {!rowIsAbsent && halfUi === 'suggested' && (
+                                            <>
+                                              <Chip size="small" label="Half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
+                                              <HalfDayReviewActions
+                                                T={T}
+                                                onApprove={() => openHalfDayDialog(row, 'approve')}
+                                                onDeny={() => openHalfDayDialog(row, 'reject')}
+                                              />
+                                            </>
+                                          )}
+                                          {!rowIsAbsent && halfUi === 'approved' && (
+                                            <Chip size="small" label="Half day — confirmed" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
+                                          )}
+                                          {!rowIsAbsent && halfUi === 'rejected' && (
+                                            <Chip size="small" label="Not half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: alpha(T.accent, 0.1), color: T.accent, border: `1px solid ${T.accentBorder}` }} />
+                                          )}
+                                          {statusLabel && (
+                                            <Chip size="small" label={statusLabel}
+                                              sx={{
+                                                fontWeight: 700,
+                                                fontSize: '0.62rem',
+                                                height: 'auto',
+                                                minHeight: 16,
+                                                py: 0.15,
+                                                maxWidth: 'none',
+                                                '& .MuiChip-label': { px: 0.75, whiteSpace: 'nowrap' },
+                                                ...getStatusStyle(statusLabel),
+                                              }} />
                                           )}
                                         </Box>
-                                        {rowIsAbsent && (
-                                          <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, mt: 0.3, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
-                                        )}
-                                        {!rowIsAbsent && halfUi === 'suggested' && (
-                                          <Chip size="small" label="Half day — for review" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, mt: 0.3, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
-                                        )}
-                                        {!rowIsAbsent && halfUi === 'approved' && (
-                                          <Chip size="small" label="Half day — confirmed" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, mt: 0.3, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
-                                        )}
-                                        {!rowIsAbsent && halfUi === 'rejected' && (
-                                          <Chip size="small" label="Not half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, mt: 0.3, bgcolor: alpha(T.accent, 0.1), color: T.accent, border: `1px solid ${T.accentBorder}` }} />
-                                        )}
-                                        {statusLabel && (
-                                          <Chip size="small" label={statusLabel}
-                                            sx={{
-                                              fontWeight: 700,
-                                              fontSize: '0.62rem',
-                                              height: 'auto',
-                                              minHeight: 16,
-                                              py: 0.15,
-                                              mt: 0.3,
-                                              maxWidth: 'none',
-                                              '& .MuiChip-label': { px: 0.75, whiteSpace: 'nowrap' },
-                                              ...getStatusStyle(statusLabel),
-                                            }} />
-                                        )}
                                       </Box>
                                     </TableCell>
                                   );
@@ -3268,7 +3068,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
 
           {/* Employee roster — right sidebar. Stretches to the full height of the
               results column and fits as many employees per page as there is room for. */}
-          <Box sx={{ minWidth: 0, width: '100%', display: { xs: 'none', lg: 'block' }, alignSelf: 'stretch', position: 'relative', minHeight: 420 }}>
+          <Box sx={{ minWidth: 0, width: '100%', display: { xs: 'none', lg: 'block' }, alignSelf: 'stretch', position: 'relative', minHeight: embedded ? 420 : 0 }}>
             <AttendanceRosterSidebar
               fillHeight
               themeT={T}
@@ -3338,6 +3138,8 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           <UnresolvedHalfDaysDialog
             dates={unresolvedDatesModal}
             onClose={() => setUnresolvedDatesModal(null)}
+            onReview={reviewUnresolvedHalfDay}
+            themeT={T}
           />
 
           {/* ── Styled Modal ── */}
@@ -3370,7 +3172,10 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
             moduleType={MODULE_TYPES.FACULTY_30HRS}
             themeT={T}
             onClose={() => setHalfDayReviewDialog(null)}
-            onConfirm={commitHalfDayReview}
+            onConfirm={(entry) => {
+              commitHalfDayReview(entry);
+              setUnresolvedDatesModal((prev) => withoutReviewedHalfDay(prev, entry?.date));
+            }}
           />
 
           {/* ── Scroll to Top FAB ── */}

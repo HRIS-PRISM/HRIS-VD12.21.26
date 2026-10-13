@@ -101,6 +101,7 @@ import {
   useAttendanceCompactPage,
 } from './attendanceFilterLayout';
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
+import DateCell from './AttendanceDateTile';
 import AttendanceLeaveFill, { FillLeaveButton, LeaveFillChip, leaveFillOf, parseLeaveFill } from './AttendanceLeaveFill';
 import LoadingOverlay from '../LoadingOverlay';
 import {
@@ -914,22 +915,6 @@ const ROW_GRID_GAP_PX = 10;
  * half of the 2-col span + half gap + one time-input cluster.
  */
 const FILL_BREAK_WIDTH = `calc(50% + ${ROW_GRID_GAP_PX / 2}px + ${TIME_INPUT_CLUSTER_PX}px)`;
-
-/** DATE tile: month over a large day number over the weekday ("JAN / 14 / Wed"). */
-const DateCell = ({ date, day, weekend = false }) => {
-  const [y, m, d] = String(date || '').slice(0, 10).split('-').map(Number);
-  const ok = y && m && d;
-  const dt = ok ? new Date(y, m - 1, d) : null;
-  const mon = dt ? dt.toLocaleDateString('en-US', { month: 'short' }).toUpperCase() : '';
-  const wd = String(day || (dt ? dt.toLocaleDateString('en-US', { weekday: 'short' }) : '')).slice(0, 3);
-  return (
-    <Box sx={{ width: 46, py: 0.6, borderRadius: '10px', bgcolor: weekend ? alpha(T.accent, 0.14) : T.tile, display: 'flex', flexDirection: 'column', alignItems: 'center', fontFamily: T.font }}>
-      <Typography sx={{ fontSize: '0.52rem', fontWeight: 700, color: T.accentMid, fontFamily: T.font, lineHeight: 1.2, letterSpacing: '0.06em' }}>{ok ? mon : ''}</Typography>
-      <Typography sx={{ fontSize: '1.05rem', fontWeight: 800, color: T.accent, fontFamily: T.font, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{ok ? d : date}</Typography>
-      <Typography sx={{ fontSize: '0.54rem', fontWeight: 600, color: weekend ? T.accent : T.muted, fontFamily: T.font, lineHeight: 1.2 }}>{wd}</Typography>
-    </Box>
-  );
-};
 
 /** Solid maroon row action (Fill Schd.). */
 const FillSchedButton = ({ onClick }) => (
