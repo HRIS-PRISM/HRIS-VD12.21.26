@@ -538,6 +538,9 @@ const ChargeCodeBadge = ({ code, sx = {} }) => (
   </Box>
 );
 
+// Leave credits are counted in 8-hour days (same rule as the balance displays below).
+const hoursToDays = (h) => Number(h) / 8;
+
 const HrDeductionAppliedCard = ({ request, leaveTypes, chargeTypeDesc }) => {
   const appliedHours = parseFloat(request.deduction_applied_hours);
   const appliedRate = parseFloat(request.hr_approval_rate);
@@ -608,11 +611,14 @@ const HrDeductionAppliedCard = ({ request, leaveTypes, chargeTypeDesc }) => {
             <Grid item xs={6}>
               <Box sx={{ p: 1.25, borderRadius: 1.75, bgcolor: 'rgba(109,35,35,0.04)', border: `0.5px solid ${T.accentBorder}` }}>
                 <Typography sx={{ fontSize: '0.65rem', color: alpha(T.accent, 0.55), textTransform: 'uppercase', letterSpacing: '0.06em', mb: 0.25 }}>
-                  Hours deducted
+                  Days deducted
                 </Typography>
                 <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: T.accent, fontVariantNumeric: 'tabular-nums' }}>
-                  {appliedHours.toFixed(3)}
-                  <Box component="span" sx={{ fontSize: '0.65rem', fontWeight: 600, color: alpha(T.accent, 0.45), ml: 0.25 }}>hrs</Box>
+                  {hoursToDays(appliedHours).toFixed(3)}
+                  <Box component="span" sx={{ fontSize: '0.65rem', fontWeight: 600, color: alpha(T.accent, 0.45), ml: 0.25 }}>d</Box>
+                </Typography>
+                <Typography sx={{ fontSize: '0.65rem', color: alpha(T.accent, 0.5), fontVariantNumeric: 'tabular-nums' }}>
+                  {appliedHours.toFixed(3)} hrs
                 </Typography>
               </Box>
             </Grid>
@@ -637,14 +643,19 @@ const HrDeductionAppliedCard = ({ request, leaveTypes, chargeTypeDesc }) => {
             <Divider sx={{ borderColor: 'rgba(0,0,0,0.06)' }} />
             <Box>
               <Typography sx={{ fontSize: '0.65rem', color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', mb: 0.75 }}>
-                Balance on {balanceCode} (hours)
+                Balance on {balanceCode}
               </Typography>
               <Box sx={{ display: 'flex', alignItems: 'stretch', border: '0.5px solid rgba(0,0,0,0.09)', borderRadius: 2, overflow: 'hidden' }}>
                 <Box sx={{ flex: 1, py: 1, px: 1.25, textAlign: 'center', bgcolor: 'rgba(0,0,0,0.02)', borderRight: '0.5px solid rgba(0,0,0,0.08)' }}>
                   <Typography sx={{ fontSize: '0.65rem', color: '#999', mb: 0.35 }}>Before</Typography>
                   <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: '#555', fontVariantNumeric: 'tabular-nums' }}>
-                    {Number.isFinite(balBeforeH) ? `${balBeforeH.toFixed(3)} hrs` : '—'}
+                    {Number.isFinite(balBeforeH) ? `${hoursToDays(balBeforeH).toFixed(3)} d` : '—'}
                   </Typography>
+                  {Number.isFinite(balBeforeH) && (
+                    <Typography sx={{ fontSize: '0.62rem', color: '#999', fontVariantNumeric: 'tabular-nums' }}>
+                      {balBeforeH.toFixed(3)} hrs
+                    </Typography>
+                  )}
                 </Box>
                 <Box sx={{ display: 'flex', alignItems: 'center', px: 0.75, color: '#bbb', bgcolor: 'rgba(0,0,0,0.01)' }}>
                   <ArrowForwardIcon sx={{ fontSize: 14 }} />
@@ -652,8 +663,13 @@ const HrDeductionAppliedCard = ({ request, leaveTypes, chargeTypeDesc }) => {
                 <Box sx={{ flex: 1, py: 1, px: 1.25, textAlign: 'center', bgcolor: alpha('#2E7D32', 0.04) }}>
                   <Typography sx={{ fontSize: '0.65rem', color: '#999', mb: 0.35 }}>After</Typography>
                   <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: '#2E7D32', fontVariantNumeric: 'tabular-nums' }}>
-                    {Number.isFinite(balAfterH) ? `${balAfterH.toFixed(3)} hrs` : '—'}
+                    {Number.isFinite(balAfterH) ? `${hoursToDays(balAfterH).toFixed(3)} d` : '—'}
                   </Typography>
+                  {Number.isFinite(balAfterH) && (
+                    <Typography sx={{ fontSize: '0.62rem', color: alpha('#2E7D32', 0.7), fontVariantNumeric: 'tabular-nums' }}>
+                      {balAfterH.toFixed(3)} hrs
+                    </Typography>
+                  )}
                 </Box>
               </Box>
             </Box>

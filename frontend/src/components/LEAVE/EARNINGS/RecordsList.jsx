@@ -136,10 +136,10 @@ const EARN_STATUS = {
   posted: { label: "Posted", ...T.statusApproved, icon: CheckIcon },
 };
 
-/** SC earnings voided via soft-delete — still shown in the list for transparency. */
+/** Leave / SC / CTO earnings voided via soft-delete — still shown in the list for transparency. */
 const isEarningVoided = (record) => {
   if (!record || record._earningsAuditSnapshot) return false;
-  if (record._earningType !== "sc") return false;
+  if (!["leave", "sc", "cto"].includes(record._earningType)) return false;
   return !!(record.voided_at) || Number(record.voided) === 1;
 };
 
@@ -625,61 +625,137 @@ const RejectDialog = ({ open, onClose, onConfirm, loading }) => {
 };
 
 // ─── Void Dialog ───────────────────────────────────────────────────────────────
-const VoidDialog = ({ open, onClose, onConfirm, loading, record }) => (
-  <Dialog
-    open={open}
-    onClose={onClose}
-    maxWidth="xs"
-    fullWidth
-    PaperProps={{ sx: { borderRadius: 3 } }}
-  >
-    <DialogTitle
-      sx={{
-        fontFamily: T.poppins,
-        fontWeight: 700,
-        fontSize: "0.95rem",
-        color: T.accent,
-      }}
+const VOID_TYPE_LABEL = { leave: "Leave", sc: "Service Credit", cto: "CTO" };
+
+/** Two steps: enter the reason, then confirm. The server re-checks payroll and used credits. */
+const VoidDialog = ({ open, onClose, onConfirm, loading, record, error }) => {
+  const [reason, setReason] = useState("");
+  const [step, setStep] = useState("reason"); // "reason" | "confirm"
+  useEffect(() => {
+    if (open) {
+      setReason("");
+      setStep("reason");
+    }
+  }, [open]);
+  const kind = VOID_TYPE_LABEL[record?._earningType] || "";
+  const code = record?.leave_code || (record?._earningType === "sc" ? "SC" : record?._earningType === "cto" ? "CTO" : "");
+  const hrs = toNum(record?.earned_hours);
+  const summary = record
+    ? `${code ? `${code} · ` : ""}${record.period_year}${record.period_month ? ` · ${monthShort(record.period_month)}` : ""}`
+    : "";
+  const amount = `${hrs >= 0 ? "+" : "−"}${Math.abs(hrs / 8).toFixed(3)} d`;
+  const btnSx = { textTransform: "none", fontFamily: T.poppins, fontWeight: 700, borderRadius: "9px", px: 2 };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={loading ? undefined : onClose}
+      maxWidth="xs"
+      fullWidth
+      PaperProps={{ sx: { borderRadius: 3, overflow: "hidden" } }}
     >
-      Void Service Credit Earning
-    </DialogTitle>
-    <DialogContent>
-      <Typography sx={{ fontSize: "0.8rem", color: T.muted, fontFamily: T.poppins, mb: 1.5, lineHeight: 1.5 }}>
-        This will void the earning record but keep it visible here for transparency. Voided earnings are
-        excluded from service credit balances and will not add to the current period remaining.
-      </Typography>
-      {record && (
-        <Typography sx={{ fontSize: "0.75rem", color: T.text, fontFamily: T.poppins, fontWeight: 600 }}>
-          {record.period_year}
-          {record.period_month ? ` · ${monthShort(record.period_month)}` : ""}
-          {" — "}
-          {toNum(record.earned_hours) >= 0 ? "Earned" : "Deducted"}{" "}
-          {Math.abs(toNum(record.earned_hours) / 8).toFixed(3)} days
-        </Typography>
-      )}
-    </DialogContent>
-    <DialogActions sx={{ px: 3, pb: 2 }}>
-      <Button
-        onClick={onClose}
-        sx={{ textTransform: "none", color: T.muted, fontFamily: T.poppins }}
+      <DialogTitle
+        sx={{ bgcolor: T.accent, color: "#fff", fontFamily: T.poppins, fontWeight: 800, fontSize: "0.95rem", display: "flex", alignItems: "center", gap: 1, py: 1.5 }}
       >
-        Cancel
-      </Button>
-      <AccentButton
-        variant="contained"
-        onClick={onConfirm}
-        disabled={loading}
-        sx={{ bgcolor: "#5f6368", "&:hover": { bgcolor: "#3c4043" } }}
-      >
-        {loading ? (
-          <CircularProgress size={14} sx={{ color: "#fff" }} />
-        ) : (
-          "Void earning"
+        <VoidIcon sx={{ fontSize: 18 }} />
+        {step === "reason" ? `Void ${kind} earning` : "Confirm void"}
+      </DialogTitle>
+
+      <DialogContent sx={{ pt: "18px !important" }}>
+        {/* The earning being voided */}
+        {record && (
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, p: 1.25, mb: 1.75, borderRadius: 2, border: "1px solid rgba(0,0,0,0.09)", bgcolor: "rgba(0,0,0,0.02)" }}>
+            <Box>
+              <Typography sx={{ fontSize: "0.66rem", color: T.muted, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 700 }}>
+                {hrs >= 0 ? "Earned" : "Deducted"}
+              </Typography>
+              <Typography sx={{ fontSize: "0.82rem", color: T.text, fontFamily: T.poppins, fontWeight: 700 }}>{summary}</Typography>
+            </Box>
+            <Typography sx={{ fontSize: "1rem", fontWeight: 800, color: hrs >= 0 ? "#2e7d32" : "#c62828", fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
+              {amount}
+            </Typography>
+          </Box>
         )}
-      </AccentButton>
-    </DialogActions>
-  </Dialog>
-);
+
+        {step === "reason" ? (
+          <>
+            <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins, mb: 1.25, lineHeight: 1.55 }}>
+              The record stays visible, struck through, but no longer counts toward the balance. Not allowed once the
+              month is in Payroll Processing or the credits are already used.
+            </Typography>
+            <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, mb: 0.5 }}>
+              Reason <Box component="span" sx={{ color: "#c62828" }}>*</Box>
+            </Typography>
+            <TextField
+              size="small"
+              fullWidth
+              autoFocus
+              multiline
+              minRows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why is this earning being voided?"
+              inputProps={{ style: { fontSize: "0.8rem", fontFamily: T.poppins } }}
+            />
+          </>
+        ) : (
+          <>
+            <Box sx={{ display: "flex", gap: 1, p: 1.25, mb: 1.25, borderRadius: 2, bgcolor: "#fff4e5", border: "1px solid #ffcc80" }}>
+              <WarnIcon sx={{ fontSize: 18, color: "#e65100", mt: 0.1 }} />
+              <Typography sx={{ fontSize: "0.78rem", color: "#7a3d00", fontFamily: T.poppins, lineHeight: 1.5 }}>
+                {hrs >= 0
+                  ? `${Math.abs(hrs / 8).toFixed(3)} d will be taken back out of the ${code || kind} balance.`
+                  : `${Math.abs(hrs / 8).toFixed(3)} d will be restored to the ${code || kind} balance.`}{" "}
+                This cannot be undone.
+              </Typography>
+            </Box>
+            <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.muted, fontFamily: T.poppins, mb: 0.25 }}>Reason</Typography>
+            <Typography sx={{ fontSize: "0.8rem", color: T.text, fontFamily: T.poppins, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+              {reason.trim()}
+            </Typography>
+          </>
+        )}
+
+        {error && (
+          <Alert severity="error" sx={{ mt: 1.5, py: 0, fontSize: "0.75rem", borderRadius: 2 }}>
+            {error}
+          </Alert>
+        )}
+      </DialogContent>
+
+      <DialogActions sx={{ px: 3, pb: 2, pt: 1.5, gap: 1, borderTop: "1px solid rgba(0,0,0,0.08)" }}>
+        {step === "reason" ? (
+          <>
+            <Button onClick={onClose} sx={{ ...btnSx, color: T.muted, fontWeight: 600 }}>Cancel</Button>
+            <Button
+              variant="contained"
+              disableElevation
+              disabled={!reason.trim()}
+              onClick={() => setStep("confirm")}
+              sx={{ ...btnSx, bgcolor: T.accent, "&:hover": { bgcolor: "#5a1d1d" } }}
+            >
+              Continue
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => setStep("reason")} disabled={loading} sx={{ ...btnSx, color: T.muted, fontWeight: 600 }}>Back</Button>
+            <Button
+              variant="contained"
+              disableElevation
+              disabled={loading}
+              onClick={() => onConfirm(reason.trim())}
+              startIcon={loading ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <VoidIcon sx={{ fontSize: 15 }} />}
+              sx={{ ...btnSx, bgcolor: "#c62828", "&:hover": { bgcolor: "#a51f1f" } }}
+            >
+              {loading ? "Voiding…" : "Yes, void earning"}
+            </Button>
+          </>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+};
 
 // ─── Earning Record Row ────────────────────────────────────────────────────────
 const EarningRow = ({
@@ -1020,6 +1096,8 @@ const EarningRow = ({
               {formatRecordTime(record.voided_at)
                 ? ` · ${formatRecordTime(record.voided_at)}`
                 : ""}
+              {record.voided_by ? ` by ${formatApproverDisplay(record.voided_by, approverNameLookup)}` : ""}
+              {record.void_reason ? ` — "${record.void_reason}"` : ""}
             </Typography>
           )}
         </Box>
@@ -1035,7 +1113,10 @@ const EarningRow = ({
         >
           <StatusBadge status={displayStatus} />
 
-          {!isSnapshotRow && type === "sc" && !voided && stableEarningId != null && (
+          {/* Void: approved Leave / SC / CTO earnings (pending ones use Approve / Reject). */}
+          {!isSnapshotRow && !isTardinessAuditRow && !isHalfDayAuditRow && !record._halfDayPolicyRecord &&
+            record.entry_type !== "HALF_DAY_POLICY" && ["leave", "sc", "cto"].includes(record._earningType) &&
+            status === "approved" && !voided && stableEarningId != null && (
             payrollLocked ? (
               <Tooltip title={PAYROLL_LOCK_TOOLTIP} placement="top">
                 <Box
@@ -1744,6 +1825,7 @@ const RecordsList = ({
     open: false,
     record: null,
   });
+  const [voidError, setVoidError] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const { isPeriodLockedForPayroll } = usePayrollPeriodLock();
 
@@ -1975,27 +2057,33 @@ const RecordsList = ({
     setActionLoading(false);
   };
 
-  const handleVoid = async () => {
+  const handleVoid = async (reason) => {
     const stableId = earningPositiveId(voidDialog.record);
     if (stableId == null) {
       setVoidDialog({ open: false, record: null });
       return;
     }
-    if (voidDialog.record && isRecordPayrollLocked(voidDialog.record)) {
-      setVoidDialog({ open: false, record: null });
+    if (!reason) {
+      setVoidError("Enter a reason for voiding.");
       return;
     }
     setActionLoading(true);
+    setVoidError("");
     try {
       const token = localStorage.getItem("token");
-      await axios.delete(`${API_BASE_URL}/api/earnings/sc/${stableId}`, {
+      const recordType = voidDialog.record._earningType || type;
+      // The server checks the payroll lock, used credits and commutation, and keeps the reason.
+      await axios.delete(`${API_BASE_URL}/api/earnings/${recordType}/${stableId}`, {
         headers: { Authorization: `Bearer ${token}` },
+        data: { reason },
       });
       setVoidDialog({ open: false, record: null });
       await fetchEarnings();
       if (onApproved) onApproved();
       if (onStatusChange) onStatusChange();
-    } catch {}
+    } catch (e) {
+      setVoidError(e?.response?.data?.error || "Could not void this earning.");
+    }
     setActionLoading(false);
   };
 
@@ -2077,6 +2165,7 @@ const RecordsList = ({
             onReject={(r) => setRejectDialog({ open: true, record: r })}
             onVoid={(r) => {
               if (isRecordPayrollLocked(r)) return;
+              setVoidError("");
               setVoidDialog({ open: true, record: r });
             }}
             onViewAudit={openAudit}
@@ -2097,6 +2186,7 @@ const RecordsList = ({
         onConfirm={handleVoid}
         loading={actionLoading}
         record={voidDialog.record}
+        error={voidError}
       />
       <Dialog
         open={auditDialog.open}

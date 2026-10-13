@@ -330,9 +330,10 @@ export const computeCtoBalances = (period, { earningsList, chainRecords } = {}) 
     };
   }
 
+  // Opening (earned_hours) less usage plus approved earnings: usage beyond the opening comes out of earnings.
   const remainingBalance = isVoided
     ? 0
-    : Math.max(0, totalHours + earnedBalance);
+    : Math.max(0, otEarned - usedHrs + earnedBalance);
 
   return {
     previousBalance,

@@ -45,6 +45,7 @@ import {
   NavigateNext as NextIcon,
   FilterList as FilterIcon,
   Edit as EditIcon,
+  VisibilityOutlined as ViewIcon,
   Save as SaveIcon,
   DateRange as DateRangeIcon,
   Calculate as CalculateIcon,
@@ -825,6 +826,128 @@ const EditAttendanceSummaryModal = ({
   );
 };
 
+// ─── Read-only View Attendance Summary Modal ─────────────────────────────────
+// Saved values grouped in cards that wrap (no sideways scrolling). Editing is done in the
+// attendance modules, reachable from the "Open module" buttons.
+const fmtSummaryTime = (v) => {
+  const s = String(v ?? "").trim();
+  if (!s || /^0{1,3}:00(:00)?$/.test(s)) return null;
+  const m = s.match(/^(\d+):(\d{2})(?::\d{2})?$/);
+  return m ? `${m[1]}:${m[2]}` : s;
+};
+
+const ViewAttendanceSummaryModal = ({ open, onClose, raw, values: shown = {}, month, year, onNavigateToModule }) => {
+  if (!raw) return null;
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="md"
+      fullWidth
+      PaperProps={{ sx: { borderRadius: "14px", overflow: "hidden", maxHeight: "90vh", boxShadow: "0 24px 64px rgba(0,0,0,0.18)" } }}
+    >
+      {/* Header: title, period, close — the close button sits in the row, not over the buttons */}
+      <Box sx={{ px: 2.5, pt: 2, pb: 1.75, background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", borderBottom: `1px solid ${T.divider}` }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <Box sx={{ width: 40, height: 40, borderRadius: "11px", bgcolor: alpha(T.accent, 0.1), border: `1px solid ${alpha(T.accent, 0.2)}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
+            <DateRangeIcon sx={{ fontSize: 19, color: T.accent }} />
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+              <Typography sx={{ fontWeight: 800, fontSize: "1rem", color: T.accent, fontFamily: T.poppins, lineHeight: 1.2 }}>
+                Attendance Summary
+              </Typography>
+              <Chip
+                label="View only"
+                size="small"
+                sx={{ height: 18, fontSize: "0.58rem", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", bgcolor: alpha(T.accent, 0.1), color: T.accent, border: `1px solid ${alpha(T.accent, 0.22)}`, borderRadius: "5px", fontFamily: T.poppins }}
+              />
+            </Box>
+            <Typography sx={{ fontSize: "0.7rem", color: T.muted, fontFamily: T.poppins, mt: 0.25 }}>
+              {monthName(month)} {year} · {formatPeriodDate(raw.startDate)} → {formatPeriodDate(raw.endDate)}
+            </Typography>
+          </Box>
+          <IconButton size="small" onClick={onClose} sx={{ color: T.accent, alignSelf: "flex-start", "&:hover": { bgcolor: alpha(T.accent, 0.08) } }}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
+      </Box>
+
+      {/* Body: one card per group, wrapping */}
+      <Box sx={{ p: 2.5, overflowY: "auto", bgcolor: "#fcfafa" }}>
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)", md: "repeat(3, 1fr)" }, gap: 1.5 }}>
+          {EDIT_COLUMN_GROUPS.map((grp) => {
+            const values = grp.columns.map((c) => ({ ...c, value: fmtSummaryTime(shown[c.key] ?? raw[c.key]) }));
+            const empty = values.every((v) => !v.value);
+            return (
+              <Box
+                key={grp.key}
+                sx={{ bgcolor: "#fff", border: `1px solid ${T.divider}`, borderRadius: "10px", overflow: "hidden", opacity: empty ? 0.6 : 1 }}
+              >
+                <Box sx={{ px: 1.5, py: 0.85, display: "flex", alignItems: "center", gap: 0.75, borderBottom: `1px solid ${T.divider}` }}>
+                  <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: grp.headerBg, flexShrink: 0 }} />
+                  <Typography sx={{ flex: 1, fontSize: "0.66rem", fontWeight: 800, color: T.text, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.07em" }}>
+                    {grp.label}
+                  </Typography>
+                  {empty && <Typography sx={{ fontSize: "0.6rem", color: T.faint, fontFamily: T.poppins }}>None</Typography>}
+                </Box>
+                {values.map((v) => (
+                  <Box key={v.key} sx={{ px: 1.5, py: 0.8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, "&:not(:last-of-type)": { borderBottom: `1px dashed ${T.divider}` } }}>
+                    <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins }}>{v.label}</Typography>
+                    <Typography sx={{ fontSize: "0.86rem", fontWeight: 700, fontFamily: "monospace", color: v.value ? getCellColor(v.group) : T.faint, fontVariantNumeric: "tabular-nums" }}>
+                      {v.value || "—"}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            );
+          })}
+        </Box>
+        <Box sx={{ display: "flex", gap: 2, mt: 1.5, flexWrap: "wrap" }}>
+          {[
+            { c: "#166534", label: "Rendered time" },
+            { c: "#991b1b", label: "Tardiness" },
+          ].map((l) => (
+            <Box key={l.label} sx={{ display: "flex", alignItems: "center", gap: 0.6 }}>
+              <Box sx={{ width: 8, height: 8, borderRadius: "2px", bgcolor: l.c }} />
+              <Typography sx={{ fontSize: "0.66rem", color: T.faint, fontFamily: T.poppins }}>{l.label} (HH:MM)</Typography>
+            </Box>
+          ))}
+        </Box>
+      </Box>
+
+      {/* Footer: where to make changes, and Close */}
+      <Box sx={{ px: 2.5, py: 1.5, borderTop: `1px solid ${T.divider}`, bgcolor: "rgba(0,0,0,0.015)", display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <Typography sx={{ fontSize: "0.66rem", fontWeight: 700, color: T.muted, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.07em", mr: 0.25 }}>
+          To change, open
+        </Typography>
+        {ATTENDANCE_MODULES.map((mod) => (
+          <Button
+            key={mod.key}
+            size="small"
+            variant="outlined"
+            onClick={() => onNavigateToModule(mod)}
+            endIcon={<OpenInNewIcon sx={{ fontSize: "12px !important" }} />}
+            sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", fontWeight: 600, borderRadius: "8px", px: 1.25, py: 0.35, color: T.accent, borderColor: alpha(T.accent, 0.3), "&:hover": { borderColor: T.accent, bgcolor: alpha(T.accent, 0.05) } }}
+          >
+            {mod.label}
+          </Button>
+        ))}
+        <Box sx={{ flex: 1 }} />
+        <Button
+          variant="contained"
+          size="small"
+          disableElevation
+          onClick={onClose}
+          sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.78rem", fontWeight: 700, borderRadius: "9px", px: 2.25, bgcolor: T.accent, "&:hover": { bgcolor: T.accentDark } }}
+        >
+          Close
+        </Button>
+      </Box>
+    </Dialog>
+  );
+};
+
 // ─── AttendanceSummary Main Component ─────────────────────────────────────────
 const AttendanceSummary = ({
   employee, year, month, attendanceData, attendanceLoading,
@@ -844,6 +967,7 @@ const AttendanceSummary = ({
   const showDeduct = section !== "metrics";
 
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [viewModalOpen, setViewModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -1258,19 +1382,24 @@ const AttendanceSummary = ({
             {showMetrics && (
             <ColHeader icon={DateRangeIcon} label="Attendance Summary" color={T.accent}>
               <Box sx={{ display: "flex", gap: 0.75, alignItems: "center", flexShrink: 0 }}>
+                {/* View only — edits happen in the attendance modules. */}
                 <Button
                   variant="outlined"
                   size="small"
-                  startIcon={<EditIcon sx={{ fontSize: "12px !important" }} />}
-                  onClick={() => setEditModalOpen(true)}
+                  startIcon={<ViewIcon sx={{ fontSize: "14px !important" }} />}
+                  onClick={() => setViewModalOpen(true)}
                   sx={{
                     ...btnOutlineSx,
+                    height: 28,
+                    px: 1.25,
+                    borderRadius: "8px",
                     borderColor: alpha(T.accent, 0.3),
                     color: T.accent,
+                    "& .MuiButton-startIcon": { mr: 0.5 },
                     "&:hover": { bgcolor: alpha(T.accent, 0.05), borderColor: T.accent },
                   }}
                 >
-                  Edit
+                  View
                 </Button>
                 <IconButton
                   size="small"
@@ -1476,7 +1605,18 @@ const AttendanceSummary = ({
         )}
       </Box>
 
-      {/* ── Full-table Edit Attendance Summary Modal ── */}
+      {/* ── Read-only View Attendance Summary Modal ── */}
+      <ViewAttendanceSummaryModal
+        open={viewModalOpen}
+        onClose={() => setViewModalOpen(false)}
+        raw={raw}
+        values={viewModalOpen ? buildFieldsFromRaw() : {}}
+        month={month}
+        year={year}
+        onNavigateToModule={handleNavigateToModule}
+      />
+
+      {/* ── Full-table Edit Attendance Summary Modal (no longer opened from here) ── */}
       <EditAttendanceSummaryModal
         open={editModalOpen}
         onClose={() => { setEditModalOpen(false); setError(""); }}

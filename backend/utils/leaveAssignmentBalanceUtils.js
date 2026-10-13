@@ -439,7 +439,8 @@ const recomputeAssignmentLedgerFields = async (db, assignment, usedHours = null)
   const total = Math.max(0, alloc - used);
   // remaining must keep applied earnings; dropping them made approved earnings vanish
   // from the balance whenever an assignment was recomputed.
-  const remaining = total + (await getAppliedEarningsForAssignment(db, assignment));
+  // Usage beyond the opening balance comes out of earnings (alloc - used can be negative).
+  const remaining = Math.max(0, alloc - used + (await getAppliedEarningsForAssignment(db, assignment)));
   const earningStatus = (await hasApprovedEarningsForPeriod(db, assignment)) ? 1 : 0;
   return {
     allocated_hours: alloc,
@@ -596,6 +597,83 @@ const leaveUsageSourceLabel = (sourceType, remarks = "") => {
   return LEAVE_LEDGER_ENTRY_LABELS.adjustment;
 };
 
+const parseUsageMetadata = (raw) => {
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? v : {};
+  } catch (_e) {
+    return {};
+  }
+};
+
+const formatLeaveDateLabel = (d) => {
+  const s = d instanceof Date && !Number.isNaN(d.getTime())
+    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+    : String(d || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s || null;
+  const dt = new Date(`${s}T00:00:00`);
+  return Number.isNaN(dt.getTime())
+    ? s
+    : dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+};
+
+/**
+ * Labels for LEAVE_REQUEST ledger lines, so a fill, its void and a cancelled/denied
+ * request read as such instead of every line saying "Leave request approved".
+ * Lines written before the `source` metadata existed fall back to the request status.
+ */
+const describeLeaveRequestLine = (row, request, reversalSourceByRequest) => {
+  const meta = parseUsageMetadata(row.metadata);
+  const status = request ? Number(request.status) : null;
+  const parts = [];
+  if (request?.leave_code) parts.push(String(request.leave_code).trim());
+  if (request?.leave_date) parts.push(formatLeaveDateLabel(request.leave_date));
+  if (row.source_id != null) parts.push(`Request #${row.source_id}`);
+
+  if (meta.reversal) {
+    const isFillVoid = meta.source === "attendance_fill_void";
+    if (isFillVoid && meta.void_reason) parts.push(`Reason: ${meta.void_reason}`);
+    return {
+      event_label: isFillVoid
+        ? "Leave fill voided — credits restored"
+        : status === 3
+          ? "Leave request denied — credits restored"
+          : status === 4
+            ? "Leave request cancelled — credits restored"
+            : "Leave approval reversed — credits restored",
+      event_detail: parts.join(" · "),
+      status_label: "Restored",
+    };
+  }
+
+  const reversalSource = reversalSourceByRequest.get(String(row.source_id));
+  const reversed = reversalSource !== undefined || status === 3 || status === 4;
+  return {
+    event_label: meta.source === "attendance_fill" ? "Leave filled (Attendance)" : "Leave request approved",
+    event_detail: parts.join(" · "),
+    status_label: !reversed
+      ? null
+      : reversalSource === "attendance_fill_void"
+        ? "Voided"
+        : status === 3
+          ? "Denied"
+          : "Cancelled",
+    reversed,
+  };
+};
+
+const MONTH_LABELS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "Voided by X — reason" for voided earning lines (reason/who exist only for voids made from Records). */
+const voidedNote = (by, reason) => {
+  const who = String(by || "").trim();
+  const why = String(reason || "").trim();
+  if (!who && !why) return "Voided";
+  return `Voided${who ? ` by ${who}` : ""}${why ? ` — ${why}` : ""}`;
+};
+
 /**
  * Build period transaction record for leave assignment (usage lines + earnings).
  */
@@ -603,8 +681,21 @@ const buildLeavePeriodTransactionHistory = (
   assignmentRows = [],
   usageRows = [],
   earningsRows = [],
-  { employeeNumber, leave_code, period_year, period_semester } = {},
+  { employeeNumber, leave_code, period_year, period_semester, leaveRequests = [], ledgerEarnings = [], lateCarriedIn = [] } = {},
 ) => {
+  const requestsById = new Map((leaveRequests || []).map((r) => [String(r.id), r]));
+  // Leave type shown first on earning lines (like "VL · Feb 4, 2026 · Request #34").
+  const codeLabel = String(leave_code || "").trim();
+  // leave_earnings rows behind LEAVE_EARNING ledger lines (absence offsets etc.), for their labels.
+  const ledgerEarningsById = new Map((ledgerEarnings || []).map((r) => [String(r.id), r]));
+  // request id → source of its (latest) reversal line; "" when the reversal has no source tag.
+  const reversalSourceByRequest = new Map();
+  (Array.isArray(usageRows) ? usageRows : []).forEach((r) => {
+    if (String(r.source_type || "").toUpperCase() !== "LEAVE_REQUEST" || r.voided_at) return;
+    const meta = parseUsageMetadata(r.metadata);
+    if (meta.reversal) reversalSourceByRequest.set(String(r.source_id), meta.source || "");
+  });
+
   const assignments = [...assignmentRows].sort((a, b) => toNum(a.id) - toNum(b.id));
   const activeAssignment =
     assignments.filter((a) => !isPeriodVoided(a) && !isCommutedLocked(a)).pop()
@@ -612,7 +703,19 @@ const buildLeavePeriodTransactionHistory = (
     || assignments[assignments.length - 1]
     || null;
 
-  const alloc = activeAssignment ? toNum(activeAssignment.allocated_hours) : 0;
+  // Late earnings carried into this period are part of allocated_hours; show the period as it
+  // opened and add them back as their own lines.
+  const lateForActive = (lateCarriedIn || []).filter(
+    (l) => activeAssignment && Number(l.assignment_id) === Number(activeAssignment.id),
+  );
+  // Reversed carries were already taken back out of allocated_hours.
+  let alloc = activeAssignment
+    ? Math.max(
+        0,
+        toNum(activeAssignment.allocated_hours) -
+          lateForActive.filter((l) => !l.reversed).reduce((s, l) => s + toNum(l.hours), 0),
+      )
+    : 0;
   let used = 0;
   let earned = 0;
 
@@ -639,11 +742,16 @@ const buildLeavePeriodTransactionHistory = (
   (Array.isArray(usageRows) ? usageRows : []).forEach((row) => {
     events.push({ kind: "usage", row, at: row.created_at || "" });
   });
+  // Negative rows (absence offsets) are deductions already posted to the ledger as
+  // LEAVE_EARNING lines, possibly on a later period; listing them here would count them twice.
   (Array.isArray(earningsRows) ? earningsRows : [])
-    .filter((e) => String(e.earn_status || "").toLowerCase() === "approved")
+    .filter((e) => String(e.earn_status || "").toLowerCase() === "approved" && toNum(e.earned_hours) > 0)
     .forEach((row) => {
       events.push({ kind: "earning", row, at: row.created_at || row.approved_at || "" });
     });
+  lateForActive.forEach((l) => {
+    events.push({ kind: "late", row: l, at: l.carried_at || "" });
+  });
 
   events.sort((a, b) => {
     const ta = new Date(a.at).getTime() || 0;
@@ -659,17 +767,33 @@ const buildLeavePeriodTransactionHistory = (
       if (Math.abs(delta) < 0.001) continue;
       if (String(row.source_type || "").toLowerCase() === "commutation") continue;
 
-      if (delta < 0) used += -delta;
-      else used = Math.max(0, used - delta);
+      // Voided lines stay listed (audit trail) but no longer move the balance.
+      if (!row.voided_at) {
+        if (delta < 0) used += -delta;
+        else used = Math.max(0, used - delta);
+      }
 
       const postDed = Math.max(0, alloc - used);
-      const rem = postDed + earned;
+      const rem = Math.max(0, alloc - used + earned);
+      const st = String(row.source_type || "").toUpperCase();
+      const ledgerEarning = st === "LEAVE_EARNING" ? ledgerEarningsById.get(String(row.source_id)) : null;
+      const requestInfo = st === "LEAVE_REQUEST"
+        ? describeLeaveRequestLine(row, requestsById.get(String(row.source_id)), reversalSourceByRequest)
+        : st === "LEAVE_EARNING" && delta < 0
+          ? {
+              event_label: LEAVE_LEDGER_ENTRY_LABELS.deduction,
+              event_detail: ledgerEarning?.remarks || row.remarks || null,
+            }
+          : null;
 
       lines.push({
         id: row.id,
         line_type: "usage",
         entry_kind: delta < 0 ? "deduction" : "restore",
-        event_label: leaveUsageSourceLabel(row.source_type, row.remarks),
+        event_label: requestInfo?.event_label || leaveUsageSourceLabel(row.source_type, row.remarks),
+        event_detail: requestInfo?.event_detail || null,
+        status_label: requestInfo?.status_label || null,
+        reversed: !!requestInfo?.reversed,
         source_type: row.source_type,
         created_at: row.created_at,
         voided_at: row.voided_at || null,
@@ -683,19 +807,50 @@ const buildLeavePeriodTransactionHistory = (
         is_active: !row.voided_at,
         is_voided: !!row.voided_at,
       });
+    } else if (ev.kind === "late") {
+      const l = ev.row;
+      const hrs = toNum(l.hours);
+      if (hrs < 0.001) continue;
+      if (!l.reversed) alloc += hrs;
+      const postDed = Math.max(0, alloc - used);
+      lines.push({
+        id: `late-${l.earning_id}`,
+        line_type: "earning",
+        entry_kind: "earning",
+        event_label: "Late earning carried in",
+        event_detail: [
+          codeLabel,
+          `${l.month_label} earning, approved after this period opened`,
+          l.reversed ? voidedNote(l.voided_by, l.void_reason) : null,
+        ].filter(Boolean).join(" · "),
+        earn_status: "approved",
+        created_at: l.carried_at || null,
+        voided_at: l.reversed ? l.reversed_at : null,
+        earnings_delta: hrs,
+        post_deduction: postDed,
+        earned_balance: earned,
+        remaining_balance: Math.max(0, alloc - used + earned),
+        is_active: !l.reversed,
+        is_voided: !!l.reversed,
+      });
     } else {
       const row = ev.row;
       const delta = toNum(row.earned_hours);
       if (Math.abs(delta) < 0.001) continue;
-      earned += delta;
-      const postDed = Math.max(0, alloc - used);
-      const rem = postDed + earned;
       const voided = !!(row.voided_at || Number(row.voided) === 1);
+      if (!voided) earned += delta;
+      const postDed = Math.max(0, alloc - used);
+      const rem = Math.max(0, alloc - used + earned);
       lines.push({
         id: `earn-${row.id}`,
         line_type: "earning",
         entry_kind: "earning",
         event_label: LEAVE_LEDGER_ENTRY_LABELS.earning,
+        event_detail: [
+          String(row.leave_code || codeLabel || "").trim() || null,
+          row.period_month ? `${MONTH_LABELS[(parseInt(row.period_month, 10) || 1) - 1]} ${row.period_year}` : null,
+          voided ? voidedNote(row.voided_by, row.void_reason) : row.remarks || null,
+        ].filter(Boolean).join(" · "),
         earn_status: row.earn_status,
         created_at: row.created_at || row.approved_at || null,
         voided_at: row.voided_at || null,
@@ -796,11 +951,79 @@ const loadLeavePeriodHistoryAsync = async (
   earnSql += " ORDER BY id ASC";
   const earnings = await queryAsync(db, earnSql, earnParams);
 
+  const requestIds = [
+    ...new Set(
+      usageRows
+        .filter((r) => String(r.source_type || "").toUpperCase() === "LEAVE_REQUEST" && r.source_id != null)
+        .map((r) => r.source_id),
+    ),
+  ];
+  const leaveRequests = requestIds.length
+    ? await queryAsync(
+        db,
+        `SELECT id, status, leave_code, leave_date FROM leave_request
+         WHERE id IN (${requestIds.map(() => "?").join(",")})`,
+        requestIds,
+      )
+    : [];
+
+  const ledgerEarningIds = [
+    ...new Set(
+      usageRows
+        .filter((r) => String(r.source_type || "").toUpperCase() === "LEAVE_EARNING" && r.source_id != null)
+        .map((r) => r.source_id),
+    ),
+  ];
+  const ledgerEarnings = ledgerEarningIds.length
+    ? await queryAsync(
+        db,
+        `SELECT id, remarks, entry_type, period_year, period_month FROM leave_earnings
+         WHERE id IN (${ledgerEarningIds.map(() => "?").join(",")})`,
+        ledgerEarningIds,
+      )
+    : [];
+
+  // Earnings from earlier months carried into this period (services/lateEarningCarry.js).
+  const lateCarriedIn = [];
+  if (assignIds.length) {
+    const carried = await queryAsync(
+      db,
+      `SELECT * FROM leave_earnings
+       WHERE employee_number = ? AND TRIM(leave_code) = TRIM(?) AND late_carry IS NOT NULL`,
+      [emp, lc],
+    ).catch(() => []); // column missing until the server has started once with the migration
+    const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    carried.forEach((e) => {
+      let c = null;
+      try {
+        c = JSON.parse(e.late_carry);
+      } catch (_e) {}
+      (c?.assignment_ids || []).forEach((aid) => {
+        if (!assignIds.map(Number).includes(Number(aid))) return;
+        lateCarriedIn.push({
+          earning_id: e.id,
+          assignment_id: Number(aid),
+          hours: toNum(c.hours),
+          carried_at: c.carried_at || null,
+          month_label: `${MONTH_NAMES[(parseInt(e.period_month, 10) || 1) - 1]} ${e.period_year}`,
+          // Earning voided → its carry was taken back out; kept as an audit line only.
+          reversed_at: c.reversed_at || e.voided_at || null,
+          reversed: !!(c.reversed_at || e.voided_at || Number(e.voided) === 1),
+          void_reason: e.void_reason || null,
+          voided_by: e.voided_by || null,
+        });
+      });
+    });
+  }
+
   return buildLeavePeriodTransactionHistory(assignments, usageRows, earnings, {
     employeeNumber: emp,
     leave_code: lc,
     period_year: py,
     period_semester: semNum ?? periodSemester,
+    leaveRequests,
+    ledgerEarnings,
+    lateCarriedIn,
   });
 };
 

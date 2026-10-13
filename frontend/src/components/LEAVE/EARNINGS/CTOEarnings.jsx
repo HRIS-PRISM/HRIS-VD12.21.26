@@ -337,6 +337,7 @@ const CTOInputColumn = ({
   year,
   month,
   onRecordsRefresh,
+  onPosted,
 }) => {
   // ── Local input unit — defaults to "days", user can switch to "hours" ────────
   const [inputUnit, setInputUnit] = useState("days");
@@ -416,7 +417,7 @@ const CTOInputColumn = ({
     setError("");
     const token = localStorage.getItem("token");
     try {
-      await axios.post(
+      const r = await axios.post(
         `${API_BASE_URL}/api/earnings/cto`,
         {
           employeeNumber: employee.employeeNumber,
@@ -448,6 +449,7 @@ const CTOInputColumn = ({
       setProposalKey((k) => k + 1);
       setExpiryDate(cocExpiryFor(year));
       if (onRecordsRefresh) onRecordsRefresh();
+      if (onPosted && r.data?.id) onPosted([{ type: "cto", id: r.data.id, code: "CTO", hours: earned }]);
       setTimeout(() => setSuccess(""), 3500);
     } catch (err) {
       setError(err.response?.data?.error || "Failed: " + err.message);
