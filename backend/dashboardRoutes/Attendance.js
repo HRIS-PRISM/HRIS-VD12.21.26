@@ -499,9 +499,8 @@
   });
 
   // ── Self-service record pages (DTR / My Attendance Records) ────────────────
-  // These pages only read, so every entry is a VIEW ("Viewed …"). How the record
-  // was seen (on screen / print dialog / downloaded file) and the actor's role are
-  // details, never part of the action. Worded here from the verified token so the
+  // One entry per on-screen view ("Viewed …"), print ("Printed …") or download
+  // ("Downloaded …"); how it was accessed and the actor's role are details. Worded here from the verified token so the
   // client cannot word its own audit entry.
   const OWN_RECORD_PAGES = {
     'attendance-records': 'Attendance Records',
@@ -539,7 +538,8 @@
 
     const role = String(req.user?.role || '').toLowerCase();
     const isOwn = actor === target;
-    const sentence = isOwn ? `Viewed own ${pageLabel}` : `Viewed ${pageLabel} of #${target}`;
+    const verb = { print: 'Printed', download: 'Downloaded' }[action] || 'Viewed';
+    const sentence = isOwn ? `${verb} own ${pageLabel}` : `${verb} ${pageLabel} of #${target}`;
 
     try {
       logAttendanceModuleButton(req, {

@@ -350,9 +350,16 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
       });
     }
 
+    // Attendance Summary's "Send to Payroll JO" sends source: 'attendance-summary'
+    const fromSummary = req.body?.source === 'attendance-summary';
+    const periodText = startDate
+      ? new Date(`${String(startDate).slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'long', year: 'numeric', timeZone: 'UTC',
+      })
+      : 'this period';
     logAudit(
       req.user,
-      'insert',
+      fromSummary ? 'Sent to Job Order Payroll' : 'Added to Job Order Payroll',
       'Payroll Processing (JO)',
       result.insertId,
       employeeNumber,
@@ -366,6 +373,26 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
         rm: rm || null,
         rs: rs || null,
         department: department || null,
+      }, {
+        labels: {
+          startDate: 'Period start',
+          endDate: 'Period end',
+          h: 'Tardiness (hours)',
+          m: 'Tardiness (minutes)',
+          s: 'Tardiness (seconds)',
+          rh: 'Rendered (hours)',
+          rm: 'Rendered (minutes)',
+          rs: 'Rendered (seconds)',
+          department: 'Department',
+        },
+        extra: {
+          description: fromSummary
+            ? `Sent the ${periodText} attendance summary to Job Order Payroll`
+            : `Added the ${periodText} Job Order payroll entry`,
+          ...(fromSummary ? { audit_source: 'Attendance Summary' } : {}),
+          period_start: startDate || null,
+          period_end: endDate || null,
+        },
       }),
     );
 

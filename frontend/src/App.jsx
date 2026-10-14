@@ -366,8 +366,14 @@ function App() {
         defaultProps: { autoHideDuration: 4000, disableWindowBlurListener: true },
         styleOverrides: {
           root: () => {
-            const bg = systemSettings.primaryColor || "#6d2323";
-            const fg = systemSettings.textColor || "#ffffff";
+            // Light toast: white card, dark text, a thick accent bar + icon colored
+            // by severity so it stands out from the (white) module behind it
+            const bg = systemSettings.textColor || "#ffffff";
+            const fg = systemSettings.primaryColor || "#6d2323";
+            const accent = (color) => ({
+              borderLeftColor: `${color} !important`,
+              "& .MuiAlert-icon": { color: `${color} !important` },
+            });
             return {
               zIndex: 9999,
               // Small corner toast: bottom-right, just above the fixed footer.
@@ -383,28 +389,34 @@ function App() {
                 width: "auto",
                 maxWidth: 360,
                 alignItems: "center",
-                padding: "2px 12px",
+                padding: "4px 14px 4px 12px",
                 borderRadius: 8,
-                border: "none",
+                border: "1px solid rgba(0,0,0,0.12)",
+                borderLeft: `5px solid ${fg}`,
                 backgroundColor: bg,
-                color: fg,
-                boxShadow: "0 6px 20px rgba(0,0,0,0.18)",
+                color: "#1a1a1a",
+                boxShadow:
+                  "0 12px 32px rgba(0,0,0,0.28), 0 3px 8px rgba(0,0,0,0.16)",
                 fontFamily: "Poppins, sans-serif",
-                fontSize: "12px",
+                fontSize: "12.5px",
                 fontWeight: 500,
                 lineHeight: 1.45,
+                "&.MuiAlert-colorWarning": accent("#d97706"),
+                "&.MuiAlert-colorError": accent("#c62828"),
+                "&.MuiAlert-colorSuccess": accent("#2e7d32"),
+                "&.MuiAlert-colorInfo": accent("#1565c0"),
               },
               "& .MuiAlert-icon": {
                 padding: 0,
                 marginRight: 10,
                 color: `${fg} !important`,
                 opacity: 1,
-                "& .MuiSvgIcon-root": { fontSize: 16 },
+                "& .MuiSvgIcon-root": { fontSize: 20 },
               },
               "& .MuiAlert-message": {
                 padding: "6px 0",
                 fontWeight: 500,
-                color: fg,
+                color: "#1a1a1a",
               },
               // Toasts auto-dismiss; no close button or countdown chips.
               "& .MuiAlert-action": { display: "none" },

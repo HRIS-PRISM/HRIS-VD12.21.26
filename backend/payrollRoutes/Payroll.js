@@ -19,6 +19,32 @@ function decimalHoursToClockParts(totalHours) {
   return { h: pad2(hNum), m: pad2(mNum), s: pad2(sNum) };
 }
 
+// ─────────────────────────────────────────────
+// Processed rows read their deductions from the payroll_processed snapshot,
+// so later edits in Remittances only affect Unprocessed payroll rows.
+// ─────────────────────────────────────────────
+const SNAPSHOT_DEDUCTION_FIELDS = [
+  'nbc594', 'increment', 'gsisSalaryLoan', 'gsisPolicyLoan', 'gfal', 'gsisArrears',
+  'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan', 'pagibigFundCont', 'pagibig2',
+  'multiPurpLoan', 'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl',
+  'gbk', 'liquidatingCash',
+];
+
+const deductionSelectSQL = SNAPSHOT_DEDUCTION_FIELDS.map(
+  (f) => `CASE WHEN pps.id IS NOT NULL THEN pps.${f} ELSE r.${f} END AS ${f}`,
+).join(',\n');
+
+const processedSnapshotJoinSQL = `
+  LEFT JOIN (
+    SELECT employeeNumber, startDate, endDate, MAX(id) AS max_id
+    FROM payroll_processed
+    GROUP BY employeeNumber, startDate, endDate
+  ) pps_max ON pps_max.employeeNumber = p.employeeNumber
+    AND pps_max.startDate = p.startDate
+    AND pps_max.endDate = p.endDate
+  LEFT JOIN payroll_processed pps ON pps.id = pps_max.max_id
+`;
+
 const getUserDisplayName = (user) => {
   const parts = [user.firstName, user.lastName].filter(Boolean);
   return parts.length > 0 ? parts.join(' ') : (user.username || user.employeeNumber || 'Unknown');
@@ -77,26 +103,7 @@ router.get('/payroll/search', authenticateToken, requireAdmin, (req, res) => {
       p.ec,
       p.status,
       CONCAT_WS(', ', pt.lastName, CONCAT_WS(' ', pt.firstName, pt.middleName, pt.nameExtension)) AS name,
-      r.nbc594,
-      r.increment,
-      r.gsisSalaryLoan,
-      r.gsisPolicyLoan,
-      r.gfal,
-      r.gsisArrears,
-      r.cpl,
-      r.mpl,
-      r.eal,
-      r.mplLite,
-      r.emergencyLoan,
-      r.pagibigFundCont,
-      r.pagibig2,
-      r.multiPurpLoan,
-      r.landbankSalaryLoan,
-      r.earistCreditCoop,
-      r.feu,
-      r.gsl,
-      r.gbk,
-      r.liquidatingCash,
+      ${deductionSelectSQL},
       itt.item_description AS position,
       sgt.sg_number,
       ph.PhilHealthContribution,
@@ -135,6 +142,7 @@ router.get('/payroll/search', authenticateToken, requireAdmin, (req, res) => {
       GROUP BY employeeNumber
     ) r_max ON p.employeeNumber = r_max.employeeNumber
     LEFT JOIN remittance_table r ON r.employeeNumber = p.employeeNumber AND r.id = r_max.max_id
+    ${processedSnapshotJoinSQL}
     LEFT JOIN (
       SELECT employeeNumber, MAX(id) as max_id
       FROM philhealth
@@ -247,27 +255,7 @@ router.get('/payroll-with-remittance', authenticateToken, requireAdmin, (req, re
         p.ec,
         p.status,
         CONCAT_WS(', ', pt.lastName, CONCAT_WS(' ', pt.firstName, pt.middleName, pt.nameExtension)) AS name,
-        r.nbc594,
-        r.increment,
-        r.gsisSalaryLoan,
-        r.gsisPolicyLoan,
-        r.gfal,
-        r.gsisArrears,
-        r.cpl,
-        r.mpl,
-        r.eal,
-        r.mplLite,
-        r.emergencyLoan,
-        r.pagibigFundCont,
-        r.pagibig2,
-        r.multiPurpLoan,
-        r.landbankSalaryLoan,
-        r.earistCreditCoop,
-        r.feu,
-        r.rel,
-        r.gsl,
-        r.gbk,
-        r.liquidatingCash,
+        ${deductionSelectSQL},
         itt.item_description AS position,
         sgt.sg_number,
         ph.PhilHealthContribution,
@@ -306,6 +294,7 @@ router.get('/payroll-with-remittance', authenticateToken, requireAdmin, (req, re
         GROUP BY employeeNumber
       ) r_max ON p.employeeNumber = r_max.employeeNumber
       LEFT JOIN remittance_table r ON r.employeeNumber = p.employeeNumber AND r.id = r_max.max_id
+      ${processedSnapshotJoinSQL}
       LEFT JOIN (
         SELECT employeeNumber, MAX(id) as max_id
         FROM philhealth
@@ -908,6 +897,11 @@ const daysText = (days) => {
   const d = Number(Number(days || 0).toFixed(3));
   return `${d} day${d === 1 ? '' : 's'}`;
 };
+/** payroll_processing.status in audit entries (1 = Processed, 0 = Pending), same words as Job Order payroll */
+const STATUS_PROCESSED = 'Processed';
+const STATUS_UNPROCESSED = 'Pending';
+const PAYROLL_STATUS_CHANGE = (from, to, label = 'Status') => ({ field: 'status', label, old: from, new: to });
+
 /** "2026-02-01" → "February 2026" */
 const payrollPeriodText = (startDate) => {
   // DATE columns arrive as JS Dates (local midnight) — read their calendar month as-is
@@ -1370,9 +1364,12 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
 
     await connection.commit();
 
+    // Lets open Remittances pages pick up the new processed-payroll lock
+    notifyPayrollChanged('created', { module: 'payroll-processed' });
+
     try {
       // Sending only moves the finished payroll forward — no amount changes here,
-      // so each entry says what was sent and lists no changes.
+      // so each entry says what was sent and shows only the status change.
       payrollData.forEach((entry) => {
         const who = String(entry.name || '').trim() || `#${entry.employeeNumber}`;
         logAudit(req.user, 'Created processed payroll', 'payroll_processed', null, entry.employeeNumber || null, {
@@ -1380,7 +1377,7 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
           description: `Sent ${who}'s ${payrollPeriodText(entry.startDate)} payroll to Payroll Processed`,
           period_start: entry.startDate ? String(entry.startDate).slice(0, 10) : null,
           period_end: entry.endDate ? String(entry.endDate).slice(0, 10) : null,
-          changes: [],
+          changes: [PAYROLL_STATUS_CHANGE(STATUS_UNPROCESSED, STATUS_PROCESSED)],
         });
       });
       if (payrollData.length > 1) {
@@ -1389,7 +1386,9 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
           operation: 'create',
           description:
             `Sent ${payrollData.length} employees' ${joinList(months)} payroll to Payroll Processed`,
-          changes: [],
+          changes: [
+            PAYROLL_STATUS_CHANGE(STATUS_UNPROCESSED, STATUS_PROCESSED, `Status (${payrollData.length} payroll rows)`),
+          ],
         });
       }
     } catch (e) { console.error('Audit log error:', e); }
@@ -1454,7 +1453,9 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
         description:
           `Removed ${who}'s ${payrollPeriodText(startDate)} payroll from Payroll Processed ` +
           'and returned it to Payroll Processing',
-        changes: [],
+        period_start: startDate ? String(startDate).slice(0, 10) : null,
+        period_end: endDate ? String(endDate).slice(0, 10) : null,
+        changes: [PAYROLL_STATUS_CHANGE(STATUS_PROCESSED, STATUS_UNPROCESSED)],
       });
     } catch (e) { console.error('Audit log error:', e); }
 

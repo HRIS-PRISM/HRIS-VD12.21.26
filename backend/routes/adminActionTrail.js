@@ -4,13 +4,15 @@ const db = require('../db');
 const {
   authenticateToken,
   requireSuperAdmin,
-  shouldTrailAdminAction,
+  logAudit,
+  TRAILED_ADMIN_ROLES,
 } = require('../middleware/auth');
 
 /**
  * GET /admin-action-trail
- * Superadmin + technical only. Read-only trail of admin/superadmin actions.
- * Query: action, table_name|module, employeeNumber, actor_role, dateFrom, dateTo
+ * Superadmin + technical only. Same audit_log feed as /audit-logs, limited to
+ * entries whose actor is an admin / administrator / superadmin.
+ * Optional query: action, table_name|module, employeeNumber, actor_role, dateFrom, dateTo
  */
 router.get(
   '/admin-action-trail',
@@ -27,46 +29,46 @@ router.get(
       dateTo,
     } = req.query;
 
-    const conditions = [];
-    const params = [];
+    const conditions = [
+      `LOWER(u1.role) IN (${TRAILED_ADMIN_ROLES.map(() => '?').join(', ')})`,
+    ];
+    const params = [...TRAILED_ADMIN_ROLES];
 
     if (action && String(action).trim()) {
-      conditions.push('aat.action LIKE ?');
+      conditions.push('al.action LIKE ?');
       params.push(`%${String(action).trim()}%`);
     }
 
     const tableFilter = table_name || moduleName;
     if (tableFilter && String(tableFilter).trim()) {
-      conditions.push('aat.table_name LIKE ?');
+      conditions.push('al.table_name LIKE ?');
       params.push(`%${String(tableFilter).trim()}%`);
     }
 
     if (employeeNumber && String(employeeNumber).trim()) {
-      conditions.push('aat.employeeNumber LIKE ?');
+      conditions.push('al.employeeNumber LIKE ?');
       params.push(`%${String(employeeNumber).trim()}%`);
     }
 
     if (actor_role && String(actor_role).trim()) {
-      conditions.push('LOWER(aat.actor_role) = ?');
+      conditions.push('LOWER(u1.role) = ?');
       params.push(String(actor_role).trim().toLowerCase());
     }
 
     if (dateFrom && String(dateFrom).trim()) {
-      conditions.push('DATE(aat.timestamp) >= ?');
+      conditions.push('DATE(al.timestamp) >= ?');
       params.push(String(dateFrom).trim());
     }
 
     if (dateTo && String(dateTo).trim()) {
-      conditions.push('DATE(aat.timestamp) <= ?');
+      conditions.push('DATE(al.timestamp) <= ?');
       params.push(String(dateTo).trim());
     }
 
-    const whereClause =
-      conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
     const query = `
       SELECT
-        aat.*,
+        al.*,
+        LOWER(u1.role) AS actor_role,
         COALESCE(
           NULLIF(TRIM(CONCAT(p1.firstName, ' ', COALESCE(p1.middleName, ''), ' ', p1.lastName)), ''),
           u1.username
@@ -75,14 +77,13 @@ router.get(
           NULLIF(TRIM(CONCAT(p2.firstName, ' ', COALESCE(p2.middleName, ''), ' ', p2.lastName)), ''),
           u2.username
         ) AS targetName
-      FROM admin_action_trail aat
-      LEFT JOIN person_table p1 ON p1.agencyEmployeeNum = aat.employeeNumber
-      LEFT JOIN person_table p2 ON p2.agencyEmployeeNum = aat.targetEmployeeNumber
-      LEFT JOIN users u1 ON u1.employeeNumber = aat.employeeNumber
-      LEFT JOIN users u2 ON u2.employeeNumber = aat.targetEmployeeNumber
-      ${whereClause}
-      ORDER BY aat.timestamp DESC
-      LIMIT 5000
+      FROM audit_log al
+      INNER JOIN users u1 ON u1.employeeNumber = al.employeeNumber
+      LEFT JOIN person_table p1 ON p1.agencyEmployeeNum = al.employeeNumber
+      LEFT JOIN person_table p2 ON p2.agencyEmployeeNum = al.targetEmployeeNumber
+      LEFT JOIN users u2 ON u2.employeeNumber = al.targetEmployeeNumber
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY al.timestamp DESC
     `;
 
     db.query(query, params, (err, result) => {
@@ -92,11 +93,17 @@ router.get(
           .status(500)
           .json({ error: 'Failed to fetch admin action trail' });
       }
-      // Hide legacy noise (views/searches) that was trailed before the filter existed
-      const crucial = (Array.isArray(result) ? result : []).filter((row) =>
-        shouldTrailAdminAction(row.action, row.table_name),
-      );
-      res.json(crucial);
+
+      try {
+        logAudit(req.user, 'Viewed Admin Action Trail', 'admin_action_trail', null, null, {
+          records_shown: Array.isArray(result) ? result.length : 0,
+          role: req.user?.role || null,
+        });
+      } catch (e) {
+        console.error('Audit log error:', e);
+      }
+
+      res.json(result);
     });
   },
 );

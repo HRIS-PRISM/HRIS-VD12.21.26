@@ -1,3 +1,4 @@
+import { logSettingAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, {
   useEffect,
@@ -3740,7 +3741,7 @@ const DailyTimeRecordFaculty = ({
   };
 
   /**
-   * One VIEW audit per print / download, whichever button started it (single
+   * One "Printed DTR" / "Downloaded DTR" audit per print / download, whichever button started it (single
    * toolbar, a row in the list, Print / Download selected, the preview dialog).
    * Logged after the output succeeded; one employee → that employee is the
    * target, several → one entry listing them.
@@ -3753,7 +3754,7 @@ const DailyTimeRecordFaculty = ({
       const { startDate: printStart, endDate: printEnd } = getPrintPeriodDates();
       logAttendanceModuleAction({
         module: ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
-        auditButton: 'Viewed DTR',
+        auditButton: kind === 'download' ? 'Downloaded DTR' : 'Printed DTR',
         targetEmployeeNumber: single ? ids[0] : '#selected',
         targetEmployeeName: single ? single.fullName || null : `${ids.length} employees`,
         targetUsername: single ? single.rawUser?.username || null : null,
@@ -4288,10 +4289,14 @@ const DailyTimeRecordFaculty = ({
   };
 
   const toggleBreakDeduction = () => {
-    setIncludeBreakDeduction((prev) => {
-      const next = !prev;
-      persistDtrBreakDeductionIncluded(next);
-      return next;
+    // Not in a state updater: StrictMode runs those twice, which would log twice
+    const next = !includeBreakDeduction;
+    persistDtrBreakDeductionIncluded(next);
+    setIncludeBreakDeduction(next);
+    logSettingAudit({
+      module: 'Daily Time Record (Overall)',
+      setting: 'the 1:00 missing-break charge',
+      enabled: next,
     });
   };
 

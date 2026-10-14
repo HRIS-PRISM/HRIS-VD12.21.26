@@ -288,7 +288,9 @@ export function logAttendanceStateView({
 }) {
   logAttendanceModuleAction({
     module: ATTENDANCE_AUDIT_MODULES.STATE,
-    auditButton: 'Viewed punch records',
+    auditButton:
+      { print: 'Printed punch records', excel: 'Downloaded punch records' }[viewType] ||
+      'Viewed punch records',
     viewType,
     targetEmployeeNumber,
     targetUsername: targetUsername || null,
@@ -344,9 +346,9 @@ export const OWN_RECORD_PAGES = {
 };
 
 /**
- * View / print / download on a self-service record page. All three are logged
- * as a VIEW ("Viewed own Daily Time Record (Honorarium)"); the server adds the
- * caller's role and how it was accessed (on screen / print / download) as details.
+ * View / print / download on a self-service record page, logged as "Viewed own …",
+ * "Printed own …" or "Downloaded own …"; the server adds the caller's role and
+ * file format as details.
  * @param {{ page: string, action: 'view'|'print'|'download', personID: string,
  *   periodStart?: string, periodEnd?: string, recordsCount?: number, format?: 'pdf'|'excel' }} entry
  */

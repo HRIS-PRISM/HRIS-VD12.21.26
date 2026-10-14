@@ -4,6 +4,13 @@ const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
 const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+const {
+  LOCK_COLUMNS_SQL,
+  LAST_PROCESSED_COLUMNS_SQL,
+  getRemittanceLock,
+  getPayrollImpact,
+  lockMessage,
+} = require('../utils/remittanceLock');
 
 /** Deduction columns as saved (blank → 0), for the audit before/after. */
 const REMITTANCE_FIELDS = [
@@ -357,7 +364,9 @@ router.get('/employee-remittance', authenticateToken, requireAdmin, (req, res) =
            r.liquidatingCash, r.gsisSalaryLoan, r.gsisPolicyLoan, r.gfal, r.gsisArrears,
            r.cpl, r.mpl, r.mplLite, r.emergencyLoan, r.nbc594, r.increment, r.sss,
            r.pagibig, r.pagibigFundCont, r.pagibig2, r.multiPurpLoan,
-           r.landbankSalaryLoan, r.earistCreditCoop, r.feu, r.created_at, r.rel, r.gsl, r.gbk
+           r.landbankSalaryLoan, r.earistCreditCoop, r.feu, r.created_at, r.rel, r.gsl, r.gbk,
+           ${LOCK_COLUMNS_SQL},
+           ${LAST_PROCESSED_COLUMNS_SQL}
     FROM remittance_table r
     LEFT JOIN users u ON r.employeeNumber = u.employeeNumber
     LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
@@ -551,6 +560,17 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
 router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const before = await fetchAuditRow('remittance_table', id);
+  try {
+    const lock =
+      (await getRemittanceLock(before?.employeeNumber)) ||
+      (await getRemittanceLock(req.body?.employeeNumber));
+    if (lock) {
+      return res.status(423).json({ message: lockMessage(lock), lockedUntil: lock.endDate });
+    }
+  } catch (e) {
+    console.error('Error checking remittance lock:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
   const {
     employeeNumber,
     liquidatingCash,
@@ -697,7 +717,16 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (r
           employeeNumber,
         });
 
-        return res.status(200).json({ message: 'Data updated successfully' });
+        // Tell the page which payroll periods this edit reaches, so users know
+        // processed payroll kept its original amounts.
+        getPayrollImpact(employeeNumber)
+          .catch((e) => {
+            console.error('Error reading payroll impact:', e);
+            return null;
+          })
+          .then((impact) =>
+            res.status(200).json({ message: 'Data updated successfully', impact }),
+          );
       });
     });
   });
@@ -706,6 +735,15 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (r
 router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const before = await fetchAuditRow('remittance_table', id);
+  try {
+    const lock = await getRemittanceLock(before?.employeeNumber);
+    if (lock) {
+      return res.status(423).json({ message: lockMessage(lock), lockedUntil: lock.endDate });
+    }
+  } catch (e) {
+    console.error('Error checking remittance lock:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
   const sql = 'DELETE FROM remittance_table WHERE id = ?';
 
   db.query(sql, [id], (err, result) => {

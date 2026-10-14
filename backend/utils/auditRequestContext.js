@@ -171,6 +171,8 @@ const READ_ONLY_POST_RE = [
   // the route itself logs wrong-password attempts
   /^\/api\/confidential-password\/verify$/i,
   /^\/attendance\/api\/attendance(-raw-batch)?$/i,
+  // Time in / time out for a period (Payroll JO loads these when it opens)
+  /^\/attendance\/api\/attendance-records$/i,
   /^\/attendance\/api\/view-attendance(-full|-all-users|-all-users-paged)?$/i,
   // Reads device punches; when it also syncs them into attendance records the
   // route logs that write itself ("Synced device punches …"), so a plain reload
@@ -191,6 +193,8 @@ const READ_ONLY_POST_RE = [
   // loaded before printing) and which DTRs were already printed
   /^\/attendance\/api\/overall_attendance_record\/daily-late-undertime\/batch$/i,
   /^\/attendance\/api\/dtr-print-status$/i,
+  // Builds the Appendix 33 payroll file; the page logs "Downloaded Appendix 33 Payroll"
+  /^\/PayrollExportRoute\/export-appendix33$/i,
   // Earnings Management lookups when an employee is opened: deduction suggestions,
   // already-applied half days and the deduction context. Reads only — the apply
   // routes (halfday-deduction-apply, leave_request …) write and log themselves.

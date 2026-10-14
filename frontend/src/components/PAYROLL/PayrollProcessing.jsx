@@ -1,5 +1,9 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import usePinnedColumns, {
+  PINNED_PAYROLL_COLUMNS,
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
 import axios from 'axios';
 import {
   Table,
@@ -300,6 +304,7 @@ const PayrollProcess = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmChecked, setConfirmChecked] = useState(false);
   const [selectedRows, setSelectedRows] = useState([]);
+  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
   const [searchTimeout, setSearchTimeout] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -950,7 +955,12 @@ const PayrollProcess = () => {
         alert('No payroll records selected for submission.');
         return;
       }
-      for (const item of updatedData) {
+      // Processed rows are locked; re-saving them would write their snapshot
+      // deductions back into the employee's remittance record.
+      const unprocessedUpdates = updatedData.filter(
+        (_, i) => !isRowProcessed(filteredData[i]),
+      );
+      for (const item of unprocessedUpdates) {
         await axios.put(
           `${API_BASE_URL}/PayrollRoute/payroll-with-remittance/${item.employeeNumber}/${item.startDate}/${item.endDate}`,
           item,
@@ -1335,6 +1345,10 @@ const PayrollProcess = () => {
     try {
       for (let i = 0; i < filteredData.length; i++) {
         const item = filteredData[i];
+        if (isRowProcessed(item)) {
+          setBulkSaveProgress({ current: i + 1, total: filteredData.length });
+          continue;
+        }
         try {
           const n = {
             ...item,
@@ -3793,7 +3807,9 @@ const PayrollProcess = () => {
                   component={Paper}
                   elevation={0}
                   sx={{
-                    overflowX: 'auto',
+                    // Visible so the outer Box is the scroll container the
+                    // sticky checkbox column pins against.
+                    overflow: 'visible',
                     width: 'max-content',
                     minWidth: '100%',
                     borderRadius: 0,
@@ -3812,12 +3828,14 @@ const PayrollProcess = () => {
                         {/* FIX: Added px: 2 to checkbox header cell */}
                         <TableCell
                           padding="checkbox"
+                          ref={pin.headerRef('checkbox')}
                           sx={{
                             borderBottom: `2px solid ${T.accentBorder}`,
                             bgcolor: alpha(T.accent, 0.03),
                             py: 1.5,
                             px: 2,
                             height: 80,
+                            ...pin.headerSx('checkbox'),
                           }}
                         >
                           <Checkbox
@@ -3976,9 +3994,12 @@ const PayrollProcess = () => {
                             'pagibigFundCont',
                             'Pag-IBIG Fund Contribution',
                           ],
-                        ].map(([label, key, fullName], i) => (
+                        ].map(([label, key, fullName], i) => {
+                          const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
+                          return (
                           <TableCell
                             key={`th-${i}-${label}`}
+                            ref={pinKey ? pin.headerRef(pinKey) : undefined}
                             sx={{
                               borderBottom: `2px solid ${T.accentBorder}`,
                               py: 1.5,
@@ -3992,6 +4013,7 @@ const PayrollProcess = () => {
                               bgcolor: alpha(T.accent, 0.03),
                               fontFamily: T.font,
                               height: 80,
+                              ...(pinKey && pin.headerSx(pinKey)),
                             }}
                           >
                             {key && fullName ? (
@@ -4002,7 +4024,8 @@ const PayrollProcess = () => {
                               label
                             )}
                           </TableCell>
-                        ))}
+                          );
+                        })}
                         <TableCell
                           sx={{
                             borderBottom: `2px solid ${T.accentBorder}`,
@@ -4115,6 +4138,8 @@ const PayrollProcess = () => {
                           const isDuplicate = duplicateEmployeeNumbers.includes(
                               `${row.name}|${row.employeeNumber}|${row.startDate}|${row.endDate}`,
                           );
+                          const rowTint = index % 2 === 0 ? T.rowEven : T.rowOdd;
+                          const pinnedCellSx = (k) => pin.bodySx(k, rowTint, T.rowHover);
                           return (
                             <TableRow
                               key={
@@ -4137,7 +4162,12 @@ const PayrollProcess = () => {
                               {/* FIX: Added px: 2 to checkbox body cell */}
                               <TableCell
                                 padding="checkbox"
-                                sx={{ borderBottom: 'none', py: 1.5, px: 2 }}
+                                sx={{
+                                  borderBottom: 'none',
+                                  py: 1.5,
+                                  px: 2,
+                                  ...pinnedCellSx('checkbox'),
+                                }}
                               >
                                 <Checkbox
                                   size="small"
@@ -4174,6 +4204,7 @@ const PayrollProcess = () => {
                                 sx={{
                                   borderBottom: 'none',
                                   fontSize: '0.78rem',
+                                  ...pinnedCellSx('department'),
                                 }}
                               >
                                 {row.department}
@@ -4184,6 +4215,7 @@ const PayrollProcess = () => {
                                   fontSize: '0.78rem',
                                   fontFamily: 'monospace',
                                   fontWeight: 600,
+                                  ...pinnedCellSx('employeeNumber'),
                                 }}
                               >
                                 {row.employeeNumber}
@@ -4210,6 +4242,7 @@ const PayrollProcess = () => {
                                   fontSize: '0.82rem',
                                   fontWeight: 600,
                                   color: T.text,
+                                  ...pinnedCellSx('name'),
                                 }}
                               >
                                 {row.name}

@@ -103,6 +103,68 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
   });
 });
 
+// POST: one entry per print / download done in the browser (window.print, PDF / Excel /
+// CSV files built client-side, file downloads). The server never sees those, so the
+// page reports them here. Worded on the server so the client cannot word its own entry.
+const OUTPUT_VERBS = { print: 'Printed', download: 'Downloaded' };
+const clip = (v, n) => {
+  const s = v == null ? '' : String(v).trim();
+  return s ? s.slice(0, n) : null;
+};
+
+router.post('/audit/output', authenticateToken, (req, res) => {
+  const { kind, module, item, format, fileName, targetEmployeeNumber, periodStart, periodEnd, recordsCount } =
+    req.body || {};
+  const verb = OUTPUT_VERBS[kind];
+  const moduleName = clip(module, 120);
+  const itemName = clip(item, 150) || moduleName;
+  if (!verb || !moduleName) {
+    return res.status(400).json({ error: 'kind (print|download) and module are required' });
+  }
+
+  const target = clip(targetEmployeeNumber, 50);
+  const start = clip(periodStart, 20);
+  const end = clip(periodEnd, 20);
+  try {
+    logAudit(req.user, `${verb} ${itemName}`, moduleName, start && end ? `${start} to ${end}` : null, target, {
+      audit_event: 'output',
+      output_kind: kind,
+      item: itemName,
+      file_format: clip(format, 20),
+      file: clip(fileName, 200),
+      period_start: start,
+      period_end: end,
+      records_count: Number.isFinite(Number(recordsCount)) && recordsCount !== null ? Number(recordsCount) : null,
+    });
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+  res.json({ ok: true });
+});
+
+// POST: one entry per on/off setting changed in the browser (kept in the browser, so the
+// server never sees it), e.g. the "Break 1:00" missing-break charge toggle.
+router.post('/audit/setting', authenticateToken, (req, res) => {
+  const { module, setting, enabled, auditSource } = req.body || {};
+  const moduleName = clip(module, 120);
+  const settingName = clip(setting, 120);
+  if (!moduleName || !settingName || typeof enabled !== 'boolean') {
+    return res.status(400).json({ error: 'module, setting and enabled (boolean) are required' });
+  }
+  try {
+    logAudit(req.user, `Turned ${enabled ? 'on' : 'off'} ${settingName}`, moduleName, null, null, {
+      audit_event: 'setting',
+      setting: settingName,
+      enabled,
+      audit_source: clip(auditSource, 80),
+      changes: [{ field: 'setting', label: settingName, old: enabled ? 'Off' : 'On', new: enabled ? 'On' : 'Off' }],
+    });
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+  res.json({ ok: true });
+});
+
 // DELETE audit log
 router.delete('/audit-logs/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;

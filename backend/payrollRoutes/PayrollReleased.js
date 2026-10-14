@@ -484,14 +484,19 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, async (r
 });
 
 
-// POST - Log payslip print (download)
+// POST - Log payslip download (the page saves the payslip as a PDF)
 router.post('/log-print', authenticateToken, (req, res) => {
   const { employeeNumber } = req.body;
   if (!employeeNumber) {
     return res.status(400).json({ error: 'Missing employeeNumber' });
   }
   try {
-    logAudit(req.user, 'Print Payslip', 'payslip_print', null, employeeNumber);
+    logAudit(req.user, 'Downloaded Payslip', 'Payslip', null, employeeNumber, {
+      audit_event: 'output',
+      output_kind: 'download',
+      item: 'Payslip',
+      file_format: 'PDF',
+    });
     res.json({ success: true });
   } catch (e) {
     console.error('Audit log error:', e);

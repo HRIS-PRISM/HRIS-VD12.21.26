@@ -2980,7 +2980,9 @@ const AttendanceModuleFacultyDesignated = ({
       // DTR Overall computes late/undertime from the employment category. If that
       // category points to another computation, saving here would overwrite it.
       const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.DESIGNATED_40HRS);
-      if (categoryMismatch && auditView) showSnackbar(categoryMismatch.message, 'warning');
+      // Inside DTR Overall the hub already warned when this computation was opened
+
+      if (categoryMismatch && auditView && !embedded) showSnackbar(categoryMismatch.message, 'warning');
 
       if (auditView) logAttendanceModuleAction({
         module: 'Attendance Module (Faculty Designated)',

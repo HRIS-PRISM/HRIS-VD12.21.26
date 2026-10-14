@@ -7,7 +7,8 @@ let express,
   xlsx,
   fs,
   fillExemptAttendance,
-  diffRows;
+  diffRows,
+  getRemittanceLock;
 try {
   express = require('express');
   router = express.Router();
@@ -18,6 +19,7 @@ try {
   xlsx = require('xlsx');
   fs = require('fs');
   ({ diffRows } = require('../utils/auditChanges'));
+  ({ getRemittanceLock } = require('../utils/remittanceLock'));
 } catch (depErr) {
   console.error(
     '[officialtime] FATAL: Failed to load dependency —',
@@ -246,6 +248,14 @@ router.post(
 
         const employeeNumber = personRows[0].agencyEmployeeNum;
 
+        const lock = await getRemittanceLock(employeeNumber, conn);
+        if (lock) {
+          insertWarnings.push(
+            `Row ${rowNum}: ${row.firstname} ${row.lastname} skipped — payroll for ${lock.startDate} to ${lock.endDate} is already processed. Re-import after ${lock.endDate}.`,
+          );
+          continue;
+        }
+
         // Audit snapshot of the deductions this row is about to overwrite
         const [remBefore] = await queryAsync(
           conn,
@@ -315,7 +325,7 @@ router.post(
         const payrollQuery = `
           UPDATE payroll_processing
           SET personalLifeRetIns = ?, rtIns = ?, ec = ?
-          WHERE employeeNumber = ?
+          WHERE employeeNumber = ? AND (status IS NULL OR status != 1)
         `;
         await queryAsync(conn, payrollQuery, [
           row.ps,

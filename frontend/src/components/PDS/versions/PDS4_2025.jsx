@@ -5,6 +5,7 @@
  *  - Photo box: "Passport-sized unfiltered digital picture taken within the last 6 months 4.5 cm. X 3.5 cm"
  *  - Government ID label: "Government Issued ID (i.e.Passport, GSIS, SSS, PRC, Driver's License, etc.) PLEASE INDICATE ID Number and Date of Issuance"
  */
+import { logPrintAudit } from '../../../utils/auditOutput';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PrintIcon from '@mui/icons-material/Print';
@@ -272,7 +273,7 @@ const PDS4_2025 = () => {
         </div>
       </div>
 
-      <button onClick={() => window.print()} className="no-print"
+      <button onClick={() => { logPrintAudit({ module: 'Personal Data Sheet', item: 'PDS Page 4 (2025 form)' }); window.print(); }} className="no-print"
         style={{ position: 'fixed', bottom: '60px', right: '30px', backgroundColor: '#6D2323', color: '#FFFFFF', padding: '14px 20px', border: 'none', borderRadius: '50px', display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold', boxShadow: '0px 4px 15px rgba(0,0,0,0.3)', zIndex: 9999 }}>
         <PrintIcon style={{ fontSize: '24px' }} /> Save / Print
       </button>

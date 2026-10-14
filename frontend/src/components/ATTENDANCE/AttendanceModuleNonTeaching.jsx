@@ -1,3 +1,4 @@
+import { logSettingAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
@@ -1887,7 +1888,9 @@ setSuspensionByDate(scopedSuspensionByDate);
       // DTR Overall computes late/undertime from the employment category. If that
       // category points to another computation, saving here would overwrite it.
       const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.NON_TEACHING);
-      if (categoryMismatch && auditView) showSnackbar(categoryMismatch.message, 'warning');
+      // Inside DTR Overall the hub already warned when this computation was opened
+
+      if (categoryMismatch && auditView && !embedded) showSnackbar(categoryMismatch.message, 'warning');
 
       if (auditView) logAttendanceModuleAction({
         module: 'Attendance Module (Non-Teaching)',
@@ -2284,6 +2287,11 @@ setSuspensionByDate(scopedSuspensionByDate);
     const next = !includeBreakDeduction;
     persistDtrBreakDeductionIncluded(next);
     setIncludeBreakDeduction(next);
+    logSettingAudit({
+      module: 'Attendance Module (Non-Teaching)',
+      setting: 'the 1:00 missing-break charge',
+      enabled: next,
+    });
     if (attendanceData.length) {
       // The recomputed late/undertime is saved by the persist effect below —
       // its audit entry says this toggle caused it.

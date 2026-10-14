@@ -1,3 +1,4 @@
+import { logDownloadAudit } from "../utils/auditOutput";
 import React, {
   startTransition,
   useCallback,
@@ -745,6 +746,7 @@ export default function FacialUserComparePanel({
     const link = document.createElement("a");
     link.href = url;
     link.download = "facial-employee-number-compare.csv";
+    logDownloadAudit({ module: "Facial Recognition", item: "Facial Employee Number Comparison", format: "CSV", fileName: link.download });
     link.click();
     URL.revokeObjectURL(url);
   };

@@ -199,16 +199,21 @@ const parsePipedAction = (action) => {
  */
 const parseDetailChanges = (d) => {
   const op = String(d.operation || '').toLowerCase();
-  return d.changes.filter((c) => !isBlankZeroChange(c, op)).map((c) => ({
+  return d.changes.filter((c) => !isBlankZeroChange(c, op)).map((c) => {
+    // A status move recorded with both sides ("Processed → Pending" on a
+    // removal, "Pending → Processed" on a send) keeps them even on a create / delete
+    const transition = c.field === 'status' && !isEmptyValue(c.old) && !isEmptyValue(c.new);
+    return {
     ...makeChange(
       c.date || null,
       c.label || c.field || 'Field',
-      op === 'create' || c.submitted ? null : c.old,
-      op === 'delete' ? null : c.new,
+      (op === 'create' || c.submitted) && !transition ? null : c.old,
+      op === 'delete' && !transition ? null : c.new,
     ),
     // Value as sent with the request; the value it replaced is unknown
     submitted: Boolean(c.submitted),
-  }));
+    };
+  });
 };
 
 /** Before/after values for the Changes column ([] when the row changed nothing). */
@@ -330,26 +335,39 @@ const describeAttendanceButton = (log, d) => {
     case 'dtr_overall_download': {
       // records_count = number of employees whose DTR was printed / downloaded
       const many = Number(d.records_count) > 1;
+      const verb = d.audit_event === 'dtr_overall_print' ? 'Printed' : 'Downloaded';
       return {
-        text: many ? `Viewed the DTRs of ${d.records_count} employees` : 'Viewed the DTR',
+        text: many ? `${verb} the DTRs of ${d.records_count} employees` : `${verb} the DTR`,
         meta: metaList(
           ['Period', period],
-          ['Access', d.audit_event === 'dtr_overall_print' ? 'Opened the print dialog' : 'Downloaded as PDF'],
+          ['Format', d.audit_event === 'dtr_overall_print' ? null : 'PDF'],
           ['Employees', many ? String(d.changes_summary || '').replace(/^Employees:\s*/, '') : null],
           ['DTR options', d.dtr_options],
         ),
       };
     }
+    case 'summary_view':
+      return {
+        text:
+          d.target_employeeNumber === '#all-users'
+            ? 'Viewed the attendance summaries of all employees'
+            : 'Viewed the attendance summary',
+        meta: metaList(['Period', period], ['Department', d.changes_summary], ['Records', d.records_count]),
+      };
     case 'state_status_change':
       return { text: 'Updated a punch status', meta: metaList(['Period', period]) };
     case 'state_view': {
-      const access = {
-        print: 'Opened the print dialog',
-        excel: 'Downloaded as Excel',
-      }[d.view_type] || 'On screen';
+      const text = {
+        print: 'Printed punch records',
+        excel: 'Downloaded punch records',
+      }[d.view_type] || 'Viewed punch records';
       return {
-        text: 'Viewed punch records',
-        meta: metaList(['Period', period], ['Records', d.records_count], ['Access', access]),
+        text,
+        meta: metaList(
+          ['Period', period],
+          ['Records', d.records_count],
+          ['Format', d.view_type === 'excel' ? 'Excel' : null],
+        ),
       };
     }
     case 'dtr_overall_search':
@@ -370,11 +388,20 @@ const describeAttendanceButton = (log, d) => {
           ['Note', d.half_day_note],
         ),
       };
-    case 'own_record_view':
+    case 'own_record_view': {
+      // Older entries were all worded "Viewed …"; the access detail says what really happened
+      const kind = auditOutputKind(log);
+      const action = String(log.action || '').trim() || 'Viewed own record';
       return {
-        text: String(log.action || '').trim() || 'Viewed own record',
-        meta: metaList(['Period', period], ['Records', d.records_count], ['Access', d.access]),
+        text: kind ? action.replace(/^Viewed\b/, kind === 'print' ? 'Printed' : 'Downloaded') : action,
+        meta: metaList(
+          ['Period', period],
+          ['Records', d.records_count],
+          ['Format', d.file_format],
+          ['Access', kind ? null : d.access],
+        ),
       };
+    }
     case 'official_time_search':
       return {
         text: `Viewed official time${d.audit_source ? ` from ${d.audit_source}` : ''}`,
@@ -639,9 +666,45 @@ export const buildAuditDescription = (log) => {
   return { text, meta: [...base.meta, ...extra] };
 };
 
+/**
+ * 'print' / 'download' when the entry is a print or a download (including older
+ * entries that were stored as a VIEW with the print / download in their details).
+ */
+export const auditOutputKind = (log) => {
+  const d = parseDetails(log?.details_json);
+  if (d.output_kind === 'print' || d.output_kind === 'download') return d.output_kind;
+  if (d.audit_event === 'dtr_overall_print') return 'print';
+  if (d.audit_event === 'dtr_overall_download') return 'download';
+  if (d.audit_event === 'state_view') {
+    if (d.view_type === 'print') return 'print';
+    if (d.view_type === 'excel') return 'download';
+  }
+  const access = String(d.access || '').toLowerCase();
+  if (access.includes('print')) return 'print';
+  if (access.startsWith('downloaded')) return 'download';
+  const action = String(log?.action || '').trim().toLowerCase();
+  if (/^print(ed)?\b/.test(action)) return 'print';
+  if (/^(downloaded|exported)\b/.test(action)) return 'download';
+  return null;
+};
+
 const describeAuditAction = (log, d) => {
   const action = String(log?.action || '').trim();
   const hasChanges = Array.isArray(d.changes) && d.changes.length > 0;
+
+  if (d.audit_event === 'setting') {
+    return { text: `Turned ${d.enabled ? 'on' : 'off'} ${d.setting}`, meta: [] };
+  }
+  if (d.audit_event === 'output') {
+    return {
+      text: `${d.output_kind === 'print' ? 'Printed' : 'Downloaded'} ${d.item || formatModule(log?.table_name)}`,
+      meta: metaList(
+        ['Period', periodLabel(d)],
+        ['Records', d.records_count],
+        ['Format', d.file_format],
+      ),
+    };
+  }
 
   const txMsg = typeof d.transaction_message === 'string' && d.transaction_message.trim();
   // Balance moves carry their numbers in Changes; the long sentence (names, before/after) would repeat them
@@ -656,7 +719,7 @@ const describeAuditAction = (log, d) => {
         ['Remarks', d.remarks || d.save_remarks],
         ['Period', periodLabel(d)],
         ['Records', d.records_count],
-        ['Employees', d.employees_loaded ?? d.employees_checked],
+        ['Employees', d.employees ?? d.employees_loaded ?? d.employees_checked],
         ['With device records', d.employees_with_records],
         ['Filters', d.filters],
         ['Triggered by', d.triggered_by],

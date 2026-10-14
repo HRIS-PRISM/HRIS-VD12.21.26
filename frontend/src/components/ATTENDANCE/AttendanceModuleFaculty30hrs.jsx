@@ -1916,7 +1916,9 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
         // DTR Overall computes late/undertime from the employment category. If that
         // category points to another computation, saving here would overwrite it.
         const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.FACULTY_30HRS);
-        if (categoryMismatch && auditView) showSnackbar(categoryMismatch.message, 'warning');
+        // Inside DTR Overall the hub already warned when this computation was opened
+
+        if (categoryMismatch && auditView && !embedded) showSnackbar(categoryMismatch.message, 'warning');
 
         if (auditView) logAttendanceModuleAction({
           module: ATTENDANCE_AUDIT_MODULES.FACULTY_30HRS,

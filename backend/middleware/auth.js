@@ -559,6 +559,26 @@ function logAudit(
 
   const timestamp = new Date().toISOString();
 
+  // Most callers pass only { employeeNumber } (no role) — look it up once and share it
+  let rolePromise = null;
+  const resolveActorRole = () => {
+    if (!rolePromise) {
+      rolePromise = actorRole
+        ? Promise.resolve(actorRole)
+        : !employeeNumber
+          ? Promise.resolve('')
+          : new Promise((resolve) => {
+              db.query(
+                'SELECT role FROM users WHERE employeeNumber = ? LIMIT 1',
+                [String(employeeNumber)],
+                (roleErr, rows) =>
+                  resolve(roleErr ? '' : String(rows?.[0]?.role || '').toLowerCase()),
+              );
+            });
+    }
+    return rolePromise;
+  };
+
   db.query(
     auditQuery,
     [
@@ -575,7 +595,7 @@ function logAudit(
         return;
       }
 
-      broadcastNewAuditLog({
+      const entry = {
         id: result.insertId,
         employeeNumber,
         action,
@@ -584,6 +604,14 @@ function logAudit(
         targetEmployeeNumber: targetEmployeeNumber || null,
         details_json: detailsJson,
         timestamp,
+      };
+      broadcastNewAuditLog(entry);
+
+      // Admin Action Trail page shows the audit_log rows of admin / superadmin actors
+      resolveActorRole().then((role) => {
+        if (TRAILED_ADMIN_ROLES.includes(role)) {
+          broadcastNewAdminActionTrail({ ...entry, actor_role: role });
+        }
       });
     },
   );
@@ -613,37 +641,14 @@ function logAudit(
         targetEmployeeNumber,
         detailsJson,
       ],
-      (trailErr, trailResult) => {
-        if (trailErr) {
-          console.error('Error inserting admin action trail:', trailErr);
-          return;
-        }
-
-        broadcastNewAdminActionTrail({
-          id: trailResult.insertId,
-          employeeNumber,
-          actor_role: actorRole,
-          action,
-          table_name: tableName,
-          record_id: safeRecordId,
-          targetEmployeeNumber: targetEmployeeNumber || null,
-          details_json: detailsJson,
-          timestamp,
-        });
+      (trailErr) => {
+        // Live updates come from the audit_log insert above (the page reads audit_log)
+        if (trailErr) console.error('Error inserting admin action trail:', trailErr);
       },
     );
   };
 
-  // Most callers pass only { employeeNumber } (no role), which used to skip the trail entirely.
-  // Look the role up so admin work in Leave / Earnings / Commutation is trailed too.
-  if (actorRole) {
-    writeTrail(actorRole);
-  } else if (employeeNumber) {
-    db.query('SELECT role FROM users WHERE employeeNumber = ? LIMIT 1', [String(employeeNumber)], (roleErr, rows) => {
-      if (roleErr) return;
-      writeTrail(String(rows?.[0]?.role || '').toLowerCase());
-    });
-  }
+  resolveActorRole().then(writeTrail);
 }
 
 function insertAuditLog(employeeNumber, action) {

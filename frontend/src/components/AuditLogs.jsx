@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../utils/auditOutput';
 import API_BASE_URL from '../apiConfig';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -53,7 +54,12 @@ import {
   auditTargetName,
   exportSourceColumns,
   auditOutcome,
+  auditOutputKind,
 } from '../utils/auditSentence';
+import {
+  shouldShowAuditLogEntry,
+  auditActionGroup,
+} from '../utils/auditLogFilters';
 import AuditChangesCell from './AuditChangesCell';
 import AuditDescriptionCell from './AuditDescriptionCell';
 import {
@@ -133,188 +139,6 @@ const getAuthHeaders = () => {
 const SESSION_DURATION_DEFAULT = 10 * 60 * 1000; // 10 minutes (admin / superadmin)
 const SESSION_DURATION_TECHNICAL = 30 * 60 * 1000; // 30 minutes (technical)
 
-/** Home dashboard chart APIs — not real module visits; hide from audit trail. */
-const DASHBOARD_BACKGROUND_VIEW_TABLES = new Set([
-  'dashboard_stats',
-  'attendance_overview',
-  'department_distribution',
-  'leave_stats',
-  'recent_activities',
-  'payroll_summary',
-  'monthly_attendance',
-  'employee_growth',
-  'employee_stats',
-]);
-
-const shouldShowAuditLogEntry = (log) => {
-  const table = String(log?.table_name || '').toLowerCase();
-  if (table === 'leave_transaction') return false;
-  const action = String(log?.action || '').toLowerCase();
-  if (action === 'view' && DASHBOARD_BACKGROUND_VIEW_TABLES.has(table)) {
-    return false;
-  }
-  // Autocomplete typing against users API — not a real module action
-  if (table === 'users' && action.includes('search')) {
-    return false;
-  }
-  // Calendar data fetches (holidays / leaves / suspensions) — not user actions
-  if (
-    (table === 'holidays' || table === 'suspensions' || table === 'leaves') &&
-    action === 'view'
-  ) {
-    return false;
-  }
-  // Legacy attendance module fetch without button details (new entries carry a button)
-  if (
-    table.includes('attendance module') &&
-    action.includes('viewed attendance records')
-  ) {
-    const details = log?.details_json;
-    let parsed = null;
-    if (details) {
-      try {
-        parsed = typeof details === 'object' ? details : JSON.parse(details);
-      } catch {
-        parsed = null;
-      }
-    }
-    if (!parsed?.button) return false;
-  }
-  // Background overall row lookup (Non-Teaching / DTR persist) — not Summary search
-  if (
-    (table === 'attendance summary' || table.includes('attendance_summary')) &&
-    action.includes('search overall attendance record')
-  ) {
-    const details = log?.details_json;
-    if (!details) return false;
-    try {
-      const parsed =
-        typeof details === 'object' ? details : JSON.parse(details);
-      if (!parsed?.button) return false;
-    } catch {
-      return false;
-    }
-  }
-  // Legacy per-day device auto-save rows (replaced by one audit per fetch)
-  if (
-    table === 'attendance device' &&
-    (action.includes('auto-saved') || action.includes('auto-updated'))
-  ) {
-    const details = log?.details_json;
-    if (!details) return false;
-    try {
-      const parsed =
-        typeof details === 'object' ? details : JSON.parse(details);
-      if (!parsed?.button) return false;
-    } catch {
-      return false;
-    }
-  }
-  // Legacy Official Time API audits (replaced by button audits from Official Time UI)
-  if (table.includes('official time') || table.includes('official_time')) {
-    const details = log?.details_json;
-    let parsed = null;
-    if (details) {
-      try {
-        parsed = typeof details === 'object' ? details : JSON.parse(details);
-      } catch {
-        parsed = null;
-      }
-    }
-    if (!parsed?.button) {
-      if (
-        action === 'view' ||
-        action.includes('add official') ||
-        action.includes('edit official')
-      ) {
-        return false;
-      }
-    }
-  }
-  // Incidental official-time GET while typing in DTR / other modules (not Official Time UI)
-  if (
-    (table.includes('official time') || table.includes('official_time')) &&
-    action === 'view'
-  ) {
-    const details = log?.details_json;
-    let parsed = null;
-    if (details) {
-      try {
-        parsed = typeof details === 'object' ? details : JSON.parse(details);
-      } catch {
-        parsed = null;
-      }
-    }
-    if (parsed?.source === 'view-db') return false;
-    const targetEmp = String(
-      parsed?.employeeID ||
-        log?.targetEmployeeNumber ||
-        '',
-    ).trim();
-    if (targetEmp.length > 0 && targetEmp.length < 6) return false;
-  }
-  // Legacy Attendance State search (replaced by Fetch Records button audit)
-  if (table.includes('attendance state') && action.includes('searched attendance record state')) {
-    const details = log?.details_json;
-    let parsed = null;
-    if (details) {
-      try {
-        parsed = typeof details === 'object' ? details : JSON.parse(details);
-      } catch {
-        parsed = null;
-      }
-    }
-    if (!parsed?.button) return false;
-  }
-  // Legacy per-row Attendance Modification saves (replaced by one save audit)
-  if (table.includes('attendance modification')) {
-    const details = log?.details_json;
-    let parsed = null;
-    if (details) {
-      try {
-        parsed = typeof details === 'object' ? details : JSON.parse(details);
-      } catch {
-        parsed = null;
-      }
-    }
-    if (!parsed?.button) return false;
-  }
-  return true;
-};
-
-const ACTION_MAP = {
-  // Security events first so "Failed login: …" is not read as another action
-  'ACCESS DENIED': ['ACCESS DENIED'],
-  'LOGIN / LOGOUT': ['LOGIN', 'LOGGED IN', 'LOGGED OUT', 'VERIFICATION CODE'],
-  DELETED: ['DELETE', 'REMOVE', 'DESTROY'],
-  REVERSED: ['RESTORE', 'REVERS'],
-  DEDUCTED: ['DEDUCT', 'TARDINESS'],
-  'ASSIGNED LEAVE': ['ASSIGN'],
-  TEVL: ['TEVL'],
-  'VL BALANCE': ['VL BALANCE'],
-  UPDATE: ['UPDATE', 'EDIT', 'MODIFY', 'CHANGE'],
-  VIEW: ['VIEW', 'OPEN', 'READ'],
-  CREATE: ['ADD', 'INSERT', 'CREATE', 'REGISTER'],
-  APPROVED: ['APPROVE'],
-  APPLIED: ['APPLIED'],
-  REJECTED: ['REJECT'],
-  SUBMITTED: ['SUBMIT', 'SAVED'],
-};
-
-const normalizeAction = (action) => {
-  if (typeof action !== 'string') return null;
-  const normalized = action.trim().toUpperCase();
-  if (!normalized) return null;
-
-  for (const [mainAction, keywords] of Object.entries(ACTION_MAP)) {
-    if (keywords.some((keyword) => normalized.includes(keyword))) {
-      return mainAction;
-    }
-  }
-
-  return null;
-};
-
 const formatTimestampParts = (ts) => {
   if (!ts) return { date: '—', time: '' };
   const d = new Date(ts);
@@ -365,6 +189,14 @@ const shortActionLabel = (action) => {
   return first.slice(0, 22);
 };
 
+/** Badge label — prints / downloads older entries stored as a VIEW read PRINTED / DOWNLOADED. */
+const actionBadgeLabel = (log) => {
+  const kind = auditOutputKind(log);
+  if (kind === 'print') return 'PRINTED';
+  if (kind === 'download') return 'DOWNLOADED';
+  return shortActionLabel(log?.action);
+};
+
 /** Live socket rows lack joined names — borrow them from rows already loaded. */
 const fillNamesFromLoaded = (newLog, loaded) => {
   const nameOf = (emp) => {
@@ -387,6 +219,8 @@ const getActionColor = (action) => {
   if (!action) return T.accent;
   const a = action.toUpperCase();
   if (a.includes('FAILED') || a.includes('ACCESS DENIED')) return '#c62828';
+  if (a.startsWith('PRINT')) return '#7c3aed';
+  if (a.startsWith('DOWNLOAD')) return '#0f766e';
   if (['DELETE', 'REMOVE', 'DESTROY'].some((k) => a.includes(k)))
     return '#c62828';
   if (a.includes('REJECT')) return '#b91c1c';
@@ -669,7 +503,7 @@ const AuditLogs = () => {
     () =>
       [
         ...new Set(
-          auditLogs.map((log) => normalizeAction(log.action)).filter(Boolean),
+          auditLogs.map((log) => auditActionGroup(log)).filter(Boolean),
         ),
       ].sort((a, b) => String(a).localeCompare(String(b))),
     [auditLogs],
@@ -715,7 +549,7 @@ const AuditLogs = () => {
 
     if (actionFilter) {
       filtered = filtered.filter(
-        (log) => normalizeAction(log.action) === actionFilter,
+        (log) => auditActionGroup(log) === actionFilter,
       );
     }
 
@@ -770,7 +604,7 @@ const AuditLogs = () => {
     try {
       const response = await axios.post(
         `${API_BASE_URL}/api/confidential-password/verify`,
-        { password: passwordInput },
+        { password: passwordInput, purpose: 'open Audit Logs' },
         getAuthHeaders(),
       );
 
@@ -843,7 +677,7 @@ const AuditLogs = () => {
           when: formatTimestamp(log.timestamp || log.created_at),
           employeeName: log.actorName || '—',
           employeeNumber: log.employeeNumber || '—',
-          action: shortActionLabel(log.action),
+          action: actionBadgeLabel(log),
           module: formatModuleName(log.table_name),
           targetName: log.targetName || '—',
           target: log.targetEmployeeNumber || '—',
@@ -852,6 +686,7 @@ const AuditLogs = () => {
           ...exportSourceColumns(log),
         })),
       });
+      logDownloadAudit({ module: 'Audit Logs', item: 'Audit Trail', format: 'Excel', recordsCount: filteredLogs.length });
       setToast({ message: 'Export downloaded', type: 'success' });
     } catch (err) {
       console.error('Audit trail export failed:', err);
@@ -1366,6 +1201,7 @@ const AuditLogs = () => {
             />
             <FieldInput
               select
+              SelectProps={{ displayEmpty: true }}
               size="small"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
@@ -1380,6 +1216,7 @@ const AuditLogs = () => {
             </FieldInput>
             <FieldInput
               select
+              SelectProps={{ displayEmpty: true }}
               size="small"
               value={moduleFilter}
               onChange={(e) => setModuleFilter(e.target.value)}
@@ -1394,6 +1231,7 @@ const AuditLogs = () => {
             </FieldInput>
             <FieldInput
               select
+              SelectProps={{ displayEmpty: true }}
               size="small"
               value={resultFilter}
               onChange={(e) => setResultFilter(e.target.value)}
@@ -1493,9 +1331,9 @@ const AuditLogs = () => {
                     </TableRow>
                   ) : (
                     pagedLogs.map((log) => {
-                      const actionColor = getActionColor(log.action);
+                      const actionLabel = actionBadgeLabel(log);
+                      const actionColor = getActionColor(auditOutputKind(log) ? actionLabel : log.action);
                       const description = buildAuditDescription(log);
-                      const actionLabel = shortActionLabel(log.action);
                       const { date, time } = formatTimestampParts(
                         log.timestamp || log.created_at,
                       );
