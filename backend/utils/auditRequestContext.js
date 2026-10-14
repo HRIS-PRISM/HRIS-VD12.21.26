@@ -55,6 +55,18 @@ const sourceFor = (actor) => {
   return { ip: s.ip, user_agent: s.userAgent };
 };
 
+/**
+ * Page a panel was opened from, sent by the client as X-Audit-Source
+ * (e.g. "Daily Time Record (Overall)" for the Official Time panel inside it).
+ * Plain text only, kept short; null outside a request or when not sent.
+ */
+const currentAuditSource = () => requestStore.getStore()?.auditSource || null;
+
+const cleanAuditSource = (raw) => {
+  const s = String(raw || '').replace(/[^\w\s().&/-]/g, '').trim().slice(0, 80);
+  return s || null;
+};
+
 /** Called by logAudit for every entry it writes: this request needs no generic entry. */
 const noteAudited = () => {
   const store = requestStore.getStore();
@@ -62,7 +74,9 @@ const noteAudited = () => {
 };
 
 // ── Payload redaction ────────────────────────────────────────────────────────
-const SECRET_KEY_RE = /password|passwd|secret|token|^code$|_code$|otp|hash|^pin$|captcha|verification/i;
+// Secrets only — not every "…_code" field (leave_code, department_code are plain data)
+const SECRET_KEY_RE =
+  /password|passwd|secret|token|^code$|(verification|reset|auth|otp|2fa|mfa|security|access)_?code$|otp|hash|^pin$|captcha|verification/i;
 const MAX_FIELDS = 40;
 const MAX_VALUE = 200;
 
@@ -96,7 +110,8 @@ const redactPayload = (body) => {
 };
 
 // ── Generic entry naming ────────────────────────────────────────────────────
-const METHOD_VERB = { POST: 'Submitted', PUT: 'Updated', PATCH: 'Updated', DELETE: 'Deleted' };
+// Audit actions are only VIEW / CREATE / UPDATE / DELETE (reads sent as POST are skipped above)
+const METHOD_VERB = { POST: 'Created', PUT: 'Updated', PATCH: 'Updated', DELETE: 'Deleted' };
 
 const humanize = (seg) =>
   String(seg)
@@ -135,10 +150,51 @@ const targetFromBody = (body) => {
 const SKIP_PATH_RE = [
   /module-search-audit/i,
   /module-employee-search-audit/i,
+  /own-record-audit/i,
   /^\/(login|send-2fa-code|verify-2fa-code|complete-2fa-login|logout)$/i,
   /\/api\/notifications\/[^/]+\/read(-all)?$/i,
   /attendance-computation-view-state/i,
+  // Late/undertime save: the route logs each save that changed something (with
+  // computation type and totals); the modules re-save on every load otherwise
+  /^\/attendance\/api\/overall_attendance_record\/daily-late-undertime$/i,
   /^\/socket\.io/i,
+];
+
+/**
+ * Lookups that only read data but are sent as POST (date ranges in the body).
+ * They change nothing, so they must not read as "Submitted …"; the pages log
+ * what the user actually did (viewed / printed / downloaded) themselves.
+ * POST only — e.g. PUT /attendance/api/view-attendance is a real edit.
+ */
+const READ_ONLY_POST_RE = [
+  // Password check before a protected action — a correct entry is not an action;
+  // the route itself logs wrong-password attempts
+  /^\/api\/confidential-password\/verify$/i,
+  /^\/attendance\/api\/attendance(-raw-batch)?$/i,
+  /^\/attendance\/api\/view-attendance(-full|-all-users|-all-users-paged)?$/i,
+  // Reads device punches; when it also syncs them into attendance records the
+  // route logs that write itself ("Synced device punches …"), so a plain reload
+  // must not show up as "Created Attendance › All Attendance".
+  /^\/attendance\/api\/all-attendance$/i,
+  // Attendance Device "All Users": counts / lists are reads; the summary route
+  // logs the Load click and bulk-auto-save logs only the days it actually wrote.
+  /^\/attendance\/api\/device-attendance-(summary|list)$/i,
+  /^\/attendance\/api\/device-modification-summary$/i,
+  /^\/attendance\/api\/bulk-auto-save$/i,
+  // "View in DTR Module" only counts records; the route logs "Viewed DTR" itself
+  /^\/attendance\/api\/(bulk-)?send-to-dtr$/i,
+  // Official-time schedules for a list of employees (DTR pages load these in
+  // the background with skipAudit). Reads only; the route logs its own "View"
+  // when a person asked for it.
+  /^\/officialtimetable\/batch$/i,
+  // DTR Overall background reads: computed late/undertime per employee (also
+  // loaded before printing) and which DTRs were already printed
+  /^\/attendance\/api\/overall_attendance_record\/daily-late-undertime\/batch$/i,
+  /^\/attendance\/api\/dtr-print-status$/i,
+  // Earnings Management lookups when an employee is opened: deduction suggestions,
+  // already-applied half days and the deduction context. Reads only — the apply
+  // routes (halfday-deduction-apply, leave_request …) write and log themselves.
+  /^\/leaveRoute\/leave_request\/(deduction-suggestion|halfday-deduction-suggestion|halfday-deduction-applied-dates|hr-deduction-context)$/i,
 ];
 
 /**
@@ -154,6 +210,7 @@ const createAuditTrailMiddleware = (logAudit) => (req, res, next) => {
     audited: false,
     ip: clientIp(req),
     userAgent: String(req.headers['user-agent'] || '').slice(0, 300) || null,
+    auditSource: cleanAuditSource(req.headers['x-audit-source']),
   };
   if (earlyActor) {
     sourceByActor.set(earlyActor, { ip: store.ip, userAgent: store.userAgent, at: started });
@@ -171,6 +228,7 @@ const createAuditTrailMiddleware = (logAudit) => (req, res, next) => {
     const denied = res.statusCode === 403;
     if (!changesData && !denied) return;
     if (SKIP_PATH_RE.some((re) => re.test(path))) return;
+    if (method === 'POST' && !denied && READ_ONLY_POST_RE.some((re) => re.test(path))) return;
 
     setTimeout(() => {
       try {
@@ -219,6 +277,7 @@ const createAuditTrailMiddleware = (logAudit) => (req, res, next) => {
 module.exports = {
   createAuditTrailMiddleware,
   sourceFor,
+  currentAuditSource,
   noteAudited,
   clientIp,
   redactPayload,

@@ -125,7 +125,10 @@ import {
   isScheduledByOfficialTime,
   hasNoPunches,
 } from '../../utils/officialAttendanceFromDailyRows';
-import { resolveAttendanceModuleFromEmployment } from '../../utils/earningsEmpCatRules';
+import {
+  resolveAttendanceModuleFromEmployment,
+  describeComputationMismatch,
+} from '../../utils/earningsEmpCatRules';
 import {
   postAttendanceDevicePreflightNoSync,
   fetchAttendanceCalendarMaps,
@@ -1387,6 +1390,8 @@ const AttendanceModuleNonTeachingStaff = ({
   const resultsRef = useRef(null);
   const submitInFlightRef = useRef(false);
   const persistDebounceRef = useRef(null);
+  /** Why the next late/undertime save happens (set by the Break toggle), for its audit entry. */
+  const pendingAuditReasonRef = useRef(null);
 
   const { hasAccess, loading: accessLoading } = usePageAccess('attendance-module');
 
@@ -1402,7 +1407,7 @@ const AttendanceModuleNonTeachingStaff = ({
 
   const [snackbar, setSnackbar]                   = useState({ open: false, message: '', severity: 'success' });
   const [snackbarCountdown, setSnackbarCountdown] = useState(6);
-  const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(6); };
+  const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(severity === 'warning' ? 10 : 6); };
   const handleCloseSnackbar = () => setSnackbar((p) => ({ ...p, open: false }));
 
   const [modal, setModal] = useState({ open: false, title: '', message: '', type: 'info', onConfirm: null, showCancel: false, confirmLabel: null });
@@ -1716,7 +1721,13 @@ const AttendanceModuleNonTeachingStaff = ({
     return { rendered: formatSeconds(renderedSec), maxRendered: formatSeconds(maxRenderedSec), tardiness: formatSeconds(Math.max(0, maxRenderedSec - renderedSec)) };
   };
 
-  const handleSubmit = async () => {
+  /**
+   * @param {{ auditView?: boolean }} [opts] auditView false for re-runs the user did
+   *   not ask for as a new view (Break toggle, live refresh) — no extra "Viewed" entry.
+   *   (Called from onClick it receives an event; that still counts as a view.)
+   */
+  const handleSubmit = async (opts) => {
+    const auditView = opts?.auditView !== false;
     if (submitInFlightRef.current) return;
     submitInFlightRef.current = true;
     localStorage.setItem('attendanceNonTeachingEmployeeNumber', employeeNumber);
@@ -1733,10 +1744,19 @@ const AttendanceModuleNonTeachingStaff = ({
       });
       setEmployeeBranch(branch);
     }
-    const [deviceRows, maps, attendanceRes] = await Promise.all([
+    const [deviceRows, maps, attendanceRes, empCategory] = await Promise.all([
   postAttendanceDevicePreflightNoSync({ apiBaseUrl: API_BASE_URL, getAuthHeaders, personID: employeeNumber, startDate, endDate }),
   fetchAttendanceCalendarMaps({ apiBaseUrl: API_BASE_URL, getAuthHeaders, startDate, endDate, personId: employeeNumber }),
   axios.get(`${API_BASE_URL}/attendance/api/attendance`, { params: { personId: employeeNumber, startDate, endDate }, ...getAuthHeaders() }),
+  // Employment category — the same source DTR Overall uses to pick the computation
+  // (quiet=1: a background check, not a "Viewed Employment Category")
+  axios
+    .get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${encodeURIComponent(employeeNumber)}`, {
+      ...getAuthHeaders(),
+      params: { quiet: 1 },
+    })
+    .then((r) => r.data || null)
+    .catch(() => null),
 ]);
 
 const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];   // ← moved up
@@ -1864,9 +1884,16 @@ setSuspensionByDate(scopedSuspensionByDate);
       );
       const totalLateLabel = formatDurationHhMm(totalLateSec);
 
-      logAttendanceModuleAction({
+      // DTR Overall computes late/undertime from the employment category. If that
+      // category points to another computation, saving here would overwrite it.
+      const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.NON_TEACHING);
+      if (categoryMismatch && auditView) showSnackbar(categoryMismatch.message, 'warning');
+
+      if (auditView) logAttendanceModuleAction({
         module: 'Attendance Module (Non-Teaching)',
-        auditButton: 'Search Records',
+        changesSummary: categoryMismatch?.auditNote || null,
+        auditButton: 'Viewed attendance computation',
+        auditEvent: 'module_view',
         targetEmployeeNumber: employeeNumber,
         targetEmployeeName: processedData[0]?.username || null,
         periodStart: startDate,
@@ -2064,7 +2091,10 @@ setSuspensionByDate(scopedSuspensionByDate);
     if (persistDebounceRef.current) clearTimeout(persistDebounceRef.current);
     persistDebounceRef.current = setTimeout(() => {
       const approvedSet = getApprovedHalfDayDatesSet(halfDayReviewByDate);
+      const auditReason = pendingAuditReasonRef.current;
+      pendingAuditReasonRef.current = null;
       void persistDailyLateUndertimeFromModule({
+        auditReason,
         personID: employeeNumber,
         startDate,
         endDate,
@@ -2254,7 +2284,13 @@ setSuspensionByDate(scopedSuspensionByDate);
     const next = !includeBreakDeduction;
     persistDtrBreakDeductionIncluded(next);
     setIncludeBreakDeduction(next);
-    if (attendanceData.length) handleSubmitRef.current?.();
+    if (attendanceData.length) {
+      // The recomputed late/undertime is saved by the persist effect below —
+      // its audit entry says this toggle caused it.
+      pendingAuditReasonRef.current =
+        `turned ${next ? 'on' : 'off'} the 1:00 missing-break charge`;
+      handleSubmitRef.current?.({ auditView: false });
+    }
   };
 
   useEmbeddedModuleAutoSearch({
@@ -2305,7 +2341,8 @@ setSuspensionByDate(scopedSuspensionByDate);
   useAttendanceRealtimeRefresh(
     useCallback(() => {
       if (!employeeNumber || !startDate || !endDate) return;
-      handleSubmitRef.current();
+      // Live refresh after someone else's change — not a new view by this user
+      handleSubmitRef.current({ auditView: false });
     }, [employeeNumber, startDate, endDate]),
     { personId: employeeNumber, startDate, endDate, requireDateRange: true, matchMode: 'strict' },
   );
@@ -2518,7 +2555,7 @@ setSuspensionByDate(scopedSuspensionByDate);
       }}>
         <style>{`${ATTENDANCE_PAGE_SCROLL_CSS}${shimmerKf}`}</style>
 
-        <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        <Snackbar open={snackbar.open} autoHideDuration={snackbar.severity === 'warning' ? 10000 : 4000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
           <Alert onClose={handleCloseSnackbar} severity={snackbar.severity} variant="filled"
             sx={{ width: '100%', fontWeight: 600, backgroundColor: snackbar.severity === 'success' ? '#4caf50' : undefined, color: snackbar.severity === 'success' ? '#ffffff' : undefined, '& .MuiAlert-icon': { color: snackbar.severity === 'success' ? '#ffffff' : undefined } }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

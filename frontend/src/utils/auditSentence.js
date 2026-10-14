@@ -77,13 +77,61 @@ const FIELD_LABELS = {
 const isEmptyValue = (v) =>
   v == null || ['', '—', '-', 'empty', 'null'].includes(String(v).trim().toLowerCase());
 
-const makeChange = (date, rawLabel, before, after) => ({
-  date: date ? prettifyAuditText(date) : null,
-  field:
-    FIELD_LABELS[String(rawLabel).trim().toLowerCase()] || String(rawLabel).trim(),
-  before: isEmptyValue(before) ? null : prettifyAuditText(String(before).trim()),
-  after: isEmptyValue(after) ? null : prettifyAuditText(String(after).trim()),
-});
+/**
+ * Fields holding a length of time ("10:00" = ten hours), not a clock time —
+ * their values must not become "10:00 AM". Punch fields (Time IN, Breaktime OUT…)
+ * are clock times and still get AM/PM.
+ */
+const DURATION_FIELD_RE =
+  /\b(total|late|undertime|tardiness|rendered|shortfall|absent time|schedule|deduction|covered by leave)\b/i;
+
+/** '10:00:00' / '10:00' → '10:00 hrs' ; dates inside are still prettified. */
+const formatDurationValue = (v) =>
+  String(v)
+    .trim()
+    .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (_, y, m, d) => fmtDate(y, m, d))
+    .replace(/^(\d{1,3}):(\d{2})(?::\d{2})?$/, (_, h, m) => `${Number(h)}:${m} hrs`);
+
+/** Words older entries stored in plain title case ("Gsis Policy Loan", "Pagibig"). */
+const FIELD_WORDS = {
+  gsis: 'GSIS', sss: 'SSS', pagibig: 'Pag-IBIG', 'pag-ibig': 'Pag-IBIG', philhealth: 'PhilHealth',
+  nbc: 'NBC', mpl: 'MPL', cpl: 'CPL', gfal: 'GFAL', feu: 'FEU', gsl: 'GSL', rel: 'REL', gbk: 'GBK',
+  ec: 'EC', pds: 'PDS', dtr: 'DTR', id: 'ID', vl: 'VL', sl: 'SL', cto: 'CTO', sc: 'SC',
+  tin: 'TIN', earist: 'EARIST', mfa: 'MFA', otp: 'OTP',
+};
+
+/** 'Gsis Policy Loan' → 'GSIS policy loan'; labels already written properly are kept. */
+const prettyFieldLabel = (label) => {
+  const text = String(label ?? '').trim();
+  const words = text.split(/\s+/);
+  // Every word Title-cased → an older auto-generated label; rewrite it
+  if (!words.length || !words.every((w) => /^[A-Z][a-z0-9]*$|^\d+$/.test(w))) return text;
+  return words
+    .map((w, i) => {
+      const known = FIELD_WORDS[w.toLowerCase()];
+      if (known) return known;
+      return i === 0 ? w : w.toLowerCase();
+    })
+    .join(' ');
+};
+
+/** An update that only turned a blank into 0 (or back) changed no amount. */
+const isBlankZeroChange = (c, op) =>
+  op === 'update' &&
+  !c.submitted &&
+  [c.old, c.new].every((v) => v == null || String(v).trim() === '' || Number(v) === 0);
+
+const makeChange = (date, rawLabel, before, after) => {
+  const field =
+    FIELD_LABELS[String(rawLabel).trim().toLowerCase()] || prettyFieldLabel(rawLabel);
+  const fmt = DURATION_FIELD_RE.test(field) ? formatDurationValue : prettifyAuditText;
+  return {
+    date: date ? prettifyAuditText(date) : null,
+    field,
+    before: isEmptyValue(before) ? null : fmt(String(before).trim()),
+    after: isEmptyValue(after) ? null : fmt(String(after).trim()),
+  };
+};
 
 const TIME_FIELD_RE = /^(Time IN|Time OUT|Breaktime IN|Breaktime OUT)\s+(.+?)\s*→\s*(.+)$/i;
 
@@ -151,7 +199,7 @@ const parsePipedAction = (action) => {
  */
 const parseDetailChanges = (d) => {
   const op = String(d.operation || '').toLowerCase();
-  return d.changes.map((c) => ({
+  return d.changes.filter((c) => !isBlankZeroChange(c, op)).map((c) => ({
     ...makeChange(
       c.date || null,
       c.label || c.field || 'Field',
@@ -200,40 +248,120 @@ const metaList = (...entries) =>
     .filter(([, value]) => value != null && String(value).trim() !== '')
     .map(([label, value]) => ({ label, value: String(value) }));
 
+/** ' in the modification panel of Daily Time Record (Overall)' when opened inside another page. */
+const fromPanel = (d) =>
+  d.audit_source ? ` in the modification panel of ${d.audit_source}` : '';
+
 /** Attendance-module button audits (details_json.button). */
+/** Events whose sentence already says when (a date) or reads wrong with "for <period>". */
+const PERIOD_IN_TEXT_SKIP = new Set(['half_day_review', 'summary_forward_earnings']);
+
+/**
+ * The period an entry was for belongs in the sentence, not only in a detail line:
+ *   "Viewed punch records" → "Viewed punch records for FEB 2026"
+ */
+const withPeriodInSentence = (result, d) => {
+  const period = periodLabel(d);
+  if (!period || PERIOD_IN_TEXT_SKIP.has(String(d.audit_event || ''))) return result;
+  if (result.text.includes(period)) return result;
+  // Keep a trailing "— done in …" / "from …" clause after the period
+  const m = result.text.match(/^(.*?)((?: in the modification panel of| from) .+)?$/);
+  const head = m?.[1] ?? result.text;
+  const tail = m?.[2] ?? '';
+  return { ...result, text: `${head} for ${period}${tail}` };
+};
+
 const describeAttendanceButton = (log, d) => {
   const period = periodLabel(d);
 
   switch (String(d.audit_event || '')) {
-    case 'modification_save':
+    case 'modification_save': {
+      // The reason for the change comes first: the save remark, and each
+      // auto-filled day's own fill remark ("2026-02-02: Forgot to tap · …").
+      const fillRemarks = d.fill_remarks ? prettifyAuditText(d.fill_remarks) : null;
       return {
-        text: 'Updated attendance records',
+        text: `Updated attendance records${fromPanel(d)}`,
         meta: metaList(
+          ['Remarks', d.save_remarks || (fillRemarks ? null : 'None given')],
+          ['Auto-fill remarks', fillRemarks],
           ['Period', period],
           ['Days changed', d.rows_changed],
-          ['Remarks', d.save_remarks],
         ),
       };
+    }
+    case 'summary_forward_earnings': {
+      // Hand-off only — payroll is submitted later in Earnings Management
+      const n = Number(d.records_count) || 0;
+      return {
+        text:
+          `Forwarded ${n === 1 ? '1 attendance summary' : `${n} attendance summaries`} to ` +
+          'Deductions & Earnings Management (not yet submitted to payroll)',
+        meta: metaList(
+          ['Period', period],
+          ['Employees', String(d.changes_summary || '').replace(/^Employees:\s*/, '') || null],
+          ['Excluded', d.save_remarks],
+        ),
+      };
+    }
     case 'modification_view':
       return {
-        text: d.view_type === 'full_month' ? 'Opened full-month attendance' : 'Opened attendance records',
+        text: `${d.view_type === 'full_month' ? 'Viewed full-month attendance records' : 'Viewed attendance records'}${fromPanel(d)}`,
         meta: metaList(['Period', period], ['Records', d.records_count]),
       };
+    case 'module_view':
+      return {
+        // Which computation was loaded, from the module it was opened in
+        text: `Viewed the ${
+          {
+            'attendance module (non-teaching)': 'Non-Academic (Non-Teaching)',
+            'attendance module (faculty 30 hrs)': 'Academic – Faculty 30 hrs',
+            'attendance module (faculty designated)': 'Academic – Faculty Designated (40 hrs)',
+          }[String(log?.table_name || '').trim().toLowerCase()] || 'attendance'
+        } computation${d.audit_source ? ` from ${d.audit_source}` : ''}`,
+        meta: metaList(
+          ['Period', period],
+          ['Days calculated', d.days_calculated],
+          ['Total late / undertime', d.total_late],
+          // Employment category points to another computation (see describeComputationMismatch)
+          ['Category mismatch', d.changes_summary],
+        ),
+      };
+    case 'dtr_overall_print':
+    case 'dtr_overall_download': {
+      // records_count = number of employees whose DTR was printed / downloaded
+      const many = Number(d.records_count) > 1;
+      return {
+        text: many ? `Viewed the DTRs of ${d.records_count} employees` : 'Viewed the DTR',
+        meta: metaList(
+          ['Period', period],
+          ['Access', d.audit_event === 'dtr_overall_print' ? 'Opened the print dialog' : 'Downloaded as PDF'],
+          ['Employees', many ? String(d.changes_summary || '').replace(/^Employees:\s*/, '') : null],
+          ['DTR options', d.dtr_options],
+        ),
+      };
+    }
     case 'state_status_change':
       return { text: 'Updated a punch status', meta: metaList(['Period', period]) };
-    case 'state_view':
+    case 'state_view': {
+      const access = {
+        print: 'Opened the print dialog',
+        excel: 'Downloaded as Excel',
+      }[d.view_type] || 'On screen';
       return {
-        text: 'Opened punch records',
-        meta: metaList(['Period', period], ['Records', d.records_count]),
+        text: 'Viewed punch records',
+        meta: metaList(['Period', period], ['Records', d.records_count], ['Access', access]),
       };
+    }
     case 'dtr_overall_search':
       return {
-        text: 'Searched the DTR',
-        meta: metaList(['Period', period], ['Records', d.records_count]),
+        text: d.target_employeeNumber === '#all-users' ? 'Viewed the DTR of all employees' : 'Viewed the DTR',
+        meta: metaList(['Period', period], ['Records', d.records_count], ['Access', 'On screen']),
       };
     case 'half_day_review':
       return {
-        text: d.half_day_status === 'approved' ? 'Approved a half day' : 'Rejected a half day',
+        text: `${d.half_day_status === 'approved' ? 'Approved' : 'Rejected'} the half day${
+          d.half_day_date ? ` on ${prettifyAuditText(String(d.half_day_date).slice(0, 10))}` : ''
+        }`,
         meta: metaList(
           ['Date', d.half_day_date && prettifyAuditText(d.half_day_date)],
           ['Rendered', d.rendered_total],
@@ -242,8 +370,16 @@ const describeAttendanceButton = (log, d) => {
           ['Note', d.half_day_note],
         ),
       };
+    case 'own_record_view':
+      return {
+        text: String(log.action || '').trim() || 'Viewed own record',
+        meta: metaList(['Period', period], ['Records', d.records_count], ['Access', d.access]),
+      };
     case 'official_time_search':
-      return { text: 'Looked up official time', meta: metaList(['Result', d.changes_summary]) };
+      return {
+        text: `Viewed official time${d.audit_source ? ` from ${d.audit_source}` : ''}`,
+        meta: metaList(['Result', d.changes_summary]),
+      };
     case 'official_time_add':
       return { text: 'Added an official time schedule', meta: metaList(['Period', period]) };
     case 'official_time_edit':
@@ -254,10 +390,11 @@ const describeAttendanceButton = (log, d) => {
       break;
   }
 
-  // Search Records / device fetch / other module buttons
+  // Other module entries: the stored label is already the action ("Viewed leave
+  // earnings"); withPeriodInSentence adds "for February 2026".
   const button = String(d.button || log.action || '').trim();
   return {
-    text: button ? `Clicked "${button}"` : 'Used a module button',
+    text: button ? capitalize(button) : 'Used a module button',
     meta: metaList(
       ['Period', period],
       ['Days calculated', d.days_calculated],
@@ -277,6 +414,40 @@ const SIMPLE_VERBS = {
   delete: 'Deleted a record from',
 };
 
+/** 'Employment Category' → 'employment category'; acronyms (PDS, TIN) keep their case. */
+const fieldInSentence = (label) =>
+  String(label)
+    .trim()
+    .split(/\s+/)
+    // Acronyms (GSIS) and mixed-case names (Pag-IBIG, PhilHealth) keep their case
+    .map((w) => (/^[A-Z0-9]{2,}$/.test(w) || /[A-Z].*[A-Z]/.test(w) ? w : w.toLowerCase()))
+    .join(' ');
+
+/**
+ * Fields an update changed, for the sentence:
+ *   'the role' · 'the role and status' · 'the role, status and branch' · 'the role, status and 3 other fields'
+ * null when the entry carries no field-level changes.
+ */
+const describeChangedFields = (d) => {
+  if (!Array.isArray(d.changes) || d.changes.length === 0) return null;
+  const names = [
+    ...new Set(
+      d.changes
+        .filter((c) => !isBlankZeroChange(c, String(d.operation || 'update').toLowerCase()))
+        .map((c) =>
+          FIELD_LABELS[String(c.label || c.field || '').trim().toLowerCase()] ||
+          prettyFieldLabel(c.label || c.field))
+        .filter((n) => n && String(n).trim())
+        .map(fieldInSentence),
+    ),
+  ];
+  if (names.length === 0) return null;
+  if (names.length === 1) return `the ${names[0]}`;
+  if (names.length <= 3) return `the ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const others = names.length - 2;
+  return `the ${names[0]}, ${names[1]} and ${others} other fields`;
+};
+
 const formatModule = (tableName) =>
   tableName
     ? String(tableName)
@@ -287,12 +458,64 @@ const formatModule = (tableName) =>
 const capitalize = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /** PDS / dashboard edits — same verbs as dashboardAuditFormat, without the names. */
+/** PDS sections as named on the form. */
+const PDS_SECTIONS = {
+  person_table: 'personal information',
+  children_table: 'children',
+  college_table: 'college education',
+  eligibility_table: 'civil service eligibility',
+  graduate_table: 'graduate studies',
+  learning_and_development_table: 'learning and development',
+  other_information_table: 'other information',
+  vocational_table: 'vocational education',
+  voluntary_work_table: 'voluntary work',
+  work_experience_table: 'work experience',
+};
+
+/** Field names as the PDS form words them. */
+const PDS_FIELD_WORDS = {
+  'last name': 'surname',
+  'lastname': 'surname',
+};
+
+/**
+ * "Updated the surname in personal information" — names only the fields that
+ * changed. null when the entry has no field-level changes.
+ */
+const describePdsChange = (log, d, operation) => {
+  const section = PDS_SECTIONS[String(log?.table_name || '').toLowerCase()];
+  if (!section) return null;
+  if (operation === 'create') return `Added ${section}`;
+  if (operation === 'delete') return `Deleted ${section}`;
+  if (operation !== 'update') return null;
+  const fields = [
+    ...new Set(
+      (Array.isArray(d.changes) ? d.changes : [])
+        .filter((c) => !isBlankZeroChange(c, 'update'))
+        .map((c) => {
+          const name = fieldInSentence(prettyFieldLabel(c.label || c.field || ''));
+          return PDS_FIELD_WORDS[name] || name;
+        })
+        .filter(Boolean),
+    ),
+  ];
+  if (!fields.length) return null;
+  const list =
+    fields.length === 1
+      ? fields[0]
+      : fields.length <= 3
+        ? `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`
+        : `${fields.slice(0, 2).join(', ')} and ${fields.length - 2} other fields`;
+  return `Updated the ${list} in ${section}`;
+};
+
 const describeDashboard = (log, d) => {
   const operation = getDashboardAuditOperation(log);
   const module = formatDashboardModuleName(log?.table_name, d.module_label);
   const hasStructured = getDashboardAuditChanges(log).length > 0;
+  const pdsText = describePdsChange(log, d, operation);
   return {
-    text: capitalize(`${getDashboardActionVerb(operation, log?.table_name)} ${module}`),
+    text: pdsText || capitalize(`${getDashboardActionVerb(operation, log?.table_name)} ${module}`),
     meta: metaList([
       'Changes',
       !hasStructured && d.changes_summary
@@ -390,6 +613,18 @@ export const buildAuditDescription = (log) => {
   const base = describeAuditAction(log, d);
   const src = auditSourceInfo(log);
   const seen = new Set(base.meta.map((m) => m.label));
+  // Done from another page than the module it changed (X-Audit-Source) — e.g. a
+  // punch status corrected in Daily Time Record (Overall) instead of Attendance
+  // State. Named in the description so it can be traced; skipped when the page
+  // is the module itself or the description already says it.
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/[()]/g, '');
+  const otherPage =
+    d.audit_source &&
+    norm(d.audit_source) !== norm(log?.table_name) &&
+    !base.text.includes(d.audit_source)
+      ? d.audit_source
+      : null;
+  const text = otherPage ? `${base.text} — done in ${otherPage}` : base.text;
   const extra = [
     ...detailFacts(d),
     ...metaList(
@@ -401,7 +636,7 @@ export const buildAuditDescription = (log) => {
       ['Device', src.device],
     ),
   ].filter((m) => !seen.has(m.label));
-  return { text: base.text, meta: [...base.meta, ...extra] };
+  return { text, meta: [...base.meta, ...extra] };
 };
 
 const describeAuditAction = (log, d) => {
@@ -411,8 +646,25 @@ const describeAuditAction = (log, d) => {
   const txMsg = typeof d.transaction_message === 'string' && d.transaction_message.trim();
   // Balance moves carry their numbers in Changes; the long sentence (names, before/after) would repeat them
   if (txMsg && !(hasChanges && action)) return { text: txMsg, meta: [] };
+  // Routes that word their own entry ("Enabled temporary access to the Daily Time Record page")
+  const ownDescription = typeof d.description === 'string' && d.description.trim();
+  if (ownDescription) {
+    return {
+      text: ownDescription,
+      meta: metaList(
+        // The reason given for the change comes first (e.g. Attendance Summary edit remarks)
+        ['Remarks', d.remarks || d.save_remarks],
+        ['Period', periodLabel(d)],
+        ['Records', d.records_count],
+        ['Employees', d.employees_loaded ?? d.employees_checked],
+        ['With device records', d.employees_with_records],
+        ['Filters', d.filters],
+        ['Triggered by', d.triggered_by],
+      ),
+    };
+  }
   if (d.module_type === 'dashboard') return describeDashboard(log, d);
-  if (d.button) return describeAttendanceButton(log, d);
+  if (d.button) return withPeriodInSentence(describeAttendanceButton(log, d), d);
 
   const extraMeta = metaList(
     ['Period', periodLabel(d) || d.period],
@@ -438,8 +690,13 @@ const describeAuditAction = (log, d) => {
   }
 
   const simple = SIMPLE_VERBS[action.toLowerCase()];
+  const changedFields = action.toLowerCase() === 'update' ? describeChangedFields(d) : null;
   return {
-    text: simple ? `${simple} ${formatModule(log?.table_name)}` : capitalize(action) || '—',
+    text: changedFields
+      ? `Updated ${changedFields} in ${formatModule(log?.table_name)}`
+      : simple
+        ? `${simple} ${formatModule(log?.table_name)}`
+        : capitalize(action) || '—',
     meta: extraMeta,
   };
 };

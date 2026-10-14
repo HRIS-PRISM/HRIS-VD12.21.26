@@ -118,6 +118,22 @@ router.get('/api/confidential-password/temporary', authenticateToken, requireAdm
   }
 });
 
+/**
+ * A wrong confidential password is worth tracing (someone trying to unlock a
+ * protected payroll action); a correct one is not an action and is not logged.
+ */
+const logFailedVerify = (req) => {
+  try {
+    logAudit(req.user, 'Failed confidential password check', 'confidential_password', null, null, {
+      description: 'Entered a wrong confidential password',
+      outcome: 'failed',
+      status: 401,
+    });
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+};
+
 // POST: Verify confidential password (static or current rotating temporary)
 router.post('/api/confidential-password/verify', authenticateToken, async (req, res) => {
   const { password } = req.body;
@@ -143,6 +159,7 @@ router.post('/api/confidential-password/verify', authenticateToken, async (req, 
       }
 
       if (results.length === 0) {
+        logFailedVerify(req);
         return res.status(401).json({
           error:
             'Incorrect password. Use the current temporary password shown in this dialog, or ask superadmin to set a permanent confidential password.',
@@ -152,6 +169,7 @@ router.post('/api/confidential-password/verify', authenticateToken, async (req, 
       const isMatch = await bcrypt.compare(password, results[0].password_hash);
 
       if (!isMatch) {
+        logFailedVerify(req);
         return res.status(401).json({ error: 'Incorrect password' });
       }
 

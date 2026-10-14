@@ -1844,9 +1844,15 @@ const AuthorizationDialog = ({
 };
 
 // ─── Main Component ────────────────────────────────────────────────────────
-/** @param {{ embedded?: boolean, initialContext?: object|null, onClose?: () => void, onRecordsSaved?: () => void }} props */
+/**
+ * @param {{ embedded?: boolean, initialContext?: object|null, onClose?: () => void, onRecordsSaved?: () => void,
+ *   auditSource?: string }} props
+ * auditSource: the page this panel was opened from (e.g. "Daily Time Record (Overall)"),
+ * written into the audit entries of views and saves made here.
+ */
 const AttendanceSearch = ({
   embedded = false,
+  auditSource = null,
   initialContext = null,
   onClose,
   onRecordsSaved,
@@ -2113,9 +2119,11 @@ const AttendanceSearch = ({
         monthLabel: getModificationMonthLabel(),
         recordsCount,
         viewType,
+        auditSource,
       });
     },
     [
+      auditSource,
       submittedID,
       personID,
       startDate,
@@ -2389,6 +2397,10 @@ const AttendanceSearch = ({
 
       if (changeEntries.length > 0) {
         const targetId = String(submittedID || personID || '').trim();
+        // Auto-filled rows carry their own reason (typed in the Fill dialog)
+        const fillRemarks = recordsWithAutofill
+          .filter((rec) => rec._rowChanged && autoFilledRecordsRows.get(`${rec.personID}-${rec.date}`)?.remarks)
+          .map((rec) => `${rec.date}: ${autoFilledRecordsRows.get(`${rec.personID}-${rec.date}`).remarks}`);
         logAttendanceModificationSave({
           targetEmployeeNumber: targetId,
           targetUsername: getModificationTargetUsername(),
@@ -2398,7 +2410,9 @@ const AttendanceSearch = ({
           rowsChanged: changeEntries.length,
           changesSummary,
           saveRemarks: remarks || null,
+          fillRemarks: fillRemarks.length ? fillRemarks.join(' · ') : null,
           viewType: 'records',
+          auditSource,
         });
       }
       if (typeof onRecordsSaved === 'function') onRecordsSaved();
@@ -2473,6 +2487,10 @@ const AttendanceSearch = ({
       setFullModifiedRowKeys(newFullModifiedRowKeys);
 
       const targetId = String(submittedID || personID || '').trim();
+      // Auto-filled days carry their own reason (typed in the Fill dialog)
+      const fillRemarks = toSave
+        .filter((rec) => autoFilledFullRows.get(rec.date)?.remarks)
+        .map((rec) => `${rec.date}: ${autoFilledFullRows.get(rec.date).remarks}`);
       logAttendanceModificationSave({
         targetEmployeeNumber: targetId,
         targetUsername: getModificationTargetUsername(),
@@ -2482,7 +2500,9 @@ const AttendanceSearch = ({
         rowsChanged: changeEntries.length,
         changesSummary,
         saveRemarks: remarks || null,
+        fillRemarks: fillRemarks.length ? fillRemarks.join(' · ') : null,
         viewType: 'full_month',
+        auditSource,
       });
       if (typeof onRecordsSaved === 'function') onRecordsSaved();
     } catch (err) {

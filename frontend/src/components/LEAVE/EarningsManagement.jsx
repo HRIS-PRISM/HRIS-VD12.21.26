@@ -87,6 +87,7 @@ import { SalaryShortfallRegistry } from "./EARNINGS/SalaryShortfallRegistry";
 import { Abstract } from "./EARNINGS/Abstract";
 import { useEarningsRealtimeRefresh } from "./EARNINGS/useEarningsRealtimeRefresh";
 import { useRef } from "react";
+import { logModuleEmployeeSearch } from "../../utils/moduleEmployeeSearchAudit";
 import {
   getDeductionSourceBalanceDays,
   isDeductionSourceSufficient,
@@ -3502,6 +3503,30 @@ const EarningsManagement = () => {
       setShowEmployeeAutocomplete(false);
     }
   }, [payrollHandoffRecords, employees]);
+
+  // Audit: one VIEW each time an employee's earnings are opened for a period
+  // (picking the employee or changing the month), not on every re-render / refresh.
+  const lastEarningsViewKeyRef = useRef("");
+  useEffect(() => {
+    const en = String(selectedEmployee?.employeeNumber ?? "").trim();
+    if (!en || !periodYear || !periodMonth) return;
+    const key = `${en}|${periodYear}|${periodMonth}`;
+    if (lastEarningsViewKeyRef.current === key) return;
+    lastEarningsViewKeyRef.current = key;
+    const monthName = new Date(periodYear, periodMonth - 1, 1).toLocaleString("en-US", {
+      month: "long",
+    });
+    logModuleEmployeeSearch({
+      module: "Earnings Management",
+      action: "Viewed leave earnings",
+      targetEmployeeNumber: en,
+      targetName:
+        String(selectedEmployee?._displayName || "").trim() ||
+        buildDisplayName(selectedEmployee) ||
+        null,
+      periodLabel: `${monthName} ${periodYear}`,
+    });
+  }, [selectedEmployee, periodYear, periodMonth]);
 
   const runPostRegularPayroll = useCallback(
     async (filteredRecords) => {

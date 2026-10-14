@@ -374,6 +374,135 @@ router.get('/payroll-with-remittance', authenticateToken, requireAdmin, (req, re
   }
 });
 
+// ── Payroll edit audit ───────────────────────────────────────────────────────
+const PAYROLL_FIELD_LABELS = {
+  department: 'Department',
+  name: 'Name',
+  position: 'Position',
+  rateNbc584: 'Rate (NBC 584)',
+  rateNbc594: 'Rate (NBC 594)',
+  nbcDiffl597: 'NBC differential (597)',
+  grossSalary: 'Gross salary',
+  abs: 'Absences (days)',
+  h: 'Absent hours',
+  m: 'Absent minutes',
+  s: 'Absent seconds',
+  netSalary: 'Net salary',
+  withholdingTax: 'Withholding tax',
+  personalLifeRetIns: 'Personal life & retirement insurance',
+  totalGsisDeds: 'Total GSIS deductions',
+  totalPagibigDeds: 'Total Pag-IBIG deductions',
+  totalOtherDeds: 'Total other deductions',
+  totalDeductions: 'Total deductions',
+  pay1st: '1st half pay',
+  pay2nd: '2nd half pay',
+  pay1stCompute: '1st half pay (computed)',
+  pay2ndCompute: '2nd half pay (computed)',
+  rtIns: 'Retirement insurance',
+  ec: 'EC',
+  nbc594: 'NBC 594',
+  increment: 'Increment',
+  gsisSalaryLoan: 'GSIS salary loan',
+  gsisPolicyLoan: 'GSIS policy loan',
+  gfal: 'GFAL',
+  gsisArrears: 'GSIS arrears',
+  cpl: 'CPL',
+  mpl: 'MPL',
+  eal: 'EAL',
+  mplLite: 'MPL Lite',
+  emergencyLoan: 'Emergency loan',
+  pagibigFundCont: 'Pag-IBIG fund contribution',
+  pagibig2: 'Pag-IBIG 2',
+  multiPurpLoan: 'Multi-purpose loan',
+  liquidatingCash: 'Liquidating cash',
+  landbankSalaryLoan: 'Landbank salary loan',
+  earistCreditCoop: 'EARIST credit coop',
+  feu: 'FEU',
+  rel: 'REL',
+  gsl: 'GSL',
+  gbk: 'GBK',
+  PhilHealthContribution: 'PhilHealth contribution',
+};
+
+/** Empty and 0 are the same amount; "1,000.00" and 1000 are the same number. */
+const samePayrollValue = (a, b) => {
+  const empty = (v) => v === null || v === undefined || String(v).trim() === '';
+  const num = (v) => Number(String(v).replace(/,/g, ''));
+  if ((empty(a) || num(a) === 0) && (empty(b) || num(b) === 0)) return true;
+  if (!empty(a) && !empty(b) && Number.isFinite(num(a)) && Number.isFinite(num(b))) {
+    return Math.abs(num(a) - num(b)) < 0.005;
+  }
+  return String(a ?? '').trim() === String(b ?? '').trim();
+};
+
+/** 1000 → "1,000.00"; text as-is. */
+const payrollValueText = (field, v) => {
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  if (['department', 'name', 'position'].includes(field)) return String(v);
+  if (['h', 'm', 's'].includes(field)) return String(Number(v) || 0); // whole hours / minutes / seconds
+  const n = Number(String(v).replace(/,/g, ''));
+  return Number.isFinite(n)
+    ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : String(v);
+};
+
+/** 'a' · 'a and b' · 'a, b and c' */
+const joinList = (items) =>
+  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+/**
+ * One entry per payroll save. Fields the user changed in the Edit dialog
+ * (auditEditedFields) lead the description; fields the page recalculated
+ * because of them (totals, net / half pay) are listed as "(recalculated)".
+ * Saves with no edit list (Submit, bulk recalculation) read as a recalculation.
+ */
+const logPayrollRecordUpdate = (req, { id, employeeNumber, startDate, endDate, before, after }) => {
+  const edited = new Set(Array.isArray(req.body?.auditEditedFields) ? req.body.auditEditedFields : []);
+  const changed = Object.keys(after).filter((f) => !samePayrollValue(before?.[f], after[f]));
+  const editedChanged = changed.filter((f) => edited.has(f));
+  // Name / department / position not typed in the dialog come from the employee
+  // record (this save also writes them back to it) — not recalculated amounts
+  const PROFILE_FIELDS = ['name', 'department', 'position'];
+  const fromRecord = changed.filter((f) => !edited.has(f) && PROFILE_FIELDS.includes(f));
+  const recalculated = changed.filter((f) => !edited.has(f) && !PROFILE_FIELDS.includes(f));
+  const label = (f) => PAYROLL_FIELD_LABELS[f] || f;
+
+  const who = (before?.name || after.name || `#${employeeNumber}`).toString();
+  const period = payrollPeriodText(startDate);
+  let description;
+  if (editedChanged.length) {
+    description =
+      `Updated the ${joinList(editedChanged.map((f) => label(f).toLowerCase()))} on ${who.trim()}'s ${period} payroll` +
+      (recalculated.length ? `; the totals were recalculated` : '') +
+      (fromRecord.length ? `; ${joinList(fromRecord.map((f) => label(f).toLowerCase()))} synced from the employee record` : '');
+  } else if (recalculated.length) {
+    description = `Recalculated ${who.trim()}'s ${period} payroll`;
+  } else if (fromRecord.length) {
+    description = `Updated the ${joinList(fromRecord.map((f) => label(f).toLowerCase()))} on ${who.trim()}'s ${period} payroll from the employee record`;
+  } else {
+    description = `Saved ${who.trim()}'s ${period} payroll (no change)`;
+  }
+
+  // The payroll month on each changed field: "Absent hours (February 2026)"
+  const toChange = (f, suffix = '') => ({
+    field: f,
+    label: `${label(f)} (${period})${suffix}`,
+    old: payrollValueText(f, before?.[f]),
+    new: payrollValueText(f, after[f]),
+  });
+  logAudit(req.user, 'Updated payroll record', 'payroll_processing', id, employeeNumber, {
+    operation: 'update',
+    description,
+    period_start: startDate,
+    period_end: endDate,
+    changes: [
+      // Only what the user edited is itemised; recalculated amounts are a count
+      // in the description. With no edit list (Submit / bulk recalc) nothing is itemised.
+      ...editedChanged.map((f) => toChange(f)),
+    ],
+  });
+};
+
 router.put(
   '/payroll-with-remittance/:employeeNumber/:startDate/:endDate',
   authenticateToken,
@@ -699,13 +828,13 @@ router.put(
                               const remittanceAfter = Object.fromEntries(
                                 remittanceFields.map((f) => [f, req.body[f] || 0]),
                               );
-                              logAudit(req.user, 'UPDATE', 'payroll_processing', idResult?.[0]?.id ?? null, employeeNumber, {
-                                operation: 'update',
-                                period: `${startDate} to ${endDate}`,
-                                changes: [
-                                  ...diffRows('update', beforePayroll, payrollAfter),
-                                  ...diffRows(beforeRemittance ? 'update' : 'create', beforeRemittance, remittanceAfter),
-                                ],
+                              logPayrollRecordUpdate(req, {
+                                id: idResult?.[0]?.id ?? null,
+                                employeeNumber,
+                                startDate,
+                                endDate,
+                                before: { ...(beforeRemittance || {}), ...(beforePayroll || {}) },
+                                after: { ...remittanceAfter, ...payrollAfter },
                               });
                             } catch (e) { console.error('Audit log error:', e); }
                             res.json({
@@ -765,6 +894,103 @@ router.delete(
   },
 );
 
+// ── Payroll submission audit ─────────────────────────────────────────────────
+// Payroll counts 8 hours as one day (abs = unpaid hours / 8).
+const PAYROLL_HOURS_PER_DAY = 8;
+
+/** 5.5 → "5:30 hrs" */
+const hoursAsClock = (hours) => {
+  const totalMin = Math.round(Math.max(0, Number(hours) || 0) * 60);
+  return `${Math.floor(totalMin / 60)}:${String(totalMin % 60).padStart(2, '0')} hrs`;
+};
+/** 0.625 → "0.625 day" / 2 → "2 days" */
+const daysText = (days) => {
+  const d = Number(Number(days || 0).toFixed(3));
+  return `${d} day${d === 1 ? '' : 's'}`;
+};
+/** "2026-02-01" → "February 2026" */
+const payrollPeriodText = (startDate) => {
+  // DATE columns arrive as JS Dates (local midnight) — read their calendar month as-is
+  if (startDate instanceof Date && !Number.isNaN(startDate.getTime())) {
+    return startDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }
+  const d = new Date(`${String(startDate || '').slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime())
+    ? String(startDate || '')
+    : d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+};
+
+/**
+ * Absences / undertime of the period and how they were settled (attendance_result):
+ * { totalHours, leaveHours, leaveByCode: { SL: 18, VL: 2 }, unpaidHours } — null when unavailable.
+ */
+const fetchPayrollCoverage = async (employeeNumber, startDate, endDate) => {
+  try {
+    const [rows] = await db.promise().query(
+      `SELECT UPPER(TRIM(ar.leave_used)) AS leave_used,
+              COALESCE(SUM(ar.original_hours), 0) AS original_hours,
+              COALESCE(SUM(ar.leave_hours_used), 0) AS leave_hours,
+              COALESCE(SUM(ar.unpaid_hours), 0) AS unpaid_hours
+         FROM attendance_result ar
+        WHERE TRIM(CAST(ar.employee_number AS CHAR)) = TRIM(CAST(? AS CHAR))
+          AND ar.result_date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+        GROUP BY UPPER(TRIM(ar.leave_used))`,
+      [employeeNumber, startDate, endDate],
+    );
+    const out = { totalHours: 0, leaveHours: 0, leaveByCode: {}, unpaidHours: 0 };
+    (rows || []).forEach((r) => {
+      out.totalHours += Number(r.original_hours) || 0;
+      out.unpaidHours += Number(r.unpaid_hours) || 0;
+      const lh = Number(r.leave_hours) || 0;
+      if (lh > 0 && r.leave_used && r.leave_used !== 'NONE') {
+        out.leaveHours += lh;
+        out.leaveByCode[r.leave_used] = (out.leaveByCode[r.leave_used] || 0) + lh;
+      }
+    });
+    return out;
+  } catch {
+    return null;
+  }
+};
+
+/** "SL 18:00 hrs = 2.25 days, VL 2:00 hrs = 0.25 days" */
+const describeLeaveCoverage = (coverage) =>
+  Object.entries(coverage?.leaveByCode || {})
+    .map(([code, h]) => `${code} ${hoursAsClock(h)} = ${daysText(h / PAYROLL_HOURS_PER_DAY)}`)
+    .join(', ');
+
+/**
+ * The sentence for one employee sent to payroll: what will be deducted from
+ * salary, or why nothing is (covered by leave / nothing to deduct).
+ */
+const describePayrollSend = ({ name, employeeNumber, startDate, absDays, coverage }) => {
+  const who = name || `#${employeeNumber}`;
+  const period = payrollPeriodText(startDate);
+  const deductHours = Math.max(0, Number(absDays) || 0) * PAYROLL_HOURS_PER_DAY;
+  const covered = describeLeaveCoverage(coverage);
+  if (deductHours > 0) {
+    return {
+      deduction: true,
+      text:
+        `Sent ${who}'s ${period} attendance to Payroll Processing — ${daysText(absDays)} ` +
+        `(${hoursAsClock(deductHours)}) to be deducted from salary` +
+        (covered ? `; the rest was covered by leave (${covered})` : ''),
+    };
+  }
+  if (covered) {
+    return {
+      deduction: false,
+      text:
+        `Sent ${who}'s ${period} attendance to Payroll Processing — no salary deduction; ` +
+        `absences / undertime were covered by leave (${covered})`,
+    };
+  }
+  return {
+    deduction: false,
+    text: `Sent ${who}'s ${period} attendance to Payroll Processing — no salary deduction (no unpaid absences or undertime)`,
+  };
+};
+
 router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, res) => {
   const attendanceData = req.body;
 
@@ -773,6 +999,8 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
   }
 
   let newCount = 0;
+  let withDeduction = 0;
+  let withoutDeduction = 0;
 
   try {
     for (const record of attendanceData) {
@@ -917,12 +1145,28 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
           );
         newCount++;
 
-        // ── audit log per new record ──────────────────────────────────────
+        // ── audit log per new record: what salary deduction it carries and why ──
         try {
-          logAudit(req.user, 'ADD', 'payroll_processing', null, employeeNumber,
-            auditDiff('create', null, {
-              startDate, endDate, department: departmentCode, name: nameForRow, abs: absForRow, h, m, s,
-            }));
+          const coverage = await fetchPayrollCoverage(employeeNumber, startDate, endDate);
+          const sent = describePayrollSend({
+            name: nameForRow, employeeNumber, startDate, absDays: absForRow, coverage,
+          });
+          if (sent.deduction) withDeduction++; else withoutDeduction++;
+          const deductHours = Math.max(0, Number(absForRow) || 0) * PAYROLL_HOURS_PER_DAY;
+          logAudit(req.user, 'Created payroll record', 'payroll_processing', null, employeeNumber, {
+            operation: 'create',
+            description: sent.text,
+            period_start: startDate,
+            period_end: endDate,
+            changes: [
+              { field: 'abs', label: 'Salary deduction', old: null, new: deductHours > 0 ? `${daysText(absForRow)} (${hoursAsClock(deductHours)})` : 'None' },
+              { field: 'leave_cover', label: 'Covered by leave', old: null, new: describeLeaveCoverage(coverage) || 'None' },
+              ...(coverage && coverage.totalHours > 0
+                ? [{ field: 'absences', label: 'Absences / undertime (period)', old: null, new: hoursAsClock(coverage.totalHours) }]
+                : []),
+              { field: 'department', label: 'Department', old: null, new: departmentCode },
+            ],
+          });
         } catch (e) { console.error('Audit log error:', e); }
       } else if (bodyAbs !== null && Number(bodyAbs) > 0) {
         /** Incremental ABSTRACT sends: add only the selected rows' abs onto the existing regular payroll row. */
@@ -945,11 +1189,23 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
                 [newAbs, clock.h, clock.m, clock.s, nameForRow, reg.id],
               );
             newCount++;
+            withDeduction++;
             try {
-              logAudit(req.user, 'UPDATE', 'payroll_processing', reg.id, employeeNumber,
-                auditDiff('update', { abs: prevA }, { abs: newAbs }, {
-                  labels: { abs: `Absences (${startDate} – ${endDate})` },
-                }));
+              const who = nameForRow || `#${employeeNumber}`;
+              logAudit(req.user, 'Updated payroll record', 'payroll_processing', reg.id, employeeNumber, {
+                operation: 'update',
+                description:
+                  `Added ${daysText(addA)} (${hoursAsClock(addA * PAYROLL_HOURS_PER_DAY)}) salary deduction to ` +
+                  `${who}'s ${payrollPeriodText(startDate)} payroll record (now ${daysText(newAbs)})`,
+                period_start: startDate,
+                period_end: endDate,
+                changes: [{
+                  field: 'abs',
+                  label: 'Salary deduction',
+                  old: `${daysText(prevA)} (${hoursAsClock(prevA * PAYROLL_HOURS_PER_DAY)})`,
+                  new: `${daysText(newAbs)} (${hoursAsClock(newAbs * PAYROLL_HOURS_PER_DAY)})`,
+                }],
+              });
             } catch (e) { console.error('Audit log error:', e); }
           }
         }
@@ -962,10 +1218,19 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
       count: newCount,
     });
     try {
-      logAudit(req.user, 'ADD', 'payroll_processing', null, null, {
+      const first = attendanceData[0] || {};
+      const already = attendanceData.length - newCount;
+      logAudit(req.user, 'Created payroll records', 'payroll_processing', null, null, {
         operation: 'create',
+        description:
+          `Sent ${attendanceData.length} employee${attendanceData.length === 1 ? '' : 's'}' ` +
+          `${payrollPeriodText(first.startDate)} attendance to Payroll Processing — ` +
+          `${withDeduction} with salary deductions, ${withoutDeduction} with no deduction` +
+          (already > 0 ? `, ${already} already in payroll (unchanged)` : ''),
+        period_start: first.startDate || null,
+        period_end: first.endDate || null,
         changes: [
-          { field: 'records', label: 'Payroll rows added / updated', old: null, new: `${newCount} of ${attendanceData.length} submitted` },
+          { field: 'records', label: 'Payroll records added / updated', old: null, new: `${newCount} of ${attendanceData.length} submitted` },
         ],
       });
     } catch (e) { console.error('Audit log error:', e); }
@@ -1106,15 +1371,27 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
     await connection.commit();
 
     try {
-      logAudit(req.user, 'ADD', 'payroll_processed', null, null, {
-        operation: 'create',
-        changes: payrollData.map((entry) => ({
-          field: String(entry.employeeNumber || ''),
-          label: `${entry.name || 'Employee'} (#${entry.employeeNumber || '—'}) · ${entry.startDate || ''} – ${entry.endDate || ''}`,
-          old: null,
-          new: `Gross ${entry.grossSalary ?? 0} · Net ${entry.netSalary ?? 0}`,
-        })),
+      // Sending only moves the finished payroll forward — no amount changes here,
+      // so each entry says what was sent and lists no changes.
+      payrollData.forEach((entry) => {
+        const who = String(entry.name || '').trim() || `#${entry.employeeNumber}`;
+        logAudit(req.user, 'Created processed payroll', 'payroll_processed', null, entry.employeeNumber || null, {
+          operation: 'create',
+          description: `Sent ${who}'s ${payrollPeriodText(entry.startDate)} payroll to Payroll Processed`,
+          period_start: entry.startDate ? String(entry.startDate).slice(0, 10) : null,
+          period_end: entry.endDate ? String(entry.endDate).slice(0, 10) : null,
+          changes: [],
+        });
       });
+      if (payrollData.length > 1) {
+        const months = [...new Set(payrollData.map((e) => payrollPeriodText(e.startDate)))];
+        logAudit(req.user, 'Created processed payroll', 'payroll_processed', null, null, {
+          operation: 'create',
+          description:
+            `Sent ${payrollData.length} employees' ${joinList(months)} payroll to Payroll Processed`,
+          changes: [],
+        });
+      }
     } catch (e) { console.error('Audit log error:', e); }
 
     res.json({
@@ -1170,8 +1447,15 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
     notifyPayrollChanged('deleted', { module: 'payroll-processed', id });
 
     try {
-      logAudit(req.user, 'DELETE', 'payroll_processed', id, employeeNumber,
-        auditDiff('delete', rows[0], null));
+      // Deleting a processed payroll sends it back to Payroll Processing for changes
+      const who = String(rows[0].name || '').trim() || `#${employeeNumber}`;
+      logAudit(req.user, 'Deleted processed payroll', 'payroll_processed', id, employeeNumber, {
+        operation: 'delete',
+        description:
+          `Removed ${who}'s ${payrollPeriodText(startDate)} payroll from Payroll Processed ` +
+          'and returned it to Payroll Processing',
+        changes: [],
+      });
     } catch (e) { console.error('Audit log error:', e); }
 
     res.json({

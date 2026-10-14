@@ -164,12 +164,21 @@ const shouldShowAuditLogEntry = (log) => {
   ) {
     return false;
   }
-  // Legacy attendance module fetch without button details
+  // Legacy attendance module fetch without button details (new entries carry a button)
   if (
     table.includes('attendance module') &&
     action.includes('viewed attendance records')
   ) {
-    return false;
+    const details = log?.details_json;
+    let parsed = null;
+    if (details) {
+      try {
+        parsed = typeof details === 'object' ? details : JSON.parse(details);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!parsed?.button) return false;
   }
   // Background overall row lookup (Non-Teaching / DTR persist) — not Summary search
   if (
@@ -332,7 +341,8 @@ const formatModuleName = (tableName) => {
   if (!tableName) return '—';
   return String(tableName)
     .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/\b(Pds|Dtr|Mfa)\b/g, (w) => w.toUpperCase());
 };
 
 /** Short badge label — full detail belongs in Description. */
@@ -342,6 +352,9 @@ const shortActionLabel = (action) => {
   const head = raw.split('|')[0].trim();
   const words = head.split(/\s+/).filter(Boolean);
   if (words.length === 0) return '—';
+  // Older entries stored the bare verb ("Update", "Insert") — show the same past tense as the rest
+  const PAST = { UPDATE: 'UPDATED', INSERT: 'CREATED', ADD: 'CREATED', CREATE: 'CREATED', DELETE: 'DELETED', VIEW: 'VIEWED' };
+  if (words.length === 1 && PAST[words[0].toUpperCase()]) return PAST[words[0].toUpperCase()];
   const first = words[0].toUpperCase();
   if (
     words.length >= 2 &&

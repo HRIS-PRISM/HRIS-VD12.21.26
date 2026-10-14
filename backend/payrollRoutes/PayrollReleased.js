@@ -9,6 +9,14 @@ const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
 
+/** DATE column (JS Date at local midnight) or string → "YYYY-MM-DD" for audit text. */
+function auditYmd(v) {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  }
+  return v ? String(v).slice(0, 10) : null;
+}
+
 // "2026-10-01" + "2026-10-15" -> "October 1–15, 2026"
 function formatPayPeriod(startDate, endDate) {
   const parse = (v) => {
@@ -345,10 +353,20 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
             });
             logAudit(
               req.user,
-              'CREATE_FAILED',
+              'Created released payroll',
               'payroll_released',
               null,
-              recordsToRelease.map(r => r.employeeNumber).join(', ')
+              recordsToRelease.length === 1 ? recordsToRelease[0].employeeNumber : null,
+              {
+                operation: 'create',
+                outcome: 'failed',
+                error_message: 'Database error — nothing was released',
+                description:
+                  `Tried to release the payroll of ${recordsToRelease.length} ` +
+                  `employee${recordsToRelease.length === 1 ? '' : 's'}, but it failed — nothing was released`,
+                employee_numbers: recordsToRelease.map((r) => r.employeeNumber),
+                changes: [],
+              },
             );
             return res.status(500).json({ 
               error: 'Internal server error',
@@ -357,22 +375,25 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           }
 
 
-          // Log successful insertion — one audit entry per released employee
+          // One entry per released employee. Releasing moves the finished payroll
+          // to Released / payslips — no amount changes, so no changes list.
           for (const record of recordsToRelease) {
+            const who = String(record.name || '').trim() || `#${record.employeeNumber}`;
             logAudit(
               req.user,
-              'CREATE',
+              'Created released payroll',
               'payroll_released',
               record.id,
               record.employeeNumber,
-              auditDiff('create', null, {
-                period: `${record.startDate} to ${record.endDate}`,
-                grossSalary: record.grossSalary,
-                totalDeductions: record.totalDeductions,
-                netSalary: record.netSalary,
-                pay1st: record.pay1st,
-                pay2nd: record.pay2nd,
-              }),
+              {
+                operation: 'create',
+                description:
+                  `Released ${who}'s payroll for ${formatPayPeriod(auditYmd(record.startDate), auditYmd(record.endDate))} ` +
+                  '— payslip sent to the employee',
+                period_start: auditYmd(record.startDate),
+                period_end: auditYmd(record.endDate),
+                changes: [],
+              },
             );
           }
 

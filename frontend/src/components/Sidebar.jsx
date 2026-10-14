@@ -408,7 +408,8 @@ const Sidebar = ({
             headers,
           ),
           axios.get(
-            `${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${enc}`,
+            // quiet: the sidebar loading your own profile is not a "view"
+            `${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${enc}?quiet=1`,
             headers,
           ),
           axios.get(`${API_BASE_URL}/users/${enc}`, headers),

@@ -942,6 +942,8 @@ const getAuthHeaders = () => ({
     "Content-Type": "application/json",
   },
 });
+// The form shadows getAuthHeaders to add X-Audit-Source when it is a panel
+const getBaseAuthHeaders = getAuthHeaders;
 
 // [NEW] Client-side mirror of the backend's OFFICIAL_TIME_ADMIN_ROLES check
 // (administrator / superadmin / technical). Decodes the same JWT already
@@ -1808,9 +1810,20 @@ const OfficialTimeForm = ({
   initialContext = null,
   onClose,
   onScheduleSaved,
+  // Page this panel was opened from (e.g. "Daily Time Record (Overall)") —
+  // sent as X-Audit-Source so every audit entry made here names it.
+  auditSource = null,
 } = {}) => {
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess("official-time");
+
+  // Shadows the module-level helper for every request this form makes
+  const getAuthHeaders = useCallback(() => {
+    const base = getBaseAuthHeaders();
+    return auditSource
+      ? { ...base, headers: { ...base.headers, "X-Audit-Source": auditSource } }
+      : base;
+  }, [auditSource]);
 
   // [NEW] Admin roles get an Edit/Delete bypass on every schedule block,
   // active or inactive — see the matching backend bypass in
@@ -2303,6 +2316,7 @@ const OfficialTimeForm = ({
         targetName: emp?.name || String(emp.employeeNumber || id),
         scheduleCount: countUniqueSchedules(res.data),
         hadExisting,
+        auditSource,
       });
     } catch (err) {
       if (selectSeq !== employeeSelectSeqRef.current) return;
@@ -2311,7 +2325,7 @@ const OfficialTimeForm = ({
     } finally {
       if (selectSeq === employeeSelectSeqRef.current) setLoading(false);
     }
-  }, [buildDefaultRecords, showToast, stampServerRecords]);
+  }, [buildDefaultRecords, showToast, stampServerRecords, getAuthHeaders, auditSource]);
 
   const embeddedSeedRef = useRef("");
   useEffect(() => {

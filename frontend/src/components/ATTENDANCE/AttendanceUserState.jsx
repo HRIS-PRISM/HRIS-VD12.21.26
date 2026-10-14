@@ -56,6 +56,7 @@ import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import { downloadStyledExcel, excelTimestamp, excelExporterName } from '../../utils/styledExcelExport';
 import { getUserInfo } from '../../utils/auth';
+import { logOwnRecordAction, OWN_RECORD_PAGES } from '../../utils/moduleEmployeeSearchAudit';
 
 // ─── Theme tokens (same as AttendanceState) ────────────────────────────────
 const T = {
@@ -226,6 +227,8 @@ const AttendanceUserState = () => {
   const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState(0);
   const lastFilterKeyRef = useRef('');
+  // Audit once per period viewed — not per page, sort or background refresh
+  const lastAuditedPeriodRef = useRef('');
 
   // Year / month selector (same controls as AttendanceState)
   const [selectedYear, setSelectedYear] = useState(today.getFullYear());
@@ -325,6 +328,15 @@ const AttendanceUserState = () => {
         ],
         rows,
       });
+      logOwnRecordAction({
+        page: OWN_RECORD_PAGES.ATTENDANCE_RECORDS,
+        action: 'download',
+        format: 'excel',
+        personID,
+        periodStart: fromDate,
+        periodEnd: toDate,
+        recordsCount: rows.length,
+      });
       setExcelOpen(false);
     } catch (err) {
       console.error('Attendance Excel export failed:', err);
@@ -349,6 +361,19 @@ const AttendanceUserState = () => {
       setTotal(Number(body.total) || 0);
       setSubmittedID(personID);
       setError('');
+
+      const periodKey = `${startDate}|${endDate}`;
+      if (lastAuditedPeriodRef.current !== periodKey) {
+        lastAuditedPeriodRef.current = periodKey;
+        logOwnRecordAction({
+          page: OWN_RECORD_PAGES.ATTENDANCE_RECORDS,
+          action: 'view',
+          personID,
+          periodStart: startDate,
+          periodEnd: endDate,
+          recordsCount: Number(body.total) || 0,
+        });
+      }
     } catch (err) {
       console.error(err);
       setError('Failed to fetch attendance records');

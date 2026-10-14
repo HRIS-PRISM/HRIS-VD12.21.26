@@ -1166,7 +1166,18 @@ const statusToLeaveAction = (statusValue) => {
   return null;
 };
 
-const auditLeaveBalanceAdjustment = ({
+/** 62 → "62 hrs (7.750 d)" — days use the employee's hours per day, same as the leave ledger. */
+const formatHrsDays = (hours, hoursPerDay) => {
+  const h = Number(hours);
+  if (!Number.isFinite(h)) return null;
+  const hrs = Number(h.toFixed(3));
+  const hpd = Number(hoursPerDay);
+  return Number.isFinite(hpd) && hpd > 0
+    ? `${hrs} hrs (${(h / hpd).toFixed(3)} d)`
+    : `${hrs} hrs`;
+};
+
+const auditLeaveBalanceAdjustment = async ({
   req,
   actorEmployeeNumber,
   employeeNumber,
@@ -1181,8 +1192,15 @@ const auditLeaveBalanceAdjustment = ({
   assignmentRowId = null,
 }) => {
   try {
+    let hoursPerDay = null;
+    try {
+      ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber));
+    } catch {
+      hoursPerDay = null;
+    }
     const details = {
       reason,
+      hours_per_day: hoursPerDay,
       source: "leave_request_status_change",
       request_id: requestId,
       employeeNumber,
@@ -1199,14 +1217,28 @@ const auditLeaveBalanceAdjustment = ({
       assignment_row_id: assignmentRowId,
       ...auditDiff(
         "update",
-        { remaining_hours: oldRemaining, used_hours: oldUsed },
-        { remaining_hours: newRemaining, used_hours: newUsed },
-        { labels: { remaining_hours: `${leave_code} remaining (hrs)`, used_hours: `${leave_code} used (hrs)` } },
+        {
+          remaining_hours: formatHrsDays(oldRemaining, hoursPerDay),
+          used_hours: formatHrsDays(oldUsed, hoursPerDay),
+        },
+        {
+          remaining_hours: formatHrsDays(newRemaining, hoursPerDay),
+          used_hours: formatHrsDays(newUsed, hoursPerDay),
+        },
+        { labels: { remaining_hours: `${leave_code} remaining`, used_hours: `${leave_code} used` } },
       ),
     };
+    // "Deducted 5 hrs from the SL balance (leave request #20)" — the consequence of
+    // the approval / reversal logged just before it
+    const amount = formatHrsDays(Math.abs(Number(deltaHours) || 0), hoursPerDay);
+    const forRequest = requestId != null ? ` (leave request #${requestId})` : "";
+    details.description =
+      Number(deltaHours) < 0
+        ? `Deducted ${amount} from the ${leave_code} balance${forRequest}`
+        : `Restored ${amount} to the ${leave_code} balance${forRequest}`;
     logAudit(
       { employeeNumber: actorEmployeeNumber },
-      `Auto-adjust leave balance (${deltaHours >= 0 ? "+" : ""}${deltaHours} hrs)`,
+      "Updated leave balance",
       "leave_assignment",
       assignmentRowId,
       employeeNumber,
@@ -3202,13 +3234,29 @@ const transitionLeaveRequest = async ({
     conn.release();
   }
 
-  afterCommit.forEach((fn) => {
-    try {
-      fn();
-    } catch (e) {
-      console.error("[leave] post-commit audit:", e.message);
-    }
-  });
+  // Balance-adjustment audits are written after the request's own audit entry
+  // (runLeaveTransitionSideEffects calls runPendingAudits right after logging
+  // "Approved …"), so the trail reads approval first, then what it deducted.
+  // The timer is only a fallback for callers that never run the side effects.
+  let pendingAuditsDone = false;
+  const runPendingAudits = () => {
+    if (pendingAuditsDone) return;
+    pendingAuditsDone = true;
+    afterCommit.forEach((fn) => {
+      try {
+        fn();
+      } catch (e) {
+        console.error("[leave] post-commit audit:", e.message);
+      }
+    });
+  };
+  if (result && typeof result === "object") {
+    result.runPendingAudits = runPendingAudits;
+    const fallback = setTimeout(runPendingAudits, 5000);
+    if (typeof fallback.unref === "function") fallback.unref();
+  } else {
+    runPendingAudits();
+  }
   return result;
 };
 
@@ -3331,13 +3379,21 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       if (message) await insertTransactionLog(employeeNumber, message, actorEmployeeNumber);
     }
 
-    const auditActionStr =
+    // A status change is an UPDATE; the description says which decision it was:
+    //   "Approved (HR) John's Sick Leave for Feb 24, 2026"
+    const leaveDateText = leave_date
+      ? new Date(`${String(leave_date).slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", {
+        month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+      })
+      : null;
+    const forDate = leaveDateText ? ` for ${leaveDateText}` : "";
+    const decisionText =
       {
-        immediateSupervisor_approved: "Supervisor Approved Leave",
-        hr_approved: "HR Approved Leave",
-        denied: "Leave Request Denied",
-        cancelled: "Cancel Leave Request",
-      }[statusToLeaveAction(newStatus)] || "Update Leave Request";
+        immediateSupervisor_approved: `Approved (supervisor) the ${leaveDesc} request${forDate}`,
+        hr_approved: `Approved (HR, final) the ${leaveDesc} request${forDate}`,
+        denied: `Denied the ${leaveDesc} request${forDate}`,
+        cancelled: `Cancelled the ${leaveDesc} request${forDate}`,
+      }[statusToLeaveAction(newStatus)] || `Updated the ${leaveDesc} request${forDate}`;
     const transitionChanges = [
       {
         field: "status",
@@ -3347,23 +3403,39 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       },
     ];
     if (result.kind === "deduct" || result.kind === "restore") {
+      // Hours and days, the days on the same hours-per-day as the leave ledger
+      let hoursPerDay = null;
+      try {
+        ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber));
+      } catch {
+        hoursPerDay = null;
+      }
       transitionChanges.push({
         field: "balance",
-        label: `${result.chargeCode} balance (hrs)`,
-        old: result.availableBefore != null ? Number(result.availableBefore).toFixed(3) : null,
-        new: result.availableAfter != null ? Number(result.availableAfter).toFixed(3) : null,
+        label: `${result.chargeCode} balance`,
+        old: result.availableBefore != null ? formatHrsDays(result.availableBefore, hoursPerDay) : null,
+        new: result.availableAfter != null ? formatHrsDays(result.availableAfter, hoursPerDay) : null,
       });
     }
     logAudit(
       { employeeNumber: actorEmployeeNumber },
-      `${auditActionStr} - ${leaveDesc}`,
+      "Updated leave request",
       "leave_request",
       requestId,
       employeeNumber,
-      { operation: "update", changes: transitionChanges },
+      {
+        operation: "update",
+        description: decisionText,
+        leave_code,
+        leave_date: leave_date ? String(leave_date).slice(0, 10) : null,
+        changes: transitionChanges,
+      },
     );
   } catch (e) {
     console.error("[leave] transition side effects:", e.message);
+  } finally {
+    // The balance it deducted / restored is logged right after the decision
+    if (typeof result.runPendingAudits === "function") result.runPendingAudits();
   }
 };
 

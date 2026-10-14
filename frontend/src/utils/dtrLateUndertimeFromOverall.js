@@ -503,6 +503,8 @@ export const persistDailyLateUndertimeFromModule = async ({
   half_day_review,
   forceOverwrite = false,
   storedByDate = null,
+  // Why this save happened, for the audit entry (e.g. "turned on the 1:00 missing-break charge")
+  auditReason = null,
 }) => {
   let mergedRows = (rows || []).map((r) => ({
     date: String(r.date).slice(0, 10),
@@ -564,7 +566,7 @@ export const persistDailyLateUndertimeFromModule = async ({
   try {
     await axios.put(
       `${API_BASE_URL}/attendance/api/overall_attendance_record/daily-late-undertime`,
-      payload,
+      auditReason ? { ...payload, auditReason } : payload,
       getAuthHeaders(),
     );
   } catch (err) {

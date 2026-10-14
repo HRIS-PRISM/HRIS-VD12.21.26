@@ -1,6 +1,7 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import { logAttendanceModuleAction } from '../../utils/moduleEmployeeSearchAudit';
 import {
   Box,
   Typography,
@@ -1746,12 +1747,42 @@ const OverallAttendance = () => {
       describeExcluded(missingCategory, () => 'No employment category — set it in Employment Category first'),
     ].filter(Boolean).join('\n');
 
-    const go = (records) => navigate('/earnings-management', {
-      state: {
-        fromAttendanceSummaryRegular: true,
-        payrollAttendanceRecords: records.map(withLateTotal),
-      },
-    });
+    const go = (records) => {
+      // Audit the hand-off: nothing is saved here (payroll is submitted later in
+      // Earnings Management, which logs that itself), so it is a VIEW — the records
+      // are opened in Deductions & Earnings Management.
+      try {
+        const ids = [...new Set(records.map((r) => String(r.personID ?? r.employeeNumber ?? '').trim()).filter(Boolean))];
+        const first = records[0] || {};
+        const periodStart = String(first.startDate || '').slice(0, 10) || null;
+        const periodEnd = String(first.endDate || '').slice(0, 10) || null;
+        if (ids.length) {
+          logAttendanceModuleAction({
+            module: 'Attendance Summary',
+            auditButton: 'Viewed attendance summaries in Deductions & Earnings Management',
+            auditEvent: 'summary_forward_earnings',
+            targetEmployeeNumber: ids.length === 1 ? ids[0] : '#selected',
+            targetEmployeeName: ids.length === 1 ? null : `${ids.length} employees`,
+            periodStart,
+            periodEnd,
+            recordsCount: records.length,
+            changesSummary: `Employees: ${ids.join(', ')}`,
+            saveRemarks:
+              jobOrder.length + missingCategory.length > 0
+                ? `${jobOrder.length + missingCategory.length} excluded (Job Order or no employment category)`
+                : null,
+          });
+        }
+      } catch (e) {
+        console.error('Audit log failed', e);
+      }
+      navigate('/earnings-management', {
+        state: {
+          fromAttendanceSummaryRegular: true,
+          payrollAttendanceRecords: records.map(withLateTotal),
+        },
+      });
+    };
 
     if (regular.length === 0) {
       showModal(

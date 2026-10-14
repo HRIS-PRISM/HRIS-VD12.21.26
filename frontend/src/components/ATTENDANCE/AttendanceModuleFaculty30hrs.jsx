@@ -125,7 +125,7 @@ import API_BASE_URL from '../../apiConfig';
     isHalfDayByTimeInOutOnly,
     computeOfficialWindowRenderedSec,
   } from '../../utils/officialAttendanceFromDailyRows';
-  import { resolveAttendanceModuleFromEmployment } from '../../utils/earningsEmpCatRules';
+  import { resolveAttendanceModuleFromEmployment, describeComputationMismatch } from '../../utils/earningsEmpCatRules';
   import {
     ZERO_HM,
     formatDurationHhMm,
@@ -1249,7 +1249,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
 
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
     const [snackbarCountdown, setSnackbarCountdown] = useState(6);
-    const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(6); };
+    const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(severity === 'warning' ? 10 : 6); };
     const handleCloseSnackbar = () => setSnackbar((p) => ({ ...p, open: false }));
 
     const [modal, setModal] = useState({ open: false, title: '', message: '', type: 'info', onConfirm: null, showCancel: false, confirmLabel: null });
@@ -1540,7 +1540,13 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     const isFurloughDate = (date, suspMap, leaveMap, holidayMap) =>
       Boolean(suspMap?.[date] || leaveMap?.[date] || holidayMap?.[date]);
 
-    const handleSubmit = async () => {
+    /**
+     * @param {{ auditView?: boolean }} [opts] auditView false for re-runs the user did not
+     *   ask for as a new view (live refresh) — no extra "Viewed" entry. From onClick it
+     *   receives an event, which still counts as a view.
+     */
+    const handleSubmit = async (opts) => {
+      const auditView = opts?.auditView !== false;
       if (submitInFlightRef.current) return;
       submitInFlightRef.current = true;
       localStorage.setItem('attendanceFaculty30EmployeeNumber', employeeNumber);
@@ -1559,7 +1565,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           });
           setEmployeeBranch(branch);
         }
-        const [deviceRows, maps, attendanceRes] = await Promise.all([
+        const [deviceRows, maps, attendanceRes, empCategory] = await Promise.all([
           postAttendanceDevicePreflightNoSync({
             apiBaseUrl: API_BASE_URL,
             getAuthHeaders,
@@ -1578,6 +1584,15 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
             params: { personId: employeeNumber, startDate, endDate },
             ...getAuthHeaders(),
           }),
+          // Employment category — the same source DTR Overall uses to pick the computation
+          // (quiet=1: a background check, not a "Viewed Employment Category")
+          axios
+            .get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${encodeURIComponent(employeeNumber)}`, {
+              ...getAuthHeaders(),
+              params: { quiet: 1 },
+            })
+            .then((r) => r.data || null)
+            .catch(() => null),
         ]);
 
         // ── FIX: fetch rawRows BEFORE the "no device records" guard, and only
@@ -1898,9 +1913,16 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
         );
         const totalLateLabel = formatDurationHhMm(totalLateSec);
 
-        logAttendanceModuleAction({
+        // DTR Overall computes late/undertime from the employment category. If that
+        // category points to another computation, saving here would overwrite it.
+        const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.FACULTY_30HRS);
+        if (categoryMismatch && auditView) showSnackbar(categoryMismatch.message, 'warning');
+
+        if (auditView) logAttendanceModuleAction({
           module: ATTENDANCE_AUDIT_MODULES.FACULTY_30HRS,
-          auditButton: 'Search Records',
+          changesSummary: categoryMismatch?.auditNote || null,
+          auditButton: 'Viewed attendance computation',
+          auditEvent: 'module_view',
           targetEmployeeNumber: employeeNumber,
           targetEmployeeName: processedData[0]?.username || null,
           periodStart: startDate,
@@ -2452,7 +2474,8 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     useAttendanceRealtimeRefresh(
       useCallback(() => {
         if (!employeeNumber || !startDate || !endDate) return;
-        handleSubmitRef.current();
+        // Live refresh after someone else's change — not a new view by this user
+        handleSubmitRef.current({ auditView: false });
       }, [employeeNumber, startDate, endDate]),
       { personId: employeeNumber, startDate, endDate, requireDateRange: true, matchMode: 'strict' },
     );
@@ -2629,7 +2652,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           <style>{`${ATTENDANCE_PAGE_SCROLL_CSS}${shimmerKf}`}</style>
 
           {/* ── Snackbar ── */}
-          <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
+          <Snackbar open={snackbar.open} autoHideDuration={snackbar.severity === 'warning' ? 10000 : 4000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
             <Alert onClose={handleCloseSnackbar} severity={snackbar.severity} variant="filled"
               sx={{ width: '100%', fontWeight: 600, backgroundColor: snackbar.severity === 'success' ? '#4caf50' : undefined, color: snackbar.severity === 'success' ? '#ffffff' : undefined, '& .MuiAlert-icon': { color: snackbar.severity === 'success' ? '#ffffff' : undefined } }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

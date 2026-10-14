@@ -5,7 +5,7 @@ const {
   broadcastNewAdminActionTrail,
 } = require('../socket/socketService');
 const { PAGE_ACCESS_ACTIVE_SQL } = require('../utils/pageAccess');
-const { sourceFor, noteAudited } = require('../utils/auditRequestContext');
+const { sourceFor, currentAuditSource, noteAudited } = require('../utils/auditRequestContext');
 const {
   resolveCanonicalEmployeeNumber,
   fetchSupervisorDepartments,
@@ -99,7 +99,7 @@ const ADMIN_TRAIL_INCLUDE = [
   'adjust',
   'transfer',
   'carr', // carry, carried
-  // System-wide request capture (utils/auditRequestContext): "Submitted …", "Access denied: …"
+  // System-wide request capture (utils/auditRequestContext): "Created …" (via 'create'), "Access denied: …"; 'submit' kept for older rows
   'submit',
   'access denied:',
   'saved',
@@ -533,11 +533,15 @@ function logAudit(
     }
   }
   const source = sourceFor(employeeNumber);
-  if (source || recordRef) {
+  // Page a panel was opened from (X-Audit-Source), e.g. the Official Time
+  // panel inside Daily Time Record (Overall)
+  const pageSource = currentAuditSource();
+  if (source || recordRef || pageSource) {
     detailsObj = {
       ...(detailsObj || {}),
       ...(recordRef && detailsObj?.record_ref == null ? { record_ref: recordRef } : {}),
       ...(source && !detailsObj?._source ? { _source: source } : {}),
+      ...(pageSource && !detailsObj?.audit_source ? { audit_source: pageSource } : {}),
     };
   }
   noteAudited(employeeNumber);

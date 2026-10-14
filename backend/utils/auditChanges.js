@@ -129,8 +129,14 @@ const formatValue = (val, field = '') => {
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 };
 
-const valuesEqual = (a, b, field = '') =>
-  normalizeCompareKey(a, field) === normalizeCompareKey(b, field);
+/** Empty and 0 mean the same amount — a form re-sending a blank as 0 is not a change. */
+const isEmptyOrZero = (key) => key === '' || key === 'num:0';
+
+const valuesEqual = (a, b, field = '') => {
+  const ka = normalizeCompareKey(a, field);
+  const kb = normalizeCompareKey(b, field);
+  return ka === kb || (isEmptyOrZero(ka) && isEmptyOrZero(kb));
+};
 
 /**
  * Field-level changes between two rows.

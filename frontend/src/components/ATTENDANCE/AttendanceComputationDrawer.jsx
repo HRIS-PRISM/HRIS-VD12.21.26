@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Box } from '@mui/material';
+import { pushAuditSource } from '../../utils/axiosSetup';
 import AttendanceModuleNonTeachingStaff from './AttendanceModuleNonTeaching';
 import AttendanceModuleFaculty from './AttendanceModuleFaculty30hrs';
 import AttendanceModuleFacultyDesignated from './AttendanceModuleFacultyDesignated';
@@ -27,7 +28,12 @@ const AttendanceComputationDrawer = ({
   onClose,
   onSavedToSummary,
   onOpenHubTool,
+  // Page this panel is opened from — named in the audit entries of its views / saves
+  auditSource = 'Daily Time Record (Overall)',
 }) => {
+  // While open, the module's requests (search, Compute and Save) carry X-Audit-Source
+  useEffect(() => pushAuditSource(auditSource), [auditSource]);
+
   const cfg = DRAWER_MODULES[drawerKey];
   if (!cfg) return null;
   const { Component } = cfg;

@@ -26,6 +26,21 @@ router.post('/', authenticateToken, requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 
+  const COMPUTATION_LABELS = {
+    NONTEACHING: 'Non-teaching',
+    FACULTY_30: 'Faculty 30 hrs',
+    FACULTY_DESIGNATED: 'Faculty designated',
+  };
+  const typeLabel = (t) => (t ? COMPUTATION_LABELS[t] || String(t) : null);
+
+  // Previous choice, so the audit entry shows before → after
+  db.query(
+    `SELECT selected_computation_type FROM attendance_computation_view_state
+      WHERE employee_number = ? AND period_start = ? AND period_end = ? LIMIT 1`,
+    [String(employeeNumber), periodStart, periodEnd],
+    (prevErr, prevRows) => {
+  const previousType = !prevErr && prevRows?.length ? prevRows[0].selected_computation_type : null;
+
   const sql = `
     INSERT INTO attendance_computation_view_state
       (employee_number, period_start, period_end, selected_computation_type, selected_by, selected_at)
@@ -56,8 +71,23 @@ router.post('/', authenticateToken, requireAdmin, (req, res) => {
 
       if (req.body.auditButton) {
         try {
+          const newLabel = typeLabel(selectedComputationType);
+          const oldLabel = typeLabel(previousType);
+          const period = req.body.monthLabel || `${periodStart} to ${periodEnd}`;
+          const unchanged = previousType && String(previousType) === String(selectedComputationType);
+          // Same type as before = only opened the computation → VIEW
+          const action = unchanged ? 'Viewed attendance computation' : 'Updated computation type';
           const details = {
-            button: req.body.auditButton,
+            button: action,
+            operation: unchanged ? 'view' : previousType ? 'update' : 'create',
+            description: unchanged
+              ? `Opened the ${newLabel} computation for ${period} (type unchanged)`
+              : previousType
+                ? `Changed the computation type for ${period} from ${oldLabel} to ${newLabel}`
+                : `Set the computation type for ${period} to ${newLabel}`,
+            changes: unchanged
+              ? []
+              : [{ field: 'computation_type', label: 'Computation type', old: oldLabel, new: newLabel }],
             actor_employeeNumber: req.user?.employeeNumber ?? null,
             target_employeeNumber: String(employeeNumber),
             target_name: req.body.targetEmployeeName || null,
@@ -65,11 +95,12 @@ router.post('/', authenticateToken, requireAdmin, (req, res) => {
             period_end: periodEnd,
             month_label: req.body.monthLabel || null,
             computation_type: selectedComputationType,
+            clicked_button: req.body.auditButton,
             when: new Date().toISOString(),
           };
           logAudit(
             req.user,
-            req.body.auditButton,
+            action,
             'Attendance Device',
             `${periodStart} to ${periodEnd}`,
             String(employeeNumber),
@@ -81,6 +112,8 @@ router.post('/', authenticateToken, requireAdmin, (req, res) => {
       }
 
       res.json({ ok: true, changedRows: result.affectedRows });
+    },
+  );
     },
   );
 });

@@ -8,6 +8,7 @@ import React, {
   useMemo,
 } from 'react';
 import axios from 'axios';
+import { pushAuditSource } from '../../utils/axiosSetup';
 import { useLocation } from 'react-router-dom';
 import { useSocket } from '../../contexts/SocketContext';
 import {
@@ -1232,6 +1233,10 @@ const DailyTimeRecordFaculty = ({
   }, [goNext]);
 
   useAttendanceCompactPage();
+
+  // Every change made from this page — punch status sidebar, modification /
+  // official time / computation panels — is audited as coming from here.
+  useEffect(() => pushAuditSource('Daily Time Record (Overall)'), []);
 
   // ─── Format helpers ────────────────────────────────────────────────────
   const formatFullName = (user = {}) => {
@@ -2724,6 +2729,24 @@ const DailyTimeRecordFaculty = ({
       showAlert('Date Required', 'Please select a month or date range first');
       return;
     }
+    try {
+      logDtrOverallSearch({
+        targetEmployeeNumber: '#all-users',
+        targetUsername: 'All employees',
+        periodStart: startDate,
+        periodEnd: endDate,
+        monthLabel: buildAuditPeriodLabel({
+          selectedMonth,
+          monthNames: monthsShort,
+          selectedYear,
+          startDate,
+          endDate,
+        }),
+        recordsCount: null,
+      });
+    } catch (e) {
+      console.error('Audit log failed', e);
+    }
     const cached = batchCacheRef.current.get(batchKey);
     const isShowing = currentBatchKeyRef.current === batchKey && allUsersDTR.length > 0;
     currentBatchKeyRef.current = batchKey;
@@ -2998,7 +3021,8 @@ const DailyTimeRecordFaculty = ({
     setHasSearchedSingle(true);
     setEmpCatFreshNonce((n) => n + 1);
     lastAutoOpenKeyRef.current = '';
-    await fetchRecords();
+    // Record count of the DTR now on screen (null when the fetch failed)
+    return fetchRecords();
   };
 
   // ─── Selection helpers ─────────────────────────────────────────────────
@@ -3715,13 +3739,66 @@ const DailyTimeRecordFaculty = ({
     }));
   };
 
+  /**
+   * One VIEW audit per print / download, whichever button started it (single
+   * toolbar, a row in the list, Print / Download selected, the preview dialog).
+   * Logged after the output succeeded; one employee → that employee is the
+   * target, several → one entry listing them.
+   */
+  const auditDtrOutput = (users, kind) => {
+    try {
+      const ids = users.map((u) => String(u?.employeeNumber || '').trim()).filter(Boolean);
+      if (!ids.length) return;
+      const single = ids.length === 1 ? users[0] : null;
+      const { startDate: printStart, endDate: printEnd } = getPrintPeriodDates();
+      logAttendanceModuleAction({
+        module: ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
+        auditButton: 'Viewed DTR',
+        targetEmployeeNumber: single ? ids[0] : '#selected',
+        targetEmployeeName: single ? single.fullName || null : `${ids.length} employees`,
+        targetUsername: single ? single.rawUser?.username || null : null,
+        periodStart: printStart,
+        periodEnd: printEnd,
+        monthLabel: `${buildAuditPeriodLabel({
+          selectedMonth,
+          monthNames: monthsShort,
+          selectedYear,
+          startDate,
+          endDate,
+        })}${printQuincena !== 'full' ? ` · ${printPeriodCaption}` : ''}`,
+        auditEvent: kind === 'download' ? 'dtr_overall_download' : 'dtr_overall_print',
+        // Number of employees whose DTR was printed / downloaded
+        recordsCount: ids.length,
+        changesSummary: single ? null : `Employees: ${ids.join(', ')}`,
+        // DTR Options in effect — they change what is on the printed form
+        dtrOptions: [
+          `DTR type: ${String(dtrType || 'regular').replace(/[-_]/g, ' ')}`,
+          `Official time: ${
+            showOfficialTimeOnDtr
+              ? `shown${showOfficialBreaktimeOnDtr ? ' (with break time)' : ' (without break time)'}`
+              : 'hidden'
+          }`,
+          `Late / Undertime: ${
+            showDeductions
+              ? `shown (missing-break 1:00 charge ${includeBreakDeduction ? 'on' : 'off'})`
+              : 'hidden'
+          }`,
+          `Hours in 1 day: ${deductionDayHours}`,
+        ].join(' · '),
+      });
+    } catch (e) {
+      console.error('Audit log failed', e);
+    }
+  };
+
   const runPendingDtrOutput = async (pending) => {
     if (!pending?.users?.length) return;
     if (pending.kind === 'download') {
       await downloadUsersDtr(pending.users);
-      return;
+    } else {
+      await printUsersDtr(pending.users, { markPrinted: pending.markPrinted !== false });
     }
-    await printUsersDtr(pending.users, { markPrinted: pending.markPrinted !== false });
+    auditDtrOutput(pending.users, pending.kind);
   };
 
   const guardUnmountedPrint = async (users, kind, { markPrinted = true } = {}) => {
@@ -5182,7 +5259,11 @@ const DailyTimeRecordFaculty = ({
           <AccentButton
             variant="contained"
             fullWidth
-            onClick={() => {
+            onClick={async () => {
+              // Log after the search so the entry carries the real record count;
+              // nothing is logged when the search did not run or failed.
+              const recordsCount = await handleSingleSearch();
+              if (recordsCount == null) return;
               try {
                 logDtrOverallSearch({
                   targetEmployeeNumber: String(personID).trim() || '#all-users',
@@ -5197,12 +5278,11 @@ const DailyTimeRecordFaculty = ({
                     startDate,
                     endDate,
                   }),
-                  recordsCount: null,
+                  recordsCount,
                 });
               } catch (e) {
                 console.error('Audit log failed', e);
               }
-              handleSingleSearch();
             }}
             startIcon={<SearchOutlined sx={{ fontSize: '16px !important' }} />}
             sx={{
@@ -5986,34 +6066,8 @@ const DailyTimeRecordFaculty = ({
                                         sx={{ fontSize: '15px !important' }}
                                       />
                                     }
-                                    onClick={() => {
-                                      try {
-                                        logAttendanceModuleAction({
-                                          module:
-                                            ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
-                                          auditButton: 'Print',
-                                          targetEmployeeNumber:
-                                            String(personID) || '#all-users',
-                                          targetEmployeeName:
-                                            employeeName || null,
-                                          targetUsername:
-                                            selectedEmployee?.username || null,
-                                          periodStart: getPrintPeriodDates().startDate,
-                                          periodEnd: getPrintPeriodDates().endDate,
-                                          monthLabel: `${buildAuditPeriodLabel({
-                                            selectedMonth,
-                                            monthNames: monthsShort,
-                                            selectedYear,
-                                            startDate,
-                                            endDate,
-                                          })}${printQuincena !== 'full' ? ` · ${printPeriodCaption}` : ''}`,
-                                          auditEvent: 'dtr_overall_print',
-                                        });
-                                      } catch (e) {
-                                        console.error('Audit log failed', e);
-                                      }
-                                      printPage();
-                                    }}
+                                    // Audited in runPendingDtrOutput once printing succeeded
+                                    onClick={printPage}
                                     sx={{
                                       height: 32,
                                       fontSize: '0.75rem',
@@ -6039,34 +6093,8 @@ const DailyTimeRecordFaculty = ({
                                         sx={{ fontSize: '15px !important' }}
                                       />
                                     }
-                                    onClick={() => {
-                                      try {
-                                        logAttendanceModuleAction({
-                                          module:
-                                            ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
-                                          auditButton: 'Download PDF',
-                                          targetEmployeeNumber:
-                                            String(personID) || '#all-users',
-                                          targetEmployeeName:
-                                            employeeName || null,
-                                          targetUsername:
-                                            selectedEmployee?.username || null,
-                                          periodStart: getPrintPeriodDates().startDate,
-                                          periodEnd: getPrintPeriodDates().endDate,
-                                          monthLabel: `${buildAuditPeriodLabel({
-                                            selectedMonth,
-                                            monthNames: monthsShort,
-                                            selectedYear,
-                                            startDate,
-                                            endDate,
-                                          })}${printQuincena !== 'full' ? ` · ${printPeriodCaption}` : ''}`,
-                                          auditEvent: 'dtr_overall_download',
-                                        });
-                                      } catch (e) {
-                                        console.error('Audit log failed', e);
-                                      }
-                                      downloadPDF();
-                                    }}
+                                    // Audited in runPendingDtrOutput once the PDF was saved
+                                    onClick={downloadPDF}
                                     sx={{
                                       height: 32,
                                       fontSize: '0.75rem',
@@ -8697,6 +8725,7 @@ const DailyTimeRecordFaculty = ({
             <AttendanceModification
               key={`mod-drawer-${personID || 'none'}-${startDate || ''}-${endDate || ''}-r${attendanceRevision}`}
               embedded
+              auditSource="Daily Time Record (Overall)"
               onClose={() => closeHubDrawer({ bumpRevision: false, refetchRecords: true })}
               onRecordsSaved={() => {
                 void refreshHubAfterDrawerChange({ bumpRevision: true, refetchRecords: true });
@@ -8734,6 +8763,7 @@ const DailyTimeRecordFaculty = ({
             <OfficialTimeForm
               key={`ot-drawer-${personID || 'none'}-${startDate || ''}-${endDate || ''}-r${attendanceRevision}`}
               embedded
+              auditSource="Daily Time Record (Overall)"
               onClose={() =>
                 closeHubDrawer({ bumpRevision: true, refetchRecords: true })
               }
