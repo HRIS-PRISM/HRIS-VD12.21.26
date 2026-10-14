@@ -1274,7 +1274,10 @@ router.get("/employees", requireAdmin, (req, res) => {
 // ============================================
 // LEAVE TABLE
 // ============================================
-router.get("/leave_table", requireAdmin, (req, res) => {
+// Read-only list of leave types: every signed-in user needs it (employees pick a
+// leave type when filing and see it in their leave table). Adding / editing /
+// deleting leave types below stays admin-only.
+router.get("/leave_table", (req, res) => {
   db.query("SELECT * FROM leave_table ORDER BY leave_code", (err, results) => {
     if (err)
       return res.status(500).json({ error: "Failed to fetch leave types" });
@@ -1309,6 +1312,15 @@ router.post("/leave_table", requireAdmin, (req, res) => {
           "leave_table",
           null,
           null,
+          {
+            description: err.code === "ER_DUP_ENTRY"
+              ? `Could not add leave type "${leave_code}": the code already exists`
+              : `Could not add leave type "${leave_code}"`,
+            outcome: "failed",
+            error_message: err.code === "ER_DUP_ENTRY"
+              ? "A leave type with this code already exists."
+              : String(err.sqlMessage || err.message || "").slice(0, 300),
+          },
         );
         if (err.code === "ER_DUP_ENTRY") {
           return res

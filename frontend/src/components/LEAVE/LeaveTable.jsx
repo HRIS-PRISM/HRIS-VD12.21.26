@@ -183,6 +183,7 @@ const LeaveTable = () => {
   const [pageLoading, setPageLoading] = useState(true);
   const [successOpen, setSuccessOpen] = useState(false);
   const [successAction, setSuccessAction] = useState("");
+  const [addError, setAddError] = useState("");
 
   useEffect(() => { fetchLeaveTypes(); }, []);
 
@@ -196,6 +197,13 @@ const LeaveTable = () => {
 
   const handleAdd = async () => {
     if (!newLeaveType.leave_code || !newLeaveType.leave_description) return;
+    // Codes are unique regardless of case ("vl" clashes with "VL")
+    const code = newLeaveType.leave_code.trim().toUpperCase();
+    if (leaveTypes.some((lt) => String(lt.leave_code || '').trim().toUpperCase() === code)) {
+      setAddError(`Leave code "${code}" already exists.`);
+      return;
+    }
+    setAddError("");
     setLoading(true);
     try {
       const payload = Object.fromEntries(Object.entries(newLeaveType).filter(([, v]) => v !== ""));
@@ -203,7 +211,11 @@ const LeaveTable = () => {
       setNewLeaveType({ leave_description: "", leave_code: "", leave_hours: "", gender_restriction: "" });
       fetchLeaveTypes();
       setTimeout(() => { setLoading(false); setSuccessAction("adding"); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000); }, 300);
-    } catch (e) { console.error(e); setLoading(false); }
+    } catch (e) {
+      console.error(e);
+      setLoading(false);
+      setAddError(e.response?.data?.error || "Failed to add the leave type. Please try again.");
+    }
   };
 
   const handleUpdate = async () => {
@@ -292,8 +304,8 @@ const LeaveTable = () => {
             <Grid container spacing={2} alignItems="flex-end">
               <Grid item xs={12} sm={6} md={2}>
                 <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: T.accent, mb: 0.75 }}>Leave Code <Box component="span" sx={{ color: "#c62828" }}>*</Box></Typography>
-                <FieldInput value={newLeaveType.leave_code} onChange={(e) => setNewLeaveType({ ...newLeaveType, leave_code: e.target.value.toUpperCase() })} fullWidth size="small" placeholder="e.g. VL, SL" inputProps={{ maxLength: 6 }} />
-                <Typography sx={{ fontSize: "0.68rem", color: T.faint, mt: 0.4 }}>2–6 uppercase letters</Typography>
+                <FieldInput value={newLeaveType.leave_code} onChange={(e) => { setNewLeaveType({ ...newLeaveType, leave_code: e.target.value.toUpperCase() }); setAddError(""); }} fullWidth size="small" placeholder="e.g. VL, SL" inputProps={{ maxLength: 6 }} error={!!addError} />
+                <Typography sx={{ fontSize: "0.68rem", color: addError ? "#c62828" : T.faint, fontWeight: addError ? 600 : 400, mt: 0.4 }}>{addError || "2–6 uppercase letters"}</Typography>
               </Grid>
               <Grid item xs={12} sm={6} md={3.5}>
                 <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: T.accent, mb: 0.75 }}>Leave Name <Box component="span" sx={{ color: "#c62828" }}>*</Box></Typography>
