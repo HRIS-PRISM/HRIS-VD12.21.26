@@ -289,6 +289,8 @@ const PayrollProcess = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [openModal, setOpenModal] = useState(false);
   const [editRow, setEditRow] = useState(null);
+  /** editRow as it was when the Edit dialog opened (for the audit: which fields the user changed). */
+  const editRowOriginalRef = useRef(null);
   const [editModalContext, setEditModalContext] = useState('FULL_VIEW');
   const [isPayrollProcessed, setIsPayrollProcessed] = useState(false);
   const [finalizedPayroll, setFinalizedPayroll] = useState([]);
@@ -1006,6 +1008,8 @@ const PayrollProcess = () => {
   };
   const handleEdit = (rowId, contextView = activePayrollView) => {
     const row = computedRows.find((item) => item.id === rowId);
+    // Row as opened — on save, the fields that differ from it are what the user edited
+    editRowOriginalRef.current = row ? { ...row } : null;
     setEditRow(row);
     setEditModalContext(contextView || 'FULL_VIEW');
     setOpenModal(true);
@@ -1070,9 +1074,23 @@ const PayrollProcess = () => {
         pay2ndCompute: parseFloat(c.pay2ndCompute) || 0,
         rtIns: parseFloat(c.rtIns) || 0,
       };
+      // Fields the user actually changed in the dialog; everything else the
+      // server sees change was recalculated (totals, net pay, …)
+      const original = editRowOriginalRef.current || {};
+      const sameValue = (a, b) => {
+        const na = Number(stripNumericFormatting(a));
+        const nb = Number(stripNumericFormatting(b));
+        if (a !== '' && b !== '' && a != null && b != null && Number.isFinite(na) && Number.isFinite(nb)) {
+          return Math.abs(na - nb) < 0.005;
+        }
+        return String(a ?? '').trim() === String(b ?? '').trim();
+      };
+      const auditEditedFields = Object.keys(editRow || {}).filter(
+        (k) => !k.startsWith('_') && !sameValue(editRow[k], original[k]),
+      );
       await axios.put(
         `${API_BASE_URL}/PayrollRoute/payroll-with-remittance/${editRow.employeeNumber}/${editRow.startDate}/${editRow.endDate}`,
-        updatedRow,
+        { ...updatedRow, auditEditedFields },
         getAuthHeaders(),
       );
       setOpenModal(false);

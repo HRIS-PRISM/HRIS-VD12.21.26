@@ -43,6 +43,7 @@ import {
 import DTRTemplate from './DTRTemplate';
 import { DTRPrintStyles, printDtrHtml, downloadDtrHtml } from './DailyTimeRecordPrintable';
 import { fetchEmployeeDisplayName, formatDtrPdfFileName } from '../../utils/dtrFormatHelpers';
+import { logOwnRecordAction, OWN_RECORD_PAGES } from '../../utils/moduleEmployeeSearchAudit';
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 
@@ -188,6 +189,8 @@ const DailyTimeRecordOvertime = () => {
   const isRestoringRef = useRef(false);
   const formatTimeRef = useRef(null);
   const fetchRequestSeqRef = useRef(0);
+  // Audit once per period viewed — not on socket-driven reloads of the same period
+  const lastAuditedPeriodRef = useRef('');
 
   // ── Loading states ──────────────────────────────────────────────────────────
   const [monthLoading, setMonthLoading] = useState(false);
@@ -334,6 +337,18 @@ const DailyTimeRecordOvertime = () => {
       const overtimeRecords = data.filter(
         (r) => r.specialType === 'OVERTIME' && (r.specialTimeIN || r.specialTimeOUT),
       );
+      const periodKey = `${personID}|${startDate}|${endDate}`;
+      if (lastAuditedPeriodRef.current !== periodKey) {
+        lastAuditedPeriodRef.current = periodKey;
+        logOwnRecordAction({
+          page: OWN_RECORD_PAGES.DTR_OVERTIME,
+          action: 'view',
+          personID,
+          periodStart: startDate,
+          periodEnd: endDate,
+          recordsCount: overtimeRecords.length,
+        });
+      }
       if (data.length > 0) {
         stopObserver();
         setRecords(overtimeRecords);
@@ -506,6 +521,14 @@ const DailyTimeRecordOvertime = () => {
     await printDtrHtml(dtrRef.current, {
       title: resolveSinglePdfName().replace(/\.pdf$/i, ''),
     });
+    logOwnRecordAction({
+      page: OWN_RECORD_PAGES.DTR_OVERTIME,
+      action: 'print',
+      personID,
+      periodStart: startDate,
+      periodEnd: endDate,
+      recordsCount: records.length,
+    });
   };
 
   const downloadPDF = async () => {
@@ -516,6 +539,15 @@ const DailyTimeRecordOvertime = () => {
     setSinglePrintStatus('Preparing PDF download…');
     try {
       await downloadDtrHtml(dtrRef.current, resolveSinglePdfName());
+      logOwnRecordAction({
+        page: OWN_RECORD_PAGES.DTR_OVERTIME,
+        action: 'download',
+        format: 'pdf',
+        personID,
+        periodStart: startDate,
+        periodEnd: endDate,
+        recordsCount: records.length,
+      });
     } catch (error) {
       console.error('Error downloading DTR PDF:', error);
       setSnackbar({

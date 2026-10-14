@@ -118,7 +118,8 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    // X-Audit-Source: the page a panel was opened from (written into audit entries)
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Audit-Source'],
     exposedHeaders: [
       'Content-Type',
       'Authorization',

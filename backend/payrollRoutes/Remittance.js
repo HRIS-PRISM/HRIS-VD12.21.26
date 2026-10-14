@@ -17,6 +17,72 @@ const remittanceAuditRow = (body) => ({
   ...Object.fromEntries(REMITTANCE_FIELDS.map((f) => [f, body[f] || 0])),
 });
 
+/** Names as people read them on the Remittances page. */
+const REMITTANCE_LABELS = {
+  employeeNumber: 'Employee number',
+  liquidatingCash: 'Liquidating cash',
+  gsisSalaryLoan: 'GSIS salary loan',
+  gsisPolicyLoan: 'GSIS policy loan',
+  gfal: 'GFAL',
+  gsisArrears: 'GSIS arrears',
+  cpl: 'CPL',
+  mpl: 'MPL',
+  mplLite: 'MPL Lite',
+  emergencyLoan: 'Emergency loan',
+  nbc594: 'NBC 594',
+  increment: 'Increment',
+  sss: 'SSS',
+  pagibig: 'Pag-IBIG',
+  pagibigFundCont: 'Pag-IBIG fund contribution',
+  pagibig2: 'Pag-IBIG 2',
+  multiPurpLoan: 'Multi-purpose loan',
+  landbankSalaryLoan: 'Landbank salary loan',
+  earistCreditCoop: 'EARIST credit coop',
+  feu: 'FEU',
+  gsl: 'GSL',
+  rel: 'REL',
+  gbk: 'GBK',
+};
+
+/** 'a' · 'a and b' · 'a, b and c' */
+const joinNames = (items) =>
+  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+/**
+ * Remittance audit with only the deductions that really changed (blank and 0
+ * are the same) and a sentence naming them:
+ *   "Updated the GSIS policy loan in the remittance of Aquino, John Bryan R."
+ */
+const remittanceAudit = (operation, before, after, employeeName) => {
+  const audit = auditDiff(operation, before, after, { labels: REMITTANCE_LABELS });
+  const names = audit.changes
+    .filter((c) => c.field !== 'employeeNumber')
+    .map((c) => (/^[A-Z]{2,}/.test(c.label) ? c.label : c.label.toLowerCase()));
+  const whose = employeeName ? ` of ${employeeName}` : '';
+  if (operation === 'create') {
+    audit.description = `Added the remittance deductions${whose}${names.length ? ` (${joinNames(names)})` : ''}`;
+  } else if (operation === 'delete') {
+    audit.description = `Deleted the remittance deductions${whose}`;
+  } else {
+    audit.description = names.length
+      ? `Updated the ${joinNames(names)} in the remittance${whose}`
+      : `Saved the remittance${whose} (no change)`;
+  }
+  return audit;
+};
+
+/** "Last, First Middle" for the audit sentence; null when not found. */
+const fetchEmployeeDisplayName = (employeeNumber) =>
+  new Promise((resolve) => {
+    if (!employeeNumber) return resolve(null);
+    db.query(
+      `SELECT CONCAT_WS(', ', lastName, CONCAT_WS(' ', firstName, middleName, nameExtension)) AS n
+         FROM person_table WHERE agencyEmployeeNum = ? LIMIT 1`,
+      [employeeNumber],
+      (err, rows) => resolve(err ? null : String(rows?.[0]?.n || '').trim() || null),
+    );
+  });
+
 const getFullNameSQL = () => {
   return `CONCAT_WS(' ',
     p.firstName,
@@ -460,8 +526,9 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
         }
 
         try {
-          logAudit(req.user, 'Insert', 'remittance_table', result.insertId, employeeNumber,
-            auditDiff('create', null, remittanceAuditRow(req.body)));
+          fetchEmployeeDisplayName(employeeNumber).then((nm) =>
+            logAudit(req.user, 'Created remittance', 'remittance_table', result.insertId, employeeNumber,
+              remittanceAudit('create', null, remittanceAuditRow(req.body), nm)));
         } catch (e) {
           console.error('Audit log error:', e);
         }
@@ -617,8 +684,9 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (r
         }
 
         try {
-          logAudit(req.user, 'Update', 'remittance_table', id, employeeNumber,
-            auditDiff('update', before, remittanceAuditRow(req.body)));
+          fetchEmployeeDisplayName(employeeNumber).then((nm) =>
+            logAudit(req.user, 'Updated remittance', 'remittance_table', id, employeeNumber,
+              remittanceAudit('update', before, remittanceAuditRow(req.body), nm)));
         } catch (e) {
           console.error('Audit log error:', e);
         }
@@ -656,8 +724,9 @@ router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, async
     }
 
     try {
-      logAudit(req.user, 'Delete', 'remittance_table', id, before?.employeeNumber || null,
-        auditDiff('delete', before, null));
+      fetchEmployeeDisplayName(before?.employeeNumber).then((nm) =>
+        logAudit(req.user, 'Deleted remittance', 'remittance_table', id, before?.employeeNumber || null,
+          remittanceAudit('delete', before, null, nm)));
     } catch (e) {
       console.error('Audit log error:', e);
     }
