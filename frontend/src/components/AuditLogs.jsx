@@ -41,6 +41,8 @@ import {
   Visibility as VisibilityIcon,
   VisibilityOff as VisibilityOffIcon,
   Warning,
+  AdminPanelSettings,
+  PersonOutline,
 } from '@mui/icons-material';
 import { getUserInfo } from '../utils/auth';
 import usePageAccess from '../hooks/usePageAccess';
@@ -160,6 +162,18 @@ const formatTimestamp = (ts) => {
   const { date, time } = formatTimestampParts(ts);
   return time ? `${date} · ${time}` : date;
 };
+
+/** Account role of the person who did the action (same labels as the Admin Action Trail). */
+const roleLabel = (role) => {
+  const r = String(role || '').toLowerCase();
+  if (r === 'superadmin') return 'Superadmin';
+  if (r === 'administrator' || r === 'admin') return 'Administrator';
+  if (r === 'technical') return 'Technical';
+  if (r === 'staff') return 'Employee';
+  return role || '—';
+};
+const isAdminRoleName = (role) =>
+  ['superadmin', 'administrator', 'admin', 'technical'].includes(String(role || '').toLowerCase());
 
 const formatModuleName = (tableName) => {
   if (!tableName) return '—';
@@ -282,6 +296,8 @@ const AuditLogs = () => {
   const [dateFilter, setDateFilter] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('');
   const [resultFilter, setResultFilter] = useState('');
+  /** '' = everyone except Technical (developer accounts show only when picked) */
+  const [roleFilter, setRoleFilter] = useState('');
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(true);
@@ -479,7 +495,7 @@ const AuditLogs = () => {
     const handleNewAuditLog = (newLog) => {
       if (!shouldShowAuditLogEntry(newLog)) return;
       setAuditLogs((prev) => {
-        if (prev.some((l) => l.id === newLog.id)) return prev;
+        if (prev.some((l) => (l.logID ?? l.id) === (newLog.logID ?? newLog.id))) return prev;
         const filled = fillNamesFromLoaded(newLog, prev);
         return [{ ...filled, targetName: auditTargetName(filled) }, ...prev];
       });
@@ -497,7 +513,7 @@ const AuditLogs = () => {
 
   useEffect(() => {
     setPage(0);
-  }, [actionFilter, moduleFilter, dateFilter, employeeFilter, resultFilter]);
+  }, [actionFilter, moduleFilter, dateFilter, employeeFilter, resultFilter, roleFilter]);
 
   const uniqueActions = useMemo(
     () =>
@@ -572,10 +588,26 @@ const AuditLogs = () => {
       filtered = filtered.filter((log) => auditOutcome(log) === resultFilter);
     }
 
+    // Technical accounts are developers': their rows show only when Technical is picked
+    {
+      const roleOf = (log) => String(log.actor_role || '').toLowerCase();
+      if (roleFilter === 'technical') {
+        filtered = filtered.filter((log) => roleOf(log) === 'technical');
+      } else {
+        filtered = filtered.filter((log) => roleOf(log) !== 'technical');
+        if (roleFilter === 'administrator') {
+          // "admin" and "administrator" are the same role under different names
+          filtered = filtered.filter((log) => ['administrator', 'admin'].includes(roleOf(log)));
+        } else if (roleFilter) {
+          filtered = filtered.filter((log) => roleOf(log) === roleFilter);
+        }
+      }
+    }
+
     filtered.sort((a, b) => {
       const dateA = new Date(a.timestamp || 0);
       const dateB = new Date(b.timestamp || 0);
-      return dateB - dateA;
+      return dateB - dateA || (Number(b.logID ?? b.id) || 0) - (Number(a.logID ?? a.id) || 0);
     });
 
     return filtered;
@@ -588,6 +620,7 @@ const AuditLogs = () => {
     moduleFilter,
     dateFilter,
     resultFilter,
+    roleFilter,
   ]);
 
   const pagedLogs = useMemo(() => {
@@ -645,6 +678,7 @@ const AuditLogs = () => {
       if (actionFilter) filterParts.push(`Action: ${actionFilter}`);
       if (moduleFilter) filterParts.push(`Module: ${formatModuleName(moduleFilter)}`);
       if (resultFilter) filterParts.push(`Result: ${resultFilter}`);
+      if (roleFilter) filterParts.push(`Role: ${roleLabel(roleFilter)}`);
       if (dateFilter) filterParts.push(`Date: ${dateFilter}`);
 
       downloadStyledExcel({
@@ -662,6 +696,7 @@ const AuditLogs = () => {
           { key: 'when', header: 'When', width: 130, kind: 'mono' },
           { key: 'employeeName', header: 'Employee', width: 160 },
           { key: 'employeeNumber', header: 'Employee No.', width: 110, kind: 'mono' },
+          { key: 'role', header: 'Role', width: 110 },
           { key: 'action', header: 'Action', width: 120, kind: 'action' },
           { key: 'module', header: 'Module', width: 150 },
           { key: 'targetName', header: 'Target', width: 150 },
@@ -677,6 +712,7 @@ const AuditLogs = () => {
           when: formatTimestamp(log.timestamp || log.created_at),
           employeeName: log.actorName || '—',
           employeeNumber: log.employeeNumber || '—',
+          role: roleLabel(log.actor_role),
           action: actionBadgeLabel(log),
           module: formatModuleName(log.table_name),
           targetName: log.targetName || '—',
@@ -1243,6 +1279,20 @@ const AuditLogs = () => {
               <MenuItem value="denied">Access denied</MenuItem>
             </FieldInput>
             <FieldInput
+              select
+              SelectProps={{ displayEmpty: true }}
+              size="small"
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              sx={{ minWidth: 130, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
+            >
+              <MenuItem value="">All Roles</MenuItem>
+              <MenuItem value="superadmin">Superadmin</MenuItem>
+              <MenuItem value="administrator">Administrator</MenuItem>
+              <MenuItem value="staff">Employee</MenuItem>
+              <MenuItem value="technical">Technical</MenuItem>
+            </FieldInput>
+            <FieldInput
               type="date"
               size="small"
               value={dateFilter}
@@ -1287,12 +1337,13 @@ const AuditLogs = () => {
                   <TableRow>
                     {[
                       { label: 'When', w: '9%' },
-                      { label: 'Employee', w: '13%' },
+                      { label: 'Employee', w: '12%' },
+                      { label: 'Role', w: '9%' },
                       { label: 'Action', w: '9%' },
-                      { label: 'Module', w: '11%' },
-                      { label: 'Target', w: '13%' },
-                      { label: 'Changes', w: '19%' },
-                      { label: 'Description', w: '26%' },
+                      { label: 'Module', w: '10%' },
+                      { label: 'Target', w: '12%' },
+                      { label: 'Changes', w: '17%' },
+                      { label: 'Description', w: '22%' },
                     ].map((h) => (
                       <TableCell key={h.label} sx={{ ...headCellSx, width: h.w }}>
                         {h.label}
@@ -1303,7 +1354,7 @@ const AuditLogs = () => {
                 <TableBody>
                   {pagedLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} align="center" sx={{ py: 8 }}>
+                      <TableCell colSpan={8} align="center" sx={{ py: 8 }}>
                         <History
                           sx={{
                             fontSize: 40,
@@ -1339,7 +1390,7 @@ const AuditLogs = () => {
                       );
                       return (
                         <TableRow
-                          key={log.id || `${log.timestamp}-${log.employeeNumber}`}
+                          key={log.logID ?? log.id ?? `${log.timestamp}-${log.employeeNumber}`}
                           sx={{
                             '&:nth-of-type(even)': { bgcolor: T.rowOdd },
                             '&:hover': { bgcolor: T.rowHover },
@@ -1397,6 +1448,36 @@ const AuditLogs = () => {
                             >
                               #{log.employeeNumber || '—'}
                             </Typography>
+                          </TableCell>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            {log.actor_role ? (
+                              <Chip
+                                size="small"
+                                icon={
+                                  isAdminRoleName(log.actor_role) ? (
+                                    <AdminPanelSettings sx={{ fontSize: '13px !important' }} />
+                                  ) : (
+                                    <PersonOutline sx={{ fontSize: '13px !important' }} />
+                                  )
+                                }
+                                label={roleLabel(log.actor_role)}
+                                sx={{
+                                  height: 22,
+                                  fontSize: '0.65rem',
+                                  fontWeight: 700,
+                                  bgcolor: alpha(T.accent, 0.08),
+                                  color: T.accent,
+                                  border: `1px solid ${alpha(T.accent, 0.15)}`,
+                                  maxWidth: '100%',
+                                  '& .MuiChip-label': {
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  },
+                                }}
+                              />
+                            ) : (
+                              <Typography sx={{ fontSize: '0.75rem', color: T.faint }}>—</Typography>
+                            )}
                           </TableCell>
                           <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
                             <Tooltip title={String(log.action || '')} placement="top">

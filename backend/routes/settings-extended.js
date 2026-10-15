@@ -1,9 +1,34 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, logAudit, requireSelfOrAdmin } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
 const { notifyContactThreadChanged } = require('../socket/socketService');
+
+// ── Audit Logs ───────────────────────────────────────────────────────────────
+// Plain entries for Settings changes ("Updated FAQ", "Turned off two-factor
+// authentication", …) instead of the generic request capture. Long text (HTML
+// content) is shortened to plain text so the trail stays readable.
+const clipText = (v, n = 200) => {
+  if (v === undefined || v === null || v === '') return null;
+  const t = String(v).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n)}…` : t;
+};
+const settingsAudit = (req, action, module, recordId, details = {}, target = null) => {
+  try {
+    logAudit(req.user, action, module, recordId ?? null, target, details);
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+};
+/** before/after rows → audit "changes" for the fields that changed (or were set). */
+const fieldChanges = (before, after, labels) =>
+  Object.entries(labels)
+    .filter(([key]) => after[key] !== undefined)
+    .map(([key, label]) => ({ field: key, label, old: clipText(before?.[key]), new: clipText(after[key]) }))
+    .filter((c) => c.old !== c.new);
+const FAQ_FIELDS = { question: 'Question', answer: 'Answer', category: 'Category', display_order: 'Order', is_active: 'Active' };
+const POLICY_FIELDS = { title: 'Title', content: 'Content', category: 'Category', display_order: 'Order', is_active: 'Active' };
 
 // ============================================
 // FAQs ROUTES
@@ -72,6 +97,11 @@ router.post('/api/faqs', authenticateToken, (req, res) => {
         console.error('Error creating FAQ:', err);
         return res.status(500).json({ error: 'Failed to create FAQ' });
       }
+      settingsAudit(req, 'Created FAQ', 'FAQs', result.insertId, {
+        operation: 'create',
+        item: clipText(question, 120),
+        changes: fieldChanges(null, { question, answer, category: category || 'general' }, FAQ_FIELDS),
+      });
       res.status(201).json({ id: result.insertId, message: 'FAQ created successfully' });
     }
   );
@@ -119,12 +149,20 @@ router.put('/api/faqs/:id', authenticateToken, (req, res) => {
 
   const query = `UPDATE faqs SET ${updates.join(', ')} WHERE id = ?`;
 
+  db.query('SELECT * FROM faqs WHERE id = ?', [id], (beforeErr, beforeRows) => {
+  const before = !beforeErr && beforeRows?.[0] ? beforeRows[0] : null;
   db.query(query, params, (err) => {
     if (err) {
       console.error('Error updating FAQ:', err);
       return res.status(500).json({ error: 'Failed to update FAQ' });
     }
+    settingsAudit(req, 'Updated FAQ', 'FAQs', id, {
+      operation: 'update',
+      item: clipText(before?.question || question, 120),
+      changes: fieldChanges(before, { question, answer, category, display_order, is_active }, FAQ_FIELDS),
+    });
     res.json({ message: 'FAQ updated successfully' });
+  });
   });
 });
 
@@ -136,12 +174,20 @@ router.delete('/api/faqs/:id', authenticateToken, (req, res) => {
   }
 
   const { id } = req.params;
+  db.query('SELECT question FROM faqs WHERE id = ?', [id], (beforeErr, beforeRows) => {
+  const question = !beforeErr && beforeRows?.[0] ? beforeRows[0].question : null;
   db.query('DELETE FROM faqs WHERE id = ?', [id], (err) => {
     if (err) {
       console.error('Error deleting FAQ:', err);
       return res.status(500).json({ error: 'Failed to delete FAQ' });
     }
+    settingsAudit(req, 'Deleted FAQ', 'FAQs', id, {
+      operation: 'delete',
+      item: clipText(question, 120),
+      changes: [{ field: 'question', label: 'Question', old: clipText(question), new: null }],
+    });
     res.json({ message: 'FAQ deleted successfully' });
+  });
   });
 });
 
@@ -176,7 +222,9 @@ router.get('/api/user-preferences/:employeeNumber', (req, res) => {
 });
 
 // PUT update user preferences
-router.put('/api/user-preferences/:employeeNumber', authenticateToken, (req, res) => {
+// Only the account owner (or an admin) may change it — before, any signed-in
+// account could switch two-factor authentication for anyone.
+router.put('/api/user-preferences/:employeeNumber', authenticateToken, requireSelfOrAdmin('employeeNumber'), (req, res) => {
   const { employeeNumber } = req.params;
   const { enable_mfa } = req.body;
 
@@ -190,6 +238,27 @@ router.put('/api/user-preferences/:employeeNumber', authenticateToken, (req, res
         return res.status(500).json({ error: 'Database error' });
       }
 
+      // Two-factor authentication on / off (no saved row = on by default)
+      const logMfaChange = () => {
+        if (enable_mfa === undefined) return;
+        const was = results.length ? Boolean(Number(results[0].enable_mfa)) : true;
+        const now = Boolean(enable_mfa);
+        if (was === now) return;
+        const own = String(req.user?.employeeNumber || '').trim() === String(employeeNumber).trim();
+        settingsAudit(
+          req,
+          `Turned ${now ? 'on' : 'off'} two-factor authentication${own ? '' : ` for #${employeeNumber}`}`,
+          'Account Settings',
+          null,
+          {
+            audit_event: 'security',
+            operation: 'update',
+            changes: [{ field: 'enable_mfa', label: 'Two-factor authentication', old: was ? 'On' : 'Off', new: now ? 'On' : 'Off' }],
+          },
+          String(employeeNumber),
+        );
+      };
+
       if (results.length === 0) {
         // Insert new preferences
         db.query(
@@ -200,6 +269,7 @@ router.put('/api/user-preferences/:employeeNumber', authenticateToken, (req, res
               console.error('Error creating user preferences:', err);
               return res.status(500).json({ error: 'Failed to create preferences' });
             }
+            logMfaChange();
             res.json({ message: 'Preferences updated successfully' });
           }
         );
@@ -227,6 +297,7 @@ router.put('/api/user-preferences/:employeeNumber', authenticateToken, (req, res
               console.error('Error updating user preferences:', err);
               return res.status(500).json({ error: 'Failed to update preferences' });
             }
+            logMfaChange();
             res.json({ message: 'Preferences updated successfully' });
           }
         );
@@ -290,6 +361,10 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
             console.error('Error creating About Us:', err);
             return res.status(500).json({ error: 'Failed to create About Us' });
           }
+          settingsAudit(req, 'Updated About Us', 'About Us', result.insertId, {
+            operation: 'create',
+            changes: fieldChanges(null, { title, version: version || null, content }, { title: 'Title', version: 'Version', content: 'Content' }),
+          });
           res.json({ id: result.insertId, message: 'About Us created successfully' });
         }
       );
@@ -304,6 +379,10 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
             console.error('Error updating About Us:', err);
             return res.status(500).json({ error: 'Failed to update About Us' });
           }
+          settingsAudit(req, 'Updated About Us', 'About Us', id, {
+            operation: 'update',
+            changes: fieldChanges(results[0], { title, version: version || null, content }, { title: 'Title', version: 'Version', content: 'Content' }),
+          });
           res.json({ message: 'About Us updated successfully' });
         }
       );
@@ -347,6 +426,16 @@ router.post('/api/contact-us', authenticateToken, upload.single('attachment'), (
       notifyContactThreadChanged('created', {
         contactId,
         employeeNumber,
+      });
+
+      settingsAudit(req, 'Submitted support ticket', 'Contact Support', contactId, {
+        operation: 'create',
+        item: clipText(subject, 120),
+        changes: fieldChanges(
+          null,
+          { subject, message, attachment: req.file ? req.file.originalname : undefined },
+          { subject: 'Subject', message: 'Message', attachment: 'Attachment' },
+        ),
       });
 
       // Send response immediately (don't wait for notifications)
@@ -693,6 +782,21 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
           employeeNumber: owner,
         });
 
+        settingsAudit(
+          req,
+          isAdmin ? `Replied to support ticket #${id}` : `Sent a message on support ticket #${id}`,
+          'Contact Support',
+          id,
+          {
+            operation: 'create',
+            changes: [
+              ...(message ? [{ field: 'message', label: 'Message', old: null, new: clipText(message) }] : []),
+              ...(req.file ? [{ field: 'attachment', label: 'Attachment', old: null, new: req.file.originalname }] : []),
+              ...(nextStatus !== currentStatus ? [{ field: 'status', label: 'Status', old: currentStatus, new: nextStatus }] : []),
+            ],
+          },
+          owner ? String(owner) : null,
+        );
         res.status(201).json({ id: result.insertId, message: 'Message sent' });
       },
     );
@@ -813,6 +917,13 @@ router.post('/api/contact-us/:id/feedback', authenticateToken, upload.single('at
               employeeNumber: owner,
             });
 
+            settingsAudit(req, `Sent feedback on support ticket #${id}`, 'Contact Support', id, {
+              operation: 'create',
+              changes: [
+                ...(safeRating != null && !Number.isNaN(safeRating) ? [{ field: 'rating', label: 'Rating', old: null, new: String(safeRating) }] : []),
+                ...(message ? [{ field: 'message', label: 'Feedback', old: null, new: clipText(message) }] : []),
+              ],
+            });
             res.status(201).json({ id: result.insertId, message: 'Feedback sent' });
           },
         );
@@ -852,7 +963,7 @@ router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
   const query = `UPDATE contact_us SET ${updates.join(', ')} WHERE id = ?`;
 
   // First, get the contact message to find the submitter
-  db.query('SELECT employee_number, name, email FROM contact_us WHERE id = ?', [id], (fetchErr, contactResults) => {
+  db.query('SELECT employee_number, name, email, status, admin_notes FROM contact_us WHERE id = ?', [id], (fetchErr, contactResults) => {
     if (fetchErr) {
       console.error('Error fetching contact message:', fetchErr);
       return res.status(500).json({ error: 'Failed to fetch contact message' });
@@ -958,6 +1069,10 @@ router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
         }
       }
 
+      settingsAudit(req, `Updated support ticket #${id}`, 'Contact Support', id, {
+        operation: 'update',
+        changes: fieldChanges(contactMessage, { status, admin_notes }, { status: 'Status', admin_notes: 'Admin notes' }),
+      }, submitterEmployeeNumber ? String(submitterEmployeeNumber) : null);
       res.json({ message: 'Contact message updated successfully' });
     });
   });
@@ -971,12 +1086,19 @@ router.delete('/api/contact-us/:id', authenticateToken, (req, res) => {
   }
 
   const { id } = req.params;
+  db.query('SELECT subject, employee_number FROM contact_us WHERE id = ?', [id], (beforeErr, beforeRows) => {
+  const ticket = !beforeErr && beforeRows?.[0] ? beforeRows[0] : null;
   db.query('DELETE FROM contact_us WHERE id = ?', [id], (err) => {
     if (err) {
       console.error('Error deleting contact message:', err);
       return res.status(500).json({ error: 'Failed to delete contact message' });
     }
+    settingsAudit(req, `Deleted support ticket #${id}`, 'Contact Support', id, {
+      operation: 'delete',
+      item: clipText(ticket?.subject, 120),
+    }, ticket?.employee_number ? String(ticket.employee_number) : null);
     res.json({ message: 'Contact message deleted successfully' });
+  });
   });
 });
 
@@ -1096,6 +1218,12 @@ router.post('/api/policies', authenticateToken, (req, res) => {
         return res.status(500).json({ error: 'Failed to create policy' });
       }
       
+      settingsAudit(req, 'Created policy', 'Policies', result.insertId, {
+        operation: 'create',
+        item: clipText(title, 120),
+        changes: fieldChanges(null, { title, content, category: category || 'general' }, POLICY_FIELDS),
+      });
+
       try {
         // Generate version for the new policy
         const version = await generateVersion(category || 'general', result.insertId);
@@ -1159,11 +1287,18 @@ router.put('/api/policies/:id', authenticateToken, (req, res) => {
 
   const query = `UPDATE policies SET ${updates.join(', ')} WHERE id = ?`;
 
+  db.query('SELECT * FROM policies WHERE id = ?', [id], (beforeErr, beforeRows) => {
+  const before = !beforeErr && beforeRows?.[0] ? beforeRows[0] : null;
   db.query(query, params, async (err) => {
     if (err) {
       console.error('Error updating policy:', err);
       return res.status(500).json({ error: 'Failed to update policy' });
     }
+    settingsAudit(req, 'Updated policy', 'Policies', id, {
+      operation: 'update',
+      item: clipText(before?.title || title, 120),
+      changes: fieldChanges(before, { title, content, category, display_order, is_active }, POLICY_FIELDS),
+    });
     
     try {
       // Generate new version after update
@@ -1177,6 +1312,7 @@ router.put('/api/policies/:id', authenticateToken, (req, res) => {
       res.json({ message: 'Policy updated successfully' });
     }
   });
+  });
 });
 
 // DELETE policy (admin only)
@@ -1189,7 +1325,7 @@ router.delete('/api/policies/:id', authenticateToken, (req, res) => {
   const { id } = req.params;
   
   // First check if the policy exists
-  const checkQuery = 'SELECT id FROM policies WHERE id = ?';
+  const checkQuery = 'SELECT id, title FROM policies WHERE id = ?';
   db.query(checkQuery, [id], (err, results) => {
     if (err) {
       console.error('Error checking policy:', err);
@@ -1208,6 +1344,11 @@ router.delete('/api/policies/:id', authenticateToken, (req, res) => {
         return res.status(500).json({ error: 'Failed to delete policy' });
       }
       
+      settingsAudit(req, 'Deleted policy', 'Policies', id, {
+        operation: 'delete',
+        item: clipText(results[0].title, 120),
+        changes: [{ field: 'title', label: 'Title', old: clipText(results[0].title), new: null }],
+      });
       res.json({ message: 'Policy deleted successfully' });
     });
   });

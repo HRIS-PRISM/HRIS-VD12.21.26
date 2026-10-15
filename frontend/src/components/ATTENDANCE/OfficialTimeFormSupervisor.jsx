@@ -16,7 +16,10 @@
 // new "Past Periods" side panel doesn't wrap onto a new row.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { pushAuditSource } from "../../utils/axiosSetup";
 import API_BASE_URL from "../../apiConfig";
+import UploadDiscrepancyDialog from "./UploadDiscrepancyDialog";
+import { collectUploadDiscrepancies } from "../../utils/officialTimeUploadDiscrepancies";
 import {
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
@@ -1758,6 +1761,8 @@ const OfficialTimeFormSupervisor = ({
 } = {}) => {
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess("official-time-supervisor");
+  // Entries the backend writes for this page's requests name it as their source
+  useEffect(() => pushAuditSource("Official Time (Supervisor)"), []);
   // [CHANGE L] Role read directly from the JWT, same as DailyTimeRecordSupervisor,
   // so the tech-admin bypass doesn't depend on any async call.
   const userRole = getUserRole();
@@ -1831,6 +1836,14 @@ const OfficialTimeFormSupervisor = ({
 
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
+  // { items, proceed } while the upload discrepancy warning is open
+  const [discrepancyPrompt, setDiscrepancyPrompt] = useState(null);
+  /** Confirm & Upload: list discrepancies first, upload only if the user continues. */
+  const confirmWithDiscrepancyCheck = (result, proceed) => {
+    const items = collectUploadDiscrepancies(result);
+    if (!items.length) return proceed();
+    setDiscrepancyPrompt({ items, proceed });
+  };
   const [warningMessage, setWarningMessage] = useState("");
   const [warningOverlap, setWarningOverlap] = useState(null);
 
@@ -1943,31 +1956,77 @@ const OfficialTimeFormSupervisor = ({
   // unscoped employee-search endpoint per keystroke.
   const [deptEmployees, setDeptEmployees] = useState([]);
   const [deptEmployeesLoading, setDeptEmployeesLoading] = useState(false);
+  // Names for upload previews (see resolveUploadNames). Filled as soon as the list
+  // arrives; the pending load is kept so an early upload can wait for it.
+  const deptNameByIdRef = useRef(new Map());
+  const deptEmployeesLoadRef = useRef(null);
 
-  const fetchDeptEmployees = useCallback(async () => {
-    setDeptEmployeesLoading(true);
-    try {
-      const r = await axios.get(`${API_BASE_URL}/api/supervisor-dtr/employees/me`, getAuthHeaders());
-      const list = (r.data || []).map((emp) => {
-        const name =
-          emp.firstName || emp.lastName
-            ? `${emp.lastName || ""}${emp.lastName && emp.firstName ? ", " : ""}${emp.firstName || ""}${emp.middleName ? ` ${emp.middleName}` : ""}`.trim()
-            : emp.devicePersonName || String(emp.personID);
-        return {
-          employeeNumber: emp.personID,
-          name,
-          department: emp.departmentCode || "",
-        };
-      });
-      setDeptEmployees(list);
-    } catch {
-      setDeptEmployees([]);
-    } finally {
-      setDeptEmployeesLoading(false);
-    }
+  const fetchDeptEmployees = useCallback(() => {
+    const load = (async () => {
+      setDeptEmployeesLoading(true);
+      try {
+        const r = await axios.get(`${API_BASE_URL}/api/supervisor-dtr/employees/me`, getAuthHeaders());
+        const list = (r.data || []).map((emp) => {
+          const name =
+            emp.firstName || emp.lastName
+              ? `${emp.lastName || ""}${emp.lastName && emp.firstName ? ", " : ""}${emp.firstName || ""}${emp.middleName ? ` ${emp.middleName}` : ""}`.trim()
+              : emp.devicePersonName || String(emp.personID);
+          return {
+            employeeNumber: emp.personID,
+            name,
+            department: emp.departmentCode || "",
+          };
+        });
+        setDeptEmployees(list);
+        deptNameByIdRef.current = new Map(list.map((e) => [String(e.employeeNumber), e.name]));
+      } catch {
+        setDeptEmployees([]);
+      } finally {
+        setDeptEmployeesLoading(false);
+      }
+    })();
+    deptEmployeesLoadRef.current = load;
+    return load;
   }, []);
 
   useEffect(() => { fetchDeptEmployees(); }, [fetchDeptEmployees]);
+
+  /**
+   * Names for the rows of an upload preview that had no Name column. A supervisor
+   * can only upload for their own departments (the validate step refuses anyone
+   * else), so the department list covers them; the generic employee search is
+   * admin-only and refused supervisors ("Access denied" in the audit trail).
+   * Admins skip the department scope, so anyone not in the list is looked up
+   * one by one through the admin-allowed single-employee endpoint.
+   */
+  const isAdminUser = ["superadmin", "technical", "administrator"].includes(normalizeRole(userRole));
+  const isAdminUserRef = useRef(isAdminUser);
+  isAdminUserRef.current = isAdminUser;
+  const resolveUploadNames = useCallback(async (ids) => {
+    if (deptEmployeesLoadRef.current) await deptEmployeesLoadRef.current;
+    const namesMap = {};
+    const missing = [];
+    ids.forEach((id) => {
+      const name = deptNameByIdRef.current.get(id);
+      if (name) namesMap[id] = name;
+      else missing.push(id);
+    });
+    await Promise.all(
+      missing.map(async (id) => {
+        if (!isAdminUserRef.current) {
+          namesMap[id] = "—";
+          return;
+        }
+        try {
+          const r = await axios.get(`${API_BASE_URL}/Remittance/employees/${encodeURIComponent(id)}`, getAuthHeaders());
+          namesMap[id] = String(r.data?.name || "").trim() || "—";
+        } catch {
+          namesMap[id] = "—";
+        }
+      }),
+    );
+    return namesMap;
+  }, []);
 
   // ── Department Table options (source of truth for the Department dropdowns) ──
   // [CHANGE E] Fetched from GET /officialtime/departments, which reads
@@ -2249,6 +2308,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
         targetName: emp?.name || String(emp.employeeNumber || id),
         scheduleCount: countUniqueSchedules(res.data),
         hadExisting,
+        auditSource: "Official Time (Supervisor)",
       });
     } catch (err) {
       console.error("Error fetching records:", err);
@@ -2481,20 +2541,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
           .filter((s) => !s.name || !String(s.name).trim())
           .map((s) => String(s.employeeID)),
       )];
-      const namesMap = {};
-      await Promise.all(
-        idsNeedingLookup.map(async (id) => {
-          try {
-            const r = await axios.get(`${API_BASE_URL}/Remittance/employees/search?q=${encodeURIComponent(id)}`, {
-              headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-            });
-            const match = (r.data || []).find((emp) => String(emp.employeeNumber) === id);
-            namesMap[id] = match?.name || "—";
-          } catch {
-            namesMap[id] = "—";
-          }
-        }),
-      );
+      const namesMap = await resolveUploadNames(idsNeedingLookup);
       setAnalyzeEmployeeNames(namesMap);
     } catch (error) {
       const d = error.response?.data || {};
@@ -2503,7 +2550,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
     } finally {
       setAnalyzing(false);
     }
-  }, [file, analyzing, canUploadExcel]);
+  }, [file, analyzing, canUploadExcel, resolveUploadNames]);
 
   const handleConfirmUpload = useCallback(async () => {
     if (!file || confirming || !uploadAcknowledgeChecked || !canUploadExcel) return;
@@ -2568,21 +2615,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
           .filter((s) => !s.name || !String(s.name).trim())
           .map((s) => String(s.employeeID)),
       )];
-      const namesMap = {};
-      await Promise.all(
-        idsNeedingLookup.map(async (id) => {
-          try {
-            const r = await axios.get(
-              `${API_BASE_URL}/Remittance/employees/search?q=${encodeURIComponent(id)}`,
-              { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } },
-            );
-            const match = (r.data || []).find((emp) => String(emp.employeeNumber) === id);
-            namesMap[id] = match?.name || "—";
-          } catch {
-            namesMap[id] = "—";
-          }
-        }),
-      );
+      const namesMap = await resolveUploadNames(idsNeedingLookup);
       setDeptAnalyzeEmployeeNames(namesMap);
     } catch (error) {
       const d = error.response?.data || {};
@@ -2599,7 +2632,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
     } finally {
       setDeptAnalyzing(false);
     }
-  }, [deptFile, deptUploadDepartment, deptAnalyzing, canUploadExcel]);
+  }, [deptFile, deptUploadDepartment, deptAnalyzing, canUploadExcel, resolveUploadNames]);
 
   const handleConfirmDeptUpload = useCallback(async () => {
     if (!deptFile || !deptUploadDepartment || deptConfirming || !deptUploadAcknowledgeChecked) return;
@@ -2662,21 +2695,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
           .filter((s) => !s.name || !String(s.name).trim())
           .map((s) => String(s.employeeID)),
       )];
-      const namesMap = {};
-      await Promise.all(
-        idsNeedingLookup.map(async (id) => {
-          try {
-            const r = await axios.get(
-              `${API_BASE_URL}/Remittance/employees/search?q=${encodeURIComponent(id)}`,
-              { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } },
-            );
-            const match = (r.data || []).find((emp) => String(emp.employeeNumber) === id);
-            namesMap[id] = match?.name || "—";
-          } catch {
-            namesMap[id] = "—";
-          }
-        }),
-      );
+      const namesMap = await resolveUploadNames(idsNeedingLookup);
       setCatAnalyzeEmployeeNames(namesMap);
     } catch (error) {
       const d = error.response?.data || {};
@@ -2693,7 +2712,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
     } finally {
       setCatAnalyzing(false);
     }
-  }, [catFile, catUploadCategory, catAnalyzing]);
+  }, [catFile, catUploadCategory, catAnalyzing, resolveUploadNames]);
 
   const handleConfirmCatUpload = useCallback(async () => {
     if (!catFile || !catUploadCategory || catConfirming || !catUploadAcknowledgeChecked) return;
@@ -4262,6 +4281,13 @@ const handleSelectChangedEmployee = useCallback((emp) => {
           </Dialog>
 
           {/* ── Warning / Error ── */}
+          <UploadDiscrepancyDialog
+            open={!!discrepancyPrompt}
+            items={discrepancyPrompt?.items || []}
+            onCancel={() => setDiscrepancyPrompt(null)}
+            onContinue={() => { const proceed = discrepancyPrompt?.proceed; setDiscrepancyPrompt(null); proceed?.(); }}
+          />
+
           <Dialog open={showWarningModal} onClose={() => { setShowWarningModal(false); setWarningOverlap(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
@@ -4534,7 +4560,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                 {analyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {analyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmUpload} disabled={confirming || !uploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(analyzeResult, handleConfirmUpload)} disabled={confirming || !uploadAcknowledgeChecked}
                   startIcon={confirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4663,7 +4689,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                 {deptAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {deptAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmDeptUpload} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(deptAnalyzeResult, handleConfirmDeptUpload)} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
                   startIcon={deptConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4800,7 +4826,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                 {catAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {catAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmCatUpload} disabled={catConfirming || !catUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(catAnalyzeResult, handleConfirmCatUpload)} disabled={catConfirming || !catUploadAcknowledgeChecked}
                   startIcon={catConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >

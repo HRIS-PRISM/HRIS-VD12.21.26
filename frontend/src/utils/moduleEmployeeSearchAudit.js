@@ -9,6 +9,7 @@ export const ATTENDANCE_AUDIT_MODULES = {
   MODIFICATION: 'Attendance Modification',
   STATE: 'Attendance State',
   DTR_OVERALL: 'Daily Time Record (Overall)',
+  DTR_SUPERVISOR: 'Daily Time Record (Supervisor)',
   OFFICIAL_TIME: 'Official Time',
 };
 
@@ -388,9 +389,11 @@ export function logDtrOverallSearch({
   periodEnd,
   monthLabel,
   recordsCount,
+  // Daily Time Record (Supervisor) runs the same page
+  module = ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
 }) {
   logAttendanceModuleAction({
-    module: ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
+    module,
     auditButton: 'Viewed DTR',
     targetEmployeeNumber,
     targetUsername: targetUsername || null,

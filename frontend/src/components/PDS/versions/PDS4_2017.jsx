@@ -12,12 +12,15 @@ import PrintIcon from '@mui/icons-material/Print';
 import { Container, Box, CircularProgress, Typography } from '@mui/material';
 import AccessDenied from '../../AccessDenied';
 import usePageAccess from '../../../hooks/usePageAccess';
+import useViewAudit from '../../../hooks/useViewAudit';
 import useActiveTemplate from '../../../hooks/useActiveTemplate';
 import TemplateInfoBanner from '../../TemplateInfoBanner';
 
 const PDS4_2017 = () => {
   const navigate = useNavigate();
   const { hasAccess, loading: accessLoading } = usePageAccess('pds4');
+  // Audit Logs: "Viewed own PDS Page 4 (2017 form)" once access is confirmed
+  useViewAudit({ module: 'Personal Data Sheet', item: 'PDS Page 4 (2017 form)', ready: !accessLoading && hasAccess !== false });
   const { template, loading: templateLoading, versionLabel, downloadTemplate } = useActiveTemplate();
 
   useEffect(() => {

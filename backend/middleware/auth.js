@@ -595,24 +595,36 @@ function logAudit(
         return;
       }
 
-      const entry = {
-        id: result.insertId,
-        employeeNumber,
-        action,
-        table_name: tableName,
-        record_id: safeRecordId,
-        targetEmployeeNumber: targetEmployeeNumber || null,
-        details_json: detailsJson,
-        timestamp,
-      };
-      broadcastNewAuditLog(entry);
+      // Broadcast the stored NOW() value, not the Node clock: loaded rows carry the
+      // DB's naive DATETIME string, and mixing the two formats misorders live rows
+      // (a fresh login stuck at the top) whenever MySQL and the browser differ in timezone
+      db.query(
+        'SELECT timestamp FROM audit_log WHERE logID = ? LIMIT 1',
+        [result.insertId],
+        (tsErr, tsRows) => {
+          // Role travels with the live row so the Role column fills in right away
+          resolveActorRole().then((role) => {
+            const entry = {
+              id: result.insertId,
+              logID: result.insertId,
+              employeeNumber,
+              actor_role: role || null,
+              action,
+              table_name: tableName,
+              record_id: safeRecordId,
+              targetEmployeeNumber: targetEmployeeNumber || null,
+              details_json: detailsJson,
+              timestamp: (!tsErr && tsRows?.[0]?.timestamp) || timestamp,
+            };
+            broadcastNewAuditLog(entry);
 
-      // Admin Action Trail page shows the audit_log rows of admin / superadmin actors
-      resolveActorRole().then((role) => {
-        if (TRAILED_ADMIN_ROLES.includes(role)) {
-          broadcastNewAdminActionTrail({ ...entry, actor_role: role });
-        }
-      });
+            // Admin Action Trail page shows the audit_log rows of admin / superadmin actors
+            if (TRAILED_ADMIN_ROLES.includes(role)) {
+              broadcastNewAdminActionTrail(entry);
+            }
+          });
+        },
+      );
     },
   );
 

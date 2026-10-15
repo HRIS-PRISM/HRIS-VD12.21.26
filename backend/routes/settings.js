@@ -246,9 +246,15 @@ const logSettingsAudit = (req, oldValues, newValues) => {
     : 'Saved system settings (no change)';
 
   const keys = Object.keys(newValues);
+  // The global two-factor switch gets its own wording, like an employee's own switch
+  // ("Turned off two-factor authentication") — it applies to every account at sign-in
+  const globalMfaChange = changes.find((c) => c.field === 'global_mfa_enabled');
+  const action = keys.length === 1 && globalMfaChange
+    ? `Turned ${globalMfaChange.new === 'Enabled' ? 'on' : 'off'} two-factor authentication for all employees`
+    : keys.length === 1 ? 'Updated system setting' : 'Updated system settings';
   logAudit(
     req.user,
-    keys.length === 1 ? 'Updated system setting' : 'Updated system settings',
+    action,
     'system_settings',
     null,
     null,
@@ -406,7 +412,7 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
   });
 });
 
-// UPDATE single setting by key
+// UPDATE single setting by key (technical only — includes the global two-factor switch)
 router.put('/api/system-settings/:key', authenticateToken, requireTechnical, (req, res) => {
   const { key } = req.params;
   const { value } = req.body;

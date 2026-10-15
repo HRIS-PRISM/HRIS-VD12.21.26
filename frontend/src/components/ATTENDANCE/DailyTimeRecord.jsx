@@ -622,7 +622,7 @@
     const fetchApprovedLeaves = async (empID) => {
       try {
         const response = await axios.get(
-          `${API_BASE_URL}/leaveRoute/leave_request`,
+          `${API_BASE_URL}/leaveRoute/leave_request/${encodeURIComponent(empID)}`,
           getAuthHeaders(),
         );
         const hrApproved = response.data.filter(

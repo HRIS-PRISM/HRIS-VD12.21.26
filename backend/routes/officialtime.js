@@ -959,6 +959,93 @@ function getActiveSchedulesForEmployees(employeeIDs) {
   });
 }
 
+// ── Upload name check ────────────────────────────────────────────────────────
+// The Excel "Name" column is display-only (rows match by employeeID), so a wrong
+// ID would silently load a schedule onto someone else. Validate compares it with
+// the system record and returns the mismatches for the user to double-check.
+const NAME_SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "v"]);
+const nameTokens = (value) =>
+  String(value || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t && !NAME_SUFFIXES.has(t));
+
+/** Order / middle name / initials / punctuation tolerant: last name + first given name must appear. */
+function fileNameMatchesPerson(fileName, person) {
+  const file = nameTokens(fileName);
+  const fileSet = new Set(file);
+  const fileJoined = file.join("");
+  const has = (tokens) =>
+    tokens.every((t) => fileSet.has(t)) || fileJoined.includes(tokens.join(""));
+  const last = nameTokens(person.lastName);
+  const first = nameTokens(person.firstName);
+  const lastOk = !last.length || has(last);
+  const firstOk = !first.length || fileSet.has(first[0]) || fileJoined.includes(first.join(""));
+  return lastOk && firstOk;
+}
+
+const personDisplayName = (p) =>
+  [p.firstName, p.middleName, p.lastName, p.nameExtension]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+/**
+ * [{ employeeID, fileName, systemName, kind }] where kind is
+ *  - "name_mismatch": the file's Name is not the name on record for that ID
+ *  - "not_found":     no employee record for that ID
+ *  - "no_name":       the employee has no name on record, so the file cannot be confirmed
+ * Never throws — a failed lookup returns [] so validation itself is unaffected.
+ */
+async function findUploadNameDiscrepancies(scheduleList) {
+  const fileNameById = new Map();
+  (scheduleList || []).forEach((s) => {
+    const id = String(s.employeeID || "").trim();
+    if (id && !fileNameById.has(id)) fileNameById.set(id, s.employeeName || null);
+    else if (id && !fileNameById.get(id) && s.employeeName) fileNameById.set(id, s.employeeName);
+  });
+  const ids = [...fileNameById.keys()];
+  if (!ids.length) return [];
+  const ph = ids.map(() => "?").join(",");
+  try {
+    const [[people], [users]] = await Promise.all([
+      db.promise().query(
+        `SELECT agencyEmployeeNum AS id, firstName, middleName, lastName, nameExtension
+         FROM person_table WHERE agencyEmployeeNum IN (${ph})`,
+        ids,
+      ),
+      db.promise().query(`SELECT employeeNumber AS id FROM users WHERE employeeNumber IN (${ph})`, ids),
+    ]);
+    const personById = new Map((people || []).map((p) => [String(p.id), p]));
+    const userIds = new Set((users || []).map((u) => String(u.id)));
+
+    const out = [];
+    ids.forEach((id) => {
+      const fileName = fileNameById.get(id);
+      const person = personById.get(id);
+      if (!person && !userIds.has(id)) {
+        out.push({ employeeID: id, fileName, systemName: null, kind: "not_found" });
+        return;
+      }
+      const hasName = person && (String(person.firstName || "").trim() || String(person.lastName || "").trim());
+      if (!hasName) {
+        out.push({ employeeID: id, fileName, systemName: null, kind: "no_name" });
+        return;
+      }
+      if (fileName && !fileNameMatchesPerson(fileName, person)) {
+        out.push({ employeeID: id, fileName, systemName: personDisplayName(person), kind: "name_mismatch" });
+      }
+    });
+    return out;
+  } catch (e) {
+    console.error("Upload name check failed:", e.message);
+    return [];
+  }
+}
+
 // #1 & #3: Transaction helpers
 function beginTransaction(conn) {
   return new Promise((resolve, reject) =>
@@ -1813,6 +1900,8 @@ if (!supervisorStatus) { safeUnlink(filePath); return; }
           endDate: s.endDate,
           rows: s.rows.length,
         })),
+        // Excel Name vs. the record for that employee ID (see findUploadNameDiscrepancies)
+        discrepancies: await findUploadNameDiscrepancies(scheduleList),
         warnings: [
           ...skippedRows.map((r) => `Row ${r.row} skipped: ${r.reason}`),
           ...existingScheduleWarnings,
@@ -2390,6 +2479,8 @@ router.post(
           endDate: s.endDate,
           rows: s.rows.length,
         })),
+        // Excel Name vs. the record for that employee ID (see findUploadNameDiscrepancies)
+        discrepancies: await findUploadNameDiscrepancies(scheduleList),
         warnings: [
           ...skippedRows.map((r) => `Row ${r.row} skipped: ${r.reason}`),
           ...multiDeptWarnings,
@@ -2924,6 +3015,8 @@ if (!supervisorStatus) { safeUnlink(filePath); return; }
           endDate: s.endDate,
           rows: s.rows.length,
         })),
+        // Excel Name vs. the record for that employee ID (see findUploadNameDiscrepancies)
+        discrepancies: await findUploadNameDiscrepancies(scheduleList),
         warnings: [
           ...skippedRows.map((r) => `Row ${r.row} skipped: ${r.reason}`),
           ...multiCategoryWarnings,

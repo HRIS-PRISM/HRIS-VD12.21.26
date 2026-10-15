@@ -185,6 +185,11 @@ const AttendanceEmployeeSearchField = ({
   deptMap = {},
   empCatMap = {},
   sexMap = {},
+  /**
+   * Search this list on the client instead of calling a search API — e.g. the
+   * supervisor's own department employees, who cannot use the admin searches.
+   */
+  localEmployees = null,
 }) => {
   const [query, setQuery] = useState(value || '');
   const [debouncedQuery, setDebouncedQuery] = useState(value || '');
@@ -239,6 +244,19 @@ const AttendanceEmployeeSearchField = ({
       return;
     }
 
+    if (Array.isArray(localEmployees)) {
+      const needle = trimmed.toLowerCase();
+      setResults(
+        localEmployees
+          .filter((e) => !needle || `${buildDisplayName(e)} ${getEmployeeIdentifier(e)}`.toLowerCase().includes(needle))
+          .slice(0, 20),
+      );
+      setHighlightIndex(0);
+      setLoading(false);
+      onLoadingChange?.(false);
+      return;
+    }
+
     setLoading(true);
     onLoadingChange?.(true);
     const controller = new AbortController();
@@ -281,7 +299,7 @@ const AttendanceEmployeeSearchField = ({
       });
 
     return () => controller.abort();
-  }, [searchApi, onLoadingChange]);
+  }, [searchApi, onLoadingChange, localEmployees]);
 
   useEffect(() => {
     if (!open) return undefined;

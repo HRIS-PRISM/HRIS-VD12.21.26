@@ -12,6 +12,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import { Container, Box, CircularProgress, Typography } from '@mui/material';
 import AccessDenied from '../../AccessDenied';
 import usePageAccess from '../../../hooks/usePageAccess';
+import useViewAudit from '../../../hooks/useViewAudit';
 import useProfileData from '../../../hooks/useProfileData';
 import useProfileSections from '../../../hooks/useProfileSections';
 import useActiveTemplate from '../../../hooks/useActiveTemplate';
@@ -32,6 +33,8 @@ const PDS1_2017 = () => {
   const { person, loading: profileLoading } = useProfileData();
   const { sections, loading: sectionsLoading } = useProfileSections();
   const { hasAccess, loading: accessLoading } = usePageAccess('pds1');
+  // Audit Logs: "Viewed own PDS Page 1 (2017 form)" once access is confirmed
+  useViewAudit({ module: 'Personal Data Sheet', item: 'PDS Page 1 (2017 form)', ready: !accessLoading && hasAccess !== false });
   const { template, loading: templateLoading, versionLabel, downloadTemplate } = useActiveTemplate();
 
   const [citizenshipType, setCitizenshipType] = useState('');

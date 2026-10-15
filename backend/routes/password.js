@@ -3,10 +3,28 @@ const router = express.Router();
 const db = require('../db');
 const bcrypt = require('bcryptjs');
 const transporter = require('../config/email');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, logAudit } = require('../middleware/auth');
+const { noteAudited } = require('../utils/auditRequestContext');
 const { verificationCodes, generateVerificationCode } = require('../utils/verificationCodes');
 
 const RECAPTCHA_SECRET_KEY = '6LczLdwrAAAAAOJjTxN85KXGfCSZfM68l4YOYMr9';
+
+// ── Audit Logs ───────────────────────────────────────────────────────────────
+// Account security gets plain entries ("Changed password", "Changed email", …)
+// instead of the generic request capture ("Created Verify Current Password"),
+// and the in-between steps (sending / checking a code) are not logged on their
+// own. Passwords and codes are never stored.
+const ACCOUNT_MODULE = 'Account Settings';
+const AUTH_MODULE = 'Authentication';
+const securityAudit = (actor, action, module, details = {}) => {
+  try {
+    const target = typeof actor === 'object' ? actor?.employeeNumber : actor;
+    logAudit(actor, action, module, null, target || null, { audit_event: 'security', ...details });
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+};
+const MASKED = '••••••';
 
 // Update email
 router.post('/update-email', authenticateToken, (req, res) => {
@@ -18,6 +36,8 @@ router.post('/update-email', authenticateToken, (req, res) => {
   if (!employeeNumber)
     return res.status(400).json({ error: 'employeeNumber missing in JWT' });
 
+  db.query('SELECT email FROM users WHERE id = ? LIMIT 1', [userId], (oldErr, oldRows) => {
+  const oldEmail = !oldErr && oldRows?.[0] ? oldRows[0].email || null : null;
   db.query('UPDATE users SET email = ? WHERE id = ?', [email, userId], (err, userResult) => {
     if (err)
       return res.status(500).json({ error: 'Failed to update users table.' });
@@ -37,9 +57,14 @@ router.post('/update-email', authenticateToken, (req, res) => {
             error: 'User not found in person_table. Check employeeNumber.',
           });
 
+        securityAudit(req.user, 'Changed email', ACCOUNT_MODULE, {
+          operation: 'update',
+          changes: [{ field: 'email', label: 'Email', old: oldEmail, new: email }],
+        });
         res.json({ message: 'Email updated in both users and person_table.' });
       }
     );
+  });
   });
 });
 
@@ -83,6 +108,8 @@ router.post('/forgot-password', async (req, res) => {
         code: verificationCode,
         expires: Date.now() + 15 * 60 * 1000,
         userId: user.id,
+        // For the Audit Logs of the next steps (they run before login)
+        employeeNumber: user.employeeNumber || null,
       });
 
       const mailOptions = {
@@ -106,6 +133,7 @@ router.post('/forgot-password', async (req, res) => {
       };
 
       await transporter.sendMail(mailOptions);
+      securityAudit(user.employeeNumber, 'Password reset code requested', AUTH_MODULE, { email });
       res.json({ message: 'Verification code sent to your email' });
     });
   } catch (error) {
@@ -136,9 +164,15 @@ router.post('/verify-reset-code', (req, res) => {
   }
 
   if (storedData.code !== code) {
+    if (storedData.employeeNumber) {
+      securityAudit(storedData.employeeNumber, 'Password reset failed: wrong verification code', AUTH_MODULE, {
+        outcome: 'failed',
+      });
+    }
     return res.status(400).json({ error: 'Invalid verification code' });
   }
 
+  noteAudited(); // a correct code is a step, not an action — "reset completed" is logged
   res.json({
     message: 'Code verified successfully',
     userId: storedData.userId,
@@ -178,6 +212,12 @@ router.post('/reset-password', async (req, res) => {
       }
 
       verificationCodes.delete(email);
+      if (storedData.employeeNumber) {
+        securityAudit(storedData.employeeNumber, 'Password reset completed', AUTH_MODULE, {
+          operation: 'update',
+          changes: [{ field: 'password', label: 'Password', old: MASKED, new: `${MASKED} (reset)` }],
+        });
+      }
       res.json({ message: 'Password updated successfully' });
     });
   } catch (error) {
@@ -239,9 +279,13 @@ router.post('/verify-current-password', authenticateToken, async (req, res) => {
       const isMatch = await bcrypt.compare(currentPassword, user.password);
 
       if (!isMatch) {
+        securityAudit(req.user, 'Password change failed: wrong current password', ACCOUNT_MODULE, {
+          outcome: 'failed',
+        });
         return res.status(400).json({ error: 'Current password is incorrect' });
       }
 
+      noteAudited(); // first step of a password change — "Changed password" is logged at the end
       res.json({ message: 'Password verified', verified: true });
     });
   } catch (error) {
@@ -314,6 +358,7 @@ router.post('/send-password-change-code', authenticateToken, async (req, res) =>
           `,
         });
 
+        noteAudited(); // step of a password change, not an action of its own
         res.json({ message: 'Verification code sent successfully' });
       } catch (emailErr) {
         console.error('Email send error:', emailErr);
@@ -353,9 +398,13 @@ router.post('/verify-password-change-code', async (req, res) => {
     }
 
     if (storedData.code !== code) {
+      securityAudit(String(employeeNumber), 'Password change failed: wrong verification code', ACCOUNT_MODULE, {
+        outcome: 'failed',
+      });
       return res.status(400).json({ error: 'Invalid verification code' });
     }
 
+    noteAudited(); // step of a password change, not an action of its own
     res.json({ verified: true, message: 'Code verified successfully' });
   } catch (error) {
     console.error('Error verifying code:', error);
@@ -400,6 +449,10 @@ router.post('/complete-password-change', async (req, res) => {
       }
 
       verificationCodes.delete(`${email}:${employeeNumber}`);
+      securityAudit(String(employeeNumber), 'Changed password', ACCOUNT_MODULE, {
+        operation: 'update',
+        changes: [{ field: 'password', label: 'Password', old: MASKED, new: `${MASKED} (changed)` }],
+      });
       res.json({ message: 'Password changed successfully' });
     });
   } catch (error) {

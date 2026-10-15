@@ -457,7 +457,7 @@ const AdminActionTrail = () => {
       if (!TRAILED_ROLES.includes(String(newLog?.actor_role || '').toLowerCase())) return;
       if (!shouldShowAuditLogEntry(newLog)) return;
       setLogs((prev) => {
-        if (prev.some((l) => l.id === newLog.id)) return prev;
+        if (prev.some((l) => (l.logID ?? l.id) === (newLog.logID ?? newLog.id))) return prev;
         const filled = fillNamesFromLoaded(newLog, prev);
         return [{ ...filled, targetName: auditTargetName(filled) }, ...prev];
       });
@@ -545,7 +545,9 @@ const AdminActionTrail = () => {
     }
 
     filtered.sort(
-      (a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0),
+      (a, b) =>
+        new Date(b.timestamp || 0) - new Date(a.timestamp || 0) ||
+        (Number(b.logID ?? b.id) || 0) - (Number(a.logID ?? a.id) || 0),
     );
 
     return filtered;
@@ -1316,7 +1318,7 @@ const AdminActionTrail = () => {
                       );
                       return (
                         <TableRow
-                          key={log.id || `${log.timestamp}-${log.employeeNumber}`}
+                          key={log.logID ?? log.id ?? `${log.timestamp}-${log.employeeNumber}`}
                           sx={{
                             '&:nth-of-type(even)': { bgcolor: T.rowOdd },
                             '&:hover': { bgcolor: T.rowHover },

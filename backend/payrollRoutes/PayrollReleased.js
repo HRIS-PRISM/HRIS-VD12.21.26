@@ -484,6 +484,34 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, async (r
 });
 
 
+// POST - Log a payslip opened on screen (General Payslip: picking a month).
+// Employees can only log their own payslip; worded here from the verified token.
+router.post('/log-view', authenticateToken, (req, res) => {
+  const { employeeNumber, periodLabel, periodStart, periodEnd, monthsShown } = req.body || {};
+  const actor = String(req.user?.employeeNumber || '').trim();
+  const target = isAdminRole(req.user?.role) ? String(employeeNumber || actor).trim() : actor;
+  if (!actor || !target) {
+    return res.status(400).json({ error: 'Missing employeeNumber' });
+  }
+  const isOwn = target === actor;
+  const clip = (v, n) => (v == null || v === '' ? null : String(v).slice(0, n));
+  try {
+    logAudit(req.user, isOwn ? 'Viewed own Payslip' : `Viewed Payslip of #${target}`, 'Payslip', null, target, {
+      audit_event: 'view',
+      access: 'On screen',
+      own_record: isOwn,
+      month_label: clip(periodLabel, 40),
+      period_start: clip(periodStart, 10),
+      period_end: clip(periodEnd, 10),
+      months_shown: clip(monthsShown, 120),
+    });
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Audit log error:', e);
+    res.status(500).json({ error: 'Failed to log audit' });
+  }
+});
+
 // POST - Log payslip download (the page saves the payslip as a PDF)
 router.post('/log-print', authenticateToken, (req, res) => {
   const { employeeNumber } = req.body;

@@ -1,4 +1,6 @@
 import API_BASE_URL from "../../apiConfig";
+import UploadDiscrepancyDialog from "./UploadDiscrepancyDialog";
+import { collectUploadDiscrepancies } from "../../utils/officialTimeUploadDiscrepancies";
 import {
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
@@ -2024,6 +2026,14 @@ const OfficialTimeForm = ({
 
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
+  // { items, proceed } while the upload discrepancy warning is open
+  const [discrepancyPrompt, setDiscrepancyPrompt] = useState(null);
+  /** Confirm & Upload: list discrepancies first, upload only if the user continues. */
+  const confirmWithDiscrepancyCheck = (result, proceed) => {
+    const items = collectUploadDiscrepancies(result);
+    if (!items.length) return proceed();
+    setDiscrepancyPrompt({ items, proceed });
+  };
   const [warningMessage, setWarningMessage] = useState("");
   const [warningOverlap, setWarningOverlap] = useState(null);
 
@@ -4181,6 +4191,13 @@ const OfficialTimeForm = ({
           </Dialog>
 
           {/* ── Warning / Error ── */}
+          <UploadDiscrepancyDialog
+            open={!!discrepancyPrompt}
+            items={discrepancyPrompt?.items || []}
+            onCancel={() => setDiscrepancyPrompt(null)}
+            onContinue={() => { const proceed = discrepancyPrompt?.proceed; setDiscrepancyPrompt(null); proceed?.(); }}
+          />
+
           <Dialog open={showWarningModal} onClose={() => { setShowWarningModal(false); setWarningOverlap(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
@@ -4703,7 +4720,7 @@ const OfficialTimeForm = ({
                 {analyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {analyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmUpload} disabled={confirming || !uploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(analyzeResult, handleConfirmUpload)} disabled={confirming || !uploadAcknowledgeChecked}
                   startIcon={confirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4832,7 +4849,7 @@ const OfficialTimeForm = ({
                 {deptAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {deptAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmDeptUpload} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(deptAnalyzeResult, handleConfirmDeptUpload)} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
                   startIcon={deptConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4969,7 +4986,7 @@ const OfficialTimeForm = ({
                 {catAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {catAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmCatUpload} disabled={catConfirming || !catUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(catAnalyzeResult, handleConfirmCatUpload)} disabled={catConfirming || !catUploadAcknowledgeChecked}
                   startIcon={catConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >

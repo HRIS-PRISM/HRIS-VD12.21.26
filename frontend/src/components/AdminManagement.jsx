@@ -261,6 +261,7 @@ const AdminSecurity = () => {
 
   const canSubmit = !loading && !!confidentialPassword && !!confirmConfidentialPassword;
   const showPasswordSection = userRole === "superadmin" || userRole === "technical";
+  const isTechnicalViewer = String(userRole || "").toLowerCase() === "technical";
 
   const fieldList = [
     { key: "firstName",          label: "First Name"          },
@@ -338,7 +339,8 @@ const AdminSecurity = () => {
           <Grid item xs={12} md={6}>
             <Grid container spacing={2}>
 
-              {/* MFA */}
+              {/* MFA — global switch for every account; technical role only */}
+              {isTechnicalViewer && (
               <Grid item xs={12}>
                 <SectionCard>
                   <PanelHeader icon={Shield} title="Universal MFA Control" />
@@ -374,6 +376,7 @@ const AdminSecurity = () => {
                   </Box>
                 </SectionCard>
               </Grid>
+              )}
 
               {/* Confidential password */}
               {showPasswordSection && (
@@ -481,7 +484,8 @@ const AdminSecurity = () => {
             </Grid>
           </Grid>
 
-          {/* RIGHT — field requirements */}
+          {/* RIGHT — field requirements (technical role only) */}
+          {isTechnicalViewer && (
           <Grid item xs={12} md={6}>
             <SectionCard>
               <PanelHeader
@@ -528,7 +532,7 @@ const AdminSecurity = () => {
                     "Required fields block form submission if left empty",
                     "Optional fields can be left blank by the user",
                     "Changes take effect immediately on both registration forms",
-                    "Only superadmin and administrator can modify these settings",
+                    "Only the technical role can modify these settings",
                   ].map((line, i) => (
                     <Box key={i} sx={{ display: "flex", alignItems: "flex-start", gap: 0.75, mb: i < 3 ? 0.5 : 0 }}>
                       <Box sx={{ width: 3, height: 3, borderRadius: "50%", bgcolor: alpha(T.accent, 0.45), mt: "5px", flexShrink: 0 }} />
@@ -541,6 +545,7 @@ const AdminSecurity = () => {
               </Box>
             </SectionCard>
           </Grid>
+          )}
 
         </Grid>
       </Box>

@@ -376,6 +376,29 @@ const Payslip = forwardRef(({ employee }, ref) => {
     });
   }, [selectedMonth, selectedYear, allPayroll, personID]);
 
+  // Audit Trail: one "Viewed own Payslip" per month opened — not on realtime refreshes
+  const loggedViewKeyRef = useRef('');
+  useEffect(() => {
+    if (employee || !displayEmployee || !selectedMonth) return;
+    const key = `${displayEmployee.employeeNumber}|${selectedMonth}|${selectedYear}`;
+    if (loggedViewKeyRef.current === key) return;
+    loggedViewKeyRef.current = key;
+    const ymd = (v) => (v ? String(v).slice(0, 10) : null);
+    axios
+      .post(
+        `${API_BASE_URL}/PayrollReleasedRoute/log-view`,
+        {
+          employeeNumber: displayEmployee.employeeNumber,
+          periodLabel: `${selectedMonth} ${selectedYear}`,
+          periodStart: ymd(displayEmployee.startDate),
+          periodEnd: ymd(displayEmployee.endDate),
+          monthsShown: threeMonthSlots.filter((s) => s.payroll).map((s) => s.label).join(', '),
+        },
+        getAuthHeaders(),
+      )
+      .catch(() => {});
+  }, [employee, displayEmployee, selectedMonth, selectedYear, threeMonthSlots]);
+
   const handleYearChange = (year) => {
     setSelectedYear(year);
   };

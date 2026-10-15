@@ -272,7 +272,7 @@ const DailyTimeRecordHonorarium = () => {
 
   const fetchApprovedLeaves = async (empID) => {
     try {
-      const response = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request`, getAuthHeaders());
+      const response = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request/${encodeURIComponent(empID)}`, getAuthHeaders());
       const hrApproved = response.data.filter(
         (req) => String(req.status) === '2' && String(req.employeeNumber) === String(empID),
       );

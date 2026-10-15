@@ -1968,6 +1968,18 @@ router.post('/users/reset-password', authenticateToken, requireAdmin, async (req
             });
           } catch (emailErr) {
             console.error('Error sending email:', emailErr);
+            // The reset still happened — log it even though the notice was not sent
+            try {
+              logAudit(req.user, 'Reset Password', 'users', employeeNumber, employeeNumber, {
+                operation: 'update',
+                changes: [
+                  { field: 'password', label: 'Password', old: '••••••', new: '•••••• (reset to surname)' },
+                  { field: 'email', label: 'Notice sent to', old: null, new: 'Not sent (email failed)' },
+                ],
+              });
+            } catch (e) {
+              console.error('Audit log error:', e);
+            }
             // Password was updated but email failed - still return success but with warning
             res.status(200).json({
               message:
@@ -2225,6 +2237,8 @@ router.put('/users/:employeeNumber/email', authenticateToken, requireAdmin, (req
         : String(email);
 
   const updateUserQuery = 'UPDATE users SET email = ? WHERE employeeNumber = ?';
+  db.query('SELECT email FROM users WHERE employeeNumber = ? LIMIT 1', [employeeNumber], (oldErr, oldRows) => {
+  const oldEmail = !oldErr && oldRows?.[0] ? oldRows[0].email || null : null;
   db.query(
     updateUserQuery,
     [newEmail || '', employeeNumber],
@@ -2246,6 +2260,15 @@ router.put('/users/:employeeNumber/email', authenticateToken, requireAdmin, (req
             console.error('Error updating person_table email:', errPerson);
             // User email was updated; still return success
           }
+          try {
+            logAudit(req.user, `Changed email of #${employeeNumber}`, 'Account Settings', null, employeeNumber, {
+              audit_event: 'security',
+              operation: 'update',
+              changes: [{ field: 'email', label: 'Email', old: oldEmail, new: newEmail || null }],
+            });
+          } catch (e) {
+            console.error('Audit log error:', e);
+          }
           res.status(200).json({
             message: 'Email updated successfully',
             employeeNumber,
@@ -2254,6 +2277,7 @@ router.put('/users/:employeeNumber/email', authenticateToken, requireAdmin, (req
       );
     },
   );
+  });
 });
 
 // DELETE: Delete user

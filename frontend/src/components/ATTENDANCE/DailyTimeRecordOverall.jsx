@@ -78,6 +78,7 @@ import { alpha } from '@mui/material/styles';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import usePageAccess from '../../hooks/usePageAccess';
+import { getUserInfo } from '../../utils/auth';
 import {
   buildAuditPeriodLabel,
   employeeDisplayName,
@@ -772,7 +773,20 @@ const DailyTimeRecordFaculty = ({
   pageAccessIdentifier = 'daily-time-record-faculty',
   accessDeniedMessage = 'You do not have permission to access Daily Time Record.',
   accessDeniedReturnPath = '/admin-home',
+  /**
+   * 'supervisor' = Supervisor DTR: same page, limited to the supervisor's own
+   * department(s) and view / print only. Hub tools that change records
+   * (Official Time, Modification, Compute & Save, punch review) are hidden,
+   * late / undertime is read as saved (never computed here), and requests use
+   * supervisor-scoped endpoints instead of admin-only ones.
+   */
+  variant = 'admin',
 } = {}) => {
+  const isSupervisorView = variant === 'supervisor';
+  /** Audit module / source name for this page. */
+  const dtrAuditModule = isSupervisorView
+    ? ATTENDANCE_AUDIT_MODULES.DTR_SUPERVISOR
+    : ATTENDANCE_AUDIT_MODULES.DTR_OVERALL;
   const location = useLocation();
   const { socket, connected } = useSocket();
   const { settings } = useSystemSettings();
@@ -984,7 +998,8 @@ const DailyTimeRecordFaculty = ({
   // employees are fetched and hydrated (same filters as Attendance Device → All Users).
   const [batchScopeDept, setBatchScopeDept] = useState('');
   const [batchScopeCat, setBatchScopeCat] = useState('');
-  const [batchScopeStatus, setBatchScopeStatus] = useState('Active'); // 'Active' | '' | '__NOT_ACTIVE__'
+  // Supervisor DTR has no status scope (it needs the admin-only users list)
+  const [batchScopeStatus, setBatchScopeStatus] = useState(isSupervisorView ? '' : 'Active'); // 'Active' | '' | '__NOT_ACTIVE__'
   // employeeNumber -> users.status ('Active', 'Inactive', 'Default', …)
   const [userStatusMap, setUserStatusMap] = useState(null);
   const [empCatMap, setEmpCatMap] = useState({});
@@ -1004,7 +1019,57 @@ const DailyTimeRecordFaculty = ({
   /** Bumped after Attendance Modification saves so computation modules remount + refetch. */
   const [attendanceRevision, setAttendanceRevision] = useState(0);
 
-  const { hasAccess, loading: accessLoading } = usePageAccess(pageAccessIdentifier);
+  const { hasAccess: pageHasAccess, loading: pageAccessLoading } = usePageAccess(pageAccessIdentifier);
+
+  // ── Supervisor DTR: assigned departments + their employees ──
+  /** null while loading; { isSupervisor, departments } once known */
+  const [supervisorCtx, setSupervisorCtx] = useState(null);
+  /** The supervisor's department employees (single-view search list). */
+  const [supervisorEmployees, setSupervisorEmployees] = useState([]);
+  useEffect(() => {
+    if (!isSupervisorView) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await axios.get(`${API_BASE_URL}/api/supervisor-dtr/context/me`, getAuthHeaders());
+        if (!cancelled) setSupervisorCtx(r.data || { isSupervisor: false, departments: [] });
+      } catch {
+        if (!cancelled) setSupervisorCtx({ isSupervisor: false, departments: [] });
+      }
+      try {
+        const r = await axios.get(`${API_BASE_URL}/api/supervisor-dtr/employees/me`, getAuthHeaders());
+        if (!cancelled) setSupervisorEmployees(Array.isArray(r.data) ? r.data : []);
+      } catch {
+        if (!cancelled) setSupervisorEmployees([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isSupervisorView]);
+  const supervisorDeptCodes = useMemo(
+    () => new Set((supervisorCtx?.departments || []).map((d) => String(d.code))),
+    [supervisorCtx],
+  );
+
+  // Supervisor DTR opens for assigned supervisors (role stays staff), anyone
+  // granted the page, and admins; the regular DTR keeps its page-access rule.
+  const isAdminViewer = ['superadmin', 'technical', 'administrator', 'admin'].includes(
+    String(getUserInfo()?.role || '').toLowerCase(),
+  );
+  /** Department pickers: a supervisor only sees their assigned department(s). */
+  const departmentChoices = useMemo(
+    () =>
+      isSupervisorView
+        ? departments.filter((d) => supervisorDeptCodes.has(String(d?.code ?? d)))
+        : departments,
+    [isSupervisorView, departments, supervisorDeptCodes],
+  );
+  const accessLoading = pageAccessLoading || (isSupervisorView && supervisorCtx === null);
+  const hasAccess = isSupervisorView
+    ? pageHasAccess === true ||
+      isAdminViewer ||
+      supervisorCtx?.isSupervisor === true ||
+      supervisorDeptCodes.size > 0
+    : pageHasAccess;
 
   useEffect(() => {
     if (accessLoading || hasAccess === false) return;
@@ -1015,7 +1080,10 @@ const DailyTimeRecordFaculty = ({
           axios.get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders()),
           axios.get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category`, getAuthHeaders()),
           axios.get(`${API_BASE_URL}/personalinfo/person_table`, getAuthHeaders()),
-          axios.get(`${API_BASE_URL}/users`, getAuthHeaders()),
+          // Admin-only list (employee status scope) — not used by Supervisor DTR
+          isSupervisorView
+            ? Promise.reject(new Error('not used'))
+            : axios.get(`${API_BASE_URL}/users`, getAuthHeaders()),
         ]);
         if (cancelled) return;
         // Employee status for the Batch Printing "Employee Status" scope; {} on
@@ -1067,7 +1135,7 @@ const DailyTimeRecordFaculty = ({
     return () => {
       cancelled = true;
     };
-  }, [accessLoading, hasAccess]);
+  }, [accessLoading, hasAccess, isSupervisorView]);
 
   const monthsShort = MONTHS_SHORT;
   const months = MONTHS_SHORT;
@@ -1227,6 +1295,8 @@ const DailyTimeRecordFaculty = ({
     startDate,
     endDate,
     onHydrate: handleWorkflowHydrate,
+    // The Device → DTR → Summary hub is admin work; Supervisor DTR starts clean
+    hydrate: !isSupervisorView,
   });
 
   const handleHubNext = useCallback(() => {
@@ -1237,7 +1307,7 @@ const DailyTimeRecordFaculty = ({
 
   // Every change made from this page — punch status sidebar, modification /
   // official time / computation panels — is audited as coming from here.
-  useEffect(() => pushAuditSource('Daily Time Record (Overall)'), []);
+  useEffect(() => pushAuditSource(dtrAuditModule), [dtrAuditModule]);
 
   // ─── Format helpers ────────────────────────────────────────────────────
   const formatFullName = (user = {}) => {
@@ -1469,8 +1539,12 @@ const DailyTimeRecordFaculty = ({
 
   const fetchApprovedLeaves = useCallback(async (empID) => {
     try {
+      // The per-employee leave route is self-or-admin; supervisors read the
+      // approved leave of their own department(s) instead
       const r = await axios.get(
-        `${API_BASE_URL}/leaveRoute/leave_request`,
+        isSupervisorView
+          ? `${API_BASE_URL}/api/supervisor-dtr/approved-leaves/me`
+          : `${API_BASE_URL}/leaveRoute/leave_request/${encodeURIComponent(empID)}`,
         getAuthHeaders(),
       );
       setApprovedLeaves(
@@ -1483,7 +1557,7 @@ const DailyTimeRecordFaculty = ({
     } catch {
       setApprovedLeaves([]);
     }
-  }, []);
+  }, [isSupervisorView]);
 
   // ─── Fetch official times for batch users ──────────────────────────────
   const fetchBatchOfficialTimes = useCallback(
@@ -1566,6 +1640,8 @@ const DailyTimeRecordFaculty = ({
 
   const applyLateFromEmploymentCategory = useCallback(
     async (employeeNumber, { force = false, meta: metaOverride } = {}) => {
+      // Supervisor DTR shows late / undertime as saved; computing saves, so skip it
+      if (isSupervisorView) return;
       if (!employeeNumber || !startDate || !endDate || dtrType !== 'regular') return;
       const key = String(employeeNumber);
       const attemptKey = `${key}|${startDate}|${endDate}`;
@@ -1608,7 +1684,7 @@ const DailyTimeRecordFaculty = ({
         applyingLateRef.current = false;
       }
     },
-    [startDate, endDate, dtrType, empCatMap],
+    [startDate, endDate, dtrType, empCatMap, isSupervisorView],
   );
 
   applyLateFromEmploymentCategoryRef.current = applyLateFromEmploymentCategory;
@@ -2329,11 +2405,17 @@ const DailyTimeRecordFaculty = ({
       // Holidays + employee list in parallel (holiday/suspension uses short TTL cache).
       const [, empRes] = await Promise.all([
         refreshHolidaysAndSuspensions(),
+        // Supervisor DTR: only the supervisor's department(s) — same row shape
         axios
-          .get(`${API_BASE_URL}/attendance/api/dtr-employee-list`, {
-            params: { startDate, endDate, skipAudit: '1' },
-            ...cfg(),
-          })
+          .get(
+            isSupervisorView
+              ? `${API_BASE_URL}/api/supervisor-dtr/employees/me`
+              : `${API_BASE_URL}/attendance/api/dtr-employee-list`,
+            {
+              params: { startDate, endDate, skipAudit: '1' },
+              ...cfg(),
+            },
+          )
           .catch((e) => {
             if (!signal.aborted) console.warn('emp list:', e.message);
             return { data: [] };
@@ -2344,7 +2426,7 @@ const DailyTimeRecordFaculty = ({
       // Status lookup normally arrives with the page; fetch it now if a month was
       // picked before it finished, so the "Active" scope never empties the batch.
       let statusMap = userStatusMap;
-      if (batchScopeStatus && statusMap == null) {
+      if (batchScopeStatus && statusMap == null && !isSupervisorView) {
         try {
           const uRes = await axios.get(`${API_BASE_URL}/users`, cfg());
           const list = Array.isArray(uRes.data) ? uRes.data : uRes.data?.data || [];
@@ -2665,6 +2747,7 @@ const DailyTimeRecordFaculty = ({
       }
     }
   }, [
+    isSupervisorView,
     startDate,
     endDate,
     dtrType,
@@ -2732,8 +2815,9 @@ const DailyTimeRecordFaculty = ({
     }
     try {
       logDtrOverallSearch({
+        module: dtrAuditModule,
         targetEmployeeNumber: '#all-users',
-        targetUsername: 'All employees',
+        targetUsername: isSupervisorView ? 'Department employees' : 'All employees',
         periodStart: startDate,
         periodEnd: endDate,
         monthLabel: buildAuditPeriodLabel({
@@ -3457,7 +3541,8 @@ const DailyTimeRecordFaculty = ({
       const isEmpty = Object.keys(byDate).length === 0;
       const isStale =
         isDailyLateByDateStale(byDate);
-      if (!mod || (!isEmpty && !isStale)) {
+      // Supervisor DTR: saved values only (computing would save on their behalf)
+      if (!mod || isSupervisorView || (!isEmpty && !isStale)) {
         refreshMap.set(mapKey, Promise.resolve(null));
         return;
       }
@@ -3753,7 +3838,7 @@ const DailyTimeRecordFaculty = ({
       const single = ids.length === 1 ? users[0] : null;
       const { startDate: printStart, endDate: printEnd } = getPrintPeriodDates();
       logAttendanceModuleAction({
-        module: ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
+        module: dtrAuditModule,
         auditButton: kind === 'download' ? 'Downloaded DTR' : 'Printed DTR',
         targetEmployeeNumber: single ? ids[0] : '#selected',
         targetEmployeeName: single ? single.fullName || null : `${ids.length} employees`,
@@ -4030,6 +4115,17 @@ const DailyTimeRecordFaculty = ({
     );
   };
 
+  // Above the access guard: hooks must run in the same order on every render
+  const displayEmployee = useMemo(() => {
+    if (selectedEmployee) return toProfileEmployee(selectedEmployee);
+    const id = String(personID || '').trim();
+    if (!id) return null;
+    if (employeeName) {
+      return { employeeNumber: id, name: employeeName, fullName: employeeName };
+    }
+    return { employeeNumber: id, name: '' };
+  }, [selectedEmployee, personID, employeeName]);
+
   // ─── Access guards ─────────────────────────────────────────────────────
   if (!accessLoading && hasAccess === false) {
     return (
@@ -4294,7 +4390,7 @@ const DailyTimeRecordFaculty = ({
     persistDtrBreakDeductionIncluded(next);
     setIncludeBreakDeduction(next);
     logSettingAudit({
-      module: 'Daily Time Record (Overall)',
+      module: dtrAuditModule,
       setting: 'the 1:00 missing-break charge',
       enabled: next,
     });
@@ -4924,16 +5020,6 @@ const DailyTimeRecordFaculty = ({
   );
 
   // ─── Left panel ────────────────────────────────────────────────────────
-  const displayEmployee = useMemo(() => {
-    if (selectedEmployee) return toProfileEmployee(selectedEmployee);
-    const id = String(personID || '').trim();
-    if (!id) return null;
-    if (employeeName) {
-      return { employeeNumber: id, name: employeeName, fullName: employeeName };
-    }
-    return { employeeNumber: id, name: '' };
-  }, [selectedEmployee, personID, employeeName]);
-
   const renderLeftPanelContent = () => (
     <>
     <Box sx={filterPanelScrollSx}>
@@ -5021,6 +5107,9 @@ const DailyTimeRecordFaculty = ({
           <AttendanceEmployeeSearchSection selected={Boolean(displayEmployee)}>
             <AttendanceEmployeeSearchField
               searchApi="users"
+              // Supervisors pick from their own department list (admin searches refuse them)
+              localEmployees={isSupervisorView ? supervisorEmployees : null}
+              browseOnFocus={isSupervisorView}
               value={personID}
               selectedEmployee={selectedEmployee}
               onLoadingChange={setEmployeeSearchLoading}
@@ -5133,19 +5222,20 @@ const DailyTimeRecordFaculty = ({
         const itemSx = { fontSize: '0.78rem' };
         return (
           <Box sx={{ mt: 1.75 }}>
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 1 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: isSupervisorView ? '1fr' : '1fr 1fr', gap: 1, mb: 1 }}>
               <Box sx={{ minWidth: 0 }}>
                 <Typography sx={scopeLabelSx}>Department</Typography>
                 <DepartmentAutocomplete
                   value={batchScopeDept}
                   onChange={setBatchScopeDept}
-                  departments={departments}
-                  extraOptions={DEPT_UNASSIGNED_OPTION}
+                  departments={departmentChoices}
+                  extraOptions={isSupervisorView ? undefined : DEPT_UNASSIGNED_OPTION}
                   placeholder="Search dept…"
                   fontSize="0.76rem"
                   inputSx={{ ...selectSx, fontSize: "0.76rem", py: "2px !important", pl: "6px !important" }}
                 />
               </Box>
+              {!isSupervisorView && (
               <Box sx={{ minWidth: 0 }}>
                 <Typography sx={scopeLabelSx}>Employee Status</Typography>
                 <FormControl fullWidth size="small">
@@ -5158,6 +5248,7 @@ const DailyTimeRecordFaculty = ({
                   </Select>
                 </FormControl>
               </Box>
+              )}
             </Box>
             <Typography sx={scopeLabelSx}>Employment Category</Typography>
             <FormControl fullWidth size="small">
@@ -5271,6 +5362,7 @@ const DailyTimeRecordFaculty = ({
               if (recordsCount == null) return;
               try {
                 logDtrOverallSearch({
+                  module: dtrAuditModule,
                   targetEmployeeNumber: String(personID).trim() || '#all-users',
                   targetUsername:
                     selectedEmployee?.username || String(personID).trim(),
@@ -5400,7 +5492,7 @@ const DailyTimeRecordFaculty = ({
                           mb: 0.3,
                         }}
                       >
-                        Daily Time Record
+                        {isSupervisorView ? 'Supervisor Daily Time Record' : 'Daily Time Record'}
                       </Typography>
                       <Typography
                         sx={{
@@ -5410,8 +5502,9 @@ const DailyTimeRecordFaculty = ({
                           opacity: 0.9,
                         }}
                       >
-                        Central hub — Device → DTR → Summary. Use Modification
-                        only when punch data needs editing.
+                        {isSupervisorView
+                          ? `${(supervisorCtx?.departments || []).map((d) => d.description || d.code).join(' · ') || 'Department DTR'} · View and print your team's DTR`
+                          : 'Central hub — Device → DTR → Summary. Use Modification only when punch data needs editing.'}
                       </Typography>
                     </Box>
                   </Box>
@@ -5424,13 +5517,15 @@ const DailyTimeRecordFaculty = ({
                       zIndex: 1,
                     }}
                   >
-                    <AttendanceWorkflowNav
-                      inline
-                      prevStep={prevStep}
-                      nextStep={nextStep}
-                      onPrevious={goPrevious}
-                      onNext={handleHubNext}
-                    />
+                    {!isSupervisorView && (
+                      <AttendanceWorkflowNav
+                        inline
+                        prevStep={prevStep}
+                        nextStep={nextStep}
+                        onPrevious={goPrevious}
+                        onNext={handleHubNext}
+                      />
+                    )}
                     {viewMode === 'multiple' && allUsersDTR.length > 0 && (
                       <Box
                         sx={{
@@ -5621,6 +5716,9 @@ const DailyTimeRecordFaculty = ({
                                 justifyContent: 'flex-end',
                               }}
                             >
+                              {/* Hub tools change records — not part of Supervisor DTR */}
+                              {!isSupervisorView && (
+                              <>
                               <Typography
                                 sx={{
                                   fontSize: '0.7rem',
@@ -5741,6 +5839,8 @@ const DailyTimeRecordFaculty = ({
                                 </span>
                               </Tooltip>
                               {renderComputationMenu()}
+                              </>
+                              )}
                             </Box>
                           </Box>
                         </Box>
@@ -5750,18 +5850,22 @@ const DailyTimeRecordFaculty = ({
                             severity="warning"
                             sx={{ mx: 2, mt: 1.5, borderRadius: 2, fontSize: '0.78rem' }}
                             action={
-                              <Button
-                                color="inherit"
-                                size="small"
-                                onClick={() => setModuleDrawer('officialTime')}
-                                sx={{ fontWeight: 700, textTransform: 'none' }}
-                              >
-                                Open Official Time
-                              </Button>
+                              isSupervisorView ? undefined : (
+                                <Button
+                                  color="inherit"
+                                  size="small"
+                                  onClick={() => setModuleDrawer('officialTime')}
+                                  sx={{ fontWeight: 700, textTransform: 'none' }}
+                                >
+                                  Open Official Time
+                                </Button>
+                              )
                             }
                           >
                             No Official Time schedule for this employee/period.
-                            Set official time before computation or late/undertime.
+                            {isSupervisorView
+                              ? ' Set it in Official Time (Supervisor) so late / undertime can be computed.'
+                              : ' Set official time before computation or late/undertime.'}
                           </Alert>
                         )}
 
@@ -6343,7 +6447,7 @@ const DailyTimeRecordFaculty = ({
                                     setDepartmentFilter(v);
                                     setCurrentPage(1);
                                   }}
-                                  departments={departments}
+                                  departments={departmentChoices}
                                   allLabel="All Depts"
                                   fontSize="0.82rem"
                                   fullWidth={false}
@@ -7270,7 +7374,7 @@ const DailyTimeRecordFaculty = ({
                       </>
                     )}
                   </SectionCard>
-                  {viewMode === 'single' && (
+                  {viewMode === 'single' && !isSupervisorView && (
                     <Box
                       className="no-print"
                       sx={{
@@ -7821,7 +7925,7 @@ const DailyTimeRecordFaculty = ({
                                 {issue.time || '—'}
                               </Typography>
                             </Box>
-                            {showReviewActions ? (
+                            {showReviewActions && !isSupervisorView ? (
                               <Button
                                 size="small"
                                 variant="outlined"
@@ -8218,20 +8322,23 @@ const DailyTimeRecordFaculty = ({
                         borderTop: `1px solid ${T.divider}`,
                       }}
                     >
-                      <AccentButton
-                        variant="outlined"
-                        onClick={handleReviewUnmountedPunches}
-                        sx={{
-                          borderColor: T.accentBorder,
-                          color: T.accent,
-                          '&:hover': {
-                            bgcolor: T.accentFaint,
-                            borderColor: T.accent,
-                          },
-                        }}
-                      >
-                        Review punches
-                      </AccentButton>
+                      {/* Punch review edits punch states — admin side only */}
+                      {!isSupervisorView && (
+                        <AccentButton
+                          variant="outlined"
+                          onClick={handleReviewUnmountedPunches}
+                          sx={{
+                            borderColor: T.accentBorder,
+                            color: T.accent,
+                            '&:hover': {
+                              bgcolor: T.accentFaint,
+                              borderColor: T.accent,
+                            },
+                          }}
+                        >
+                          Review punches
+                        </AccentButton>
+                      )}
                       <AccentButton
                         variant="contained"
                         onClick={handlePrintDespiteUnmounted}
@@ -8681,7 +8788,7 @@ const DailyTimeRecordFaculty = ({
       {/* ── Sliding hub panels (Official Time / Modification / Computation) ── */}
       <Drawer
         anchor="right"
-        open={isHubDrawerOpen(moduleDrawer)}
+        open={!isSupervisorView && isHubDrawerOpen(moduleDrawer)}
         onClose={() =>
           closeHubDrawer({
             bumpRevision: moduleDrawer === 'officialTime',

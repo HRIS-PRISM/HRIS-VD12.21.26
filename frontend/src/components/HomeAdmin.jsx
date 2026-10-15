@@ -2278,6 +2278,10 @@ const AUDIT_PREVIEW_HIDDEN_TABLES = new Set([
   "employee_stats",
 ]);
 
+/** Technical accounts are developers' — kept out of the dashboard's recent activity. */
+const isTechnicalActivity = (log) =>
+  String(log?.actor_role || "").toLowerCase() === "technical";
+
 const shouldShowAuditPreviewEntry = (log) => {
   const table = String(log?.table_name || "").toLowerCase();
   if (table === "leave_transaction") return false;
@@ -2346,7 +2350,11 @@ const CompactAuditLogs = ({ userRole }) => {
       .get(`${API_BASE_URL}/audit-logs`, getAuthHeaders())
       .then((res) => {
         const list = Array.isArray(res.data) ? res.data : [];
-        setLogs(list.filter(shouldShowAuditPreviewEntry).slice(0, 8));
+        setLogs(
+          list
+            .filter((log) => shouldShowAuditPreviewEntry(log) && !isTechnicalActivity(log))
+            .slice(0, 8),
+        );
       })
       .catch(() => setLogs([]))
       .finally(() => setLoading(false));
@@ -2359,9 +2367,9 @@ const CompactAuditLogs = ({ userRole }) => {
   useEffect(() => {
     if (!socket || !connected || !canView) return;
     const handleNew = (newLog) => {
-      if (!shouldShowAuditPreviewEntry(newLog)) return;
+      if (!shouldShowAuditPreviewEntry(newLog) || isTechnicalActivity(newLog)) return;
       setLogs((prev) => {
-        if (prev.some((l) => l.id === newLog.id)) return prev;
+        if (prev.some((l) => (l.logID ?? l.id) === (newLog.logID ?? newLog.id))) return prev;
         return [newLog, ...prev].slice(0, 8);
       });
     };

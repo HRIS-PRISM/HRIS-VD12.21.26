@@ -12,6 +12,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import { Container, Box, CircularProgress, Typography } from '@mui/material';
 import AccessDenied from '../../AccessDenied';
 import usePageAccess from '../../../hooks/usePageAccess';
+import useViewAudit from '../../../hooks/useViewAudit';
 import useProfileSections from '../../../hooks/useProfileSections';
 import useActiveTemplate from '../../../hooks/useActiveTemplate';
 import TemplateInfoBanner from '../../TemplateInfoBanner';
@@ -24,6 +25,8 @@ const PDS2_2017 = () => {
   const [workExperience, setWorkExperience] = useState([]);
   const { sections, loading: sectionsLoading } = useProfileSections();
   const { hasAccess, loading: accessLoading } = usePageAccess('pds2');
+  // Audit Logs: "Viewed own PDS Page 2 (2017 form)" once access is confirmed
+  useViewAudit({ module: 'Personal Data Sheet', item: 'PDS Page 2 (2017 form)', ready: !accessLoading && hasAccess !== false });
   const { template, loading: templateLoading, versionLabel, downloadTemplate } = useActiveTemplate();
 
   useEffect(() => {

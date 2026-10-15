@@ -139,7 +139,6 @@ import LeaveCommutation from "./components/LEAVE/LeaveCommutation";
 import ServiceCredits from "./components/LEAVE/ServiceCredits";
 import LeaveRequestSupervisor from "./components/LEAVE/LeaveRequestSupervisor";
 import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
-import DailyTimeRecordSupervisor from "./components/ATTENDANCE/DailyTimeRecordSupervisor";
 
 import UsersList from "./components/UsersList";
 import PagesList from "./components/PagesList";
@@ -1783,7 +1782,13 @@ function App() {
                 <ProtectedRoute
                   allowedRoles={["administrator", "superadmin", "technical", "staff"]}
                 >
-                  <DailyTimeRecordSupervisor />
+                  {/* Same page as Daily Time Record, scoped to the supervisor's departments */}
+                  <DailyTimeRecordFaculty
+                    variant="supervisor"
+                    pageAccessIdentifier="daily-time-record-supervisor"
+                    accessDeniedMessage="You do not have permission to access Supervisor Daily Time Record. You must be assigned as a supervisor in Supervisor Assignment."
+                    accessDeniedReturnPath="/home"
+                  />
                 </ProtectedRoute>
               }
             />

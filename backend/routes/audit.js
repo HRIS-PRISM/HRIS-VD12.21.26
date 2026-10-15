@@ -67,6 +67,7 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
     const query = `
       SELECT
         al.*,
+        LOWER(u1.role) AS actor_role,
         COALESCE(
           NULLIF(TRIM(CONCAT(p1.firstName, ' ', COALESCE(p1.middleName, ''), ' ', p1.lastName)), ''),
           u1.username
@@ -135,6 +136,30 @@ router.post('/audit/output', authenticateToken, (req, res) => {
       period_start: start,
       period_end: end,
       records_count: Number.isFinite(Number(recordsCount)) && recordsCount !== null ? Number(recordsCount) : null,
+    });
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+  res.json({ ok: true });
+});
+
+// POST: one entry per self-service page opened on screen whose data loads read-only
+// (e.g. Personal Data Sheet pages 1–4). The record is the caller's own, taken from the
+// verified token, so the client cannot log a view of someone else's record.
+router.post('/audit/view', authenticateToken, (req, res) => {
+  const { module, item } = req.body || {};
+  const moduleName = clip(module, 120);
+  const itemName = clip(item, 150) || moduleName;
+  const actor = clip(req.user?.employeeNumber, 50);
+  if (!moduleName || !actor) {
+    return res.status(400).json({ error: 'module is required' });
+  }
+  try {
+    logAudit(req.user, `Viewed own ${itemName}`, moduleName, null, actor, {
+      audit_event: 'view',
+      access: 'On screen',
+      own_record: true,
+      item: itemName,
     });
   } catch (e) {
     console.error('Audit log error:', e);
