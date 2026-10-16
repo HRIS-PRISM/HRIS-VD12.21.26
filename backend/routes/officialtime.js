@@ -6,6 +6,7 @@ let express,
   authenticateToken,
   logAudit,
   ADMIN_ROLES,
+  requireEmployeeAccess,
   upload,
   xlsx,
   fs,
@@ -18,6 +19,7 @@ try {
   db = require("../db");
   ({ authenticateToken, logAudit, ADMIN_ROLES } = require("../middleware/auth"));
   ({ upload } = require("../middleware/upload"));
+  ({ requireEmployeeAccess } = require("../utils/employeeAccess"));
   ({ fillExemptAttendance } = require("../services/autoAttendanceService"));
   ({ notifyAttendanceChanged } = require("../socket/socketService"));
   xlsx = require("xlsx");
@@ -1469,7 +1471,7 @@ router.post("/officialtime/school-year", authenticateToken, (req, res) =>
 
 const OFFICIAL_TIME_BATCH_CHUNK = 250;
 
-router.post("/officialtimetable/batch", authenticateToken, (req, res) => {
+router.post("/officialtimetable/batch", authenticateToken, requireEmployeeAccess((req) => req.body?.employeeNumbers), (req, res) => {
   const { employeeNumbers, startDate, endDate } = req.body || {};
   const ids = Array.isArray(employeeNumbers)
     ? [...new Set(employeeNumbers.map((n) => String(n).trim()).filter(Boolean))]
@@ -1560,7 +1562,7 @@ router.post("/officialtimetable/batch", authenticateToken, (req, res) => {
 // for employees in their former department, per product requirement.]
 // ─────────────────────────────────────────────────────────────────────────────
 
-router.get("/officialtimetable/:employeeID", authenticateToken, (req, res) => {
+router.get("/officialtimetable/:employeeID", authenticateToken, requireEmployeeAccess((req) => req.params.employeeID), (req, res) => {
   const { employeeID } = req.params;
   const { date, startDate, endDate } = req.query;
 

@@ -4,6 +4,7 @@ const multer = require("multer");
 const router = express.Router();
 const socketService = require("../socket/socketService");
 const authenticateToken = require("./authMiddleware");
+const { requireEmployeeAccess, requireRowOwner, scopeListResponse } = require("../utils/employeeAccess");
 const {
   fetchDashboardRow,
   logDashboardCreate,
@@ -14,7 +15,7 @@ const {
 router.use(authenticateToken);
 
 
-router.get("/other-information", (req, res) => {
+router.get("/other-information", scopeListResponse('person_id'), (req, res) => {
   const query = "SELECT * FROM other_information_table";
   db.query(query, (err, result) => {
     if (err) return res.status(500).send(err);
@@ -23,7 +24,7 @@ router.get("/other-information", (req, res) => {
 });
 
 // GET other information by person_id
-router.get('/other-information-by-person/:person_id', (req, res) => {
+router.get('/other-information-by-person/:person_id', requireEmployeeAccess((req) => req.params.person_id), (req, res) => {
   const { person_id } = req.params;
   const sql = `SELECT * FROM other_information_table WHERE person_id = ?`;
   db.query(sql, [person_id], (err, results) => {
@@ -36,7 +37,7 @@ router.get('/other-information-by-person/:person_id', (req, res) => {
   });
 });
 
-router.post("/other-information", (req, res) => {
+router.post("/other-information", requireEmployeeAccess((req) => req.body.person_id, { write: true }), (req, res) => {
   const { specialSkills, nonAcademicDistinctions, membershipInAssociation, person_id } = req.body;
   const query = "INSERT INTO other_information_table (specialSkills, nonAcademicDistinctions, membershipInAssociation, person_id) VALUES (?, ?, ?, ?)";
   db.query(query, [specialSkills, nonAcademicDistinctions, membershipInAssociation, person_id], (err, result) => {
@@ -53,7 +54,7 @@ router.post("/other-information", (req, res) => {
   });
 });
 
-router.put("/other-information/:id", (req, res) => {
+router.put("/other-information/:id", requireRowOwner('other_information_table'), (req, res) => {
   const { specialSkills, nonAcademicDistinctions, membershipInAssociation, person_id } = req.body;
   const { id } = req.params;
 
@@ -78,7 +79,7 @@ router.put("/other-information/:id", (req, res) => {
   });
 });
 
-router.delete("/other-information/:id", (req, res) => {
+router.delete("/other-information/:id", requireRowOwner('other_information_table'), (req, res) => {
   const { id } = req.params;
 
   const query = "DELETE FROM other_information_table WHERE id = ?";

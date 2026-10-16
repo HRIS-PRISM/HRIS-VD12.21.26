@@ -3,6 +3,8 @@ const express = require("express");
 const router = express.Router();
 const socketService = require("../socket/socketService");
 const authenticateToken = require("./authMiddleware");
+const { requireAdmin } = require("../middleware/auth");
+const { requireEmployeeAccess, requireRowOwner, scopeListResponse } = require("../utils/employeeAccess");
 const {
   fetchDashboardRow,
   logDashboardCreate,
@@ -18,7 +20,7 @@ router.use(authenticateToken);
 
 
 
-router.get('/person_table', (req, res) => {
+router.get('/person_table', scopeListResponse('agencyEmployeeNum'), (req, res) => {
   const query = 'SELECT * FROM person_table';
   db.query(query, (err, result) => {
     if (err) {
@@ -30,7 +32,7 @@ router.get('/person_table', (req, res) => {
 });
 
 // GET person by employee number
-router.get('/person_table/:employeeNumber', (req, res) => {
+router.get('/person_table/:employeeNumber', requireEmployeeAccess((req) => req.params.employeeNumber), (req, res) => {
   const { employeeNumber } = req.params;
   const query = 'SELECT * FROM person_table WHERE agencyEmployeeNum = ?';
   
@@ -51,7 +53,7 @@ router.get('/person_table/:employeeNumber', (req, res) => {
 
 
 
-router.post('/person_table', (req, res) => {
+router.post('/person_table', requireAdmin, (req, res) => {
   const {
     firstName, middleName, lastName, nameExtension, birthDate, placeOfBirth, sex, civilStatus, citizenship, heightCm, weightKg, bloodType,
     gsisNum, pagibigNum, philhealthNum, sssNum, tinNum, agencyEmployeeNum,
@@ -97,7 +99,7 @@ router.post('/person_table', (req, res) => {
 
 
 
-router.put('/person_table/:id', (req, res) => {
+router.put('/person_table/:id', requireRowOwner('person_table', { ownerColumn: 'agencyEmployeeNum', bodyField: 'agencyEmployeeNum' }), (req, res) => {
   const { id } = req.params;
   const {
     firstName, middleName, lastName, nameExtension, birthDate, placeOfBirth, sex, civilStatus, citizenship, heightCm, weightKg, bloodType,
@@ -149,7 +151,7 @@ router.put('/person_table/:id', (req, res) => {
 });
 
 // Update only name fields by employee number
-router.put('/person/:employeeNumber', (req, res) => {
+router.put('/person/:employeeNumber', requireEmployeeAccess((req) => req.params.employeeNumber, { write: true }), (req, res) => {
   const { employeeNumber } = req.params;
   const { firstName, middleName, lastName, nameExtension } = req.body;
 
@@ -194,7 +196,7 @@ router.put('/person/:employeeNumber', (req, res) => {
 });
 
 // Add this route for updating by employee number
-router.put('/person_table/by-employee/:employeeNumber', (req, res) => {
+router.put('/person_table/by-employee/:employeeNumber', requireEmployeeAccess((req) => [req.params.employeeNumber, req.body.agencyEmployeeNum], { write: true }), (req, res) => {
   const { employeeNumber } = req.params;
   const {
     firstName, middleName, lastName, nameExtension, birthDate, placeOfBirth, sex, civilStatus, citizenship, heightCm, weightKg, bloodType,
@@ -260,7 +262,7 @@ router.put('/person_table/by-employee/:employeeNumber', (req, res) => {
 
 
 
-router.delete('/person_table/:id', (req, res) => {
+router.delete('/person_table/:id', requireAdmin, (req, res) => {
   const { id } = req.params;
   const query = 'DELETE FROM person_table WHERE id = ?';
  
@@ -287,7 +289,7 @@ router.delete('/person_table/:id', (req, res) => {
 });
 
 
-router.delete('/remove-profile-picture/:id', (req, res) => {
+router.delete('/remove-profile-picture/:id', requireRowOwner('person_table', { ownerColumn: 'agencyEmployeeNum', bodyField: null }), (req, res) => {
   const { id } = req.params;
   const query = 'UPDATE person_table SET profile_picture = NULL WHERE id = ?';
   
