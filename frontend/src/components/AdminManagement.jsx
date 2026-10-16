@@ -346,15 +346,15 @@ const AdminSecurity = () => {
                   <PanelHeader icon={Shield} title="Universal MFA Control" />
                   <Box sx={{ px: 2.5, pt: 2, pb: 2.5 }}>
                     <Typography sx={{ fontSize: "0.76rem", color: T.muted, mb: 2, lineHeight: 1.65 }}>
-                      When enabled, every user must complete MFA verification on login
-                      regardless of their personal settings.
+                      When enabled, users must enter an emailed code on login unless they
+                      turned it off in their own Settings. When disabled, nobody is asked for a code.
                     </Typography>
 
                     <ToggleRow
                       label="Enable Global MFA"
                       description={globalMFAEnabled
-                        ? "All users must verify with MFA on login"
-                        : "Users control their own MFA preferences"}
+                        ? "Users must verify with OTP unless they turned it off in their own Settings"
+                        : "OTP is turned off for every account"}
                       checked={globalMFAEnabled}
                       onChange={handleToggleMFA}
                       disabled={loading}

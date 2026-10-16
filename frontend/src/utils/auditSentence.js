@@ -715,6 +715,9 @@ const describeAuditAction = (log, d) => {
     return {
       text: ownDescription,
       meta: metaList(
+        // Leave card entries: what was added (+) or deducted (−), and the balance it left
+        ['Amount', d.amount_label],
+        ['Balance', d.balance_label],
         // The reason given for the change comes first (e.g. Attendance Summary edit remarks)
         ['Remarks', d.remarks || d.save_remarks],
         ['Period', periodLabel(d)],

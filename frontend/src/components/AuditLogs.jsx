@@ -175,8 +175,19 @@ const roleLabel = (role) => {
 const isAdminRoleName = (role) =>
   ['superadmin', 'administrator', 'admin', 'technical'].includes(String(role || '').toLowerCase());
 
+// Leave card tables, named as on the CSC leave card instead of "Earnings Sc"
+const CREDIT_MODULE_NAMES = {
+  earnings_leave: 'Leave Credits',
+  earnings_sc: 'Service Credits',
+  sc_earnings: 'Service Credits',
+  earnings_cto: 'Compensatory Time-Off (CTO)',
+  cto_earnings: 'Compensatory Time-Off (CTO)',
+};
+
 const formatModuleName = (tableName) => {
   if (!tableName) return '—';
+  const credit = CREDIT_MODULE_NAMES[String(tableName).trim().toLowerCase()];
+  if (credit) return credit;
   return String(tableName)
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
@@ -199,6 +210,14 @@ const shortActionLabel = (action) => {
     ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE', 'ACCESS', 'FAILED', 'LOGGED'].includes(first)
   ) {
     return `${first} ${words[1].toUpperCase()}`.slice(0, 28);
+  }
+  // Leave card entries: "APPLIED DEDUCTION", "CREATED EARNING", "RESTORED CREDITS"…
+  const second = (words[1] || '').toUpperCase();
+  if (
+    ['APPLIED', 'REVERSED', 'CANCELLED', 'RESTORED', 'CREATED', 'APPROVED', 'REJECTED'].includes(first) &&
+    /^(DEDUCTIONS?|EARNINGS?|CREDITS)$/.test(second)
+  ) {
+    return `${first} ${second}`;
   }
   return first.slice(0, 22);
 };

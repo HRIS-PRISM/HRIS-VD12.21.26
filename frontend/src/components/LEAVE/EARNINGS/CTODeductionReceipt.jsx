@@ -924,6 +924,21 @@ const CTODeductionReceipt = ({
 
   const absenceOffsetScopeLabel=scopeLabelFromSource(absenceSource,absenceOptionLabel);
 
+  // The pool the absence is actually drawn from — the card's title and rows follow it,
+  // so "SC first" / "CTO first" / a Step 2 leave choice reads as what will happen.
+  const absencePool=useScCtoPolicyPreview
+    ?(policySelection==="cto"?"CTO":"SC")
+    :absenceCoveredBySC?"SC"
+    :absenceIsSkipped?""
+    :String(absenceSource||"").toUpperCase();
+  const absenceOffsetTitle=useScCtoPolicyPreview
+    ?`Absence offset (${absencePool} first)`
+    :absencePool==="SC"?"Absence offset (SC)"
+    :absencePool==="CTO"?"Absence offset (CTO)"
+    :absencePool==="SALARY_DEDUCTION"?"Absence offset (Salary)"
+    :absencePool&&absenceOffsetScopeLabel&&absenceOffsetScopeLabel!=="—"?`Absence offset (${absenceOffsetScopeLabel})`
+    :"Absence offset (SC / CTO)";
+
   const tardinessOffsetScopeLabel=scopeLabelFromSource(tardinessDisplaySource,tardinessDisplayOptionLabel);
 
   const tardinessLedgerHeading=tardinessIsSkipped&&!postedTardinessChargeSource?postedTardinessLeaveCode:tardinessDisplayOptionLabel||(String(tardinessDisplaySource).toUpperCase()==="CTO"?"Compensatory Time Off (CTO)":String(tardinessDisplaySource).toUpperCase()==="SC"?"Service Credit (SC)":"Leave");
@@ -1090,7 +1105,7 @@ const CTODeductionReceipt = ({
               <Box sx={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:1 }}>
                 {/* LEFT — Absence offset */}
                 <CollapsibleLedger
-                  title="Absence offset (SC / CTO)"
+                  title={absenceOffsetTitle}
                   valueLabel={absenceHeaderValue}
                   valueColor={absenceHeaderColor}
                   outline={absenceLedgerOutline}
@@ -1141,9 +1156,28 @@ const CTODeductionReceipt = ({
                 >
                   {showAbsence ? (
                     <>
-                      {empCatAllowsCto && <R label="CTO balance" sub={balLoading?"Loading…":"Current"} value={balLoading?"…":`${ctoBal.toFixed(3)} d`} valueColor={ctoBal>0?"#1e4d20":T.faint} bold />}
-                      {scBuffer>0 && <R label="SC buffer" sub="Applies before CTO" value={fmtDays3(scBuffer,{allowNegZero:allowScNegZero})} valueColor="#185FA5" />}
-                      {!empCatAllowsCto&&scBuffer<=0 && <Typography sx={{ fontSize:"0.6rem",color:T.muted,fontFamily:T.poppins,mb:0.5 }}>CTO not used for this category — choose leave in Step 2.</Typography>}
+                      {absencePool==="SC" ? (
+                        <>
+                          <R label="Service Credit (SC) balance" sub={balLoading?"Loading…":useScCtoPolicyPreview?"Current · drawn first":"Current"} value={balLoading?"…":fmtDays3(scBuffer,{allowNegZero:allowScNegZero})} valueColor={scBuffer>0?"#185FA5":T.faint} bold />
+                          {useScCtoPolicyPreview&&empCatAllowsCto && <R label="CTO balance" sub="Used after SC" value={balLoading?"…":`${ctoBal.toFixed(3)} d`} valueColor={T.faint} faded />}
+                        </>
+                      ) : absencePool==="CTO" ? (
+                        <>
+                          <R label="Compensatory Time Off (CTO) balance" sub={balLoading?"Loading…":useScCtoPolicyPreview?"Current · drawn first":"Current"} value={balLoading?"…":`${ctoBal.toFixed(3)} d`} valueColor={ctoBal>0?"#1e4d20":T.faint} bold />
+                          {useScCtoPolicyPreview&&scBuffer>0 && <R label="SC balance" sub="Used after CTO" value={fmtDays3(scBuffer,{allowNegZero:allowScNegZero})} valueColor={T.faint} faded />}
+                        </>
+                      ) : absencePool==="SALARY_DEDUCTION" ? (
+                        <R label="Salary" sub="No leave deducted" value="—" valueColor={T.faint} bold />
+                      ) : absencePool ? (
+                        <R label={`${humanizeDeductionCharge(absenceSource)} balance`} sub={balLoading?"Loading…":"Current"} value={balLoading?"…":`${(toNum(assignmentMap[absenceSource]?.remaining_hours)/8).toFixed(3)} d`} valueColor="#1e4d20" bold />
+                      ) : (
+                        <>
+                          {/* No account chosen yet — show what is available */}
+                          {empCatAllowsCto && <R label="CTO balance" sub={balLoading?"Loading…":"Current"} value={balLoading?"…":`${ctoBal.toFixed(3)} d`} valueColor={ctoBal>0?"#1e4d20":T.faint} bold />}
+                          {scBuffer>0 && <R label="SC balance" sub="Current" value={fmtDays3(scBuffer,{allowNegZero:allowScNegZero})} valueColor="#185FA5" />}
+                          {!empCatAllowsCto&&scBuffer<=0 && <Typography sx={{ fontSize:"0.6rem",color:T.muted,fontFamily:T.poppins,mb:0.5 }}>CTO not used for this category — choose leave in Step 2.</Typography>}
+                        </>
+                      )}
                       <R label="Absences to offset" sub={`${absentDays.toFixed(3)} d recorded`} value={absenceCoveredBySC?"Covered":remainingAbsence>0?`− ${remainingAbsence.toFixed(3)} d`:"0.000 d"} valueColor={absenceCoveredBySC?"#2e7d32":remainingAbsence>0?"#c62828":T.faint} />
                       {alreadyCtoDeducted>0&&<R label={`CTO offset (${existingCtoDeductions[0]?.earn_status||"pending"})`} value={`− ${alreadyCtoDeducted.toFixed(3)} d`} valueColor="#2e7d32" faded />}
                       {alreadyScDeductedAbsenceOnly>0&&<R label={`SC deducted (${existingScDeductions.find((e)=>!isScTardinessDeductionRow(e))?.earn_status||"pending"})`} value={`− ${alreadyScDeductedAbsenceOnly.toFixed(3)} d`} valueColor="#1565c0" faded />}
@@ -1187,7 +1221,8 @@ const CTODeductionReceipt = ({
                   }
                 >
                   <R label={`${tardinessLedgerHeading} balance`} sub={balLoading?"Loading…":tardinessIsSkipped&&!postedTardinessChargeSource?"No new charge":"Current"} value={balLoading?"…":`${(String(tardinessDisplaySource).toUpperCase()==="SALARY_DEDUCTION"?0:tardDisplayBalDays).toFixed(3)} d`} valueColor={tardDisplayBalDays>0||String(tardinessDisplaySource).toUpperCase()==="SALARY_DEDUCTION"?"#1e4d20":T.faint} bold />
-                  {!tardinessIsSkipped && <R label="Buffer" sub="—" value="—" valueColor={T.faint} faded />}
+                  {/* Same pool also takes this period's absence first (absences apply before tardiness) */}
+                  {absenceChargedToTardinessPool>0 && <R label="Absence charged first" sub="Same account" value={`− ${absenceChargedToTardinessPool.toFixed(3)} d`} valueColor="#c62828" faded />}
                   {showTardiness && (
                     <R label="Tardiness to offset" sub={tardHrs>0?`${tardHrs.toFixed(3)} hrs`:"—"} value={remainingTardiness>0.0001?`− ${remainingTardiness.toFixed(3)} d`:tardDays>0?`− ${tardDays.toFixed(3)} d`:"0.000 d"} valueColor={tardDays>0?"#c62828":T.faint} />
                   )}

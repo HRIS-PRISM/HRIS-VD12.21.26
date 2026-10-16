@@ -1,12 +1,11 @@
   const db = require('../db');
   const express = require('express');
   const router = express.Router();
-  const jwt = require('jsonwebtoken');
   const { notifyAttendanceChanged } = require('../socket/socketService');
   const {
     getLatestAttendanceRecordInfo,
   } = require('../socket/attendanceRecordInfoSocketApi');
-  const { logAudit } = require('../middleware/auth');
+  const { logAudit, authenticateToken } = require('../middleware/auth');
   const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
   /** Overall attendance totals worth showing before → after (the big JSON columns are left out). */
@@ -31,21 +30,6 @@
   };
   const OVERALL_AUDIT_FIELDS = Object.keys(OVERALL_AUDIT_LABELS);
   const { syncAggregatedDeviceDays } = require('../services/deviceAttendanceSyncService');
-
-  function authenticateToken(req, res, next) {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-
-    if (!token) return res.status(401).json({ error: 'No token provided' });
-
-    jwt.verify(token, process.env.JWT_SECRET || 'secret', (err, user) => {
-      if (err) {
-        return res.status(403).json({ error: 'Invalid token' });
-      }
-      req.user = user;
-      next();
-    });
-  }
 
   /**
    * Calendar YYYY-MM-DD for MySQL DATE / ISO strings without local-TZ drift.

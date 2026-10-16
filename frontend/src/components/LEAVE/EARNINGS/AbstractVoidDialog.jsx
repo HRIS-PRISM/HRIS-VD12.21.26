@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
-import { Dialog, Box, Typography, IconButton, Checkbox, FormControlLabel, Button, CircularProgress, Alert } from "@mui/material";
+import { Dialog, Box, Typography, IconButton, Checkbox, FormControlLabel, Button, CircularProgress, Alert, TextField } from "@mui/material";
 import { Close, Block as BlockIcon } from "@mui/icons-material";
 import API_BASE_URL from "../../../apiConfig";
 
@@ -15,8 +15,9 @@ const T = {
   font: "'Poppins', sans-serif",
 };
 
-const LEAVE_NAMES = { VL: "Vacation Leave", SL: "Sick Leave" };
+const LEAVE_NAMES = { VL: "Vacation Leave", SL: "Sick Leave", SC: "Service Credit", CTO: "Compensatory Time Off" };
 const nameFor = (code) => LEAVE_NAMES[code] || code;
+const isScCto = (code) => code === "SC" || code === "CTO";
 
 const Item = ({ tone, children }) => (
   <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start", py: 0.5 }}>
@@ -26,29 +27,37 @@ const Item = ({ tone, children }) => (
 );
 
 /**
- * Void from the Abstract: the same rollback as Leave Assignment → Void (attendance deductions and
- * earnings for the leave type and year; assignment, approved leave requests and commutations stay).
- * Runs POST /leaveRoute/leave_assignment/void-rollback once per selected leave type.
+ * Void from the Abstract — rolls back the year's attendance deductions and earnings for each
+ * selected balance:
+ *   · leave types → POST /leaveRoute/leave_assignment/void-rollback (same as Leave Assignment → Void)
+ *   · SC / CTO    → POST /api/earnings/sc-cto/void-rollback
+ * Assigned credits stay. Every selection needs a reason, which goes into the audit trail.
  *
- * @param {{ employeeNumber, name, year, leaveCodes: string[], hasScCto: boolean }} target
+ * @param {{ employeeNumber, name, year, leaveCodes: string[], scCtoCodes?: string[] }} target
  */
 export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
   const [selected, setSelected] = useState([]);
   const [agreed, setAgreed] = useState(false);
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open || !target) return;
-    setSelected(target.leaveCodes || []);
+    setSelected([...(target.leaveCodes || []), ...(target.scCtoCodes || [])]);
     setAgreed(false);
+    setReason("");
     setError("");
   }, [open, target]);
 
   if (!target) return null;
-  const codes = target.leaveCodes || [];
-  const selectedLabel = selected.map((c) => `${nameFor(c)} (${c})`).join(" and ") || "the selected leave";
+  const codes = [...(target.leaveCodes || []), ...(target.scCtoCodes || [])];
+  const selectedLabel = selected.map((c) => `${nameFor(c)} (${c})`).join(" and ") || "the selected balance";
   const toggle = (c) => setSelected((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c]));
+  const selectedLeave = selected.filter((c) => !isScCto(c));
+  const selectedScCto = selected.filter(isScCto);
+  const unselected = codes.filter((c) => !selected.includes(c));
+  const canConfirm = agreed && !busy && selected.length > 0 && reason.trim().length > 0;
 
   const handleConfirm = async () => {
     setBusy(true);
@@ -57,11 +66,19 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
     const done = [];
     try {
       for (const code of selected) {
-        await axios.post(
-          `${API_BASE_URL}/leaveRoute/leave_assignment/void-rollback`,
-          { employeeNumber: target.employeeNumber, leave_code: code, year: target.year },
-          { headers },
-        );
+        if (isScCto(code)) {
+          await axios.post(
+            `${API_BASE_URL}/api/earnings/sc-cto/void-rollback`,
+            { employeeNumber: target.employeeNumber, type: code, year: target.year, reason: reason.trim() },
+            { headers },
+          );
+        } else {
+          await axios.post(
+            `${API_BASE_URL}/leaveRoute/leave_assignment/void-rollback`,
+            { employeeNumber: target.employeeNumber, leave_code: code, year: target.year, reason: reason.trim() },
+            { headers },
+          );
+        }
         done.push(code);
       }
       onDone?.(done);
@@ -95,10 +112,10 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
 
       <Box sx={{ px: 3, py: 2.25 }}>
         <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: T.faint, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: T.font, mb: 0.5 }}>
-          Leave to void
+          Balances to void
         </Typography>
         {codes.length === 0 ? (
-          <Typography sx={{ fontSize: "0.8rem", color: T.muted, fontFamily: T.font }}>No leave deductions to void for this row.</Typography>
+          <Typography sx={{ fontSize: "0.8rem", color: T.muted, fontFamily: T.font }}>No leave, SC or CTO deductions to void for this row.</Typography>
         ) : (
           <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", mb: 1 }}>
             {codes.map((c) => (
@@ -112,20 +129,36 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
         )}
 
         <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: T.faint, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: T.font, mt: 1, mb: 0.5 }}>Will be rolled back</Typography>
-        <Item tone="undo">All absence, tardiness and half-day deductions charged to the selected leave in {target.year}</Item>
-        <Item tone="undo">All earnings of the selected leave for {target.year} (pending and approved)</Item>
+        <Item tone="undo">All absence, tardiness and half-day deductions charged to the selected balance in {target.year}</Item>
+        <Item tone="undo">All earnings of the selected balance for {target.year} (pending and approved)</Item>
         <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: T.faint, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: T.font, mt: 1.5, mb: 0.5 }}>Stays</Typography>
-        <Item tone="keep">The assigned credits, approved leave requests and commutations</Item>
-        <Item tone="keep">Leave types you did not select{target.hasScCto ? ", and SC / CTO deductions (void those from their own records)" : ", Service Credits and CTO"}</Item>
+        {selectedLeave.length > 0 && <Item tone="keep">The assigned leave credits, approved leave requests and commutations</Item>}
+        {selectedScCto.length > 0 && <Item tone="keep">SC / CTO credits given in Assignment Management</Item>}
+        <Item tone="keep">{unselected.length ? `Balances you did not select (${unselected.join(", ")})` : "Every other leave, SC and CTO balance"}</Item>
 
         <Box sx={{ mt: 1.75, p: 1.25, borderRadius: "8px", bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
           <Typography sx={{ fontSize: "0.74rem", color: T.muted, fontFamily: T.font, lineHeight: 1.45 }}>
-            The balance returns to what was assigned, less leave actually taken. The rolled-back absences and half-days can be deducted again in Earnings Management.
+            The balance returns to what was assigned, less what was actually taken. The rolled-back absences and tardiness can be deducted again in Earnings Management.
           </Typography>
         </Box>
 
+        <TextField
+          label="Reason"
+          required
+          fullWidth
+          multiline
+          minRows={2}
+          size="small"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          disabled={busy}
+          placeholder="Why are these deductions and earnings being voided?"
+          helperText={!reason.trim() ? "A reason is required — it is saved in the audit trail." : " "}
+          sx={{ mt: 1.75, "& .MuiInputBase-input": { fontSize: "0.8rem", fontFamily: T.font } }}
+        />
+
         <FormControlLabel
-          sx={{ mt: 1.5, mr: 0, alignItems: "flex-start" }}
+          sx={{ mt: 0.5, mr: 0, alignItems: "flex-start" }}
           control={<Checkbox size="small" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={busy || selected.length === 0} sx={{ pt: 0.25, "&.Mui-checked": { color: "#c62828" } }} />}
           label={
             <Typography sx={{ fontSize: "0.8rem", color: T.text, fontFamily: T.font, lineHeight: 1.45 }}>
@@ -141,7 +174,7 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
         <Button
           variant="contained"
           onClick={handleConfirm}
-          disabled={!agreed || busy || selected.length === 0}
+          disabled={!canConfirm}
           startIcon={busy ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <BlockIcon sx={{ fontSize: "15px !important" }} />}
           sx={{ textTransform: "none", fontFamily: T.font, fontWeight: 600, fontSize: "0.8rem", bgcolor: "#c62828", boxShadow: "none", borderRadius: "8px", "&:hover": { bgcolor: "#b71c1c", boxShadow: "none" } }}
         >

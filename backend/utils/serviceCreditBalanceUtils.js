@@ -295,7 +295,23 @@ const isScPeriodKeyClosed = (
 ) => {
   const head = getScPeriodHeadForKey(records, periodYear, periodMonth, scType);
   if (!head) return false;
-  return isScPeriodVoided(head) || isScCommutedLocked(head);
+  if (isScCommutedLocked(head)) return true;
+  if (!isScPeriodVoided(head)) return false;
+  // A voided newest row alone does not close the month: reversing a deduction voids
+  // only that deduction's snapshot row. A period Void voids every row of the month.
+  const key = normalizeScPeriodKey({ period_year: periodYear, period_month: periodMonth });
+  const st = String(scType || "non_commutative");
+  const live = (records || []).filter(
+    (r) =>
+      String(r.sc_type || "non_commutative") === st &&
+      normalizeScPeriodKey(r) === key &&
+      !isScPeriodVoided(r),
+  );
+  // Every row voided (period Void) → the month can be recorded again: a new
+  // record starts a fresh period; the voided rows and their earnings stay voided.
+  if (!live.length) return false;
+  const liveHead = live.reduce((a, b) => (toNum(b.id) > toNum(a.id) ? b : a));
+  return isScCommutedLocked(liveHead);
 };
 
 const isScPeriodChronologicallyAfter = (anchorPeriod, targetYear, targetMonth) => {
@@ -321,7 +337,7 @@ const assertScPeriodAssignableForCredits = (
   if (isScPeriodKeyClosed(filtered, periodYear, periodMonth, st)) {
     return {
       ok: false,
-      error: "This period is voided or commuted and cannot receive new credits.",
+      error: "This period was commuted (converted to cash) and cannot receive new credits.",
     };
   }
 
@@ -335,7 +351,7 @@ const assertScPeriodAssignableForCredits = (
     if (isScPeriodVoided(current) || isScCommutedLocked(current)) {
       return {
         ok: false,
-        error: "This period is voided or commuted and cannot receive new credits.",
+        error: "This period was commuted (converted to cash) and cannot receive new credits.",
       };
     }
     return { ok: true };

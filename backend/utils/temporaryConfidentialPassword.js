@@ -11,11 +11,8 @@ function getWindowMs() {
 }
 
 function getSecret() {
-  return (
-    process.env.CONFIDENTIAL_TEMP_SECRET ||
-    process.env.JWT_SECRET ||
-    'confidential-temp-fallback-change-in-production'
-  );
+  // config/jwt refuses to load without a strong JWT_SECRET, so there is no weak fallback
+  return process.env.CONFIDENTIAL_TEMP_SECRET || require('../config/jwt').JWT_SECRET;
 }
 
 function getRotationWindowStart(atMs = Date.now()) {

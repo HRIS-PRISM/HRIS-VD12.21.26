@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
 const db = require('../db');
+const { JWT_SECRET, VERIFY_OPTIONS } = require('../config/jwt');
+const { isSessionActive } = require('../utils/sessions');
 const {
   broadcastNewAuditLog,
   broadcastNewAdminActionTrail,
@@ -18,6 +20,9 @@ const SUPERADMIN_ROLES = ['superadmin', 'technical'];
 const TECHNICAL_ROLES = ['technical'];
 /** Roles whose actions are written to admin_action_trail (excludes technical). */
 const TRAILED_ADMIN_ROLES = ['superadmin', 'administrator', 'admin'];
+/** users.status values that may not sign in or use a token ('Default'/'Active'/blank may). */
+const BLOCKED_STATUSES = ['inactive', 'resigned', 'terminated', 'retired'];
+const isBlockedStatus = (status) => BLOCKED_STATUSES.includes(String(status || '').trim().toLowerCase());
 
 /**
  * Admin Action Trail should only capture consequential admin work — not browsing.
@@ -190,7 +195,7 @@ async function enrichUserFromDb(user) {
 
   if (user.id) {
     const [rows] = await db.promise().query(
-      'SELECT employeeNumber, role, email FROM users WHERE id = ? LIMIT 1',
+      'SELECT employeeNumber, role, email, status FROM users WHERE id = ? LIMIT 1',
       [user.id],
     );
     if (rows[0]?.employeeNumber) {
@@ -200,7 +205,11 @@ async function enrichUserFromDb(user) {
         employeeNumber: canonical || String(rows[0].employeeNumber).trim(),
         role: rows[0].role || user.role,
         email: rows[0].email || user.email,
+        status: rows[0].status ?? null,
       };
+    } else if (!rows[0]) {
+      // Account was deleted — treat its token like a blocked account
+      enriched = { ...user, status: 'inactive' };
     }
   } else if (user.employeeNumber) {
     const canonical = await resolveCanonicalEmployeeNumber(user.employeeNumber);
@@ -212,12 +221,14 @@ async function enrichUserFromDb(user) {
       employeeNumber: enriched.employeeNumber,
       role: enriched.role,
       email: enriched.email,
+      status: enriched.status,
     });
   } else if (cacheKey && user.employeeNumber) {
     setCachedEnrich(cacheKey, {
       employeeNumber: enriched.employeeNumber,
       role: enriched.role,
       email: enriched.email,
+      status: enriched.status,
     });
   }
 
@@ -232,19 +243,27 @@ function authenticateToken(req, res, next) {
     return res.status(401).json({ error: 'No token provided' });
   }
 
-  jwt.verify(token, process.env.JWT_SECRET || 'secret', (err, user) => {
+  jwt.verify(token, JWT_SECRET, VERIFY_OPTIONS, (err, user) => {
     if (err) {
       return res.status(403).json({ error: 'Invalid token' });
     }
-    enrichUserFromDb(user)
-      .then((enriched) => {
-        req.user = enriched;
-        next();
-      })
-      .catch(() => {
-        req.user = user;
-        next();
-      });
+    (async () => {
+      // Logged-out, password-reset and pre-upgrade tokens have no active session row
+      if (!(await isSessionActive(token))) {
+        return res.status(401).json({ error: 'Session expired. Please log in again.', code: 'SESSION_INVALID' });
+      }
+      let enriched;
+      try {
+        enriched = await enrichUserFromDb(user);
+      } catch {
+        enriched = user;
+      }
+      if (isBlockedStatus(enriched?.status)) {
+        return res.status(401).json({ error: 'This account is not active.', code: 'SESSION_INVALID' });
+      }
+      req.user = enriched;
+      next();
+    })().catch(next);
   });
 }
 
@@ -498,10 +517,10 @@ function logAudit(
     VALUES (?, ?, ?, ?, ?, ?, NOW())
   `;
 
+  // An object without employeeNumber must give null, not the object itself
+  // (mysql2 would expand it into `employeeNumber` = NULL and the insert fails)
   const employeeNumber =
-    user && typeof user === 'object' && user.employeeNumber
-      ? user.employeeNumber
-      : user || null;
+    user && typeof user === 'object' ? user.employeeNumber || null : user || null;
 
   const actorRole =
     user && typeof user === 'object' && user.role
@@ -690,6 +709,8 @@ module.exports = {
   logAudit,
   insertAuditLog,
   shouldTrailAdminAction,
+  isBlockedStatus,
+  BLOCKED_STATUSES,
   ADMIN_ROLES,
   SUPERADMIN_ROLES,
   TRAILED_ADMIN_ROLES,

@@ -9,6 +9,7 @@
  * Secrets (passwords, codes, tokens) are never stored: see redactPayload().
  */
 const jwt = require('jsonwebtoken');
+const { JWT_SECRET, VERIFY_OPTIONS } = require('../config/jwt');
 const { AsyncLocalStorage } = require('async_hooks');
 
 const FRESH_MS = 10 * 60 * 1000;
@@ -36,7 +37,7 @@ const actorFromRequest = (req) => {
   const token = String(req.headers.authorization || '').split(' ')[1];
   if (token && token !== 'null' && token !== 'undefined') {
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
+      const decoded = jwt.verify(token, JWT_SECRET, VERIFY_OPTIONS);
       if (decoded?.employeeNumber) return String(decoded.employeeNumber);
     } catch {
       /* expired / invalid — not attributed */
@@ -76,7 +77,7 @@ const noteAudited = () => {
 // ── Payload redaction ────────────────────────────────────────────────────────
 // Secrets only — not every "…_code" field (leave_code, department_code are plain data)
 const SECRET_KEY_RE =
-  /password|passwd|secret|token|^code$|(verification|reset|auth|otp|2fa|mfa|security|access)_?code$|otp|hash|^pin$|captcha|verification/i;
+  /password|passwd|secret|token|^code$|(verification|reset|auth|otp|2fa|mfa|security|access)_?code$|otp|hash|^pin$|captcha|verification|challenge/i;
 const MAX_FIELDS = 40;
 const MAX_VALUE = 200;
 

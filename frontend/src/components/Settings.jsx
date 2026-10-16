@@ -2,7 +2,7 @@ import API_BASE_URL from "../apiConfig";
 import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { useNavigate, useLocation } from "react-router-dom";
-import { getUserInfo } from "../utils/auth";
+import { getUserInfo, recordServerLogout } from "../utils/auth";
 import {
   Alert, TextField, Button, Box, Typography, InputAdornment, IconButton, Rating,
   Checkbox, FormControlLabel, Switch, Accordion, AccordionSummary, AccordionDetails,
@@ -344,6 +344,7 @@ const Settings = () => {
   const [pageLoading, setPageLoading]               = useState(true);
   const [errMsg, setErrMsg]                         = useState("");
   const [userEmail, setUserEmail]                   = useState("");
+  const [changeToken, setChangeToken]               = useState("");
   const [passwordConfirmed, setPasswordConfirmed]   = useState(false);
   const [showSuccessModal, setShowSuccessModal]     = useState(false);
   const [showVerifyModal, setShowVerifyModal]       = useState(false);
@@ -526,9 +527,10 @@ const handleRequestCode = async (e) => {
     if (!employeeNumber || !String(employeeNumber).trim()) { setErrMsg("No employee number found in your session. Please log in again."); return; }
     setLoading(true); setErrMsg("");
     try {
-      const r = await fetch(`${API_BASE_URL}/verify-password-change-code`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: userEmail.trim(), employeeNumber: String(employeeNumber).trim(), code: formData.verificationCode }) });
+      const r = await fetch(`${API_BASE_URL}/verify-password-change-code`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok()}` }, body: JSON.stringify({ email: userEmail.trim(), employeeNumber: String(employeeNumber).trim(), code: formData.verificationCode }) });
       const d = await r.json();
-      if (r.ok) setCurrentStep(2); else setErrMsg(d.error || "Invalid or expired code.");
+      // changeToken proves the code was verified; the last step only accepts it
+      if (r.ok) { setChangeToken(d.changeToken || ""); setCurrentStep(2); } else setErrMsg(d.error || "Invalid or expired code.");
     } catch { setErrMsg("Connection error."); } finally { setLoading(false); }
   };
 
@@ -541,13 +543,13 @@ const handleRequestCode = async (e) => {
     if (!employeeNumber || !String(employeeNumber).trim()) { setErrMsg("No employee number found in your session. Please log in again."); return; }
     setLoading(true); setErrMsg("");
     try {
-      const r = await fetch(`${API_BASE_URL}/complete-password-change`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: userEmail.trim(), employeeNumber: String(employeeNumber).trim(), newPassword: formData.newPassword, confirmPassword: formData.confirmPassword }) });
+      const r = await fetch(`${API_BASE_URL}/complete-password-change`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok()}` }, body: JSON.stringify({ email: userEmail.trim(), employeeNumber: String(employeeNumber).trim(), changeToken, newPassword: formData.newPassword, confirmPassword: formData.confirmPassword }) });
       const d = await r.json();
       if (r.ok) setShowSuccessModal(true); else setErrMsg(d.error || "Failed to change password.");
     } catch { setErrMsg("Connection error."); } finally { setLoading(false); }
   };
 
-  const handleSuccessClose = () => { setShowSuccessModal(false); setLogoutOpen(true); setTimeout(() => { localStorage.clear(); sessionStorage.clear(); window.location.href = "/"; }, 3000); };
+  const handleSuccessClose = () => { setShowSuccessModal(false); setLogoutOpen(true); setTimeout(() => { recordServerLogout("manual"); localStorage.clear(); sessionStorage.clear(); window.location.href = "/"; }, 3000); };
 
   const handleContactSubmit = async () => {
     if (!contactForm.message && !contactAttachment) { setErrMsg("Message or attachment is required."); return; }

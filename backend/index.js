@@ -290,32 +290,48 @@ db.query('ALTER TABLE audit_log ADD COLUMN details_json LONGTEXT NULL', (err) =>
   });
 });
 
-// Ensure auth_sessions table exists
+// Ensure auth_sessions table exists (same columns as utils/sessions.js writes;
+// session_token holds the SHA-256 hex of the JWT, never the JWT itself)
 const ensureAuthSessionsTableSQL = `
   CREATE TABLE IF NOT EXISTS auth_sessions (
     id INT(11) NOT NULL AUTO_INCREMENT,
+    session_token VARCHAR(255) NOT NULL COMMENT 'SHA-256 hex of the session JWT',
     employee_number VARCHAR(64) NOT NULL COMMENT 'Employee number of the user',
-    email VARCHAR(255) NOT NULL COMMENT 'Email address of the user',
     ip_address VARCHAR(45) NULL DEFAULT NULL COMMENT 'IP address from which the user logged in',
     user_agent TEXT NULL DEFAULT NULL COMMENT 'User agent/browser information',
-    login_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the user logged in',
-    logout_time DATETIME NULL DEFAULT NULL COMMENT 'When the user logged out (NULL if still active)',
-    is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT 'Whether the session is still active (1 = active, 0 = logged out)',
-    token_expires_at DATETIME NULL DEFAULT NULL COMMENT 'When the JWT token expires',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the user logged in',
+    expires_at DATETIME NULL DEFAULT NULL COMMENT 'When the JWT expires',
+    last_activity DATETIME NULL DEFAULT NULL COMMENT 'Last login/logout activity',
+    is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 = usable, 0 = logged out / revoked',
     PRIMARY KEY (id),
     INDEX idx_employee_number (employee_number),
-    INDEX idx_email (email),
-    INDEX idx_login_time (login_time),
     INDEX idx_is_active (is_active)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Stores user authentication sessions for login tracking';
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Stores user authentication sessions';
 `;
 
 db.query(ensureAuthSessionsTableSQL, (err) => {
   if (err) {
     console.error('Failed to ensure auth_sessions table exists:', err);
-  } else {
-    console.log('Auth sessions table ready');
+    return;
   }
+  // Every API call looks a session up by its token hash
+  db.query('CREATE INDEX idx_session_token ON auth_sessions (session_token(64))', (idxErr) => {
+    if (idxErr && idxErr.code !== 'ER_DUP_KEYNAME') {
+      console.error('auth_sessions token index:', idxErr.message);
+    }
+  });
+});
+
+// Failed-password lockout (kept in the database so a restart does not reset it)
+[
+  'ALTER TABLE users ADD COLUMN failed_login_count INT NOT NULL DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN locked_until DATETIME NULL DEFAULT NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') {
+      console.error('Login lockout migration:', err.message);
+    }
+  });
 });
 
 // Ensure holiday table exists (create if missing, then add optional columns)

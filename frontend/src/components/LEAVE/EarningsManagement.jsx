@@ -117,6 +117,7 @@ import { LeaveCreditsPanel } from "./EARNINGS/LeaveCreditsPanel";
 import { BalanceOverviewPanel } from "./EARNINGS/BalanceOverviewPanel";
 import { CategoryRulesPanel } from "./EARNINGS/CategoryRulesPanel";
 import { SidePanelTabs } from "./EARNINGS/SidePanelTabs";
+import { SummaryStatusDrawer } from "./EARNINGS/SummaryStatusDrawer";
 import {
   D,
   DeductionDialog,
@@ -2646,6 +2647,14 @@ const EarningsManagement = () => {
     setPeriodYear(y);
     setPeriodMonth(m);
   }, []);
+  /** Summary Status drawer: load the clicked employee for the month shown there. */
+  const handleSummaryStatusSelect = useCallback((emp, y, m) => {
+    setSelectedEmployee(emp);
+    setShowEmployeeAutocomplete(false);
+    setEmployeePickerOpen(false);
+    setPeriodYear(y);
+    setPeriodMonth(m);
+  }, []);
   const handleBalanceChanged = useCallback(
     () => setBalanceKey((k) => k + 1),
     [],
@@ -3504,28 +3513,41 @@ const EarningsManagement = () => {
     }
   }, [payrollHandoffRecords, employees]);
 
-  // Audit: one VIEW each time an employee's earnings are opened for a period
-  // (picking the employee or changing the month), not on every re-render / refresh.
+  // Audit what the user did, not every render: picking an employee is a search;
+  // moving to another month for the same employee is a view of that month.
+  // Paging through months logs only the month the user settles on.
   const lastEarningsViewKeyRef = useRef("");
+  const lastEarningsViewEmpRef = useRef("");
   useEffect(() => {
     const en = String(selectedEmployee?.employeeNumber ?? "").trim();
-    if (!en || !periodYear || !periodMonth) return;
+    if (!en) {
+      // Picking the same employee again after clearing is a new search
+      lastEarningsViewKeyRef.current = "";
+      lastEarningsViewEmpRef.current = "";
+      return;
+    }
+    if (!periodYear || !periodMonth) return;
     const key = `${en}|${periodYear}|${periodMonth}`;
     if (lastEarningsViewKeyRef.current === key) return;
-    lastEarningsViewKeyRef.current = key;
-    const monthName = new Date(periodYear, periodMonth - 1, 1).toLocaleString("en-US", {
-      month: "long",
-    });
-    logModuleEmployeeSearch({
-      module: "Earnings Management",
-      action: "Viewed leave earnings",
-      targetEmployeeNumber: en,
-      targetName:
-        String(selectedEmployee?._displayName || "").trim() ||
-        buildDisplayName(selectedEmployee) ||
-        null,
-      periodLabel: `${monthName} ${periodYear}`,
-    });
+    const isSearch = lastEarningsViewEmpRef.current !== en;
+    const timer = setTimeout(() => {
+      lastEarningsViewKeyRef.current = key;
+      lastEarningsViewEmpRef.current = en;
+      const monthName = new Date(periodYear, periodMonth - 1, 1).toLocaleString("en-US", {
+        month: "long",
+      });
+      logModuleEmployeeSearch({
+        module: "Earnings Management",
+        action: isSearch ? "Searched employee" : "Viewed leave earnings",
+        targetEmployeeNumber: en,
+        targetName:
+          String(selectedEmployee?._displayName || "").trim() ||
+          buildDisplayName(selectedEmployee) ||
+          null,
+        periodLabel: `${monthName} ${periodYear}`,
+      });
+    }, isSearch ? 0 : 1500);
+    return () => clearTimeout(timer);
   }, [selectedEmployee, periodYear, periodMonth]);
 
   const runPostRegularPayroll = useCallback(
@@ -5014,6 +5036,18 @@ const EarningsManagement = () => {
         {/* Conversion widget trigger */}
         <FloatingConversionWidget />
       </Box>
+
+      {/* Right-edge "Summary Status" tab — who has a saved Attendance Summary per month */}
+      <SummaryStatusDrawer
+        employees={employees}
+        nameLookup={approverNameLookup}
+        deptMap={deptMap}
+        empCatMap={empCatMap}
+        periodYear={periodYear}
+        periodMonth={periodMonth}
+        selectedEmployeeNumber={selectedEmployee?.employeeNumber}
+        onSelectEmployee={handleSummaryStatusSelect}
+      />
     </Box>
   );
 };

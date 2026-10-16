@@ -195,8 +195,8 @@ router.delete('/api/faqs/:id', authenticateToken, (req, res) => {
 // USER PREFERENCES ROUTES
 // ============================================
 
-// GET user preferences (public endpoint for login check, also supports authenticated)
-router.get('/api/user-preferences/:employeeNumber', (req, res) => {
+// GET user preferences — owner or admin only (login decides OTP on the server now)
+router.get('/api/user-preferences/:employeeNumber', authenticateToken, requireSelfOrAdmin('employeeNumber'), (req, res) => {
   const { employeeNumber } = req.params;
 
   db.query(

@@ -78,6 +78,7 @@ import {
   assertCtoPeriodAssignableForCredits,
 } from "./ctoBalanceUtils";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import VoidPeriodModal from './VoidPeriodModal';
 
 // ─── Theme tokens — 100% identical to LeaveAssignment ────────────────────────
 const T = {
@@ -1362,6 +1363,8 @@ const CompensatoryTimeOff = () => {
   const [actionSuccess,        setActionSuccess]        = useState("");
   const [commuteLoadingId,     setCommuteLoadingId]     = useState(null);
   const [voidLoadingId,        setVoidLoadingId]        = useState(null);
+  // First Void click opens VoidPeriodModal; its confirm calls handleVoidPeriod with confirmed: true
+  const [voidConfirm,          setVoidConfirm]          = useState(null);
   const [undoLoadingId,        setUndoLoadingId]        = useState(null);
   const [periodHistoryCache,   setPeriodHistoryCache]   = useState({});
   const [expandedPeriodKeys,   setExpandedPeriodKeys]   = useState({});
@@ -1867,21 +1870,30 @@ const CompensatoryTimeOff = () => {
 
   const handleCommute = handleOpenCommutationWarning;
 
-  const handleVoidPeriod = async (record) => {
+  const handleVoidPeriod = async (record, { confirmed = false } = {}) => {
     const latest = findLatestCtoForPeriod(ctoRecords, record.employeeNumber, record.period_year, record.period_month) || record;
     if (!latest?.id) return;
     const empDisplay = ctoRecords.filter((r) => String(r.employeeNumber) === String(latest.employeeNumber));
     const currentCheck = assertCtoPeriodIsCurrentDisplay(latest, empDisplay);
     if (!currentCheck.ok) {
       setError(currentCheck.error || "Only the latest CTO period can be voided. Prior periods were superseded.");
+      setVoidConfirm(null);
       return;
     }
     if (isPeriodLockedForPayroll(latest.employeeNumber, latest.period_year, latest.period_month)) {
       setError(PAYROLL_LOCK_TOOLTIP);
+      setVoidConfirm(null);
       return;
     }
     const label = periodLabel(latest.period_year, latest.period_month);
-    if (!window.confirm(`This will void the current period CTO ledger and all earnings for ${label}. Balances will be recalculated. This cannot be undone.`)) return;
+    if (!confirmed) {
+      setVoidConfirm({
+        record,
+        label,
+        employeeName: latest.fullName || selectedEmployeeCTO?.fullName || String(latest.employeeNumber || ""),
+      });
+      return;
+    }
     setVoidLoadingId(latest.id);
     try {
       const token = localStorage.getItem("token");
@@ -1912,6 +1924,7 @@ const CompensatoryTimeOff = () => {
       setError("Void failed: " + (err.response?.data?.error || err.message));
     } finally {
       setVoidLoadingId(null);
+      setVoidConfirm(null);
     }
   };
 
@@ -2006,6 +2019,23 @@ if (accessLoading || pageLoading) {
         }}>
           <LoadingOverlay open={loading} message="Processing CTO record…" />
           <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
+          <VoidPeriodModal
+            open={!!voidConfirm}
+            loading={voidLoadingId != null}
+            onClose={() => setVoidConfirm(null)}
+            onConfirm={() => handleVoidPeriod(voidConfirm.record, { confirmed: true })}
+            moduleLabel="CTO"
+            periodText={voidConfirm?.label || ""}
+            employeeName={voidConfirm?.employeeName || ""}
+            rollsBack={[
+              `All CTO ledger entries for ${voidConfirm?.label || "this period"}`,
+              `All CTO earnings for ${voidConfirm?.label || "this period"} (pending and applied)`,
+            ]}
+            stays={[
+              "Earlier CTO periods",
+              "Leave credits and Service Credits",
+            ]}
+          />
           {/* ── Page Header ── */}
           <SectionCard sx={{ mb: 2, overflow: "hidden" }}>
             <Box sx={{

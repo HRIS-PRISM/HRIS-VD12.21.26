@@ -80,6 +80,7 @@ import {
   assertScPeriodAssignableForCredits,
 } from "./serviceCreditBalanceUtils";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import VoidPeriodModal from './VoidPeriodModal';
 
 // ─── Google Font + keyframes ──────────────────────────────────────────────────
 const GLOBAL_CSS = `
@@ -2008,6 +2009,8 @@ const ServiceCredit = () => {
   const [actionSuccess,       setActionSuccess]       = useState("");
   const [commuteLoadingId,    setCommuteLoadingId]    = useState(null);
   const [voidLoadingId,       setVoidLoadingId]       = useState(null);
+  // First Void click opens VoidPeriodModal; its confirm calls handleVoidPeriod with confirmed: true
+  const [voidConfirm,         setVoidConfirm]         = useState(null);
   const [undoLoadingId,       setUndoLoadingId]       = useState(null);
   const [periodHistoryCache,  setPeriodHistoryCache]  = useState({});
   const [expandedPeriodKeys,  setExpandedPeriodKeys]  = useState({});
@@ -2635,7 +2638,7 @@ const ServiceCredit = () => {
 
   const handleCommute = handleOpenCommutationWarning;
 
-  const handleVoidPeriod = async (record) => {
+  const handleVoidPeriod = async (record, { confirmed = false } = {}) => {
     const latest =
       findLatestScForPeriod(
         scRecords,
@@ -2652,16 +2655,25 @@ const ServiceCredit = () => {
     const current = resolveScCurrentDisplayPeriod(empDisplay);
     if (!current || normalizeScPeriodKey(current) !== normalizeScPeriodKey(latest)) {
       setError("Only the latest service credit period can be voided. Prior periods were superseded.");
+      setVoidConfirm(null);
       return;
     }
     if (isPeriodLockedForPayroll(latest.employeeNumber, latest.period_year, latest.period_month)) {
       setError(PAYROLL_LOCK_TOOLTIP);
+      setVoidConfirm(null);
       return;
     }
     const label = periodLabel(latest.period_year, latest.period_month);
-    if (!window.confirm(
-      `This will void the current period SC ledger and all earnings for ${label}. Balances will be recalculated. This cannot be undone.`,
-    )) return;
+    if (!confirmed) {
+      const scType = String(latest.sc_type || "non_commutative").replace(/_/g, "-");
+      setVoidConfirm({
+        record,
+        label,
+        scType: scType.charAt(0).toUpperCase() + scType.slice(1),
+        employeeName: latest.fullName || selectedEmployeeSC?.fullName || String(latest.employeeNumber || ""),
+      });
+      return;
+    }
     setVoidLoadingId(latest.id);
     try {
       const token = localStorage.getItem("token");
@@ -2697,6 +2709,7 @@ const ServiceCredit = () => {
       setError("Void failed: " + (err.response?.data?.error || err.message));
     } finally {
       setVoidLoadingId(null);
+      setVoidConfirm(null);
     }
   };
 
@@ -2819,6 +2832,23 @@ if (accessLoading || pageLoading) {
         }}>
           <LoadingOverlay open={loading} message="Processing service credit…" />
           <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
+          <VoidPeriodModal
+            open={!!voidConfirm}
+            loading={voidLoadingId != null}
+            onClose={() => setVoidConfirm(null)}
+            onConfirm={() => handleVoidPeriod(voidConfirm.record, { confirmed: true })}
+            moduleLabel="Service Credit"
+            periodText={voidConfirm?.label || ""}
+            employeeName={voidConfirm?.employeeName || ""}
+            rollsBack={[
+              `All ${voidConfirm?.scType || ""} SC ledger entries for ${voidConfirm?.label || "this period"}`,
+              `All SC earnings for ${voidConfirm?.label || "this period"} (pending and applied)`,
+            ]}
+            stays={[
+              "Earlier Service Credit periods",
+              "Leave credits and CTO",
+            ]}
+          />
 
           {/* ── Page Header ── */}
           <SectionCard sx={{ mb: 2, overflow: "hidden" }}>

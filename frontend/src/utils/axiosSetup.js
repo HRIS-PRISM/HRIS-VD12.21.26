@@ -32,4 +32,25 @@ axios.interceptors.request.use((config) => {
   return config;
 });
 
+// The server ended this session (logged out elsewhere, password reset, account
+// deactivated, or signed in before the session upgrade): go back to login once.
+let redirectingToLogin = false;
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (
+      error?.response?.status === 401 &&
+      error.response.data?.code === 'SESSION_INVALID' &&
+      !redirectingToLogin &&
+      !['/', '/login'].includes(window.location.pathname)
+    ) {
+      redirectingToLogin = true;
+      localStorage.removeItem('token');
+      sessionStorage.removeItem('token');
+      window.location.href = '/login';
+    }
+    return Promise.reject(error);
+  },
+);
+
 export default axios;
