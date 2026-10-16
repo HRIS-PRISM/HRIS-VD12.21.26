@@ -323,6 +323,27 @@ function employeeNumbersMatch(a, b) {
   return left === right;
 }
 
+/** A signed-in employee asked for someone else's records: record it as a security event. */
+function auditBlockedAccess(req, target) {
+  try {
+    logAudit(
+      req.user,
+      `Blocked attempt to access records of employee #${String(target || '').slice(0, 64)}`,
+      'Access Control',
+      null,
+      target ? String(target).slice(0, 64) : null,
+      {
+        outcome: 'failed',
+        audit_event: 'security',
+        method: req.method,
+        path: String(req.originalUrl || '').split('?')[0].slice(0, 200),
+      },
+    );
+  } catch (e) {
+    console.error('[auth] access audit error:', e.message);
+  }
+}
+
 function requireSelfOrAdmin(paramName = 'employeeNumber') {
   return (req, res, next) => {
     (async () => {
@@ -347,6 +368,7 @@ function requireSelfOrAdmin(paramName = 'employeeNumber') {
         return next();
       }
 
+      auditBlockedAccess(req, target);
       return res.status(403).json({ error: 'Access denied' });
     })().catch(next);
   };
@@ -446,6 +468,7 @@ function requireSupervisorSelfOrAdmin(paramName = 'supervisorEmployeeNumber') {
         return next();
       }
 
+      auditBlockedAccess(req, target);
       return res.status(403).json({ error: 'Access denied' });
     })().catch(next);
   };

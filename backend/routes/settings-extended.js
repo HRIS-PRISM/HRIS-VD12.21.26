@@ -209,11 +209,15 @@ router.get('/api/user-preferences/:employeeNumber', authenticateToken, requireSe
       }
 
       if (results.length === 0) {
-        // Return default preferences if none exist
-        return res.json({
-          employee_number: employeeNumber,
-          enable_mfa: 1, // Default to enabled
-        });
+        // No saved choice: the default follows the global MFA switch (on if unset)
+        return db.query(
+          "SELECT setting_value FROM system_settings WHERE setting_key = 'global_mfa_enabled' LIMIT 1",
+          (gErr, gRows) => {
+            const raw = !gErr && gRows && gRows.length ? gRows[0].setting_value : null;
+            const globalOn = raw === null || raw === undefined || ['true', '1'].includes(String(raw).toLowerCase());
+            res.json({ employee_number: employeeNumber, enable_mfa: globalOn ? 1 : 0 });
+          }
+        );
       }
 
       res.json(results[0]);

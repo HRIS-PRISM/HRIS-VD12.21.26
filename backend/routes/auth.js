@@ -14,6 +14,29 @@ const FIFTEEN_MIN = 15 * 60 * 1000;
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 const SESSION_HOURS = 10;
+// Probing detector: one IP failing against several different accounts
+const PROBE_THRESHOLD = 3;
+const probeByIp = new Map(); // ip -> { accounts:Set, first:number, flagged:boolean }
+const noteFailedAttempt = (req, employeeNumber) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  let e = probeByIp.get(ip);
+  if (!e || now - e.first > FIFTEEN_MIN) {
+    e = { accounts: new Set(), first: now, flagged: false };
+    probeByIp.set(ip, e);
+  }
+  e.accounts.add(String(employeeNumber || '').trim());
+  if (!e.flagged && e.accounts.size >= PROBE_THRESHOLD) {
+    e.flagged = true;
+    auditAuth(
+      employeeNumber,
+      `Suspicious activity: failed sign-ins on ${e.accounts.size} different accounts from one device/IP (${[...e.accounts].slice(0, 10).join(', ')})`,
+      'failed',
+      { audit_event: 'security', accounts_tried: [...e.accounts].slice(0, 20) },
+    );
+  }
+  if (probeByIp.size > 5000) probeByIp.clear();
+};
 // Same answer for an unknown employee number and a wrong password
 const GENERIC_LOGIN_ERROR = 'Invalid employee number or password';
 // Compared against when the employee number does not exist, so both cases take as long
@@ -67,23 +90,22 @@ const maskEmail = (email) => {
 
 /**
  * Whether this account must pass the emailed code. Decided here, never by the
- * browser. Policy: global switch on (or not set) → required unless the user
- * turned it off in Settings; global switch off → nobody. Lookup errors fail closed.
+ * browser. Policy: a user's own saved choice in Settings always wins (on keeps
+ * the code even when the global switch is off; off skips it). With no saved
+ * choice, the global switch decides (on or not set → required). Lookup errors fail closed.
  */
 async function isMfaRequired(employeeNumber) {
   try {
+    const [prefRows] = await db
+      .promise()
+      .query('SELECT enable_mfa FROM user_preferences WHERE employee_number = ? LIMIT 1', [employeeNumber]);
+    if (prefRows.length > 0 && prefRows[0].enable_mfa !== null) return Number(prefRows[0].enable_mfa) === 1;
+
     const [globalRows] = await db
       .promise()
       .query("SELECT setting_value FROM system_settings WHERE setting_key = 'global_mfa_enabled' LIMIT 1");
     const raw = globalRows.length > 0 ? globalRows[0].setting_value : null;
-    const globalOn = raw === null || raw === undefined || ['true', '1'].includes(String(raw).toLowerCase());
-    if (!globalOn) return false;
-
-    const [prefRows] = await db
-      .promise()
-      .query('SELECT enable_mfa FROM user_preferences WHERE employee_number = ? LIMIT 1', [employeeNumber]);
-    if (prefRows.length > 0 && Number(prefRows[0].enable_mfa) === 0) return false;
-    return true;
+    return raw === null || raw === undefined || ['true', '1'].includes(String(raw).toLowerCase());
   } catch (e) {
     console.error('[auth] MFA policy lookup failed:', e.message);
     return true;
@@ -177,6 +199,7 @@ router.post('/login', limitByIp('login', 20, FIFTEEN_MIN), async (req, res) => {
     if (!user) {
       await bcrypt.compare(password, DUMMY_HASH);
       auditAuth(employeeNumber, 'Failed login: unknown employee number', 'failed');
+      noteFailedAttempt(req, employeeNumber);
       return res.status(400).json({ message: GENERIC_LOGIN_ERROR });
     }
 
@@ -201,6 +224,7 @@ router.post('/login', limitByIp('login', 20, FIFTEEN_MIN), async (req, res) => {
         [MAX_FAILED_LOGINS, LOCK_MINUTES, MAX_FAILED_LOGINS, user.id],
       );
       auditAuth(user.employeeNumber, 'Failed login: wrong password', 'failed');
+      noteFailedAttempt(req, user.employeeNumber);
       if (reachesLimit) {
         auditAuth(user.employeeNumber, `Account locked for ${LOCK_MINUTES} minutes: too many failed logins`, 'failed', {
           audit_event: 'security',
@@ -284,10 +308,27 @@ router.post('/verify-2fa-code', limitByIp('otp-verify', 30, FIFTEEN_MIN), async 
   if (!result.ok) {
     const emp = result.challenge?.employeeNumber || pending?.employeeNumber || null;
     auditAuth(emp, `Failed verification code: ${result.reason}`, 'failed');
+    noteFailedAttempt(req, emp);
     if (result.locked) {
-      auditAuth(emp, 'Sign-in cancelled: too many wrong verification codes', 'failed', { audit_event: 'security' });
+      // Re-entering the password would otherwise hand out a fresh set of attempts
+      try {
+        await db.promise().query(
+          'UPDATE users SET locked_until = NOW() + INTERVAL ? MINUTE, failed_login_count = 0 WHERE id = ?',
+          [LOCK_MINUTES, result.challenge.userId],
+        );
+      } catch (e) {
+        console.error('[auth] OTP lock error:', e.message);
+      }
+      auditAuth(emp, `Account locked for ${LOCK_MINUTES} minutes: too many wrong verification codes`, 'failed', {
+        audit_event: 'security',
+      });
+      return res.status(429).json({
+        error: `Too many wrong codes. Your account is locked for ${LOCK_MINUTES} minutes.`,
+        retryAfter: LOCK_MINUTES * 60,
+        restart: true,
+      });
     }
-    return res.status(result.locked ? 429 : 400).json({
+    return res.status(400).json({
       error: result.error,
       attemptsLeft: result.attemptsLeft,
       restart: result.locked || result.reason === 'no challenge',

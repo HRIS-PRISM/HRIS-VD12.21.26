@@ -997,7 +997,7 @@ const Login = () => {
         setSuccess("Verification code sent to your email.");
         setCodeExpireTimer(data.codeExpiresIn || OTP_RESEND_SECONDS);
         setResendTimer(OTP_RESEND_SECONDS);
-        setAttempts(0); setIsLocked(false); setTwoFactorError("");
+        setIsLocked(false); setTwoFactorError("");
         setPinDigits(Array(OTP_LENGTH).fill(""));
       } else if (res.status === 400) {
         restartLogin(data.error);

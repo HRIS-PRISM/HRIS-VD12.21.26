@@ -69,7 +69,7 @@ function refreshCode(challengeId) {
   c.codeExpiresAt = now + CODE_TTL_MS;
   c.sends += 1;
   c.lastSentAt = now;
-  c.attempts = 0;
+  // attempts are not reset: requesting a new code must not hand out new guesses
   return { code, challenge: c };
 }
 
