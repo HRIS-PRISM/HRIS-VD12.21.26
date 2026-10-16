@@ -125,6 +125,7 @@ const logCtoBalanceChange = async ({
   balAfterRem,
   details = {},
   extraChanges = [],
+  reason = null,
 }) => {
   const actorEmp = getActorEmpNum(req);
   const emp = String(targetEmp || "").trim();
@@ -149,7 +150,7 @@ const logCtoBalanceChange = async ({
   const extraPart = extraChanges.length
     ? ` ${extraChanges.map((c) => `${c.label}: ${c.new}`).join("; ")}.`
     : "";
-  const msg = `${actorDisplay} ${action} Compensatory Time Off for ${targetDisplay} (record #${recordId}) for period ${fmtPeriod(period_year, period_month)}.${balPart}${extraPart}`;
+  const msg = `${actorDisplay} ${action} Compensatory Time Off for ${targetDisplay} (record #${recordId}) for period ${fmtPeriod(period_year, period_month)}.${reason ? ` Reason: ${reason}.` : ''}${balPart}${extraPart}`;
   await insertTransactionLog(emp, msg);
   await auditCto({
     req,
@@ -159,6 +160,7 @@ const logCtoBalanceChange = async ({
     details: {
       ...details,
       transaction_message: msg,
+      ...(reason ? { reason } : {}),
       period: fmtPeriod(period_year, period_month),
       operation: "update",
       changes: [
@@ -716,6 +718,14 @@ router.put('/cto/:id', authenticateToken, requireAdmin, (req, res) => {
 router.delete('/cto/:id/void-period', authenticateToken, requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  // A void must say why: it is kept in the audit log and the transaction history
+  const voidReason = String(req.body?.reason ?? req.query?.reason ?? '').trim().slice(0, 500);
+  if (voidReason.length < 5) {
+    return res.status(400).json({
+      code: 'REASON_REQUIRED',
+      error: 'A reason is required to void a CTO period (at least 5 characters).',
+    });
+  }
 
   try {
     const seedRows = await queryAsync(db, 'SELECT * FROM cto_credit WHERE id = ? LIMIT 1', [id]);
@@ -847,6 +857,7 @@ router.delete('/cto/:id/void-period', authenticateToken, requireAdmin, async (re
         targetEmp: emp,
         recordId: voidId,
         action: 'voided current period', // exact string: countCtoUndoClicksUsedAsync resets on it
+        reason: voidReason,
         period_year: py,
         period_month: pm,
         balBeforeRem: balBefore,

@@ -1373,6 +1373,7 @@ module.exports = {
   refreshCtoPeriodLedgerOnRow,
   restoreCtoPeriodUsedHoursAsync,
   reverseCtoDeductionEarningAsync,
+  reverseCtoDeductionUsageAsync,
   reverseCtoPeriodAttendanceDeductionsAsync,
   loadCtoChainContextAsync,
   syncCtoPeriodCarryAsync,

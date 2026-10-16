@@ -1468,6 +1468,7 @@ module.exports = {
   refreshScPeriodLedgerOnRow,
   restoreScPeriodUsedHoursAsync,
   reverseScDeductionEarningAsync,
+  reverseScDeductionUsageAsync,
   reverseScPeriodAttendanceDeductionsAsync,
   loadScChainContextAsync,
   syncScPeriodCarryAsync,

@@ -117,7 +117,7 @@ const computeLeaveEarningProposal = async ({ employeeNumber, year, month }) => {
 
   const [{ category, typeLabel }, { hoursPerDay }, unpaid] = await Promise.all([
     fetchEmployeeCategory(employeeNumber),
-    resolveHoursPerDay(employeeNumber),
+    resolveHoursPerDay(employeeNumber, `${y}-${String(m).padStart(2, "0")}-01`),
     fetchUnpaidHours(employeeNumber, y, m),
   ]);
 

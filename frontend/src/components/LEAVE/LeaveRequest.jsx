@@ -42,6 +42,8 @@ import {
   Card,
   Autocomplete,
   Avatar,
+  Tabs,
+  Tab,
 } from '@mui/material';
 import { alpha, styled } from '@mui/material/styles';
 import {
@@ -1459,14 +1461,20 @@ const TransactionLogsSurface = ({
   searchTerm, setSearchTerm, actionFilter, setActionFilter,
   leaveFilter, setLeaveFilter, kindMap, getTxKind, renderTxSentence,
   onClose, onOpenModal, onExpandPanel,
+  // 'tab' variant: sits inside the page's tab strip, so no header buttons;
+  // headerSlot is the person picker, emptyTitle/emptyText replace the default empty state
+  headerSlot, emptyTitle, emptyText,
 }) => {
   const isPanel    = variant === 'panel';
+  const isTab      = variant === 'tab';
+  const showFilters = isPanel || isTab;
   const totalPages = Math.max(1, Math.ceil(Math.max(filteredTotal, 0) / TX_LOGS_PER_PAGE));
   const paginated  = logs.slice((auditPage - 1) * TX_LOGS_PER_PAGE, auditPage * TX_LOGS_PER_PAGE);
   const leaveFilterOptions = ['all', ...new Map(leaveTypes.map((lt) => [normalizeLeaveCategory(lt), normalizeLeaveCategory(lt)])).keys()];
 
   return (
-    <SectionCard sx={isPanel ? { height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' } : { width: '100%', maxWidth: 620, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+    <SectionCard sx={isPanel ? { height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' } : isTab ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : { width: '100%', maxWidth: 620, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+      {!isTab && (
       <Box sx={{ px: 3.5, py: 2.5, background: T.headerGrad, display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', overflow: 'hidden', flexShrink: 0, gap: 2 }}>
         <Box sx={{ position: 'absolute', top: -50, right: -30, width: 180, height: 180, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.04)' }} />
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, position: 'relative', zIndex: 1, minWidth: 0 }}>
@@ -1497,8 +1505,11 @@ const TransactionLogsSurface = ({
           </IconButton>
         </Box>
       </Box>
+      )}
 
-      {isPanel && (
+      {headerSlot}
+
+      {showFilters && (
         <Box sx={{ px: 3, py: 2, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.divider}`, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
             <Box sx={{ position: 'relative', flex: 1, minWidth: 220 }}>
@@ -1511,7 +1522,7 @@ const TransactionLogsSurface = ({
             </AccentButton>
           </Box>
           <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-            {[{ label: 'All actions', value: 'all' }, { label: 'Submitted', value: 'submitted' }, { label: 'Supervisor', value: 'supervisor_approved' }, { label: 'HR approved', value: 'hr_approved' }, { label: 'Denied', value: 'denied' }, { label: 'Cancelled', value: 'cancelled' }, { label: 'Deleted', value: 'deleted' }].map((opt) => (
+            {[{ label: 'All actions', value: 'all' }, { label: 'Submitted', value: 'submitted' }, { label: 'Supervisor', value: 'supervisor_approved' }, { label: 'HR approved', value: 'hr_approved' }, { label: 'Denied', value: 'denied' }, { label: 'Cancelled', value: 'cancelled' }, { label: 'Deleted', value: 'deleted' }, { label: 'Voided', value: 'voided' }, { label: 'Updated', value: 'updated' }, { label: 'Created / Assigned', value: 'created' }].map((opt) => (
               <Box key={opt.value} onClick={() => setActionFilter(opt.value)}
                 sx={{ px: 1.35, py: 0.45, borderRadius: 999, cursor: 'pointer', fontSize: '0.72rem', fontWeight: 700, border: `1px solid ${actionFilter === opt.value ? T.accent : T.accentBorder}`, color: actionFilter === opt.value ? '#fff' : T.accent, bgcolor: actionFilter === opt.value ? T.accent : '#fff', transition: 'all 0.15s ease', '&:hover': { bgcolor: actionFilter === opt.value ? T.accentDark : T.accentFaint } }}>
                 {opt.label}
@@ -1545,8 +1556,8 @@ const TransactionLogsSurface = ({
             <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
               <HistoryToggleOff sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
             </Box>
-            <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted }}>{totalCount === 0 ? 'No activity yet.' : 'No logs match your filters.'}</Typography>
-            <Typography sx={{ fontSize: '0.78rem', color: T.faint }}>{totalCount === 0 ? 'Actions on leave requests will appear here.' : 'Try a different search or leave-type filter.'}</Typography>
+            <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted }}>{totalCount === 0 ? (emptyTitle || 'No activity yet.') : 'No logs match your filters.'}</Typography>
+            <Typography sx={{ fontSize: '0.78rem', color: T.faint }}>{totalCount === 0 ? (emptyText || 'Actions on leave requests will appear here.') : 'Try a different search or leave-type filter.'}</Typography>
           </Box>
         ) : (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -1789,6 +1800,17 @@ const LeaveRequest = () => {
   const [txActionFilter,   setTxActionFilter]   = useState('all');
   const [txLeaveFilter,    setTxLeaveFilter]    = useState('all');
   const AUDIT_PER_PAGE = TX_LOGS_PER_PAGE;
+
+  // "Transaction History" tab: every logged change for ONE employee (including deletions)
+  const [rightTab,    setRightTab]    = useState('records'); // 'records' | 'history'
+  const [histEmp,     setHistEmp]     = useState('');
+  const [histLogs,    setHistLogs]    = useState([]);
+  const [histLoading, setHistLoading] = useState(false);
+  const [histError,   setHistError]   = useState('');
+  const [histPage,    setHistPage]    = useState(1);
+  const [histSearch,  setHistSearch]  = useState('');
+  const [histAction,  setHistAction]  = useState('all');
+  const [histLeave,   setHistLeave]   = useState('all');
 
   const [errorModal,   setErrorModal]   = useState({ open: false, title: '', message: '', iconColor: '#C62828', iconBg: '#FFEBEE', icon: ErrorOutlineIcon });
   const [confirmModal, setConfirmModal] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', confirmColor: T.accent, confirmHoverColor: T.accentDark, icon: HelpOutlineIcon, iconColor: T.accent, iconBg: T.accentFaint, loading: false, onConfirm: () => {} });
@@ -2240,6 +2262,29 @@ const LeaveRequest = () => {
   useEffect(() => { if (txModalOpen || txPanelOpen) fetchTxLogs(); }, [txModalOpen, txPanelOpen]); // eslint-disable-line
   useEffect(() => { setAuditPage(1); }, [txSearchTerm, txActionFilter, txLeaveFilter]);
 
+  // One employee's history: GET /leave_request/transactions/:employeeNumber (self or admin only)
+  const fetchHistory = async (emp) => {
+    if (!emp) { setHistLogs([]); setHistError(''); return; }
+    setHistLoading(true); setHistError('');
+    try {
+      const res = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request/transactions/${encodeURIComponent(emp)}`, getAuthHeaders());
+      const sorted = (Array.isArray(res.data) ? res.data : []).sort(
+        (a, b) => new Date(b.created_at || b.createdAt || b.timestamp) - new Date(a.created_at || a.createdAt || a.timestamp),
+      );
+      if (!employeeNames[emp]) {
+        const opt = employeeOptions.find((o) => String(o.employeeNumber) === String(emp));
+        const label = opt ? (opt._displayName || buildDisplayName(opt)) : '';
+        if (label) setEmployeeNames((prev) => ({ ...prev, [emp]: label }));
+      }
+      setHistLogs(sorted); setHistPage(1);
+    } catch (e) {
+      setHistError(e.response?.data?.error || 'Failed to load transaction history.'); setHistLogs([]);
+    } finally { setHistLoading(false); }
+  };
+
+  useEffect(() => { if (rightTab === 'history') fetchHistory(histEmp); }, [rightTab, histEmp]); // eslint-disable-line
+  useEffect(() => { setHistPage(1); }, [histSearch, histAction, histLeave]);
+
   const filtered = useMemo(() => {
     const now = new Date();
     const [ty, tm, td] = [now.getFullYear(), now.getMonth(), now.getDate()];
@@ -2376,6 +2421,8 @@ const LeaveRequest = () => {
   const getTxKind = (log) => {
     const lower = (log.message || '').toLowerCase();
     if (lower.includes('deleted')) return 'deleted';
+    // "<Actor> (<no.>) voided …", "rolled back …", "undo entry …": history kept, balance restored
+    if (/\bvoid(ed)?\b|rolled back|undo entry/.test(lower)) return 'voided';
     if (lower.includes('reversed') || lower.includes('reversal')) return 'reversal';
     if (lower.includes('hr') && lower.includes('approv')) return 'hr_approved';
     if ((lower.includes('supervisor') || lower.includes('immediate')) && lower.includes('approv')) return 'supervisor_approved';
@@ -2384,6 +2431,10 @@ const LeaveRequest = () => {
     if (lower.includes('cancel')) return 'cancelled';
     if (lower.includes('submit') || lower.includes('request') || lower.includes('filed')) return 'submitted';
     if (lower.includes('pending')) return 'pending';
+    // What the actor did is the first word after "<Actor> (<no.>) "
+    const action = lower.replace(/^.*?\)\s+/, '');
+    if (action.startsWith('updated') || action.startsWith('edited') || action.startsWith('changed')) return 'updated';
+    if (/^(assigned|created|transferred)\b/.test(action)) return 'created';
     return 'activity';
   };
 
@@ -2396,17 +2447,21 @@ const LeaveRequest = () => {
     denied:              { label: 'Denied',              color: '#C62828', bg: '#FFEBEE',     Icon: Block        },
     cancelled:           { label: 'Cancelled',           color: '#757575', bg: '#F5F5F5',     Icon: CancelIcon   },
     deleted:             { label: 'Deleted',             color: '#C62828', bg: '#FFEBEE',     Icon: DeleteIcon   },
+    voided:              { label: 'Voided',              color: '#8E24AA', bg: '#F3E5F5',     Icon: Block        },
+    updated:             { label: 'Updated',             color: '#00838F', bg: '#E0F7FA',     Icon: EditIcon     },
+    created:             { label: 'Created / Assigned',  color: '#3949AB', bg: '#E8EAF6',     Icon: AddIcon      },
     reversal:            { label: 'VL Reversal',         color: '#B71C1C', bg: '#FFEBEE',     Icon: Block        },
     activity:            { label: 'Activity',            color: '#546E7A', bg: '#ECEFF1',     Icon: ScheduleIcon },
   };
 
-  const filteredTxLogs = useMemo(() => {
-    const search = txSearchTerm.toLowerCase().trim();
-    return txLogs.filter((log) => {
+  // Shared by the all-employees logs and the per-employee history tab
+  const applyTxFilters = (logs, searchTerm, actionFilter, leaveFilter) => {
+    const search = searchTerm.toLowerCase().trim();
+    return logs.filter((log) => {
       const kind = getTxKind(log);
-      if (txActionFilter !== 'all' && kind !== txActionFilter) return false;
+      if (actionFilter !== 'all' && kind !== actionFilter) return false;
       const leaveCategory = getLogLeaveCategory(log, leaveTypes);
-      if (txLeaveFilter !== 'all' && leaveCategory !== txLeaveFilter) return false;
+      if (leaveFilter !== 'all' && leaveCategory !== leaveFilter) return false;
       if (!search) return true;
       const logEmpNum    = String(log.employee_id || log.employeeNumber || '').toLowerCase();
       const employeeLabel = logEmpNum ? String(employeeNames[logEmpNum] || '').toLowerCase() : '';
@@ -2416,12 +2471,26 @@ const LeaveRequest = () => {
       const actionLabel  = String(kindMap[kind]?.label || '').toLowerCase();
       return [logEmpNum, employeeLabel, message, leaveText, leaveCategory.toLowerCase(), actionLabel].some((v) => v.includes(search));
     });
-  }, [txLogs, txSearchTerm, txActionFilter, txLeaveFilter, leaveTypes, employeeNames]); // eslint-disable-line
+  };
+
+  const filteredTxLogs = useMemo(
+    () => applyTxFilters(txLogs, txSearchTerm, txActionFilter, txLeaveFilter),
+    [txLogs, txSearchTerm, txActionFilter, txLeaveFilter, leaveTypes, employeeNames], // eslint-disable-line
+  );
+  const filteredHistLogs = useMemo(
+    () => applyTxFilters(histLogs, histSearch, histAction, histLeave),
+    [histLogs, histSearch, histAction, histLeave, leaveTypes, employeeNames], // eslint-disable-line
+  );
 
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(Math.max(filteredTxLogs.length, 0) / AUDIT_PER_PAGE));
     if (auditPage > maxPage) setAuditPage(maxPage);
   }, [auditPage, filteredTxLogs.length]);
+
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(Math.max(filteredHistLogs.length, 0) / AUDIT_PER_PAGE));
+    if (histPage > maxPage) setHistPage(maxPage);
+  }, [histPage, filteredHistLogs.length]);
 
   if (accessLoading) return <Wireframe />;
   if (!hasAccess)    return <AccessDenied />;
@@ -2647,7 +2716,78 @@ const LeaveRequest = () => {
                 onExpandPanel={() => {}}
               />
             ) : (
-              <SectionCard sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
+              <Box sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <Tabs
+                  value={rightTab}
+                  onChange={(_, v) => {
+                    setRightTab(v);
+                    // Open the history of the employee already chosen in the form
+                    if (v === 'history' && !histEmp && newRequest.employeeNumber) setHistEmp(newRequest.employeeNumber);
+                  }}
+                  sx={{
+                    minHeight: 38, flexShrink: 0,
+                    '& .MuiTabs-indicator': { bgcolor: T.accent, height: 3, borderRadius: '3px 3px 0 0' },
+                    '& .MuiTab-root': { minHeight: 38, py: 0.5, textTransform: 'none', fontWeight: 700, fontSize: '0.84rem', color: T.muted },
+                    '& .Mui-selected': { color: `${T.accent} !important` },
+                  }}
+                >
+                  <Tab value="records" icon={<TableRowsIcon sx={{ fontSize: 16 }} />} iconPosition="start" label="Leave Requests" />
+                  <Tab value="history" icon={<HistoryToggleOff sx={{ fontSize: 16 }} />} iconPosition="start" label="Transaction History" />
+                </Tabs>
+                {rightTab === 'history' ? (
+                  <TransactionLogsSurface variant="tab"
+                    logs={filteredHistLogs} totalCount={histLogs.length} filteredTotal={filteredHistLogs.length}
+                    loading={histLoading} error={histError}
+                    employeeNames={employeeNames} leaveTypes={leaveTypes}
+                    auditPage={histPage} setAuditPage={setHistPage}
+                    searchTerm={histSearch} setSearchTerm={setHistSearch}
+                    actionFilter={histAction} setActionFilter={setHistAction}
+                    leaveFilter={histLeave} setLeaveFilter={setHistLeave}
+                    kindMap={kindMap} getTxKind={getTxKind} renderTxSentence={renderTxSentence}
+                    emptyTitle={histEmp ? 'No recorded changes for this employee.' : 'Select an employee'}
+                    emptyText={histEmp ? 'Requests, approvals, assignments, voids and deletions will appear here.' : 'Choose a person above to see every change made on their leave.'}
+                    headerSlot={(
+                      <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+                        <Autocomplete
+                          value={employeeOptions.find((o) => String(o.employeeNumber) === String(histEmp)) || null}
+                          onChange={(e, v) => { setHistEmp(v?.employeeNumber || ''); setHistSearch(''); setHistAction('all'); setHistLeave('all'); }}
+                          options={employeeOptions} autoHighlight
+                          getOptionLabel={(o) => {
+                            if (!o) return '';
+                            const label = o._displayName || buildDisplayName(o);
+                            return o.employeeNumber ? `${label} (${o.employeeNumber})` : label;
+                          }}
+                          isOptionEqualToValue={(o, v) => o.employeeNumber === v.employeeNumber}
+                          filterOptions={(options, { inputValue }) => { const s = inputValue.toLowerCase().trim(); if (!s) return options.slice(0, 80); return options.filter((o) => (o._searchKey || '').includes(s)).slice(0, 80); }}
+                          renderOption={(props, option) => {
+                            const { key, ...rest } = props;
+                            return (
+                              <li key={key} {...rest}>
+                                <EmployeeProfileRow employee={option} deptMap={deptMap} empCatMap={empCatMap} sexMap={sexMap} />
+                              </li>
+                            );
+                          }}
+                          renderInput={(params) => (
+                            <FieldInput {...params} fullWidth size="small" placeholder="Search employee name or ID to view their history…"
+                              InputProps={{ ...params.InputProps, startAdornment: (<><InputAdornment position="start"><PersonIcon sx={{ fontSize: 15, color: T.muted }} /></InputAdornment>{params.InputProps.startAdornment}</>) }}
+                            />
+                          )}
+                          sx={{ flex: 1 }}
+                          noOptionsText="No employees found"
+                        />
+                        <Tooltip title="Reload this employee's history">
+                          <span>
+                            <IconButton size="small" onClick={() => fetchHistory(histEmp)} disabled={!histEmp || histLoading}
+                              sx={{ width: 34, height: 34, borderRadius: 1.5, border: `1px solid ${T.accentBorder}`, color: T.accent }}>
+                              <RefreshIcon sx={{ fontSize: 17 }} />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                      </Box>
+                    )}
+                  />
+                ) : (
+              <SectionCard sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                 {/* Toolbar */}
                 <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
@@ -2824,6 +2964,8 @@ const LeaveRequest = () => {
                   </Box>
                 )}
               </SectionCard>
+                )}
+              </Box>
             )}
           </Grid>
         </Grid>

@@ -4,6 +4,7 @@ const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin, logAudit } = require('../middleware/auth');
 const { auditDiff, diffRows, fetchAuditRow, fetchAuditRowWhere } = require('../utils/auditChanges');
+const { resolveHoursPerDay } = require('../services/hoursPerDayService');
 // ─────────────────────────────────────────────
 // UTILITY: time helpers
 // ─────────────────────────────────────────────
@@ -1035,7 +1036,7 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
 
       /**
        * abs + h/m/s from attendance_result (earnings path), not overall_attendance tardiness.
-       * - abs: SUM(unpaid_hours) / 8
+       * - abs: SUM(unpaid_hours) / the employee's day length (HR override > officialtime > 8h)
        * - h,m,s: SUM(unpaid_hours) as clock (e.g. 8.5h charged to salary → 08:30:00); 0 if fully covered by leave
        */
       let absDays = 0;
@@ -1043,7 +1044,6 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
       try {
         const [arRows] = await db.promise().query(
           `SELECT
-             COALESCE(SUM(ar.unpaid_hours), 0) / 8 AS abs_days,
              COALESCE(SUM(ar.unpaid_hours), 0) AS unpaid_hours_total
            FROM attendance_result ar
            WHERE TRIM(CAST(ar.employee_number AS CHAR)) = TRIM(CAST(? AS CHAR))
@@ -1051,10 +1051,10 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
           [employeeNumber, startDate, endDate],
         );
         if (arRows.length > 0 && arRows[0]) {
-          const ad = Number(arRows[0].abs_days);
-          absDays = Number.isFinite(ad) ? ad : 0;
           const uh = Number(arRows[0].unpaid_hours_total);
           unpaidHoursForClock = Number.isFinite(uh) ? uh : 0;
+          const { hoursPerDay: payrollDayLen } = await resolveHoursPerDay(employeeNumber, startDate);
+          absDays = unpaidHoursForClock / payrollDayLen;
         }
       } catch (e) {
         if (!String(e.message || "").includes("attendance_result")) {
@@ -1065,6 +1065,7 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
             `SELECT COALESCE(SUM(lss.shortfall_days), 0) AS abs_days
              FROM leave_salary_shortfall lss
              WHERE TRIM(CAST(lss.employee_number AS CHAR)) = TRIM(CAST(? AS CHAR))
+               AND lss.voided_at IS NULL
                AND TRIM(IFNULL(lss.entry_type, '')) <> 'No Deduction'
                AND lss.shortfall_days > 0
                AND (

@@ -12,6 +12,9 @@ const { creditName } = require("../utils/leaveCreditNames");
   } = require("../services/leaveCreditUsageService");
   const { applyLateEarningCarry, reverseLateEarningCarry } = require("../services/lateEarningCarry");
   const leaveRules = require("../services/leaveRequestRules");
+  const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
+  const { resolveHoursPerDay } = require("../services/hoursPerDayService");
+  const leaveBorrow = require("../services/leaveBorrowService");
   const attendanceWriter = require("../services/attendanceResultWriter");
   const {
     getServiceCreditRunningTotals,
@@ -68,7 +71,41 @@ const { creditName } = require("../utils/leaveCreditNames");
   } = require("../utils/leaveAssignmentBalanceUtils");
 
   const toNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-  const toDaysVal = (hrs) => Number((toNum(hrs) / 8).toFixed(3));
+  /** Day length for an employee in a period (HR override > officialtime schedule > 8h), see hoursPerDayService. */
+  const hoursPerDayForPeriod = async (employeeNumber, year, month) => {
+    const y = parseInt(year, 10);
+    const m = parseInt(month, 10);
+    const date = Number.isFinite(y) && m >= 1 && m <= 12 ? `${y}-${String(m).padStart(2, "0")}-01` : null;
+    return (await resolveHoursPerDay(employeeNumber, date)).hoursPerDay;
+  };
+
+  /**
+   * After an EARNED credit is approved, pay down the employee's open borrow of the same type
+   * (see services/leaveBorrowService.js). Never blocks the approval: reconcileRepayments is
+   * idempotent, so a failure here is retried by the next approval or POST /api/leave-borrow/reconcile.
+   */
+  const repayBorrowAfterApproval = async (req, rec, code) => {
+    try {
+      if (!(toNum(rec.earned_hours) > 0)) return null;
+      if (String(rec.entry_type || "EARNED").toUpperCase() !== "EARNED") return null;
+      if (!leaveBorrow.BORROW_CODES.includes(String(code || "").trim().toUpperCase())) return null;
+      const out = await leaveBorrow.reconcileRepayments(rec.employee_number, code, getActorEmployeeNumber(req));
+      if (!out.repayments.length) return null;
+      const last = out.repayments[out.repayments.length - 1];
+      auditEarning(req, "repaid borrowed credits from earnings", String(code).toUpperCase() === "SC" ? "sc" : String(code).toUpperCase() === "CTO" ? "cto" : "leave", rec.id, "approved", "approved", rec, {
+        transaction_message: `Repaid ${out.repaid_hours} hrs of borrowed ${String(code).toUpperCase()} from this earning. Still owed: ${last.borrow.outstanding_hours} hrs.`,
+      });
+      return {
+        repaid_hours: out.repaid_hours,
+        outstanding_hours: last.borrow.outstanding_hours,
+        settled: last.borrow.status !== "OPEN",
+        borrow_id: last.borrow.id,
+      };
+    } catch (e) {
+      console.error("[earnings] borrow repayment after approval (will retry on next approval):", e.message);
+      return null;
+    }
+  };
 
   const parseJsonSafe = (raw) => {
     if (raw == null) return {};
@@ -176,7 +213,7 @@ const { creditName } = require("../utils/leaveCreditNames");
    * Logs leave_salary_shortfall only when shortfall_hours > 0 (Option B).
    * Zero / fully-covered outcomes live in attendance_result only.
    */
-  const recordLeaveSalaryShortfall = (req, row) =>
+  const insertLeaveSalaryShortfall = (req, row, hoursPerDay) =>
     new Promise((resolve, reject) => {
       const sh = Math.max(0, toNum(row.shortfall_hours));
       if (sh <= 0) return resolve();
@@ -185,7 +222,7 @@ const { creditName } = require("../utils/leaveCreditNames");
         return reject(new Error("leave_salary_shortfall: invalid period_month"));
       }
       const py = parseInt(row.period_year, 10);
-      const sd = sh / 8;
+      const sd = sh / hoursPerDay;
       const neg = toNum(row.negative_balance_days);
       const leaveCode = String(row.leave_code || "");
       const entryType = row.entry_type ? String(row.entry_type) : null;
@@ -230,6 +267,12 @@ const { creditName } = require("../utils/leaveCreditNames");
         },
       );
     });
+
+  const recordLeaveSalaryShortfall = async (req, row) => {
+    if (Math.max(0, toNum(row.shortfall_hours)) <= 0) return;
+    const hoursPerDay = await hoursPerDayForPeriod(row.employee_number, row.period_year, row.period_month);
+    return insertLeaveSalaryShortfall(req, row, hoursPerDay);
+  };
 
   const getIo = (req) => {
     // Primary wiring in backend/index.js: app.locals.io = io
@@ -348,7 +391,8 @@ const { creditName } = require("../utils/leaveCreditNames");
       const remBefore = toNum(row.remaining_hours);
       const dh = Math.abs(toNum(deductionHours));
       const shortfallHours = Math.max(0, dh - remBefore);
-      const negativeBalanceDays = (remBefore - dh) / 8;
+      const hoursPerDay = await hoursPerDayForPeriod(rec.employee_number, rec.period_year, rec.period_month);
+      const negativeBalanceDays = (remBefore - dh) / hoursPerDay;
       const sid = sourceId != null ? parseInt(sourceId, 10) : null;
       const leave_credit_usage_id = await insertCreditUsageLine(conn, {
         leave_assignment_id: assignmentId,
@@ -660,7 +704,8 @@ const { creditName } = require("../utils/leaveCreditNames");
     }
 
     const shortfallHours = deductionHours;
-    const negativeBalanceDays = -deductionHours / 8;
+    const hoursPerDay = await hoursPerDayForPeriod(rec.employee_number, rec.period_year, rec.period_month);
+    const negativeBalanceDays = -deductionHours / hoursPerDay;
     await attachSideEffects(shortfallHours, negativeBalanceDays, null);
   };
 
@@ -2438,7 +2483,10 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
     console.error("[earnings] approve post-commit log:", logErr.message);
   }
 
-  db.query("SELECT * FROM leave_earnings WHERE id = ?", [id], (e, r) => res.json(r ? r[0] : { id }));
+  const borrowRepayment = await repayBorrowAfterApproval(req, rec, rec.leave_code);
+  db.query("SELECT * FROM leave_earnings WHERE id = ?", [id], (e, r) =>
+    res.json(r ? { ...r[0], borrow_repayment: borrowRepayment } : { id }),
+  );
 });
 
   router.patch("/leave/:id/reject", authenticateToken, requireAdmin, (req, res) => {
@@ -2497,7 +2545,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
    * Runs before the type's own delete handler; that handler does the reversal.
    */
   const EARNING_TABLES = { leave: "leave_earnings", sc: "sc_earnings", cto: "cto_earnings" };
-  const fmtDays = (h) => `${(toNum(h) / 8).toFixed(3)} d`;
+  const fmtDays = (h, hoursPerDay = 8) => `${(toNum(h) / hoursPerDay).toFixed(3)} d`;
   const guardEarningVoid = (type) => async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid earning id" });
@@ -2522,6 +2570,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       }
 
       const hrs = toNum(rec.earned_hours);
+      const hpd = await hoursPerDayForPeriod(rec.employee_number, rec.period_year, rec.period_month);
       if (type === "leave") {
         const period = await findPeriodAssignment({
           employeeNumber: rec.employee_number,
@@ -2533,6 +2582,16 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           return res.status(409).json({ error: "This leave period is commuted; its earnings can no longer be voided.", code: "COMMUTED" });
         }
       }
+      const borrowSrc = type === "leave" ? "LEAVE" : type.toUpperCase();
+      const repaidFromThis = hrs > 0
+        ? await new Promise((ok) =>
+            db.query(
+              "SELECT COALESCE(SUM(hours), 0) AS s FROM leave_borrow_repayment WHERE earning_source = ? AND earning_id = ? AND voided_at IS NULL",
+              [borrowSrc, id],
+              (e, r) => ok(e ? 0 : toNum(r?.[0]?.s)),
+            ),
+          )
+        : 0;
       if (hrs > 0) {
         const remaining =
           type === "leave"
@@ -2544,11 +2603,19 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
                     ok(e ? 0 : toNum(cur?.remaining)),
                   ),
                 );
-        if (remaining + 1e-6 < hrs) {
+        if (remaining + repaidFromThis + 1e-6 < hrs) {
           return res.status(409).json({
-            error: `Credits already used: only ${fmtDays(remaining)} left, but this earning added ${fmtDays(hrs)}. Voiding it would make the balance negative.`,
+            error: `Credits already used: only ${fmtDays(remaining, hpd)} left, but this earning added ${fmtDays(hrs, hpd)}. Voiding it would make the balance negative.`,
             code: "CREDITS_USED",
           });
+        }
+      }
+
+      if (repaidFromThis > 0) {
+        try {
+          await leaveBorrow.voidRepaymentsForEarning(borrowSrc, id, `Earning #${id} voided: ${reason}`, getActorEmployeeNumber(req));
+        } catch (be) {
+          return res.status(be.status || 500).json({ error: be.message || "Could not reverse the borrow repayment made from this earning", code: be.code || "BORROW_REVERSAL_FAILED" });
         }
       }
 
@@ -2775,7 +2842,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           const usedBefore = toNum(periodBase.used_hours);
           const applyHrs = Math.min(needScHrs, Math.max(0, totalRemBefore));
           const scShortfallHrs = Math.max(0, needScHrs - totalRemBefore);
-          const scNegBalDays = (totalRemBefore - needScHrs) / 8;
+          const scNegBalDays = (totalRemBefore - needScHrs) / (await hoursPerDayForPeriod(emp, rec.period_year, periodMonth));
           const snapUsed = usedBefore + applyHrs;
           const snapRem = Math.max(0, totalRemBefore - applyHrs);
 
@@ -3246,7 +3313,10 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
                 period_month: rec.period_month,
                 earning_id: parseInt(id, 10),
               });
-              db.query("SELECT * FROM sc_earnings WHERE id = ?", [id], (e, r) => res.json(r ? r[0] : { id }));
+              const borrowRepayment = await repayBorrowAfterApproval(req, rec, "SC");
+              db.query("SELECT * FROM sc_earnings WHERE id = ?", [id], (e, r) =>
+                res.json(r ? { ...r[0], borrow_repayment: borrowRepayment } : { id }),
+              );
             })().catch((e) => {
               console.error("[earnings] SC approve finalize:", e.message);
               res.status(500).json({ error: e.message || "Failed to finalize SC approval" });
@@ -3571,7 +3641,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           const usedBefore = toNum(periodBase.used_hours);
           const applyHrs = Math.min(needHrs, Math.max(0, totalRemBefore));
           const ctoShortfallHrs = Math.max(0, needHrs - totalRemBefore);
-          const ctoNegBalDays = (totalRemBefore - needHrs) / 8;
+          const ctoNegBalDays = (totalRemBefore - needHrs) / (await hoursPerDayForPeriod(emp, rec.period_year, periodMonth));
           const snapUsed = usedBefore + applyHrs;
           const snapRem = Math.max(0, totalRemBefore - applyHrs);
 
@@ -3641,6 +3711,18 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       })();
     });
   };
+
+  // Borrow repayments for SC / CTO use the same ledger writers as the Deduct step (see leaveBorrowService).
+  const asLedgerWriter = (apply) => (rec, actor) =>
+    new Promise((resolve, reject) => {
+      const stubReq = { user: { username: actor, employeeNumber: actor } };
+      const stubRes = { status: () => ({ json: (body) => reject(new Error(body?.error || "Ledger write failed")) }) };
+      apply(stubReq, stubRes, rec, null, resolve);
+    });
+  leaveBorrow.registerLedgerWriters({
+    CTO: asLedgerWriter(applyCtoDeductionLedger),
+    SC: asLedgerWriter(applyScDeductionLedger),
+  });
 
   router.get("/cto/all", authenticateToken, requireAdmin, (req, res) => {
     db.query(
@@ -4024,7 +4106,10 @@ const earnedHrs = toNum(earned_hours || ot_hours);
             period_month: rec.period_month,
             earning_id: parseInt(id, 10),
           });
-          db.query("SELECT * FROM cto_earnings WHERE id = ?", [id], (e, r) => res.json(r ? r[0] : { id }));
+          const borrowRepayment = await repayBorrowAfterApproval(req, rec, "CTO");
+          db.query("SELECT * FROM cto_earnings WHERE id = ?", [id], (e, r) =>
+            res.json(r ? { ...r[0], borrow_repayment: borrowRepayment } : { id }),
+          );
         })().catch((e) => {
           console.error("[earnings] CTO approve finalize:", e.message);
           res.status(500).json({ error: e.message || "Failed to finalize CTO approval" });
@@ -4415,15 +4500,45 @@ const earnedHrs = toNum(earned_hours || ot_hours);
         });
       }
 
+      // Salary deductions of the year go with the rollback too; payroll must not have used them yet
+      try {
+        await salaryShortfallVoid.assertNotLocked(emp, year, [type]);
+      } catch (se) {
+        return res.status(se.status || 500).json({ error: se.message, code: se.code || "SALARY_VOID_FAILED" });
+      }
+
+      // Borrowed credits of this type and year: give back repayments and remove the covered lines first.
+      let borrowsVoided = [];
+      try {
+        borrowsVoided = await leaveBorrow.voidBorrowsForYear(emp, type, year, `${label} year rollback ${year}: ${reason}`, getActorEmployeeNumber(req));
+      } catch (be) {
+        return res.status(be.status || 500).json({ error: be.message || "Could not void the borrowed credits", code: be.code || "BORROW_VOID_FAILED" });
+      }
+
+      // The salary deductions: marked voided (not deleted), logged to the audit log and the transaction history
+      let salaryVoided = [];
+      try {
+        salaryVoided = await salaryShortfallVoid.voidForYear({
+          employeeNumber: emp,
+          year,
+          types: [type],
+          reason: `${label} year rollback ${year}: ${reason}`,
+          actor: getActorEmployeeNumber(req),
+        });
+      } catch (se) {
+        return res.status(se.status || 500).json({ error: se.message || "Could not void the salary deductions", code: se.code || "SALARY_VOID_FAILED" });
+      }
+
       // Balance check: deductions come back first, then the earned credits go
       const balBefore = isSc ? await getScRemainingHoursTotal(emp) : await getCtoRemainingHoursTotal(emp);
+      const { hoursPerDay: voidHpd } = await resolveHoursPerDay(emp);
       const restoredHrs =
         approvedDeductions.reduce((s, r) => s + Math.abs(toNum(r.earned_hours)), 0) + directHrs;
       const removedHrs = approvedEarned.reduce((s, r) => s + toNum(r.earned_hours), 0);
       if (balBefore + restoredHrs - removedHrs < -1e-6) {
         return res.status(409).json({
           code: "CREDITS_USED",
-          error: `Cannot void: the ${label} earned in ${year} has already been used. Only ${fmtDays(balBefore + restoredHrs)} would be left, but the earnings to void add ${fmtDays(removedHrs)}.`,
+          error: `Cannot void: the ${label} earned in ${year} has already been used. Only ${fmtDays(balBefore + restoredHrs, voidHpd)} would be left, but the earnings to void add ${fmtDays(removedHrs, voidHpd)}.`,
         });
       }
 
@@ -4467,7 +4582,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
 
       const balAfter = isSc ? await getScRemainingHoursTotal(emp) : await getCtoRemainingHoursTotal(emp);
       const earnedVoided = earnings.length - approvedDeductions.length;
-      const hd = (h) => `${Number(toNum(h).toFixed(3))} hrs (${(toNum(h) / 8).toFixed(3)} d)`;
+      const hd = (h) => `${Number(toNum(h).toFixed(3))} hrs (${(toNum(h) / voidHpd).toFixed(3)} d)`;
       const [actorName, targetName] = await Promise.all([
         getEmployeeFullName(getActorEmployeeNumber(req)),
         getEmployeeFullName(emp),
@@ -4508,7 +4623,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
       );
       emitEarningsChanged("deleted", { module: isSc ? "sc" : "cto", employeeNumber: emp, period_year: year });
 
-      res.json({ voided: true, type, year, deductionsVoided, earningsVoided: earnedVoided, balanceBefore: balBefore, balanceAfter: balAfter });
+      res.json({ voided: true, type, year, deductionsVoided, earningsVoided: earnedVoided, balanceBefore: balBefore, balanceAfter: balAfter, borrowsVoided: borrowsVoided.length, salaryDeductionsVoided: salaryVoided.length });
     } catch (e) {
       console.error("[earnings] sc/cto void-rollback:", e);
       res.status(500).json({ error: e.message || "Failed to void" });

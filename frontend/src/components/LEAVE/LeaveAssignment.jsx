@@ -1,4 +1,5 @@
 import API_BASE_URL from "../../apiConfig";
+import { EmployeeBorrowBanner } from "./EARNINGS/EmployeeBorrowBanner";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import axios from "axios";
 import {
@@ -33,6 +34,7 @@ import {
   ExpandMore as ExpandMoreIcon,
   ExpandLess as ExpandLessIcon,
   VisibilityOff as VisibilityOffIcon,
+  FileDownloadOutlined as DownloadIcon,
 } from "@mui/icons-material";
 import LoadingOverlay from "../LoadingOverlay";
 import SuccessfulOverlay from "../SuccessfulOverlay";
@@ -61,6 +63,8 @@ import {
 } from "./leaveAssignmentBalanceUtils";
 import usePayrollPeriodLock from "../../hooks/usePayrollPeriodLock";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import EmployeeTransactionHistory from './EmployeeTransactionHistory';
+import LeaveIndexCardDialog from './LeaveIndexCardDialog';
 
 // ─── Theme tokens ──────────────────────────────────────────────────────────────
 const T = {
@@ -1449,15 +1453,15 @@ const LeavePeriodSectionRow = ({ label, variant = "section" }) => (
 );
 
 const LeavePeriodTableRow = ({
-  period, unit, isCurrent, rowIndex, periodIndex, allPeriods, onTransferPeriod, onVoidPeriod,
+  period, unit, isCurrent, rowIndex, periodIndex, allPeriods, onTransferPeriod,
   onEditPeriod,
   onDeletePeriod,
-  commuteLoadingId, voidLoadingId, earningsList,
-  expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, historyError = null, payrollLocked = false, voidPayrollLocked = false,
+  commuteLoadingId, earningsList,
+  expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, historyError = null, payrollLocked = false,
   deleteBlocked = false,
   payrollLockedMonthNames = [],
 }) => {
-  // Any paid month of the year locks Edit / Delete / Void (server enforces the same rule)
+  // Any paid month of the year locks Edit / Delete (server enforces the same rule)
   const yearPayrollLocked = payrollLockedMonthNames.length > 0;
   const isLocked = isCommutedLocked(period);
   const isVoided = isPeriodVoided(period);
@@ -1471,7 +1475,6 @@ const LeavePeriodTableRow = ({
   const showCurrentBalanceSplit = !!balanceSplit;
   // Locked actions are hidden, not shown disabled; the "In payroll" badge explains why.
   // Commutation keeps its own month lock: it is a new entry, not a change to paid months.
-  const showVoid = !!onVoidPeriod && !yearPayrollLocked && !voidPayrollLocked;
   const showCommute = remHrs > 0 && !!onTransferPeriod && !payrollLocked;
 
   return (
@@ -1626,7 +1629,7 @@ const LeavePeriodTableRow = ({
               {onDeletePeriod && !yearPayrollLocked && (
                 <Tooltip
                   title={deleteBlocked
-                    ? "This period has deductions or earnings, so it can't be deleted. Use Void to roll it back and keep its history."
+                    ? "This period has deductions or earnings, so it can't be deleted. Void it from Earnings Management (Abstract) to roll it back and keep its history."
                     : "Delete this unused period"}
                   placement="top"
                   arrow
@@ -1651,33 +1654,8 @@ const LeavePeriodTableRow = ({
                   </span>
                 </Tooltip>
               )}
-              {isCurrent && !isLocked && !isVoided && (showVoid || showCommute) && (
+              {isCurrent && !isLocked && !isVoided && showCommute && (
                 <Box sx={{ display: "grid", gap: 0.5 }}>
-                  {showVoid && (
-                    <Tooltip title="Roll back this year's absence, tardiness and half-day deductions and earnings. The assignment and approved leave requests stay.">
-                      <span>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          disabled={voidLoadingId === period.id}
-                          onClick={() => onVoidPeriod(period)}
-                          startIcon={
-                            voidLoadingId === period.id
-                              ? <CircularProgress size={12} sx={{ color: "#c62828" }} />
-                              : <BlockIcon sx={{ fontSize: "14px !important" }} />
-                          }
-                          sx={{
-                            textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins,
-                            py: 0.4, px: 1.5, minWidth: 96, width: "100%",
-                            borderColor: "#c62828", color: "#c62828", bgcolor: "transparent",
-                            "&:hover": { borderColor: "#b71c1c", bgcolor: "rgba(198,40,40,0.06)" },
-                          }}
-                        >
-                          {voidLoadingId === period.id ? "…" : "Void"}
-                        </Button>
-                      </span>
-                    </Tooltip>
-                  )}
                   {showCommute && (
                     <Tooltip title={COMMUTATION_COPY.purpose}>
                       <span>
@@ -1778,9 +1756,6 @@ const pickLeaveTypeGroup = (grouped, leaveCode) => {
   return grouped[code] ?? Object.values(grouped).find((g) => String(g.leave_code).trim() === code) ?? null;
 };
 
-/** Void rolls back a whole year, so it is locked when any month of that year is in Payroll Processing. */
-const isYearInPayroll = (isLocked, employeeNumber, year) =>
-  typeof isLocked === "function" && Array.from({ length: 12 }, (_, i) => i + 1).some((m) => isLocked(employeeNumber, year, m));
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** e.g. ["Jan 2026", "Feb 2026"] — months of the year already in Payroll Processing. */
 const payrollLockedMonthNamesInYear = (isLocked, employeeNumber, year) =>
@@ -1799,8 +1774,9 @@ const formatLockedMonths = (names) => {
 };
 const ASSIGNMENT_PAYROLL_TOOLTIP =
   "Locked because Payroll Processing already used this year's balance. Attendance for later months can still be processed in Earnings Management. To edit, delete or void this assignment, remove the month from Payroll Processing first.";
-const VOID_PAYROLL_TOOLTIP =
-  "A month of this year is already in Payroll Processing, so its deductions and earnings cannot be voided. Remove it there first.";
+
+/** Tab value for the dialog's Transaction History tab (leave types use their leave_code) */
+const HISTORY_TAB = "__transaction_history__";
 
 const EmployeeLeavesModal = ({
   open,
@@ -1815,11 +1791,9 @@ const EmployeeLeavesModal = ({
   empCatMap,
   getEmployeeInfo,
   onTransferPeriod,
-  onVoidPeriod,
   onDeletePeriod,
   onEditPeriod,
   commuteLoadingId,
-  voidLoadingId,
   approvedEarnings = [],
   onTogglePeriodExpand,
   periodHistoryCache = {},
@@ -1829,6 +1803,15 @@ const EmployeeLeavesModal = ({
   isPeriodLockedForPayroll = null,
 }) => {
   const [earningsList, setEarningsList] = useState([]);
+  // 'Transaction History' tab: every logged change for this employee (instead of one leave type's periods)
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const [indexCardOpen, setIndexCardOpen] = useState(false);
+
+  // Always open on a leave type, and start from the first one when another employee is opened
+  useEffect(() => { setShowHistory(false); }, [open, employeeLeaves?.employeeNumber]);
+  // Balances were reloaded (void, edit, delete…): the history gets reloaded with them
+  useEffect(() => { setHistoryRefresh((n) => n + 1); }, [employeeLeaves?.leaveTypes]);
 
   useEffect(() => {
     if (!open || !employeeLeaves?.employeeNumber || !selectedLeaveType?.leave_code) {
@@ -1871,6 +1854,24 @@ const EmployeeLeavesModal = ({
   const ltObj = selectedLeaveType ? leaveTypes.find((x) => x.leave_code === selectedLeaveType.leave_code) : null;
   const leaveTypeDesc = ltObj?.leave_description || selectedLeaveType?.leave_code || "";
 
+  // Shared look of the leave-type tabs (left) and the Transaction History tab (far right)
+  const tabBarSx = {
+    minHeight: 44,
+    "& .MuiTab-root": {
+      minHeight: 44, py: 0, px: 1.5, mr: 0.5, fontSize: "0.8rem", fontWeight: 500,
+      textTransform: "none", fontFamily: T.poppins, color: T.muted,
+      borderRadius: "6px 6px 0 0",
+      transition: "background-color 0.15s, color 0.15s",
+      "&:hover": { color: T.accent, bgcolor: alpha(T.accent, 0.08) },
+    },
+    "& .Mui-selected": {
+      color: "#fff !important", fontWeight: 700,
+      bgcolor: `${T.accent} !important`,
+      "&:hover": { bgcolor: `${T.accentDark} !important`, color: "#fff !important" },
+    },
+    "& .MuiTabs-indicator": { bgcolor: T.accentDark, height: 3 },
+  };
+
   const periodRowProps = (period, { isCurrent, rowIndex, periodIndex }) => {
     const enrichedPeriod = {
       ...period,
@@ -1893,12 +1894,10 @@ const EmployeeLeavesModal = ({
       periodIndex,
       allPeriods: periods,
       onTransferPeriod,
-      onVoidPeriod,
       onEditPeriod,
       onDeletePeriod: allowDelete ? onDeletePeriod : undefined,
       deleteBlocked,
       commuteLoadingId,
-      voidLoadingId,
       earningsList,
       expanded: !!expandedPeriodKeys[key],
       onToggleExpand: onTogglePeriodExpand,
@@ -1908,7 +1907,6 @@ const EmployeeLeavesModal = ({
       payrollLocked: isPeriodLockedForPayroll
         ? isPeriodLockedForPayroll(employeeLeaves.employeeNumber, period.period_year, sem)
         : false,
-      voidPayrollLocked: isYearInPayroll(isPeriodLockedForPayroll, employeeLeaves.employeeNumber, period.period_year),
       payrollLockedMonthNames: payrollLockedMonthNamesInYear(isPeriodLockedForPayroll, employeeLeaves.employeeNumber, period.period_year),
     };
   };
@@ -1952,36 +1950,49 @@ const EmployeeLeavesModal = ({
               <ToggleButton value="days">Days</ToggleButton>
               <ToggleButton value="hours">Hours</ToggleButton>
             </ToggleButtonGroup>
+            {selectedLeaveType && !showHistory && (
+              <Tooltip title={`Download ${selectedLeaveType.leave_code} index card (PDF)`} placement="bottom">
+                <Button
+                  onClick={() => setIndexCardOpen(true)} size="small" variant="outlined"
+                  startIcon={<DownloadIcon sx={{ fontSize: 16 }} />}
+                  sx={{ flexShrink: 0, textTransform: "none", fontSize: "0.72rem", fontFamily: T.poppins, color: T.accent, borderColor: T.accentBorder, "&:hover": { borderColor: T.accent, bgcolor: T.accentFaint } }}
+                >
+                  Index card
+                </Button>
+              </Tooltip>
+            )}
             <IconButton onClick={onClose} size="small" sx={{ color: T.muted, border: `1px solid ${T.divider}`, borderRadius: "6px", "&:hover": { bgcolor: "#fff" } }}>
               <Close sx={{ fontSize: 16 }} />
             </IconButton>
           </Box>
 
+          {selectedLeaveType && (
+            <LeaveIndexCardDialog
+              open={indexCardOpen}
+              onClose={() => setIndexCardOpen(false)}
+              employeeNumber={employeeLeaves.employeeNumber}
+              employeeName={employeeLeaves.fullName}
+              employeeCategory={empCat?.label}
+              employeeDepartment={empDept}
+              leaveCode={selectedLeaveType.leave_code}
+              leaveName={leaveTypeDesc}
+              periods={selectedLeaveType.periods || []}
+              unit={unit}
+            />
+          )}
+
           {/* Leave type tabs */}
+          <Box sx={{ display: "flex", alignItems: "stretch", bgcolor: T.accentFaint, borderBottom: `1px solid ${T.accentBorder}`, flexShrink: 0 }}>
           <Tabs
-            value={activeTab}
+            value={showHistory ? false : activeTab}
             onChange={(_, code) => {
+              setShowHistory(false);
               const lt = employeeLeaves.leaveTypes.find((x) => x.leave_code === code);
               if (lt) onSelectLeaveType(lt);
             }}
             variant="scrollable"
             scrollButtons="auto"
-            sx={{
-              minHeight: 44, px: 2, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.accentBorder}`, flexShrink: 0,
-              "& .MuiTab-root": {
-                minHeight: 44, py: 0, px: 1.5, mr: 0.5, fontSize: "0.8rem", fontWeight: 500,
-                textTransform: "none", fontFamily: T.poppins, color: T.muted,
-                borderRadius: "6px 6px 0 0",
-                transition: "background-color 0.15s, color 0.15s",
-                "&:hover": { color: T.accent, bgcolor: alpha(T.accent, 0.08) },
-              },
-              "& .Mui-selected": {
-                color: "#fff !important", fontWeight: 700,
-                bgcolor: `${T.accent} !important`,
-                "&:hover": { bgcolor: `${T.accentDark} !important`, color: "#fff !important" },
-              },
-              "& .MuiTabs-indicator": { bgcolor: T.accentDark, height: 3 },
-            }}
+            sx={{ ...tabBarSx, flex: 1, minWidth: 0, pl: 2 }}
           >
             {employeeLeaves.leaveTypes.map((lt) => {
               const remH = getLeaveTypeDisplayRemaining(lt.periods, approvedEarnings);
@@ -2003,8 +2014,35 @@ const EmployeeLeavesModal = ({
               );
             })}
           </Tabs>
+          {/* Transaction History: its own tab at the far right end of the bar */}
+          <Tabs
+            value={showHistory ? HISTORY_TAB : false}
+            onChange={() => setShowHistory(true)}
+            sx={{ ...tabBarSx, flexShrink: 0, pl: 1, pr: 2, ml: 1, borderLeft: `1px solid ${T.accentBorder}` }}
+          >
+            <Tab
+              value={HISTORY_TAB}
+              icon={<HistoryIcon sx={{ fontSize: 16 }} />}
+              iconPosition="start"
+              label="Transaction History"
+              title="Every change recorded for this employee, including deletions"
+              sx={{ mr: 0 }}
+            />
+          </Tabs>
+          </Box>
 
-          {/* Period table */}
+          {showHistory ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+              <EmployeeTransactionHistory
+                employeeNumber={employeeLeaves.employeeNumber}
+                leaveTypes={leaveTypes}
+                employeeLeaveCodes={employeeLeaves.leaveTypes.map((lt) => lt.leave_code)}
+                refreshKey={historyRefresh}
+                unit={unit}
+              />
+            </Box>
+          ) : (
+          /* Period table */
           <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
             {!selectedLeaveType ? (
               <Box sx={{ py: 8, textAlign: "center" }}>
@@ -2112,9 +2150,10 @@ const EmployeeLeavesModal = ({
               </>
             )}
           </Box>
+          )}
 
           {/* Earnings — current period only, pinned footer */}
-          {selectedLeaveType && currentPeriod && !isCommutedLocked(currentPeriod) && !isPeriodVoided(currentPeriod) && (
+          {!showHistory && selectedLeaveType && currentPeriod && !isCommutedLocked(currentPeriod) && !isPeriodVoided(currentPeriod) && (
             <Box sx={{ px: 3, py: 1, borderTop: `1px solid ${T.divider}`, bgcolor: "#fafbfc", flexShrink: 0 }}>
               <EarningsBanner
                 employeeNumber={employeeLeaves.employeeNumber}
@@ -2675,17 +2714,6 @@ const BulkLeaveRow = ({
 
 // ─── CommutationWarningModal ───────────────────────────────────────────────────
 /**
- * Confirm dialog for Void: rolls back this leave type's attendance deductions and earnings for the
- * year (server: DELETE /leave_assignment/:id/void-period). Requires an explicit checkbox.
- */
-const VoidRollbackItem = ({ tone, children }) => (
-  <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start", py: 0.5 }}>
-    <Box component="span" aria-hidden="true" sx={{ mt: "6px", width: 6, height: 6, borderRadius: "50%", flexShrink: 0, bgcolor: tone === "undo" ? "#c62828" : "#2e7d32" }} />
-    <Typography sx={{ fontSize: "0.8rem", color: T.text, fontFamily: T.poppins, lineHeight: 1.45 }}>{children}</Typography>
-  </Box>
-);
-
-/**
  * Confirm step for Edit Leave Assignment: shows every changed field as before → after, plus the
  * expected remaining balance, so a mistyped amount is caught before it is saved.
  */
@@ -2755,100 +2783,6 @@ const EditAssignmentConfirmModal = ({
               startIcon={loading ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <SaveIcon sx={{ fontSize: "15px !important" }} />}
               sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 600, fontSize: "0.8rem", bgcolor: T.accent, boxShadow: "none", borderRadius: "8px", "&:hover": { bgcolor: T.accentDark, boxShadow: "none" } }}>
               {loading ? "Saving…" : "Confirm & save"}
-            </Button>
-          </Box>
-        </Paper>
-      </Fade>
-    </Modal>
-  );
-};
-
-const VoidRollbackModal = ({ open, onClose, onConfirm, period, leaveTypes = [], loading = false }) => {
-  const [agreed, setAgreed] = useState(false);
-  useEffect(() => {
-    if (open) setAgreed(false);
-  }, [open, period?.id]);
-
-  if (!period) return null;
-  const code = String(period.leave_code ?? "").trim();
-  const ltObj = leaveTypes.find((lt) => lt.leave_code === period.leave_code);
-  const leaveDesc = ltObj?.leave_description || ltObj?.leave_name || code;
-  const year = period.period_year;
-  const sectionSx = { fontSize: "0.62rem", fontWeight: 600, color: T.faint, textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: T.poppins, mb: 0.5 };
-
-  return (
-    <Modal open={open} onClose={!loading ? onClose : undefined} sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2, zIndex: 1400 }}>
-      <Fade in={open}>
-        <Paper
-          elevation={0}
-          role="alertdialog"
-          aria-labelledby="void-rollback-title"
-          sx={{ width: "100%", maxWidth: 500, display: "flex", flexDirection: "column", borderRadius: "10px", overflow: "hidden", fontFamily: T.poppins, border: "1px solid rgba(0,0,0,0.1)", boxShadow: "0 12px 40px rgba(0,0,0,0.14)" }}
-        >
-          <Box sx={{ px: 3, py: 2, display: "flex", alignItems: "center", gap: 1.5, borderBottom: `1px solid ${T.divider}`, bgcolor: "#fafbfc" }}>
-            <Box sx={{ width: 36, height: 36, borderRadius: "8px", bgcolor: "rgba(198,40,40,0.08)", border: "1px solid rgba(198,40,40,0.25)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <BlockIcon sx={{ fontSize: 18, color: "#c62828" }} />
-            </Box>
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography id="void-rollback-title" sx={{ fontWeight: 600, fontSize: "0.95rem", color: T.text, fontFamily: T.poppins, lineHeight: 1.25 }}>
-                Void deductions &amp; earnings
-              </Typography>
-              <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins }}>
-                {leaveDesc} ({code}) · {year}
-              </Typography>
-            </Box>
-            <IconButton onClick={onClose} disabled={loading} size="small" aria-label="Close" sx={{ color: T.muted, border: `1px solid ${T.divider}`, borderRadius: "6px", "&:hover": { bgcolor: "#fff" } }}>
-              <Close sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Box>
-
-          <Box sx={{ px: 3, py: 2.25 }}>
-            <Typography sx={sectionSx}>Will be rolled back</Typography>
-            <VoidRollbackItem tone="undo">All absence, tardiness and half-day deductions charged to {code} in {year}</VoidRollbackItem>
-            <VoidRollbackItem tone="undo">All {code} earnings for {year} (pending and approved)</VoidRollbackItem>
-
-            <Typography sx={{ ...sectionSx, mt: 1.5 }}>Stays</Typography>
-            <VoidRollbackItem tone="keep">The assigned credits, approved leave requests and commutations</VoidRollbackItem>
-            <VoidRollbackItem tone="keep">Other leave types, Service Credits and CTO</VoidRollbackItem>
-
-            <Box sx={{ mt: 1.75, p: 1.25, borderRadius: "8px", bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
-              <Typography sx={{ fontSize: "0.74rem", color: T.muted, fontFamily: T.poppins, lineHeight: 1.45 }}>
-                The balance returns to what was assigned, less leave actually taken. The rolled-back absences and
-                half-days can be deducted again in Earnings Management.
-              </Typography>
-            </Box>
-
-            <FormControlLabel
-              sx={{ mt: 1.5, mr: 0, alignItems: "flex-start" }}
-              control={
-                <Checkbox
-                  checked={agreed}
-                  onChange={(e) => setAgreed(e.target.checked)}
-                  disabled={loading}
-                  size="small"
-                  sx={{ pt: 0.25, color: T.muted, "&.Mui-checked": { color: "#c62828" } }}
-                />
-              }
-              label={
-                <Typography sx={{ fontSize: "0.8rem", color: T.text, fontFamily: T.poppins, lineHeight: 1.45 }}>
-                  I confirm that I want to void all deductions and earnings for {leaveDesc} ({code}) in {year}.
-                </Typography>
-              }
-            />
-          </Box>
-
-          <Box sx={{ px: 3, py: 1.5, display: "flex", justifyContent: "flex-end", gap: 1, borderTop: `1px solid ${T.divider}`, bgcolor: "#fafbfc" }}>
-            <Button onClick={onClose} disabled={loading} sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 600, fontSize: "0.8rem", color: T.muted }}>
-              Cancel
-            </Button>
-            <Button
-              variant="contained"
-              onClick={onConfirm}
-              disabled={!agreed || loading}
-              startIcon={loading ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <BlockIcon sx={{ fontSize: "15px !important" }} />}
-              sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 600, fontSize: "0.8rem", bgcolor: "#c62828", boxShadow: "none", borderRadius: "8px", "&:hover": { bgcolor: "#b71c1c", boxShadow: "none" } }}
-            >
-              {loading ? "Voiding…" : "Void deductions & earnings"}
             </Button>
           </Box>
         </Paper>
@@ -3063,7 +2997,6 @@ const LeaveAssignment = () => {
   const [successAction, setSuccessAction] = useState("");
   const [error,         setError]         = useState("");
   const [commuteLoadingId, setCommuteLoadingId] = useState(null);
-  const [voidLoadingId, setVoidLoadingId] = useState(null);
   const [periodHistoryCache, setPeriodHistoryCache] = useState({});
   const [expandedPeriodKeys, setExpandedPeriodKeys] = useState({});
   const [historyLoadingKeys, setHistoryLoadingKeys] = useState({});
@@ -3675,61 +3608,6 @@ assignments.forEach((a) => {
 
   useEffect(() => { refreshPeriodHistoriesRef.current = refreshPeriodHistories; }, [refreshPeriodHistories]);
 
-  const [voidConfirmPeriod, setVoidConfirmPeriod] = useState(null);
-
-  const handleVoidPeriod = useCallback(async (period, { confirmed = false } = {}) => {
-    if (!period?.id) return;
-    const siblings = assignments.filter(
-      (a) => a.employeeNumber?.toString() === period.employeeNumber?.toString() && a.leave_code === period.leave_code,
-    );
-    const allPeriods = sortPeriodsDescBalance(latestPeriodsByKey(siblings));
-    const current = resolveCurrentDisplayPeriod(allPeriods);
-    if (!current || normalizePeriodKey(current) !== normalizePeriodKey(period)) {
-      setError("Only the latest leave assignment period can be voided.");
-      return;
-    }
-    if (isYearInPayroll(isPeriodLockedForPayroll, period.employeeNumber, period.period_year)) {
-      setError(VOID_PAYROLL_TOOLTIP);
-      return;
-    }
-    // First click opens the confirmation modal; the modal calls back with confirmed: true.
-    if (!confirmed) {
-      setVoidConfirmPeriod(period);
-      return;
-    }
-
-    setVoidLoadingId(period.id);
-    try {
-      const token = localStorage.getItem("token");
-      await axios.delete(
-        `${API_BASE_URL}/leaveRoute/leave_assignment/${period.id}/void-period`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-
-      const leaveCode = String(period.leave_code ?? "").trim();
-      periodHistoryPrefetchKeyRef.current = null;
-
-      clearPeriodHistoryCache(period);
-      const grouped = await refreshModalState(period.employeeNumber, leaveCode);
-      const lt = pickLeaveTypeGroup(grouped, leaveCode);
-      if (lt) await prefetchCurrentPeriodHistory(lt, period.employeeNumber);
-      setSuccessAction("void");
-      setSuccessOpen(true);
-      setTimeout(() => setSuccessOpen(false), 2000);
-    } catch (err) {
-      setError("Void failed: " + (err.response?.data?.error || err.message));
-    } finally {
-      setVoidLoadingId(null);
-      setVoidConfirmPeriod(null);
-    }
-  }, [
-    assignments,
-    isPeriodLockedForPayroll,
-    clearPeriodHistoryCache,
-    refreshModalState,
-    prefetchCurrentPeriodHistory,
-  ]);
-
   const handleTransferToCommutation = useCallback(async () => {
     if (!commutationWarning) return;
     const { period } = commutationWarning;
@@ -4155,6 +4033,7 @@ assignments.forEach((a) => {
                       </Alert>
                     ) : (
                       <Box>
+                        <EmployeeBorrowBanner employeeNumber={selectedEmployee.employeeNumber} />
                         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 0.75, px: 0.25 }}>
                           <Typography sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.06em" }}>
                             Leave Credits
@@ -4443,9 +4322,7 @@ assignments.forEach((a) => {
             empCatMap={empCatMap}
             getEmployeeInfo={getEmployeeInfo}
             commuteLoadingId={commuteLoadingId}
-            voidLoadingId={voidLoadingId}
             onTransferPeriod={(e, period) => { e.stopPropagation(); handleOpenCommutationWarning(period); }}
-            onVoidPeriod={handleVoidPeriod}
             onDeletePeriod={handleDeletePeriod}
             onEditPeriod={handleOpenModal}
             onTogglePeriodExpand={togglePeriodExpand}
@@ -4612,16 +4489,6 @@ assignments.forEach((a) => {
               </Box>
             </Fade>
           </Modal>
-
-          {/* Void (roll back deductions & earnings) confirmation */}
-          <VoidRollbackModal
-            open={!!voidConfirmPeriod}
-            onClose={() => !voidLoadingId && setVoidConfirmPeriod(null)}
-            onConfirm={() => handleVoidPeriod(voidConfirmPeriod, { confirmed: true })}
-            period={voidConfirmPeriod}
-            leaveTypes={leaveTypes}
-            loading={!!voidLoadingId}
-          />
 
           {/* Commutation Warning Modal */}
           <CommutationWarningModal

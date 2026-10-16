@@ -61,6 +61,9 @@ import SuccessfulOverlay from "../SuccessfulOverlay";
 import usePageAccess from "../../hooks/usePageAccess";
 import AccessDenied from "../AccessDenied";
 import { useSocket } from "../../contexts/SocketContext";
+import EmployeeTransactionHistory from "./EmployeeTransactionHistory";
+import HistoryTabBar from "./HistoryTabBar";
+import VoidPeriodModal from "./VoidPeriodModal";
 import {
   computeScBalances,
   getScDisplayRemainingHours,
@@ -80,7 +83,6 @@ import {
   assertScPeriodAssignableForCredits,
 } from "./serviceCreditBalanceUtils";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
-import VoidPeriodModal from './VoidPeriodModal';
 
 // ─── Google Font + keyframes ──────────────────────────────────────────────────
 const GLOBAL_CSS = `
@@ -616,7 +618,6 @@ const ScPeriodHistoryPanel = ({
   isPeriodLocked = false,
   onUndoSnapshot = null,
   undoLoadingId = null,
-  voidLoadingId = null,
   commuteLoadingId = null,
 }) => {
   const [previousRecordsOpen, setPreviousRecordsOpen] = useState(false);
@@ -798,7 +799,7 @@ const ScPeriodHistoryPanel = ({
                           <span>
                             <IconButton
                               size="small"
-                              disabled={isUndoLoading || !!voidLoadingId || !!commuteLoadingId}
+                              disabled={isUndoLoading || !!commuteLoadingId}
                               onClick={() => onUndoSnapshot(periodRecord, line)}
                               sx={{
                                 p: 0.5,
@@ -892,7 +893,7 @@ const ScPeriodHistoryPanel = ({
 };
 
 const ScPeriodTableRow = ({
-  record, unit, isCurrent, rowIndex, onCommute, onVoidPeriod, onUndoEntry, commuteLoadingId, earningsList, voidLoadingId, undoLoadingId, chainRecords = [],
+  record, unit, isCurrent, rowIndex, onCommute, onUndoEntry, commuteLoadingId, earningsList, undoLoadingId, chainRecords = [], onVoidPeriod, voidLoadingId,
   expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, payrollLocked = false,
 }) => {
   const flow = computeScBalances(record, { earningsList, chainRecords });
@@ -1006,41 +1007,6 @@ const ScPeriodTableRow = ({
         <ScBalanceRowPlain>
           {isCurrent && !isVoided && !isActionLocked && (
             <Box sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 0.5, width: "100%", minWidth: 96 }}>
-              {onVoidPeriod && (
-                <Tooltip title={payrollLocked ? PAYROLL_LOCK_TOOLTIP : "Void current period (ledger + earnings)"}>
-                  <span>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={voidLoadingId === record.id || payrollLocked}
-                      onClick={() => onVoidPeriod(record)}
-                      startIcon={
-                        payrollLocked
-                          ? <CheckIcon sx={{ fontSize: "14px !important", color: "#1565c0" }} />
-                          : voidLoadingId === record.id
-                            ? <CircularProgress size={12} sx={{ color: "#c62828" }} />
-                            : <BlockIcon sx={{ fontSize: "14px !important" }} />
-                      }
-                      sx={{
-                        textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins,
-                        py: 0.4, px: 1.5, minWidth: 96, width: "100%",
-                        borderColor: payrollLocked ? "rgba(21,101,192,0.35)" : "#c62828",
-                        color: payrollLocked ? "#1565c0" : "#c62828",
-                        bgcolor: payrollLocked ? "rgba(21,101,192,0.06)" : "transparent",
-                        "&:hover": payrollLocked
-                          ? { bgcolor: "rgba(21,101,192,0.06)" }
-                          : { borderColor: "#b71c1c", bgcolor: "rgba(198,40,40,0.06)" },
-                        "&.Mui-disabled": payrollLocked
-                          ? { borderColor: "rgba(21,101,192,0.35)", color: "#1565c0", bgcolor: "rgba(21,101,192,0.06)" }
-                          : undefined,
-                        "& .MuiButton-startIcon": { mr: 0.5 },
-                      }}
-                    >
-                      {voidLoadingId === record.id ? "…" : payrollLocked ? "In payroll" : "Void"}
-                    </Button>
-                  </span>
-                </Tooltip>
-              )}
               {remH > 0 && onCommute && (
                 <Tooltip title={payrollLocked ? PAYROLL_LOCK_TOOLTIP : COMMUTATION_COPY.purpose}>
                   <span>
@@ -1065,6 +1031,22 @@ const ScPeriodTableRow = ({
                       }}
                     >
                       {commuteLoadingId === record.id ? "…" : payrollLocked ? "In payroll" : COMMUTATION_COPY.action}
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              {onVoidPeriod && (
+                <Tooltip title={payrollLocked ? PAYROLL_LOCK_TOOLTIP : "Void this period. A reason is required; its earnings are voided with it and the history stays."}>
+                  <span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={!!voidLoadingId || payrollLocked}
+                      onClick={() => onVoidPeriod(record)}
+                      startIcon={voidLoadingId === record.id ? <CircularProgress size={12} /> : <BlockIcon sx={{ fontSize: "14px !important" }} />}
+                      sx={{ textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins, py: 0.4, px: 1.5, minWidth: 96, width: "100%", color: "#c62828", borderColor: "rgba(198,40,40,0.4)", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" }, "& .MuiButton-startIcon": { mr: 0.5 } }}
+                    >
+                      {voidLoadingId === record.id ? "…" : "Void period"}
                     </Button>
                   </span>
                 </Tooltip>
@@ -1122,7 +1104,6 @@ const ScPeriodTableRow = ({
             isPeriodLocked={isActionLocked}
             onUndoSnapshot={onUndoEntry}
             undoLoadingId={undoLoadingId}
-            voidLoadingId={voidLoadingId}
             commuteLoadingId={commuteLoadingId}
           />
         </TableCell>
@@ -1157,11 +1138,11 @@ const EmployeeSCModal = ({
   actionSuccess,
   error,
   commuteLoadingId,
-  voidLoadingId,
   undoLoadingId,
   onCommute,
-  onVoidPeriod,
   onUndoEntry,
+  onVoidPeriod,
+  voidLoadingId,
   onTogglePeriodExpand,
   periodHistoryCache = {},
   historyLoadingKeys = {},
@@ -1169,6 +1150,11 @@ const EmployeeSCModal = ({
   earningsList = [],
   isPeriodLockedForPayroll = null,
 }) => {
+  // "Transaction History" tab: every logged change for this employee (instead of the balance table)
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  useEffect(() => { setShowHistory(false); }, [open, employeeSC?.employeeNumber]);
+  useEffect(() => { setHistoryRefresh((n) => n + 1); }, [employeeSC?.records]);
   if (!employeeSC) return null;
 
   const deptCode = deptMap[employeeSC.employeeNumber] || null;
@@ -1198,10 +1184,10 @@ const EmployeeSCModal = ({
       isCurrent,
       rowIndex,
       onCommute,
-      onVoidPeriod,
       onUndoEntry,
-      commuteLoadingId,
+      onVoidPeriod,
       voidLoadingId,
+      commuteLoadingId,
       undoLoadingId,
       earningsList: empEarnings,
       chainRecords: sortedRecords,
@@ -1256,7 +1242,20 @@ const EmployeeSCModal = ({
               <Close sx={{ fontSize: 16 }} />
             </IconButton>
           </Box>
+          <HistoryTabBar showHistory={showHistory} setShowHistory={setShowHistory} mainLabel="Service Credit balance" />
 
+          {showHistory ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+              <EmployeeTransactionHistory
+                employeeNumber={employeeSC.employeeNumber}
+                leaveTypes={[]}
+                employeeLeaveCodes={["SC"]}
+                initialCode="SC"
+                refreshKey={historyRefresh}
+                unit={unit}
+              />
+            </Box>
+          ) : (
           <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
             {sortedRecords.length === 0 ? (
               <Box sx={{ py: 8, textAlign: "center" }}>
@@ -1345,8 +1344,9 @@ const EmployeeSCModal = ({
               </>
             )}
           </Box>
+          )}
 
-          {sortedRecords.length > 0 && (
+          {!showHistory && sortedRecords.length > 0 && (
             <Box sx={{ px: 3, py: 1, borderTop: `1px solid ${T.divider}`, bgcolor: "#fafbfc", flexShrink: 0 }}>
               <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins }}>
                 Total remaining across all periods:{" "}
@@ -2008,14 +2008,15 @@ const ServiceCredit = () => {
   const [selectedEmployeeSC,  setSelectedEmployeeSC]  = useState(null);
   const [actionSuccess,       setActionSuccess]       = useState("");
   const [commuteLoadingId,    setCommuteLoadingId]    = useState(null);
-  const [voidLoadingId,       setVoidLoadingId]       = useState(null);
-  // First Void click opens VoidPeriodModal; its confirm calls handleVoidPeriod with confirmed: true
-  const [voidConfirm,         setVoidConfirm]         = useState(null);
   const [undoLoadingId,       setUndoLoadingId]       = useState(null);
   const [periodHistoryCache,  setPeriodHistoryCache]  = useState({});
   const [expandedPeriodKeys,  setExpandedPeriodKeys]  = useState({});
   const [historyLoadingKeys,  setHistoryLoadingKeys]  = useState({});
   const [commutationWarning,  setCommutationWarning]  = useState(null);
+  // Void period: a reason is required (kept in the audit log and the transaction history)
+  const [voidTarget, setVoidTarget] = useState(null);
+  const [voidLoadingId, setVoidLoadingId] = useState(null);
+  const [voidError, setVoidError] = useState("");
   const [scEarnings,          setScEarnings]          = useState([]);
 
   const { socket } = useSocket();
@@ -2636,82 +2637,42 @@ const ServiceCredit = () => {
     }
   }, [commutationWarning, selectedEmployeeSC, scRecords]);
 
-  const handleCommute = handleOpenCommutationWarning;
+  const handleOpenVoidPeriod = (record) => {
+    if (!record?.id || record.voided_at || isScCommutedLocked(record)) return;
+    setError("");
+    setVoidError("");
+    setVoidTarget(record);
+  };
 
-  const handleVoidPeriod = async (record, { confirmed = false } = {}) => {
-    const latest =
-      findLatestScForPeriod(
-        scRecords,
-        record.employeeNumber,
-        record.period_year,
-        record.period_month,
-        record.sc_type,
-      ) || record;
-    if (!latest?.id) return;
-    const empDisplay = scRecordsForDisplay(
-      scRecords.filter((r) => String(r.employeeNumber) === String(latest.employeeNumber)),
-      latest.sc_type,
-    );
-    const current = resolveScCurrentDisplayPeriod(empDisplay);
-    if (!current || normalizeScPeriodKey(current) !== normalizeScPeriodKey(latest)) {
-      setError("Only the latest service credit period can be voided. Prior periods were superseded.");
-      setVoidConfirm(null);
-      return;
-    }
-    if (isPeriodLockedForPayroll(latest.employeeNumber, latest.period_year, latest.period_month)) {
-      setError(PAYROLL_LOCK_TOOLTIP);
-      setVoidConfirm(null);
-      return;
-    }
-    const label = periodLabel(latest.period_year, latest.period_month);
-    if (!confirmed) {
-      const scType = String(latest.sc_type || "non_commutative").replace(/_/g, "-");
-      setVoidConfirm({
-        record,
-        label,
-        scType: scType.charAt(0).toUpperCase() + scType.slice(1),
-        employeeName: latest.fullName || selectedEmployeeSC?.fullName || String(latest.employeeNumber || ""),
-      });
-      return;
-    }
-    setVoidLoadingId(latest.id);
+  const handleConfirmVoidPeriod = async (reason) => {
+    const record = voidTarget;
+    if (!record?.id) return;
+    setVoidLoadingId(record.id);
+    setVoidError("");
+    const headers = { Authorization: `Bearer ${localStorage.getItem("token")}` };
     try {
-      const token = localStorage.getItem("token");
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.delete(
-        `${API_BASE_URL}/api/service-credits/service_credit/${latest.id}/void-period`,
-        { headers },
-      );
-      clearPeriodHistoryCache(latest);
-      await Promise.all([fetchSCRecords(), fetchScEarnings()]);
+      await axios.delete(`${API_BASE_URL}/api/service-credits/service_credit/${record.id}/void-period`, { headers, data: { reason } });
+      setVoidTarget(null);
+      const [listRes] = await Promise.all([
+        axios.get(`${API_BASE_URL}/api/service-credits/service_credit`, { headers }),
+        fetchScEarnings(),
+      ]);
+      const fresh = Array.isArray(listRes.data) ? listRes.data : [];
+      setSCRecords(fresh);
       if (selectedEmployeeSC) {
-        const scRes = await axios.get(`${API_BASE_URL}/api/service-credits/service_credit`, { headers });
-        const all = Array.isArray(scRes.data) ? scRes.data : [];
-        setSCRecords(all);
-        const fresh = refreshModalEmployeeRecords(all, selectedEmployeeSC.employeeNumber);
-        await prefetchCurrentPeriodHistory(fresh, selectedEmployeeSC.employeeNumber);
-        const empChain = all.filter((r) => String(r.employeeNumber) === String(selectedEmployeeSC.employeeNumber));
-        const reopened = resolveScCurrentDisplayPeriod(
-          scRecordsForDisplay(empChain, latest.sc_type || "non_commutative"),
-        );
-        if (reopened?.period_year != null) {
-          setPeriodYear(String(reopened.period_year));
-          setPeriodMonth(
-            reopened.period_month != null && String(reopened.period_month).trim() !== ""
-              ? String(reopened.period_month)
-              : "",
-          );
-        }
+        const empRecords = fresh.filter((r) => String(r.employeeNumber) === String(selectedEmployeeSC.employeeNumber));
+        setSelectedEmployeeSC({ ...selectedEmployeeSC, records: empRecords, displayRecords: scRecordsForDisplay(empRecords) });
       }
-      setActionSuccess(`Voided service credit period ${label}.`);
+      setActionSuccess(`Voided ${periodLabel(record.period_year, record.period_month)}.`);
       setTimeout(() => setActionSuccess(""), 4000);
     } catch (err) {
-      setError("Void failed: " + (err.response?.data?.error || err.message));
+      setVoidError(err.response?.data?.error || err.message || "Could not void the period.");
     } finally {
       setVoidLoadingId(null);
-      setVoidConfirm(null);
     }
   };
+
+  const handleCommute = handleOpenCommutationWarning;
 
   const handleUndoEntry = async (record, snapshot = null) => {
     const targetId = snapshot?.id ?? record?.id;
@@ -2832,23 +2793,6 @@ if (accessLoading || pageLoading) {
         }}>
           <LoadingOverlay open={loading} message="Processing service credit…" />
           <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
-          <VoidPeriodModal
-            open={!!voidConfirm}
-            loading={voidLoadingId != null}
-            onClose={() => setVoidConfirm(null)}
-            onConfirm={() => handleVoidPeriod(voidConfirm.record, { confirmed: true })}
-            moduleLabel="Service Credit"
-            periodText={voidConfirm?.label || ""}
-            employeeName={voidConfirm?.employeeName || ""}
-            rollsBack={[
-              `All ${voidConfirm?.scType || ""} SC ledger entries for ${voidConfirm?.label || "this period"}`,
-              `All SC earnings for ${voidConfirm?.label || "this period"} (pending and applied)`,
-            ]}
-            stays={[
-              "Earlier Service Credit periods",
-              "Leave credits and CTO",
-            ]}
-          />
 
           {/* ── Page Header ── */}
           <SectionCard sx={{ mb: 2, overflow: "hidden" }}>
@@ -3455,17 +3399,30 @@ if (accessLoading || pageLoading) {
             actionSuccess={actionSuccess}
             error={error}
             commuteLoadingId={commuteLoadingId}
-            voidLoadingId={voidLoadingId}
             undoLoadingId={undoLoadingId}
             earningsList={selectedEmployeeSC ? (earningsByEmployee[selectedEmployeeSC.employeeNumber] || []) : []}
             onCommute={handleCommute}
-            onVoidPeriod={handleVoidPeriod}
             onUndoEntry={handleUndoEntry}
+            onVoidPeriod={handleOpenVoidPeriod}
+            voidLoadingId={voidLoadingId}
             onTogglePeriodExpand={togglePeriodExpand}
             periodHistoryCache={periodHistoryCache}
             historyLoadingKeys={historyLoadingKeys}
             expandedPeriodKeys={expandedPeriodKeys}
             isPeriodLockedForPayroll={isPeriodLockedForPayroll}
+          />
+
+          <VoidPeriodModal
+            open={!!voidTarget}
+            onClose={() => { if (!voidLoadingId) { setVoidTarget(null); setVoidError(""); } }}
+            onConfirm={handleConfirmVoidPeriod}
+            loading={!!voidLoadingId}
+            error={voidError}
+            moduleLabel="Service Credit"
+            periodText={voidTarget ? periodLabel(voidTarget.period_year, voidTarget.period_month) : ""}
+            employeeName={selectedEmployeeSC?.fullName || ""}
+            rollsBack={["This period's service credit balance","Its service credit earnings (OT entries)","Absences or tardiness they covered (they become uncovered again)"]}
+            stays={["The period record and its history, marked as Voided","Earlier and later periods"]}
           />
 
           <ScCommutationWarningModal

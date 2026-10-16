@@ -95,6 +95,12 @@ const ADMIN_TRAIL_INCLUDE = [
   'deduct',
   'void',
   'cancel',
+  'revers', // reversal, reversed: undoing an approved deduction / earning
+  'archiv', // archive, archived
+  'deny', // deny, denies
+  ' denied ', // "… denied <name>'s leave request"; not bare "access denied"
+  'request denied', // "Leave Request Denied"
+  'borrow', // borrowed leave credit limits, repayments
   'commut',
   'restor',
   'roll back',

@@ -76,6 +76,7 @@ import {
   Assignment as PayrollAssignmentIcon,
   ViewStream as AbstractTabIcon,
   PlaylistAdd as PlaylistAddIcon,
+  HourglassTop as UndeductedTabIcon,
 } from "@mui/icons-material";
 import { LeaveInputColumn } from "./EARNINGS/LeaveEarnings";
 import { SCInputColumn } from "./EARNINGS/SCEarnings";
@@ -84,6 +85,7 @@ import { AttendanceSummary } from "./EARNINGS/AttendanceSummary";
 import { RecordsList, DeptBadge, EmpCatBadge } from "./EARNINGS/RecordsList";
 import EarningsApprovalDialog from "./EARNINGS/EarningsApprovalDialog";
 import { SalaryShortfallRegistry } from "./EARNINGS/SalaryShortfallRegistry";
+import { UndeductedBorrowed } from "./EARNINGS/UndeductedBorrowed";
 import { Abstract } from "./EARNINGS/Abstract";
 import { useEarningsRealtimeRefresh } from "./EARNINGS/useEarningsRealtimeRefresh";
 import { useRef } from "react";
@@ -2086,6 +2088,12 @@ const TABS = [
     icon: SalaryShortfallIcon,
   },
   {
+    id: "undeducted",
+    label: "Undeducted",
+    shortLabel: "Undeduct",
+    icon: UndeductedTabIcon,
+  },
+  {
     id: "abstract",
     label: "ABSTRACT",
     shortLabel: "ABS",
@@ -2094,7 +2102,7 @@ const TABS = [
 ];
 
 /** Tab index → view. The first two share the workspace layout (left column + side panel). */
-const TAB_VIEWS = ["deductions", "earnings", "shortfall", "abstract"];
+const TAB_VIEWS = ["deductions", "earnings", "shortfall", "undeducted", "abstract"];
 
 /** Pools shown on the Earnings tab; hidden when the employee's category does not earn them. */
 const EARN_POOLS = [
@@ -3818,7 +3826,7 @@ const EarningsManagement = () => {
   };
 
   const toggleStep = (k) => setOpenStep((p) => (p === k ? null : k));
-  /** Tabs: 0 Deductions, 1 Earnings (shared workspace), 2 Salary Shortfall, 3 Abstract. */
+  /** Tabs: 0 Deductions, 1 Earnings (shared workspace), 2 Salary Shortfall, 3 Undeducted, 4 Abstract. */
   const activeTabIndex = Math.max(0, TAB_VIEWS.indexOf(view));
   const handleTabChange = (idx) => setView(TAB_VIEWS[idx]);
   const isWorkspace = view === "deductions" || view === "earnings";
@@ -4934,7 +4942,9 @@ const EarningsManagement = () => {
               }}
             >
               <Box sx={{ flex: 1, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column" }}>
-                {view === "abstract" ? (
+                {view === "undeducted" ? (
+                  <UndeductedBorrowed year={periodYear} month={periodMonth} />
+                ) : view === "abstract" ? (
                   <Abstract
                     employee={selectedEmployee}
                     year={periodYear}

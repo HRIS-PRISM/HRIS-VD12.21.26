@@ -26,6 +26,7 @@ const attendanceWriter = require("../services/attendanceResultWriter");
 const { reverseLateEarningCarry } = require("../services/lateEarningCarry");
 const { getCtoCreditRunningTotals } = require("../services/ctoCreditRunningTotals");
 const { appendCtoDeductionSnapshotRowAsync } = require("../services/ctoLedgerSnapshots");
+const leaveBorrow = require("../services/leaveBorrowService");
 const {
   getServiceCreditRunningTotals,
   getScRemainingHoursTotal,
@@ -50,6 +51,7 @@ const { isApprovedHalfDayInReviewJson } = require("../utils/halfDayReviewUtils")
 const { resolveHoursPerDay } = require("../services/hoursPerDayService");
 const { leaveCreditName } = require("../utils/leaveCreditNames");
 const leaveRules = require("../services/leaveRequestRules");
+const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
 
 let io;
 router.setSocketIO = (socketIO) => {
@@ -450,7 +452,7 @@ const buildDeductionSuggestion = async ({
       ? "VL"
       : leave_code || "VL";
 
-  const { hoursPerDay } = await resolveHoursPerDay(employeeNumber);
+  const { hoursPerDay } = await resolveHoursPerDay(employeeNumber, leave_date);
 
   const requestedRate = parseFloat(requested_rate_decimal);
   const defaultRate = isHalfDayAbsence ? 0.5 : 1;
@@ -606,14 +608,15 @@ const insertDeductionDecisionLog = ({
  *  earnings_audit_log is reserved for leave / SC / CTO ledger rows. */
 
 /** Mirrors POST /api/leave-salary-shortfall so SalaryShortfallRegistry lists half-day salary applies. */
-const insertLeaveSalaryShortfallForHalfDaySalary = ({
+const insertLeaveSalaryShortfallForHalfDaySalary = async ({
   employeeNumber,
   leaveDateOnly,
   shortfallDaysDecimal,
   shortfallHours,
   decisionLogId,
-}) =>
-  new Promise((resolve) => {
+}) => {
+  const { hoursPerDay: dayLen } = await resolveHoursPerDay(employeeNumber, String(leaveDateOnly || "").slice(0, 10));
+  return new Promise((resolve) => {
     const s = String(leaveDateOnly || "").slice(0, 10);
     const parts = s.split("-");
     const py = parseInt(parts[0], 10);
@@ -627,13 +630,13 @@ const insertLeaveSalaryShortfallForHalfDaySalary = ({
       daysFromPolicy > 0
         ? Number(daysFromPolicy.toFixed(6))
         : Number.isFinite(hrsIn) && hrsIn > 0
-          ? Number((hrsIn / 8).toFixed(6))
+          ? Number((hrsIn / dayLen).toFixed(6))
           : 0;
     if (!(posDays > 0)) return resolve();
     const posHrs =
       Number.isFinite(hrsIn) && hrsIn > 0
         ? Number(hrsIn.toFixed(6))
-        : Number((posDays * 8).toFixed(6));
+        : Number((posDays * dayLen).toFixed(6));
     const negDays = Number((-posDays).toFixed(6));
     const remarks = `Half-day attendance charged to salary — date ${s}${
       decisionLogId != null ? ` (policy ref #${decisionLogId})` : ""
@@ -663,6 +666,7 @@ const insertLeaveSalaryShortfallForHalfDaySalary = ({
       },
     );
   });
+};
 
 const getHalfDayDeductionAppliedLogs = ({
   employeeNumber,
@@ -1208,7 +1212,7 @@ const auditLeaveBalanceAdjustment = async ({
   try {
     let hoursPerDay = null;
     try {
-      ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber));
+      ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber, leaveDate));
     } catch {
       hoursPerDay = null;
     }
@@ -1876,12 +1880,47 @@ try {
   }
 });
 
+/**
+ * Deletes a period. Only its VOIDED ledger lines (already reversed, net zero) go with it:
+ * the database ties every ledger line to its period, so they cannot stay behind.
+ * Calls done(err, removedVoidedLines). Nothing is deleted if an active line exists.
+ */
+const deleteAssignmentWithVoidedLines = async (id, done) => {
+  let conn;
+  let result;
+  try {
+    conn = await db.promise().getConnection();
+    await conn.beginTransaction();
+    const [[active]] = await conn.query(
+      "SELECT COUNT(*) AS n FROM leave_credit_usage WHERE leave_assignment_id = ? AND voided_at IS NULL FOR UPDATE",
+      [id],
+    );
+    if (Number(active.n) > 0) {
+      throw Object.assign(new Error("This period still has active deductions."), { code: "HAS_ACTIVE_LINES" });
+    }
+    const [voided] = await conn.query(
+      "SELECT id, source_type, hours_delta, remarks, created_at, voided_at FROM leave_credit_usage WHERE leave_assignment_id = ?",
+      [id],
+    );
+    await conn.query("DELETE FROM leave_credit_usage WHERE leave_assignment_id = ?", [id]);
+    await conn.query("DELETE FROM leave_assignment WHERE id = ?", [id]);
+    await conn.commit();
+    result = [null, voided];
+  } catch (e) {
+    try { if (conn) await conn.rollback(); } catch { /* connection already gone */ }
+    result = [e];
+  } finally {
+    if (conn) conn.release();
+  }
+  done(...result);
+};
+
 router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
   const actorEmpNum = getActorEmployeeNumber(req);
   // Fetch first so we have employee info for logging
   db.query(
     `SELECT la.*,
-            (SELECT COUNT(*) FROM leave_credit_usage lcu WHERE lcu.leave_assignment_id = la.id) AS ledger_lines,
+            (SELECT COUNT(*) FROM leave_credit_usage lcu WHERE lcu.leave_assignment_id = la.id AND lcu.voided_at IS NULL) AS ledger_lines,
             (SELECT COUNT(*) FROM leave_earnings le
               WHERE le.employee_number = la.employeeNumber AND TRIM(le.leave_code) = TRIM(la.leave_code)
                 AND le.period_year <=> la.period_year
@@ -1896,7 +1935,7 @@ router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
       if (!targetRecord) return res.status(404).json({ error: "Leave assignment not found" });
       if (Number(targetRecord.ledger_lines) > 0 || Number(targetRecord.applied_earnings) > 0) {
         return res.status(409).json({
-          error: "This period has posted deductions or earnings. Void the period instead so its history is kept.",
+          error: "This period still has active deductions or earnings. Void or reverse them first, or void the period instead so its history is kept.",
           code: "HAS_LEDGER_HISTORY",
         });
       }
@@ -1909,10 +1948,15 @@ router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
         })
         .catch((e) => res.status(500).json({ error: e.message || "Failed to check the payroll lock" }));
 
-      const deleteAssignment = () => db.query(
-        "DELETE FROM leave_assignment WHERE id = ?",
-        [req.params.id],
-        (err) => {
+      const deleteAssignment = () => deleteAssignmentWithVoidedLines(
+        req.params.id,
+        (err, removedVoided = []) => {
+          if (err && err.code === "HAS_ACTIVE_LINES") {
+            return res.status(409).json({
+              error: "This period still has active deductions or earnings. Void or reverse them first, or void the period instead so its history is kept.",
+              code: "HAS_LEDGER_HISTORY",
+            });
+          }
           if (err) {
             if (targetRecord) logAudit({ employeeNumber: actorEmpNum }, 'Delete Leave Assignment Failed', 'leave_assignment', req.params.id, targetRecord.employeeNumber);
             return res
@@ -1934,8 +1978,13 @@ router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
                 const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
                 const empDisplay = formatUserDisplayName(String(targetRecord.employeeNumber), empName);
                 logAudit({ employeeNumber: actorEmpNum }, `Delete Leave Assignment - ${leaveDesc}`, 'leave_assignment', req.params.id, targetRecord.employeeNumber,
-                  auditDiff('delete', targetRecord, null, { skip: ['ledger_lines', 'applied_earnings'] }));
-                await insertTransactionLog(String(targetRecord.employeeNumber), `${actorDisplay} deleted ${leaveDesc} assignment for ${empDisplay}`, actorEmpNum);
+                  { ...auditDiff('delete', targetRecord, null, { skip: ['ledger_lines', 'applied_earnings'] }), removed_voided_ledger_lines: removedVoided });
+                // The voided lines went with the period, so what they were stays on record here
+                const voidedNote = removedVoided.length
+                  ? ` (${removedVoided.length} already-voided ledger line(s) were removed with it: ${removedVoided
+                      .map((l) => `${l.source_type} ${Number(l.hours_delta)} h`).join(', ')})`
+                  : '';
+                await insertTransactionLog(String(targetRecord.employeeNumber), `${actorDisplay} deleted ${leaveDesc} assignment for ${empDisplay}${voidedNote}`, actorEmpNum);
               } catch (e) { console.error('[leave] Delete assignment log error:', e.message); }
             })();
           }
@@ -2086,6 +2135,43 @@ const voidPeriodHandler = async (req, res) => {
           });
         }
       }
+    }
+
+    // Salary deductions of the year (charged to this balance, and the generic "charged to salary" ones)
+    // go with the rollback too; payroll must not have used them yet. Checked before anything changes.
+    try {
+      await salaryShortfallVoid.assertNotLocked(emp, py, [leaveCode]);
+    } catch (se) {
+      return res.status(se.status || 500).json({ error: se.message, code: se.code || "SALARY_VOID_FAILED" });
+    }
+
+    // Borrowed credits of this type and year go with the rollback: repayments are given back and the
+    // covered attendance lines removed, before the ledger below is rebuilt.
+    let borrowsVoided = [];
+    try {
+      borrowsVoided = await leaveBorrow.voidBorrowsForYear(
+        emp,
+        leaveCode,
+        py,
+        `Leave year rollback ${py}: ${String(req.body?.reason || "").trim() || "no reason given"}`,
+        actorEmpNum,
+      );
+    } catch (be) {
+      return res.status(be.status || 500).json({ error: be.message || "Could not void the borrowed credits", code: be.code || "BORROW_VOID_FAILED" });
+    }
+
+    // The salary deductions: marked voided (not deleted), logged to the audit log and the transaction history
+    let salaryVoided = [];
+    try {
+      salaryVoided = await salaryShortfallVoid.voidForYear({
+        employeeNumber: emp,
+        year: py,
+        types: [leaveCode],
+        reason: String(req.body?.reason || "").trim() || `Leave year rollback ${py}`,
+        actor: actorEmpNum,
+      });
+    } catch (se) {
+      return res.status(se.status || 500).json({ error: se.message || "Could not void the salary deductions", code: se.code || "SALARY_VOID_FAILED" });
     }
 
     let summary;
@@ -2267,7 +2353,8 @@ const voidPeriodHandler = async (req, res) => {
       // Reason typed in the Void dialog (Abstract); plain text, capped
       const voidReason = String(req.body?.reason || "").trim().slice(0, 500) || null;
       // "30.464 hrs (3.808 days)" — 8 hrs = 1 day (CSC)
-      const hd = (h) => `${toNum(h).toFixed(3)} hrs (${(toNum(h) / 8).toFixed(3)} days)`;
+      const { hoursPerDay: voidDayLen } = await resolveHoursPerDay(emp);
+      const hd = (h) => `${toNum(h).toFixed(3)} hrs (${(toNum(h) / voidDayLen).toFixed(3)} days)`;
       const creditLbl = `${leaveDesc} (${leaveCode})`;
       const description =
         `Reversed ${py} ${creditLbl} deductions and earnings: ` +
@@ -2317,6 +2404,8 @@ const voidPeriodHandler = async (req, res) => {
     res.json({
       message: "Deductions and earnings rolled back",
       id: voidId,
+      borrows_voided: borrowsVoided.length,
+      salary_deductions_voided: salaryVoided.length,
       employeeNumber: emp,
       leave_code: leaveCode,
       ...summary,
@@ -3110,7 +3199,7 @@ const transitionLeaveRequest = async ({
       }
       const profile = await leaveRules.fetchEmployeeProfile(employeeNumber);
       leaveRules.assertChargeAllowed(leave_code, chargeCode, profile.categoryCode);
-      const { hoursPerDay } = await resolveHoursPerDay(employeeNumber);
+      const { hoursPerDay } = await resolveHoursPerDay(employeeNumber, leave_date);
       const { delta, storedRate } = resolveDeductionHours({ deduction_hours, rate_decimal, hoursPerDay });
       const availableBefore = await getRemainingForChargeCode(employeeNumber, chargeCode);
 
@@ -3509,7 +3598,7 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       // Hours and days, the days on the same hours-per-day as the leave ledger
       let hoursPerDay = null;
       try {
-        ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber));
+        ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber, result.leave_date));
       } catch {
         hoursPerDay = null;
       }
@@ -3768,7 +3857,7 @@ const buildAttendanceFillContext = async (employeeNumber, date) => {
     leaveFillQuery("SELECT leave_code, leave_description, gender_restriction FROM leave_table ORDER BY leave_code").catch(() =>
       leaveFillQuery("SELECT leave_code, leave_description FROM leave_table ORDER BY leave_code"),
     ),
-    resolveHoursPerDay(employeeNumber),
+    resolveHoursPerDay(employeeNumber, date),
     fetchEmploymentTypeName(employeeNumber),
     getEmployeeFullName(employeeNumber),
   ]);
@@ -3950,11 +4039,12 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
       throw new LeaveRuleError(500, "FILL_WRITE_FAILED", "Could not update the attendance record. The deduction was undone.");
     }
 
+    const { hoursPerDay: fillDayLen } = await resolveHoursPerDay(emp, date);
     writeLeaveFillAdjustmentLog(actorEmployeeNumber, {
       personID: emp,
       date,
       operationType: before ? "UPDATE" : "INSERT",
-      remarks: `Leave fill: ${leaveType.description} (${code})${result.chargeCode !== code ? ` charged to ${result.chargeCode}` : ""} · −${(result.delta / 8).toFixed(3)}d · leave_request #${requestId}`,
+      remarks: `Leave fill: ${leaveType.description} (${code})${result.chargeCode !== code ? ` charged to ${result.chargeCode}` : ""} · −${(result.delta / fillDayLen).toFixed(3)}d · leave_request #${requestId}`,
       changes: LEAVE_FILL_TIME_FIELDS.map((f) => ({ field: f, before: before ? before[f] : null, after: ot[f] })),
     });
 
@@ -3975,7 +4065,7 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
               before ? Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, before[f]])) : null,
               Object.fromEntries(LEAVE_FILL_TIME_FIELDS.map((f) => [f, ot[f]])),
             ).map((c) => ({ ...c, date })),
-            { field: "leave", label: "Charged to", date, old: null, new: `${result.chargeCode} · −${(result.delta / 8).toFixed(3)} day(s)` },
+            { field: "leave", label: "Charged to", date, old: null, new: `${result.chargeCode} · −${(result.delta / fillDayLen).toFixed(3)} day(s)` },
           ],
         },
       );

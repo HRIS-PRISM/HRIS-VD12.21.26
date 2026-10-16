@@ -152,6 +152,7 @@ const logScBalanceChange = async ({
   balAfterRem,
   details = {},
   extraChanges = [],
+  reason = null,
 }) => {
   const actorEmp = getActorEmpNum(req);
   const emp = String(targetEmp || "").trim();
@@ -184,7 +185,7 @@ const logScBalanceChange = async ({
     : '';
   // Audit Logs shows this as the entry's description: what, which type, which month
   const description = `${action.charAt(0).toUpperCase()}${action.slice(1)}${assignedHrs} ${scLabel}${monthLabel ? ` for ${monthLabel}` : ''}`;
-  const msg = `${actorDisplay} ${action} ${scLabel} for ${targetDisplay} (record #${recordId}) for period ${monthLabel || fmtPeriod(period_year, period_month)}.${balPart}${extraPart}`;
+  const msg = `${actorDisplay} ${action} ${scLabel} for ${targetDisplay} (record #${recordId}) for period ${monthLabel || fmtPeriod(period_year, period_month)}.${reason ? ` Reason: ${reason}.` : ''}${balPart}${extraPart}`;
   await insertTransactionLog(emp, msg);
   await auditSc({
     req,
@@ -197,6 +198,7 @@ const logScBalanceChange = async ({
       period_month,
       ...details,
       transaction_message: msg,
+      ...(reason ? { reason } : {}),
       description,
       // Shown under the description: "+80.000 hrs (10.000 days)" · "0.000 → 80.000 hrs"
       ...(hasBal
@@ -798,6 +800,14 @@ router.put('/service_credit/:id', authenticateToken, requireAdmin, (req, res) =>
 router.delete('/service_credit/:id/void-period', authenticateToken, requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  // A void must say why: it is kept in the audit log and the transaction history
+  const voidReason = String(req.body?.reason ?? req.query?.reason ?? '').trim().slice(0, 500);
+  if (voidReason.length < 5) {
+    return res.status(400).json({
+      code: 'REASON_REQUIRED',
+      error: 'A reason is required to void a Service Credit period (at least 5 characters).',
+    });
+  }
 
   try {
     const seedRows = await queryAsync(db, 'SELECT * FROM service_credit WHERE id = ? LIMIT 1', [id]);
@@ -933,6 +943,7 @@ router.delete('/service_credit/:id/void-period', authenticateToken, requireAdmin
         targetEmp: emp,
         recordId: voidId,
         action: 'voided current period', // exact string: countScUndoClicksUsedAsync resets on it
+        reason: voidReason,
         period_year: py,
         period_month: pm,
         balBeforeRem: balBefore,

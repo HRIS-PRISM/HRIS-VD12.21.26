@@ -84,6 +84,15 @@ const voidableLeaveCodes = (sourceRows) =>
       .map((r) => String(r.leave_used || "").trim().toUpperCase())
       .filter((c) => c && !NOT_LEAVE_CODES.includes(c)),
   )].sort();
+/** Salary deductions on the row that can be voided on their own (no credits behind them). */
+const voidableSalaryIds = (sourceRows) =>
+  [...new Set(
+    (sourceRows || [])
+      .filter((r) => !isAttendanceRowVoided(r))
+      .map((r) => /^MANUAL_LSS:(d+)$/.exec(String(r.source_key || "")))
+      .filter(Boolean)
+      .map((m) => parseInt(m[1], 10)),
+  )];
 /** SC / CTO charged by the row's active entries — voided through their own rollback. */
 const voidableScCtoCodes = (sourceRows) =>
   ["SC", "CTO"].filter((code) =>
@@ -1274,13 +1283,17 @@ export function Abstract({
 
               const voidCodes = voidableLeaveCodes(sourceRows);
               const voidScCtoCodes = voidableScCtoCodes(sourceRows);
+              const voidSalaryIds = voidableSalaryIds(sourceRows);
+              const hasCreditVoid = voidCodes.length > 0 || voidScCtoCodes.length > 0;
               const voidReason = isManual
                 ? "Manually staged row — nothing to void."
-                : payrollDone || employeeYearInPayroll(payrollExistingPeriodKeys, merged.employeeNumber, merged.periodYear)
-                  ? "A month of this year is already in Payroll Processing, so it cannot be voided. Remove it there first."
-                  : voidCodes.length === 0 && voidScCtoCodes.length === 0
-                    ? "No active leave, SC or CTO deductions to void."
-                    : "";
+                : !hasCreditVoid && voidSalaryIds.length === 0
+                  ? "No active leave, SC, CTO or salary deductions to void."
+                  : hasCreditVoid && (payrollDone || employeeYearInPayroll(payrollExistingPeriodKeys, merged.employeeNumber, merged.periodYear))
+                    ? "A month of this year is already in Payroll Processing, so it cannot be voided. Remove it there first."
+                    : !hasCreditVoid && payrollDone
+                      ? "This month is already in Payroll Processing, so the salary deduction cannot be voided. Remove it there first."
+                      : "";
 
               // Original (total) · one card per balance used (its original vs covered) · Status
               const metrics = [{ key: "orig", label: "Original · total", h: origH, color: T.text }];
@@ -1371,6 +1384,15 @@ export function Abstract({
                           {status.label}
                         </Typography>
                       </Box>
+                      {toNum(merged.borrowedHours) > 0 && (
+                        <Tooltip title="Covered by borrowed credits. Not charged to payroll; repaid from the employee's next earnings or converted to leave without pay.">
+                          <Box sx={{ display: "inline-flex", alignItems: "center", px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: "#fbefd8", border: "1px solid #efd39b" }}>
+                            <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#a8680f", fontFamily: T.poppins, whiteSpace: "nowrap" }}>
+                              Borrowed {toNum(merged.borrowedHours).toFixed(3)} h
+                            </Typography>
+                          </Box>
+                        </Tooltip>
+                      )}
                     </Box>
 
                     <Box sx={{ textAlign: "right", minWidth: 78, flexShrink: 0 }}>
@@ -1382,7 +1404,7 @@ export function Abstract({
                       </Typography>
                     </Box>
 
-                    <Tooltip title={voidReason || "Void — roll back this employee's deductions and earnings for the leave, SC or CTO (same as Leave Assignment → Void)."}>
+                    <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and borrowed credits for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
                       <span onClick={(e) => e.stopPropagation()}>
                         <IconButton
                           size="small"
@@ -1395,6 +1417,8 @@ export function Abstract({
                               year: merged.periodYear,
                               leaveCodes: voidCodes,
                               scCtoCodes: voidScCtoCodes,
+                              salaryIds: voidSalaryIds,
+                              salaryMonth: merged.periodMonth,
                             })
                           }
                           sx={{ color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.08)" }, "&.Mui-disabled": { color: "rgba(0,0,0,0.18)" } }}
