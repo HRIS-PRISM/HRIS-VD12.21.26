@@ -790,9 +790,7 @@ const Vocational = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch {
-      showSnackbar('Failed to fetch vocational records.', 'error');
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };
@@ -2446,7 +2444,7 @@ const Vocational = () => {
 
           <Snackbar
             open={snackbar.open}
-            autoHideDuration={3000}
+            autoHideDuration={4000}
             onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
           >

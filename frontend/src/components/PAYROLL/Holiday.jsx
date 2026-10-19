@@ -1,4 +1,6 @@
 import API_BASE_URL from "../../apiConfig";
+import RichTextEditor, { RichTextView } from "../shared/RichTextEditor";
+import { richTextToPlain } from "../../utils/richText";
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
 import {
@@ -26,6 +28,14 @@ import LoadingOverlay from '../LoadingOverlay';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { BRANCHES, branchLabel, normalizeBranchCode } from '../../constants/branches';
+import CwsScopeCheckboxes from '../shared/CwsScopeCheckboxes';
+import { formatSuspensionEffectiveTime } from '../../utils/dtrFormatHelpers';
+import {
+  CWS_DEFAULT_HOLIDAY_SCOPE,
+  parseCwsScope,
+  serializeCwsScope,
+  cwsScopeLabel,
+} from '../../utils/compressedWeekAdjustment';
 
 // Get auth headers function
 const getAuthHeaders = () => {
@@ -48,6 +58,9 @@ const Holiday = () => {
     status: "Active",
     branch: "all",
     image: null,
+    cws_scope: [...CWS_DEFAULT_HOLIDAY_SCOPE],
+    holiday_type: "whole_day",
+    effective_time: "",
   });
 
   const [editingId, setEditingId] = useState(null);
@@ -161,7 +174,7 @@ const Holiday = () => {
   const filteredData = data.filter(
     (item) =>
       (item.title || item.description || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (item.about || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+      richTextToPlain(item.about).toLowerCase().includes(searchQuery.toLowerCase()) ||
       (item.status || "").toLowerCase().includes(searchQuery.toLowerCase())
   );
 
@@ -228,6 +241,11 @@ const Holiday = () => {
         setLoading(false);
         return;
       }
+      if (newHoliday.holiday_type === "partial_day" && !newHoliday.effective_time) {
+        setError("Please set the time a partial-day holiday starts");
+        setLoading(false);
+        return;
+      }
 
       const formData = new FormData();
       formData.append("title", newHoliday.title);
@@ -241,13 +259,19 @@ const Holiday = () => {
           ? "all"
           : String(newHoliday.branch),
       );
+      formData.append("cws_scope", serializeCwsScope(newHoliday.cws_scope));
+      formData.append("holiday_type", newHoliday.holiday_type || "whole_day");
+      formData.append(
+        "effective_time",
+        newHoliday.holiday_type === "partial_day" ? newHoliday.effective_time || "" : "",
+      );
       if (newHoliday.image) formData.append("image", newHoliday.image);
 
       await axios.post(`${API_BASE_URL}/holiday`, formData, {
         headers: { Authorization: getAuthHeaders().headers.Authorization },
       });
       fetchHoliday();
-      setNewHoliday({ title: "", about: "", date_start: "", date_end: "", status: "Active", branch: "all", image: null });
+      setNewHoliday({ title: "", about: "", date_start: "", date_end: "", status: "Active", branch: "all", image: null, cws_scope: [...CWS_DEFAULT_HOLIDAY_SCOPE], holiday_type: "whole_day", effective_time: "" });
       setSuccessAction("create");
       setSuccessOpen(true);
       setLoading(false);
@@ -271,6 +295,9 @@ const Holiday = () => {
           ? "all"
           : String(normalizeBranchCode(item.branch) ?? "all"),
       image: item.image || null,
+      cws_scope: parseCwsScope(item.cws_scope),
+      holiday_type: item.holiday_type === "partial_day" ? "partial_day" : "whole_day",
+      effective_time: item.effective_time ? String(item.effective_time).slice(0, 5) : "",
     });
     setIsEditingHoliday(false);
     setOpenEditModal(true);
@@ -287,6 +314,10 @@ const Holiday = () => {
     try {
       setError("");
       setSuccessOpen(false);
+      if (editForm.holiday_type === "partial_day" && !editForm.effective_time) {
+        setError("Please set the time a partial-day holiday starts");
+        return;
+      }
       setLoading(true);
 
       const payload = new FormData();
@@ -300,6 +331,12 @@ const Holiday = () => {
         editForm.branch === "all" || editForm.branch === "" || editForm.branch == null
           ? "all"
           : String(editForm.branch),
+      );
+      payload.append("cws_scope", serializeCwsScope(editForm.cws_scope));
+      payload.append("holiday_type", editForm.holiday_type || "whole_day");
+      payload.append(
+        "effective_time",
+        editForm.holiday_type === "partial_day" ? editForm.effective_time || "" : "",
       );
       if (editForm.image && editForm.image instanceof File) {
         payload.append("image", editForm.image);
@@ -515,14 +552,11 @@ const Holiday = () => {
                   />
                 </Grid>
                 <Grid item xs={12} md={6}>
-                  <ModernTextField
-                    fullWidth
-                    label="About"
-                    name="about"
+                  <RichTextEditor
                     value={newHoliday.about}
-                    onChange={handleNewChange}
-                    multiline
-                    rows={2}
+                    onChange={(html) => setNewHoliday((p) => ({ ...p, about: html }))}
+                    placeholder="About"
+                    minHeight={48}
                   />
                 </Grid>
                 <Grid item xs={12} md={3}>
@@ -625,6 +659,55 @@ const Holiday = () => {
                       ))}
                     </Select>
                   </FormControl>
+                </Grid>
+                <Grid item xs={12} md={3}>
+                  <FormControl fullWidth>
+                    <InputLabel sx={{ fontWeight: 500, color: settings?.textPrimaryColor || '#6D2323', "&.Mui-focused": { color: settings?.primaryColor || '#894444' } }}>
+                      Holiday Type
+                    </InputLabel>
+                    <Select
+                      value={newHoliday.holiday_type || "whole_day"}
+                      onChange={(e) =>
+                        setNewHoliday({
+                          ...newHoliday,
+                          holiday_type: e.target.value,
+                          effective_time: e.target.value === "whole_day" ? "" : newHoliday.effective_time,
+                        })
+                      }
+                      label="Holiday Type"
+                      sx={{ borderRadius: 3, backgroundColor: "rgba(255, 255, 255, 0.8)" }}
+                    >
+                      <MenuItem value="whole_day">Whole Day</MenuItem>
+                      <MenuItem value="partial_day">Partial Day</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+                {newHoliday.holiday_type === "partial_day" && (
+                  <Grid item xs={12} md={3}>
+                    <ModernTextField
+                      fullWidth
+                      label="Holiday Starts At"
+                      type="time"
+                      value={newHoliday.effective_time || ""}
+                      onChange={(e) => setNewHoliday({ ...newHoliday, effective_time: e.target.value })}
+                      InputLabelProps={{ shrink: true }}
+                      helperText="Work before this time still counts"
+                      required
+                    />
+                  </Grid>
+                )}
+                <Grid item xs={12}>
+                  <Typography variant="subtitle2" sx={{ mb: 0.5, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
+                    Compressed week (8 hours)
+                    <Box component="span" sx={{ fontWeight: 400, opacity: 0.7, ml: 0.5 }}>(optional)</Box>
+                  </Typography>
+                  <CwsScopeCheckboxes
+                    value={newHoliday.cws_scope}
+                    onChange={(next) => setNewHoliday({ ...newHoliday, cws_scope: next })}
+                    dateStart={newHoliday.date_start}
+                    dateEnd={newHoliday.date_end}
+                    accent={accentColor}
+                  />
                 </Grid>
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" sx={{ mb: 1, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
@@ -791,9 +874,18 @@ const Holiday = () => {
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ color: settings?.textPrimaryColor || '#6D2323', width: "20%" }}>
                               {item.title || item.description}
+                              {parseCwsScope(item.cws_scope).length > 0 && (
+                                <Tooltip title={`Compressed week (8 hrs): ${cwsScopeLabel(item.cws_scope)}`}>
+                                  <Chip
+                                    label="8-hr week"
+                                    size="small"
+                                    sx={{ ml: 1, height: 20, fontSize: '0.68rem', fontWeight: 700, bgcolor: alpha('#ed6c02', 0.12), color: '#b45309' }}
+                                  />
+                                </Tooltip>
+                              )}
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ color: settings?.textPrimaryColor || '#6D2323', width: "18%" }}>
-                              {(item.about || "").slice(0, 50)}{(item.about && item.about.length > 50) ? "…" : ""}
+                              {(() => { const t = richTextToPlain(item.about); return t.length > 50 ? `${t.slice(0, 50)}…` : t; })()}
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ width: "10%" }}>
                               {item.image ? (
@@ -808,6 +900,13 @@ const Holiday = () => {
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ color: settings?.textPrimaryColor || '#6D2323', width: "18%" }}>
                               {formatDateRange(item.date_start, item.date_end) || formatDateForDisplay(item.date)}
+                              {item.holiday_type === "partial_day" && item.effective_time && (
+                                <Chip
+                                  label={`From ${formatSuspensionEffectiveTime(item.effective_time)}`}
+                                  size="small"
+                                  sx={{ ml: 1, height: 20, fontSize: '0.68rem', fontWeight: 700, bgcolor: alpha('#ed6c02', 0.12), color: '#b45309' }}
+                                />
+                              )}
                             </PremiumTableCell>
                             <PremiumTableCell sx={{ width: "12%" }}>
                               <Chip
@@ -918,7 +1017,7 @@ const Holiday = () => {
                 </Grid>
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>About</Typography>
-                  <Typography variant="body1" sx={{ mt: 0.5 }}>{editForm.about || "—"}</Typography>
+                  <RichTextView value={editForm.about} fallback="—" sx={{ mt: 0.5, fontSize: "1rem" }} />
                 </Grid>
                 <Grid item xs={12} md={6}>
                   <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Date Start</Typography>
@@ -935,6 +1034,16 @@ const Holiday = () => {
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Branch</Typography>
                   <Typography variant="body1" sx={{ mt: 0.5 }}>{branchLabel(editForm.branch === "all" ? null : editForm.branch)}</Typography>
+                </Grid>
+                <Grid item xs={12}>
+                  <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Holiday Type</Typography>
+                  <Typography variant="body1" sx={{ mt: 0.5, mb: 2 }}>
+                    {editForm.holiday_type === "partial_day"
+                      ? `Partial day — from ${formatSuspensionEffectiveTime(editForm.effective_time)}`
+                      : "Whole day"}
+                  </Typography>
+                  <Typography variant="subtitle2" sx={{ color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>Compressed Week (8 hours)</Typography>
+                  <Typography variant="body1" sx={{ mt: 0.5 }}>{cwsScopeLabel(editForm.cws_scope) || "Off"}</Typography>
                 </Grid>
                 {editForm.image && (
                   <Grid item xs={12}>
@@ -958,14 +1067,11 @@ const Holiday = () => {
                 />
               </Grid>
               <Grid item xs={12}>
-                <ModernTextField
-                  fullWidth
-                  label="About"
-                  name="about"
+                <RichTextEditor
                   value={editForm.about || ""}
-                  onChange={(e) => setEditForm({ ...editForm, about: e.target.value })}
-                  multiline
-                  rows={2}
+                  onChange={(html) => setEditForm((p) => ({ ...p, about: html }))}
+                  placeholder="About"
+                  minHeight={56}
                 />
               </Grid>
               <Grid item xs={12} md={6}>
@@ -1066,6 +1172,55 @@ const Holiday = () => {
                     ))}
                   </Select>
                 </FormControl>
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <FormControl fullWidth>
+                  <InputLabel sx={{ fontWeight: 500, color: settings?.textPrimaryColor || '#6D2323', "&.Mui-focused": { color: settings?.primaryColor || '#894444' } }}>
+                    Holiday Type
+                  </InputLabel>
+                  <Select
+                    value={editForm.holiday_type || "whole_day"}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        holiday_type: e.target.value,
+                        effective_time: e.target.value === "whole_day" ? "" : editForm.effective_time,
+                      })
+                    }
+                    label="Holiday Type"
+                    sx={{ borderRadius: 3, backgroundColor: "rgba(255, 255, 255, 0.8)" }}
+                  >
+                    <MenuItem value="whole_day">Whole Day</MenuItem>
+                    <MenuItem value="partial_day">Partial Day</MenuItem>
+                  </Select>
+                </FormControl>
+              </Grid>
+              {editForm.holiday_type === "partial_day" && (
+                <Grid item xs={12} md={6}>
+                  <ModernTextField
+                    fullWidth
+                    label="Holiday Starts At"
+                    type="time"
+                    value={editForm.effective_time || ""}
+                    onChange={(e) => setEditForm({ ...editForm, effective_time: e.target.value })}
+                    InputLabelProps={{ shrink: true }}
+                    helperText="Work before this time still counts"
+                    required
+                  />
+                </Grid>
+              )}
+              <Grid item xs={12}>
+                <Typography variant="subtitle2" sx={{ mb: 0.5, color: settings?.textPrimaryColor || '#6D2323', fontWeight: 600 }}>
+                  Compressed week (8 hours)
+                  <Box component="span" sx={{ fontWeight: 400, opacity: 0.7, ml: 0.5 }}>(optional)</Box>
+                </Typography>
+                <CwsScopeCheckboxes
+                  value={editForm.cws_scope}
+                  onChange={(next) => setEditForm({ ...editForm, cws_scope: next })}
+                  dateStart={editForm.date_start}
+                  dateEnd={editForm.date_end}
+                  accent={accentColor}
+                />
               </Grid>
               <Grid item xs={12}>
                 {editForm.image && (

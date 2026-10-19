@@ -51,26 +51,24 @@ import {
   IconButton,
   Grid,
   Tooltip,
+  Button,
 } from '@mui/material';
 import {
   AccessTime,
   CalendarToday,
   ArrowBackIos,
   Clear,
-  SaveAs,
   Refresh,
   Edit,
   FilterList,
   CheckCircle,
   CompareArrows,
   AdminPanelSettings,
-  Cancel,
   VerifiedUser,
   Person,
   KeyboardArrowUp,
   EventNote,
-  TableRows,
-  AddCircleOutline,
+  Add,
   Close,
   ExpandMore,
   ExpandLess,
@@ -78,11 +76,11 @@ import {
   EditCalendar as EditCalendarIcon,
   EventAvailable,
   History,
-  Comment,
   Restore,
   InfoOutlined,
   Male as MaleIcon,
   Female as FemaleIcon,
+  Undo,
 } from '@mui/icons-material';
 import { DeptBadge, EmpCatBadge } from '../LEAVE/EARNINGS/RecordsList';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
@@ -93,15 +91,18 @@ import {
   AttendanceFilterSectionLabel,
   AttendanceFilterDateControls,
   AttendanceFilterSummaryBox,
+  AttendanceFilterDateInput,
+  AttendanceEmployeeSearchSection,
   filterPanelScrollSx,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
   MONTHS_SHORT,
-  AttendanceEmployeeSearchSection,
   useAttendanceCompactPage,
 } from './attendanceFilterLayout';
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
+import DateCell from './AttendanceDateTile';
+import AttendanceLeaveFill, { FillLeaveButton, LeaveFillChip, leaveFillOf, parseLeaveFill } from './AttendanceLeaveFill';
 import LoadingOverlay from '../LoadingOverlay';
 import {
   buildAuditPeriodLabel,
@@ -133,14 +134,17 @@ const T = {
   font: "'Poppins', sans-serif",
   autoFilled: 'rgba(109,35,35,0.07)',
   autoFilledBorder: 'rgba(109,35,35,0.35)',
+  panelBg: '#f8f0f0',
+  tile: '#f3e4e4',
+  title: '#3d1414',
 };
 
-/** Grid templates — minmax(0,…) prevents column bleed/overlap */
+/** Grid templates — minmax(0,…) prevents column bleed/overlap.
+ *  DATE (tile) | STATUS | TIME IN | BREAK IN | BREAK OUT | TIME OUT | FILL | REMARKS */
 const RECORDS_ROW_GRID =
-  'minmax(72px, 0.9fr) minmax(68px, 0.75fr) minmax(44px, 0.55fr) repeat(4, minmax(104px, 1.05fr)) minmax(120px, 1fr) minmax(130px, 1.1fr)';
-const FULL_MONTH_ROW_GRID =
-  '28px minmax(56px, 0.65fr) minmax(68px, 0.75fr) minmax(44px, 0.55fr) repeat(4, minmax(104px, 1.05fr)) minmax(120px, 1fr) minmax(130px, 1.1fr)';
-const MOD_TABLE_MIN_WIDTH = 1048;
+  '52px minmax(92px, 0.8fr) repeat(4, minmax(114px, 1fr)) minmax(132px, 0.95fr) minmax(130px, 1fr)';
+const FULL_MONTH_ROW_GRID = `24px ${RECORDS_ROW_GRID}`;
+const MOD_TABLE_MIN_WIDTH = 1040;
 
 const rowHasOfficialSchedule = (record) =>
   !!(
@@ -151,7 +155,7 @@ const rowHasOfficialSchedule = (record) =>
   );
 
 const canFullMonthAutoFill = (record, autoFilledRows) =>
-  !!record?.date && !autoFilledRows.has(record.date);
+  !!record?.date && !autoFilledRows.has(record.date) && !parseLeaveFill(record.leave_fill);
 
 /** Shown in EDIT REMARKS after force-sync from Device module */
 const DEVICE_RESTORE_REMARK_PREFIX = 'Returned data from the device';
@@ -185,105 +189,107 @@ const parseStateCorrectedRemark = (text) => {
   return { summary: 'Status updated', full };
 };
 
+/** Remark pills in the REMARKS column: tinted fill, no border. */
 const REMARK_VARIANT_STYLES = {
-  autofill: {
-    color: T.accent,
-    bg: T.accentFaint,
-    border: T.accentBorder,
-    icon: EventAvailable,
-  },
-  edit: {
-    color: '#2e7d32',
-    bg: alpha('#2e7d32', 0.06),
-    border: alpha('#2e7d32', 0.22),
-    icon: Comment,
-  },
-  state: {
-    color: T.accent,
-    bg: alpha(T.accent, 0.06),
-    border: T.accentBorder,
-    icon: AdminPanelSettings,
-  },
-  restore: {
-    color: '#1976d2',
-    bg: 'rgba(33,150,243,0.06)',
-    border: 'rgba(33,150,243,0.22)',
-    icon: Restore,
-  },
+  autofill: { color: T.accentMid, bg: alpha(T.accent, 0.08), ink: T.text },
+  edit: { color: '#2e7d32', bg: alpha('#2e7d32', 0.13), ink: '#1b5e20' },
+  state: { color: T.accentMid, bg: alpha(T.accent, 0.1), ink: T.text },
+  restore: { color: '#1976d2', bg: 'rgba(33,150,243,0.1)', ink: '#0d47a1' },
 };
 
-/** Click to expand/collapse remark detail inline */
-const CollapsibleRemarkDetail = ({ text, summary, variant = 'edit' }) => {
+/**
+ * Click to expand/collapse remark detail inline.
+ * `inline`: one-row pill with the full text; only when it overflows does it get a chevron,
+ * and it then expands in place (wraps) instead of repeating the text in a second box.
+ */
+const CollapsibleRemarkDetail = ({ text, summary, variant = 'edit', inline = false }) => {
   const [open, setOpen] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const textRef = useRef(null);
   const full = String(text || '').trim();
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!inline || !el || open) return undefined;
+    const measure = () => setOverflowing(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [inline, open, full]);
+
   if (!full) return null;
 
   const style = REMARK_VARIANT_STYLES[variant] || REMARK_VARIANT_STYLES.edit;
-  const Icon = style.icon;
-  const preview = summary || (full.length > 32 ? `${full.slice(0, 32)}…` : full);
+  const preview = inline ? full : summary || (full.length > 32 ? `${full.slice(0, 32)}…` : full);
+  const clickable = !inline || overflowing || open;
+  const expandedInPlace = inline && open;
 
   return (
-    <Box sx={{ minWidth: 0, maxWidth: '100%', mt: 0.2 }}>
-      <Box
-        onClick={() => setOpen((p) => !p)}
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 0.5,
-          px: 0.75,
-          py: 0.35,
-          borderRadius: '6px',
-          bgcolor: style.bg,
-          border: `1px solid ${style.border}`,
-          cursor: 'pointer',
-          width: '100%',
-          minWidth: 0,
-          boxSizing: 'border-box',
-          transition: 'background-color 0.15s',
-          '&:hover': { bgcolor: alpha(style.color, 0.1) },
-        }}
-      >
-        <Icon sx={{ fontSize: 11, color: style.color, flexShrink: 0 }} />
-        <Typography
+    <Box sx={{ minWidth: 0, maxWidth: '100%' }}>
+      <Tooltip title={open || (inline && !overflowing) ? '' : full} placement="top" enterDelay={400}>
+        <Box
+          onClick={clickable ? () => setOpen((p) => !p) : undefined}
           sx={{
-            fontSize: '0.62rem',
-            fontWeight: 600,
-            color: T.text,
-            fontFamily: T.font,
-            lineHeight: 1.2,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            flex: 1,
+            display: 'flex',
+            alignItems: expandedInPlace ? 'flex-start' : 'center',
+            gap: 0.5,
+            pl: 1.25,
+            pr: 0.6,
+            py: expandedInPlace ? 0.6 : 0,
+            minHeight: 26,
+            height: expandedInPlace ? 'auto' : 26,
+            borderRadius: expandedInPlace ? '10px' : '999px',
+            bgcolor: style.bg,
+            cursor: clickable ? 'pointer' : 'default',
+            width: '100%',
             minWidth: 0,
-            fontStyle: variant === 'autofill' || variant === 'edit' ? 'italic' : 'normal',
+            boxSizing: 'border-box',
+            transition: 'background-color 0.15s',
+            '&:hover': clickable ? { bgcolor: alpha(style.color, 0.16) } : {},
           }}
         >
-          {preview}
-        </Typography>
-        {open
-          ? <ExpandLess sx={{ fontSize: 14, color: style.color, flexShrink: 0 }} />
-          : <ExpandMore sx={{ fontSize: 14, color: style.color, flexShrink: 0 }} />}
-      </Box>
-      <Collapse in={open} timeout="auto" unmountOnExit>
+          <Typography
+            ref={textRef}
+            sx={{
+              fontSize: '0.64rem',
+              fontWeight: 600,
+              color: style.ink || T.text,
+              fontFamily: T.font,
+              lineHeight: expandedInPlace ? 1.5 : 1.2,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: expandedInPlace ? 'normal' : 'nowrap',
+              wordBreak: expandedInPlace ? 'break-word' : 'normal',
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {preview}
+          </Typography>
+          {clickable && (open
+            ? <ExpandLess sx={{ fontSize: 15, color: style.color, flexShrink: 0 }} />
+            : <ExpandMore sx={{ fontSize: 15, color: style.color, flexShrink: 0 }} />)}
+        </Box>
+      </Tooltip>
+      <Collapse in={open && !inline} timeout="auto" unmountOnExit>
         <Box
           sx={{
-            mt: 0.35,
-            px: 0.75,
-            py: 0.5,
-            borderRadius: '6px',
+            mt: 0.5,
+            px: 1.25,
+            py: 0.6,
+            borderRadius: '10px',
             bgcolor: style.bg,
-            border: `1px solid ${style.border}`,
           }}
         >
           <Typography
             sx={{
-              fontSize: '0.62rem',
-              color: T.text,
+              fontSize: '0.64rem',
+              color: style.ink || T.text,
               fontFamily: T.font,
               lineHeight: 1.5,
               wordBreak: 'break-word',
-              fontStyle: variant === 'autofill' || variant === 'edit' ? 'italic' : 'normal',
             }}
           >
             {full}
@@ -294,36 +300,40 @@ const CollapsibleRemarkDetail = ({ text, summary, variant = 'edit' }) => {
   );
 };
 
-/** Inline status pill for the EMP # column */
-const RowStatusPill = ({ icon: Icon, label, color, bg, border }) => (
-  <Box
-    sx={{
-      display: 'inline-flex',
-      alignItems: 'center',
-      gap: 0.35,
-      px: 0.6,
-      py: 0.15,
-      borderRadius: '4px',
-      bgcolor: bg,
-      border: `1px solid ${border}`,
-      width: 'fit-content',
-    }}
-  >
-    <Icon sx={{ fontSize: 9, color }} />
-    <Typography
+/** Rounded status pill with a colour dot (STATUS column and toolbar counts). */
+// eslint-disable-next-line no-unused-vars -- icon/border kept in the signature for existing callers
+const RowStatusPill = ({ icon, label, color, bg, border }) => {
+  const text = String(label).toLowerCase();
+  return (
+    <Box
       sx={{
-        fontSize: '0.55rem',
-        fontWeight: 700,
-        color,
-        letterSpacing: '0.03em',
-        fontFamily: T.font,
-        whiteSpace: 'nowrap',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 0.6,
+        pl: 0.9,
+        pr: 1.1,
+        py: 0.4,
+        borderRadius: '999px',
+        bgcolor: bg,
+        width: 'fit-content',
+        maxWidth: '100%',
       }}
     >
-      {label}
-    </Typography>
-  </Box>
-);
+      <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: color, flexShrink: 0 }} />
+      <Typography
+        sx={{
+          fontSize: '0.62rem',
+          fontWeight: 700,
+          color,
+          fontFamily: T.font,
+          lineHeight: 1.25,
+        }}
+      >
+        {text.charAt(0).toUpperCase() + text.slice(1)}
+      </Typography>
+    </Box>
+  );
+};
 
 /** All row status chips shown under EMP # / STATUS */
 const RecordStatusChips = ({
@@ -335,32 +345,36 @@ const RecordStatusChips = ({
   isRestoredToDefault = false,
   showModifiedFromRemarks = false,
   showAutofillFromDb = false,
+  isOnLeave = false,
   compact = false,
 }) => (
   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.35, ...(compact ? {} : { mt: 0.35 }) }}>
+    {isOnLeave && (
+      <RowStatusPill icon={EventAvailable} label="ON LEAVE" color="#2e7d32" bg="rgba(46,125,50,0.13)" />
+    )}
     {isAutoFilled && (
-      <RowStatusPill icon={EventAvailable} label="FILLED" color={T.accent} bg={T.accentFaint} border={T.accentBorder} />
+      <RowStatusPill icon={EventAvailable} label="FILLED" color={T.accent} bg={alpha(T.accent, 0.1)} />
     )}
     {isManual && (
-      <RowStatusPill icon={Edit} label="MANUAL ADD" color="#6a1b9a" bg={alpha('#7b1fa2', 0.1)} border={alpha('#7b1fa2', 0.28)} />
+      <RowStatusPill icon={Edit} label="MANUAL ADD" color="#6a1b9a" bg={alpha('#7b1fa2', 0.12)} />
     )}
     {rowDirty && !isAutoFilled && (
-      <RowStatusPill icon={Edit} label="UNSAVED" color="#e65100" bg={alpha('#e65100', 0.08)} border={alpha('#e65100', 0.3)} />
+      <RowStatusPill icon={Edit} label="UNSAVED" color="#e65100" bg={alpha('#e65100', 0.12)} />
     )}
     {isStateCorrected && (
-      <RowStatusPill icon={AdminPanelSettings} label="UPDATED FROM STATE" color={T.accent} bg={T.accentFaint} border={T.accentBorder} />
+      <RowStatusPill icon={AdminPanelSettings} label="UPDATED FROM STATE" color="#5f5f5f" bg="rgba(0,0,0,0.07)" />
     )}
     {isRestoredToDefault && (
-      <RowStatusPill icon={Restore} label="RESTORED DEVICE DATA" color="#1976d2" bg="rgba(33,150,243,0.08)" border="rgba(33,150,243,0.24)" />
+      <RowStatusPill icon={Restore} label="RESTORED DEVICE DATA" color="#1976d2" bg="rgba(33,150,243,0.12)" />
     )}
     {rowSavedMod && !isAutoFilled && (
-      <RowStatusPill icon={CheckCircle} label="MODIFIED" color="#2e7d32" bg={alpha('#2e7d32', 0.08)} border={alpha('#2e7d32', 0.25)} />
+      <RowStatusPill icon={CheckCircle} label="MODIFIED" color="#2e7d32" bg={alpha('#2e7d32', 0.13)} />
     )}
     {showModifiedFromRemarks && (
-      <RowStatusPill icon={CheckCircle} label="MODIFIED" color="#2e7d32" bg={alpha('#2e7d32', 0.08)} border={alpha('#2e7d32', 0.25)} />
+      <RowStatusPill icon={CheckCircle} label="MODIFIED" color="#2e7d32" bg={alpha('#2e7d32', 0.13)} />
     )}
     {showAutofillFromDb && !isAutoFilled && (
-      <RowStatusPill icon={EventAvailable} label="FILLED" color={T.accent} bg={T.accentFaint} border={T.accentBorder} />
+      <RowStatusPill icon={EventAvailable} label="FILLED" color={T.accent} bg={alpha(T.accent, 0.1)} />
     )}
   </Box>
 );
@@ -513,6 +527,223 @@ const SectionCard = styled(Card)({
   fontFamily: "'Poppins', sans-serif",
 });
 
+/** Rounded-rectangle action button: firm border, small shadow, clear hover/press/disabled states. */
+const AccentButton = styled(Button)({
+  borderRadius: 10,
+  minHeight: 34,
+  paddingLeft: 14,
+  paddingRight: 14,
+  textTransform: 'none',
+  fontWeight: 700,
+  fontSize: '0.76rem',
+  letterSpacing: '0.01em',
+  fontFamily: "'Poppins', sans-serif",
+  boxShadow: 'none',
+  whiteSpace: 'nowrap',
+  transition: 'background-color 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.1s',
+  '&:active': { transform: 'translateY(1px)' },
+});
+
+/** Disabled look shared by every button here: flat gray, so it never reads as a faded live button. */
+const btnDisabledSx = { bgcolor: '#f1f1f1', color: '#a6a6a6', borderColor: '#e0e0e0', boxShadow: 'none', opacity: 1 };
+
+const accentOutlinedSx = {
+  color: T.accent,
+  bgcolor: '#fff',
+  border: `1.5px solid ${alpha(T.accent, 0.55)}`,
+  boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+  '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, borderWidth: '1.5px', boxShadow: `0 2px 6px ${alpha(T.accent, 0.16)}` },
+  '&.Mui-disabled': { ...btnDisabledSx, borderWidth: '1.5px' },
+};
+
+const accentContainedSx = {
+  bgcolor: T.accent,
+  color: '#fff',
+  border: `1.5px solid ${T.accent}`,
+  boxShadow: `0 2px 6px ${alpha(T.accent, 0.32)}`,
+  '&:hover': { bgcolor: T.accentDark, borderColor: T.accentDark, boxShadow: `0 3px 10px ${alpha(T.accent, 0.38)}` },
+  '&.Mui-disabled': { ...btnDisabledSx, border: '1.5px solid #e0e0e0' },
+};
+
+/** Square burgundy icon button (Refresh), same fill as the contained buttons. */
+const iconBtnSx = {
+  width: 34,
+  height: 34,
+  borderRadius: '10px',
+  ...accentContainedSx,
+};
+
+// ─── Modal shell (same vibe as the records panel: white header, pink body, white cards) ──
+const modalPaperSx = {
+  borderRadius: '16px',
+  overflow: 'hidden',
+  border: '1px solid rgba(0,0,0,0.08)',
+  boxShadow: '0 24px 64px -16px rgba(40,10,10,0.32), 0 4px 12px rgba(0,0,0,0.06)',
+  fontFamily: T.font,
+};
+
+/** White card inside the pink modal body. */
+const modalCardSx = { bgcolor: '#fff', borderRadius: '12px', border: '1px solid rgba(0,0,0,0.07)' };
+
+const ModalHeader = ({ icon: Icon, title, subtitle, onClose }) => (
+  <DialogTitle sx={{ p: 0 }}>
+    <Box sx={{ px: 3, py: 2, display: 'flex', alignItems: 'center', gap: 1.5, bgcolor: '#fff', borderBottom: `1px solid ${T.divider}` }}>
+      <Box sx={{ width: 42, height: 42, borderRadius: '12px', bgcolor: T.tile, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Icon sx={{ fontSize: 21, color: T.accent }} />
+      </Box>
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography sx={{ fontSize: '1.02rem', fontWeight: 800, color: T.title, lineHeight: 1.25, fontFamily: T.font }}>{title}</Typography>
+        {subtitle && <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.accentMid, mt: 0.2, fontFamily: T.font }}>{subtitle}</Typography>}
+      </Box>
+      {onClose && (
+        <IconButton onClick={onClose} aria-label="Close" sx={{ width: 34, height: 34, borderRadius: '10px', color: T.muted, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}>
+          <Close sx={{ fontSize: 19 }} />
+        </IconButton>
+      )}
+    </Box>
+  </DialogTitle>
+);
+
+/** Label row above a modal textarea: icon + small caps label + required mark. */
+const ModalFieldLabel = ({ icon: Icon, children, active }) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
+    <Icon sx={{ fontSize: 15, color: active ? T.accent : T.faint }} />
+    <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.06em', color: active ? T.accent : T.muted, fontFamily: T.font, transition: 'color 0.2s' }}>
+      {children}
+    </Typography>
+  </Box>
+);
+
+const modalTextareaSx = {
+  width: '100%', px: 1.5, py: 1.1, boxSizing: 'border-box', borderRadius: '10px',
+  border: '1px solid rgba(0,0,0,0.13)', bgcolor: '#fff', color: T.text,
+  fontSize: '0.82rem', fontFamily: T.font, lineHeight: 1.6, resize: 'vertical', outline: 'none',
+  transition: 'border-color 0.15s, box-shadow 0.15s',
+  '&:hover': { borderColor: T.accentMid },
+  '&:focus': { borderColor: T.accent, boxShadow: `0 0 0 3px ${alpha(T.accent, 0.12)}` },
+};
+
+/** Applies the same look to the shared Back / Next nav buttons from the outside. */
+const workflowNavSx = {
+  '& .MuiButton-root': { borderRadius: '10px', minHeight: 34, px: 1.75, fontFamily: T.font, fontWeight: 700, fontSize: '0.76rem', textTransform: 'none' },
+  '& .MuiButton-outlined': accentOutlinedSx,
+  '& .MuiButton-contained': accentContainedSx,
+};
+
+/** Pill switch for Device Records / Full Month — the active option is solid maroon. */
+const SegmentedTabs = ({ value, onChange, options }) => (
+  <Box role="tablist" sx={{ display: 'inline-flex', p: 0.4, gap: 0.25, borderRadius: '999px', bgcolor: alpha(T.accent, 0.08), flexShrink: 0 }}>
+    {options.map(({ value: v, label, count }) => {
+      const active = v === value;
+      return (
+        <Box
+          key={v}
+          component="button"
+          type="button"
+          role="tab"
+          aria-selected={active}
+          onClick={() => onChange(v)}
+          sx={{
+            display: 'inline-flex', alignItems: 'center', gap: 0.75, height: 32, px: 1.75,
+            border: 'none', borderRadius: '999px', cursor: 'pointer',
+            fontFamily: T.font, fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap',
+            bgcolor: active ? T.accent : 'transparent', color: active ? '#fff' : T.accentMid,
+            boxShadow: active ? `0 2px 6px ${alpha(T.accent, 0.3)}` : 'none',
+            transition: 'background-color 0.18s, color 0.18s',
+            '&:hover': { bgcolor: active ? T.accentDark : alpha(T.accent, 0.08) },
+          }}
+        >
+          {label}
+          {count != null && (
+            <Box component="span" sx={{ px: 0.7, borderRadius: '10px', fontSize: '0.62rem', fontWeight: 800, lineHeight: 1.6, bgcolor: active ? 'rgba(255,255,255,0.22)' : alpha(T.accent, 0.1), color: active ? '#fff' : T.accent }}>
+              {count}
+            </Box>
+          )}
+        </Box>
+      );
+    })}
+  </Box>
+);
+
+/** "?" icon whose tooltip holds the row-colour legend and the how-to. */
+const LegendHelp = ({ items, help }) => (
+  <Tooltip
+    placement="bottom-end"
+    title={(
+      <Box sx={{ fontSize: '0.72rem', lineHeight: 1.6, p: 0.5 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1, rowGap: 0.4, alignItems: 'center', mb: 1 }}>
+          {items.map(({ color, label }) => (
+            <React.Fragment key={label}>
+              <Box sx={{ width: 4, height: 12, borderRadius: '2px', bgcolor: color }} />
+              <span>{label}</span>
+            </React.Fragment>
+          ))}
+        </Box>
+        {help}
+      </Box>
+    )}
+  >
+    <IconButton size="small" aria-label="How to use this table" sx={{ color: T.title, bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, width: 32, height: 32, fontFamily: T.font, fontSize: '0.85rem', fontWeight: 800, '&:hover': { bgcolor: T.accentFaint } }}>
+      ?
+    </IconButton>
+  </Tooltip>
+);
+
+/** Centered empty state (same look as AttendanceState). */
+const EmptyState = ({ icon: Icon, title, subtitle, action }) => (
+  <Box sx={{ py: 10, px: 2, textAlign: 'center', flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+    <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 2 }}>
+      <Icon sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
+    </Box>
+    <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted, mb: 0.5, fontFamily: T.font }}>{title}</Typography>
+    <Typography sx={{ fontSize: '0.78rem', color: T.faint, fontFamily: T.font, maxWidth: 380 }}>{subtitle}</Typography>
+    {action && <Box sx={{ mt: 2 }}>{action}</Box>}
+  </Box>
+);
+
+/** Sticky column header: plain muted labels above the row cards. */
+const TableHeaderRow = ({ grid, children }) => (
+  <Box sx={{ display: 'grid', gridTemplateColumns: grid, px: HEADER_PX, pt: 0.75, pb: 1, bgcolor: T.panelBg, gap: 1.25, minWidth: MOD_TABLE_MIN_WIDTH, position: 'sticky', top: 0, zIndex: 2, alignItems: 'center', boxSizing: 'border-box' }}>
+    {children}
+  </Box>
+);
+
+const HeaderLabel = ({ children }) => (
+  <Typography sx={{ color: T.muted, fontSize: '0.58rem', fontWeight: 700, letterSpacing: '0.08em', fontFamily: T.font, whiteSpace: 'nowrap' }}>{children}</Typography>
+);
+
+/** Footer card: row summary + unsaved state, Discard / Save. */
+const SaveBar = ({ summary, unsaved, onDiscard, onSave, disabled }) => (
+  <Box sx={{ mx: 2, mb: 1.5, mt: 1, px: 2, py: 1.1, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1.5, flexShrink: 0, flexWrap: 'wrap' }}>
+    <Typography sx={{ fontSize: '0.74rem', color: T.title, fontWeight: 800, fontFamily: T.font, fontVariantNumeric: 'tabular-nums' }}>
+      {summary}
+    </Typography>
+    {unsaved > 0 ? (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, px: 1, py: 0.25, borderRadius: '6px', bgcolor: alpha('#e65100', 0.08), border: `1px solid ${alpha('#e65100', 0.25)}` }}>
+        <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#e65100' }} />
+        <Typography sx={{ fontSize: '0.7rem', fontWeight: 700, color: '#b54708', fontFamily: T.font }}>
+          {unsaved} unsaved {unsaved === 1 ? 'row' : 'rows'}
+        </Typography>
+      </Box>
+    ) : (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        <CheckCircle sx={{ fontSize: 13, color: '#2e7d32' }} />
+        <Typography sx={{ fontSize: '0.7rem', color: T.muted, fontFamily: T.font }}>All changes saved</Typography>
+      </Box>
+    )}
+    <Box sx={{ ml: 'auto', display: 'flex', gap: 1 }}>
+      {unsaved > 0 && (
+        <AccentButton variant="outlined" size="small" startIcon={<Undo sx={{ fontSize: '14px !important' }} />} onClick={onDiscard} disabled={disabled} sx={accentOutlinedSx}>
+          Discard
+        </AccentButton>
+      )}
+      <AccentButton variant="contained" size="small" onClick={onSave} disabled={disabled || unsaved === 0} sx={{ ...accentContainedSx, px: 2.25 }}>
+        Save changes
+      </AccentButton>
+    </Box>
+  </Box>
+);
+
 const ModernTextField = styled(TextField)(() => ({
   '& .MuiOutlinedInput-root': {
     borderRadius: 8,
@@ -550,28 +781,6 @@ const FormSectionLabel = ({ icon: Icon, children }) => (
   </Box>
 );
 
-const NativeInput = ({ value, onChange, type = 'text', placeholder, disabled, icon }) => (
-  <Box sx={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-    {icon && (
-      <Box sx={{ position: 'absolute', left: 10, color: T.accentMid, display: 'flex', alignItems: 'center', zIndex: 1, pointerEvents: 'none' }}>
-        {icon}
-      </Box>
-    )}
-    <input
-      type={type} value={value} onChange={onChange} placeholder={placeholder} disabled={disabled}
-      style={{
-        width: '100%', padding: icon ? '9px 13px 9px 34px' : '9px 13px',
-        borderRadius: '8px', border: `1px solid ${T.accentBorder}`,
-        fontSize: '0.875rem', outline: 'none', fontFamily: T.font,
-        boxSizing: 'border-box', transition: 'border-color 0.18s',
-        background: disabled ? '#f5f5f5' : '#fff', color: T.text,
-        cursor: disabled ? 'not-allowed' : 'text',
-      }}
-      onFocus={(e) => { if (!disabled) { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 1.5px ${T.accent}22`; } }}
-      onBlur={(e) => { e.target.style.borderColor = T.accentBorder; e.target.style.boxShadow = 'none'; }}
-    />
-  </Box>
-);
 
 // ─── Auto-colon Time Input (display HH:MM; store HH:MM:00 for API) ─────────
 const digitsOnly = (str) => (str || '').replace(/\D/g, '');
@@ -624,8 +833,8 @@ const TimeInput = ({ value, onChange, unsaved, savedMod, isNewRow, autoFilled, d
     setAmPm(ap);
   }, [value, defaultAmPm]);
 
-  const borderColor = unsaved ? '#e65100' : savedMod ? '#2e7d32' : autoFilled ? T.accent : isNewRow ? 'rgba(245,158,11,0.4)' : T.accentBorder;
-  const bgColor = unsaved ? 'rgba(230,81,0,0.04)' : savedMod ? 'rgba(46,125,50,0.04)' : autoFilled ? T.accentFaint : isNewRow ? 'rgba(245,158,11,0.04)' : '#fff';
+  const borderColor = unsaved ? '#e65100' : savedMod ? alpha('#2e7d32', 0.55) : autoFilled ? T.accent : isNewRow ? 'rgba(245,158,11,0.45)' : 'rgba(0,0,0,0.13)';
+  const bgColor = unsaved ? 'rgba(230,81,0,0.04)' : '#fff';
 
   const handleKeyDown = (e) => {
     if (e.key === 'Backspace') { e.preventDefault(); const nd = localDigits.slice(0, -1); setLocalDigits(nd); onChange({ target: { value: buildStoredTime(nd, ampm) } }); return; }
@@ -640,54 +849,45 @@ const TimeInput = ({ value, onChange, unsaved, savedMod, isNewRow, autoFilled, d
     onChange({ target: { value: '' } });
   };
 
+  // One rounded control: [ 08:00 | AM | × ]. State shows in the border colour.
+  const isAm = ampm === 'AM';
+  const empty = !localDigits;
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center' }}>
+    <Box
+      sx={{
+        display: 'flex', alignItems: 'center', width: TIME_INPUT_CLUSTER_PX, height: 32, boxSizing: 'border-box',
+        borderRadius: '8px', border: `1.5px solid ${empty && !unsaved ? 'rgba(0,0,0,0.13)' : borderColor}`,
+        bgcolor: bgColor, overflow: 'hidden', transition: 'border-color 0.15s, box-shadow 0.15s',
+        '&:hover': { borderColor: unsaved ? '#e65100' : T.accentMid },
+        '&:focus-within': { borderColor: T.accent, boxShadow: `0 0 0 3px ${alpha(T.accent, 0.12)}`, bgcolor: '#fff' },
+      }}
+    >
       <input
-        type="text" value={formatTimeDigits(localDigits)} onKeyDown={handleKeyDown} onChange={() => {}} placeholder="HH:MM"
-        style={{ width: '62px', padding: '6px 7px', borderRadius: '6px 0 0 6px', border: `1.5px solid ${borderColor}`, borderRight: 'none', fontSize: '0.76rem', outline: 'none', fontFamily: 'monospace', fontWeight: 600, boxSizing: 'border-box', background: bgColor, color: T.text, transition: 'border-color 0.15s', letterSpacing: '0.04em', caretColor: T.accent }}
-        onFocus={(e) => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 1.5px ${T.accent}22`; }}
-        onBlur={(e) => { e.target.style.borderColor = borderColor; e.target.style.boxShadow = 'none'; }}
+        type="text" value={formatTimeDigits(localDigits)} onKeyDown={handleKeyDown} onChange={() => {}} placeholder="--:--"
+        style={{ width: 54, minWidth: 0, height: '100%', padding: '0 0 0 9px', border: 'none', outline: 'none', background: 'transparent', fontSize: '0.8rem', fontFamily: T.font, fontWeight: 600, color: T.text, fontVariantNumeric: 'tabular-nums', caretColor: T.accent, boxSizing: 'border-box' }}
       />
-      <button type="button" onClick={toggleAmPm} title={`Click to switch to ${ampm === 'AM' ? 'PM' : 'AM'}`}
-        style={{ width: '30px', padding: '6px 3px', borderRadius: 0, border: `1.5px solid ${borderColor}`, borderRight: 'none', fontSize: '0.65rem', fontWeight: 800, fontFamily: T.font, cursor: 'pointer', background: ampm === 'AM' ? 'rgba(25,118,210,0.10)' : 'rgba(198,40,40,0.10)', color: ampm === 'AM' ? '#1565c0' : '#b71c1c', transition: 'all 0.15s', letterSpacing: '0.03em', userSelect: 'none', lineHeight: 1, boxSizing: 'border-box' }}
-        onMouseEnter={(e) => { e.currentTarget.style.background = ampm === 'AM' ? 'rgba(25,118,210,0.18)' : 'rgba(198,40,40,0.18)'; }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = ampm === 'AM' ? 'rgba(25,118,210,0.10)' : 'rgba(198,40,40,0.10)'; }}
-      >{ampm}</button>
-      <button
-        type="button"
-        onClick={clearTime}
-        disabled={!localDigits}
-        title="Clear time"
-        aria-label="Clear time"
-        style={{
-          width: '22px',
-          padding: '6px 0',
-          borderRadius: '0 6px 6px 0',
-          border: `1.5px solid ${borderColor}`,
-          fontSize: '0.7rem',
-          fontWeight: 800,
-          fontFamily: T.font,
-          cursor: localDigits ? 'pointer' : 'default',
-          background: localDigits ? 'rgba(183,28,28,0.06)' : bgColor,
-          color: localDigits ? '#b71c1c' : alpha(T.text, 0.28),
-          transition: 'all 0.15s',
-          lineHeight: 1,
-          boxSizing: 'border-box',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: localDigits ? 1 : 0.55,
-        }}
-        onMouseEnter={(e) => {
-          if (!localDigits) return;
-          e.currentTarget.style.background = 'rgba(183,28,28,0.14)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = localDigits ? 'rgba(183,28,28,0.06)' : bgColor;
+      <Box
+        component="button" type="button" onClick={toggleAmPm} title={`Switch to ${isAm ? 'PM' : 'AM'}`}
+        sx={{
+          height: 22, px: 0.5, mr: 0.25, border: 'none', borderRadius: '5px', cursor: 'pointer', flexShrink: 0,
+          fontSize: '0.56rem', fontWeight: 700, fontFamily: T.font, lineHeight: 1, letterSpacing: '0.04em',
+          bgcolor: 'transparent', color: empty ? T.faint : T.muted,
+          '&:hover': { bgcolor: T.accentFaint, color: T.accent },
         }}
       >
-        <Close sx={{ fontSize: 12 }} />
-      </button>
+        {ampm}
+      </Box>
+      <Box
+        component="button" type="button" onClick={clearTime} disabled={empty} title="Clear time" aria-label="Clear time"
+        sx={{
+          width: 22, height: '100%', p: 0, border: 'none', bgcolor: 'transparent', flexShrink: 0,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          cursor: empty ? 'default' : 'pointer', color: empty ? 'transparent' : T.faint,
+          '&:hover': { color: empty ? 'transparent' : '#b71c1c' },
+        }}
+      >
+        <Close sx={{ fontSize: 13 }} />
+      </Box>
     </Box>
   );
 };
@@ -716,38 +916,47 @@ const ROW_GRID_GAP_PX = 10;
  */
 const FILL_BREAK_WIDTH = `calc(50% + ${ROW_GRID_GAP_PX / 2}px + ${TIME_INPUT_CLUSTER_PX}px)`;
 
-/** Pill button — spans BRK IN + BRK OUT when both break fields are empty */
+/** Solid maroon row action (Fill Schd.). */
+const FillSchedButton = ({ onClick }) => (
+  <Tooltip title="Fill all four times from the official schedule (replaces what is there)" placement="top">
+    <Box
+      component="button"
+      type="button"
+      onClick={onClick}
+      sx={{
+        width: '100%', height: 32, boxSizing: 'border-box', px: 1.25,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        borderRadius: '8px', border: 'none', bgcolor: T.accent, color: '#fff', cursor: 'pointer',
+        fontFamily: T.font, fontSize: '0.74rem', fontWeight: 700, whiteSpace: 'nowrap',
+        boxShadow: `0 1px 4px ${alpha(T.accent, 0.3)}`,
+        transition: 'background-color 0.15s',
+        '&:hover': { bgcolor: T.accentDark },
+      }}
+    >
+      Fill Schd.
+    </Box>
+  </Tooltip>
+);
+
+/** Spans BREAK IN + BREAK OUT when both break fields are empty */
 const FillBreakBtn = ({ onClick }) => (
-  <Tooltip title="Auto-fill Break In (12:00 PM) & Break Out (1:00 PM)" placement="top">
-    <Box sx={{ width: '100%', display: 'block' }}>
-      <button
-        type="button"
-        onClick={onClick}
-        style={{
-          background: 'rgba(106,31,138,0.08)',
-          border: '1px solid rgba(106,31,138,0.32)',
-          borderRadius: '6px',
-          padding: '5px 10px',
-          cursor: 'pointer',
-          color: '#6a1f8a',
-          fontSize: '0.62rem',
-          fontWeight: 800,
-          fontFamily: T.font,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 4,
-          whiteSpace: 'nowrap',
-          width: '100%',
-          boxSizing: 'border-box',
-          transition: 'background-color 0.15s, border-color 0.15s',
-        }}
-        onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(106,31,138,0.16)'; }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(106,31,138,0.08)'; }}
-      >
-        <AccessTime sx={{ fontSize: 11 }} />
-        Fill Break
-      </button>
+  <Tooltip title="Fill Break In (12:00 PM) and Break Out (1:00 PM)" placement="top">
+    <Box
+      component="button"
+      type="button"
+      onClick={onClick}
+      sx={{
+        width: '100%', height: 32, boxSizing: 'border-box', px: 1,
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5,
+        borderRadius: '8px', border: `1px dashed ${alpha(T.accent, 0.3)}`,
+        bgcolor: alpha(T.accent, 0.05), color: T.accent, cursor: 'pointer',
+        fontFamily: T.font, fontSize: '0.74rem', fontWeight: 700, whiteSpace: 'nowrap',
+        transition: 'background-color 0.15s, border-color 0.15s',
+        '&:hover': { bgcolor: alpha(T.accent, 0.1), borderColor: T.accent },
+      }}
+    >
+      <Add sx={{ fontSize: 14 }} />
+      Add 12–1 PM break
     </Box>
   </Tooltip>
 );
@@ -762,48 +971,50 @@ const OrigValueRow = ({ origVal, color }) => (
   </Box>
 );
 
-// ─── Fill Note Cell — auto-fill button + auto-fill remarks ────────────────
-const FillNoteCell = ({
+// ─── FILL cell — leave chip, or Fill Schd. / Fill Leave buttons ───────────
+const FillActionsCell = ({
   showFillButton,
   onAutoFill,
+  leaveFill = null,
+  showFillLeave = false,
+  onFillLeave,
+  onViewLeaveFill,
+}) => (
+  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0, maxWidth: '100%' }}>
+    {leaveFill && <LeaveFillChip fill={leaveFill} onClick={onViewLeaveFill} />}
+    {showFillButton && !leaveFill && <FillSchedButton onClick={onAutoFill} />}
+    {showFillLeave && !leaveFill && <FillLeaveButton onClick={onFillLeave} />}
+  </Box>
+);
+
+/** Modification remark pill; system notes (state / device restore) get their own summary. */
+const EditRemark = ({ savedRemarks, wasModified }) => {
+  const text = String(savedRemarks || '').trim();
+  if (!text) return null;
+  if (isStateCorrectedRemark(text)) {
+    const { summary, full } = parseStateCorrectedRemark(text);
+    return <CollapsibleRemarkDetail variant="state" summary={summary} text={full} />;
+  }
+  if (isDeviceRestoreRemark(text)) {
+    return <CollapsibleRemarkDetail variant="restore" summary="Returned data from the device" text={text} />;
+  }
+  if (!wasModified) return null;
+  return <CollapsibleRemarkDetail variant="edit" text={text} />;
+};
+
+// ─── REMARKS cell — leave void, auto-fill and edit remarks in one column ──
+const RemarksCell = ({
   isAutoFilled,
   pendingAutofillRemarks,
   savedAutofillRemarks,
+  leaveFill = null,
+  leaveVoidReason = null,
+  savedRemarks,
+  wasModified,
 }) => (
-  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, pt: 0.25, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-    {showFillButton && (
-      <Tooltip title="Auto-fill all times from official schedule (overwrites existing)" placement="top">
-        <button
-          type="button"
-          onClick={onAutoFill}
-          style={{
-            background: T.accent,
-            border: 'none',
-            borderRadius: '6px',
-            padding: '5px 8px',
-            cursor: 'pointer',
-            color: '#FEF9E1',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '5px',
-            fontSize: '0.62rem',
-            fontWeight: 800,
-            fontFamily: T.font,
-            transition: 'all 0.15s',
-            whiteSpace: 'nowrap',
-            width: '100%',
-            maxWidth: '100%',
-            boxSizing: 'border-box',
-            boxShadow: `0 2px 6px rgba(109,35,35,0.3)`,
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = T.accentDark; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = T.accent; }}
-        >
-          <EventAvailable sx={{ fontSize: 11, flexShrink: 0 }} />
-          Fill Schd.
-        </button>
-      </Tooltip>
+  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+    {!leaveFill && leaveVoidReason && (
+      <CollapsibleRemarkDetail variant="state" inline text={`Leave fill voided · ${leaveVoidReason}`} />
     )}
     {isAutoFilled && pendingAutofillRemarks && (
       <CollapsibleRemarkDetail variant="autofill" text={pendingAutofillRemarks} />
@@ -811,39 +1022,34 @@ const FillNoteCell = ({
     {!isAutoFilled && savedAutofillRemarks && (
       <CollapsibleRemarkDetail variant="autofill" text={savedAutofillRemarks} />
     )}
+    <EditRemark savedRemarks={savedRemarks} wasModified={wasModified} />
   </Box>
 );
 
-// ─── Edit Note Cell — modification remarks; system notes use compact chips ───
-const EditNoteCell = ({ savedRemarks, wasModified }) => {
-  const text = String(savedRemarks || '').trim();
-  if (!text) return null;
+/** A click on one of the row's controls (Fill Schd., Fill Leave, Add break, leave chip, a time box) — not the bulk-select checkbox. */
+const isRowActionTarget = (el) => !!el?.closest?.('button, [role="button"], input:not([type="checkbox"])');
 
-  if (isStateCorrectedRemark(text)) {
-    const { summary, full } = parseStateCorrectedRemark(text);
-    return (
-      <Box sx={{ minWidth: 0, maxWidth: '100%', overflow: 'hidden', pt: 0.25 }}>
-        <CollapsibleRemarkDetail variant="state" summary={summary} text={full} />
-      </Box>
-    );
-  }
-
-  if (isDeviceRestoreRemark(text)) {
-    return (
-      <Box sx={{ minWidth: 0, maxWidth: '100%', overflow: 'hidden', pt: 0.25 }}>
-        <CollapsibleRemarkDetail variant="restore" summary="Returned data from the device" text={text} />
-      </Box>
-    );
-  }
-
-  if (!wasModified) return null;
-
-  return (
-    <Box sx={{ pt: 0.25, minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-      <CollapsibleRemarkDetail variant="edit" text={text} />
-    </Box>
-  );
+/** Row card shell — white rounded card; maroon outline + pink fill on hover, after a row action is clicked, or while the row has unsaved edits. */
+const rowCardSx = ({ editing, isNew = false }) => {
+  const active = { borderColor: T.accent, bgcolor: '#fdf6f6', boxShadow: `0 0 0 0.5px ${T.accent}, 0 3px 12px ${alpha(T.accent, 0.1)}` };
+  return {
+    mx: 2,
+    mb: 1,
+    boxSizing: 'border-box',
+    borderRadius: '12px',
+    border: `1px solid ${isNew ? alpha('#f59e0b', 0.3) : 'rgba(0,0,0,0.07)'}`,
+    bgcolor: isNew ? '#fffcf5' : '#fff',
+    boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+    transition: 'box-shadow 0.15s, border-color 0.15s, background-color 0.15s',
+    '&:hover': active,
+    ...(editing ? active : {}),
+    minWidth: MOD_TABLE_MIN_WIDTH - 32,
+  };
 };
+
+/** Inner grid of a row card; the header uses the same side padding (+ card margin and border) so columns line up. */
+const ROW_CARD_PX = 2;
+const HEADER_PX = '33px';
 
 // ─── RecordsRow ────────────────────────────────────────────────────────────
 const RecordsRow = memo(function RecordsRow({
@@ -856,8 +1062,13 @@ const RecordsRow = memo(function RecordsRow({
   autoFilledRows,
   onAutoFill,
   onFillBreak,
+  onFillLeave,
+  onViewLeaveFill,
+  active = false,
+  onActivate,
 }) {
   const rowKey = `${record.personID}-${record.date}`;
+  const leaveFill = leaveFillOf(record);
   const isAutoFilled = autoFilledRows.has(rowKey);
   const autoFillMeta = autoFilledRows.get(rowKey);
 
@@ -880,18 +1091,18 @@ const RecordsRow = memo(function RecordsRow({
   const breakBothEmpty = isNoBreakValue(record.breaktimeIN) && isNoBreakValue(record.breaktimeOUT);
   const showFillBreak = !isAutoFilled && breakBothEmpty;
 
-  const leftBorder = isStateCorrected ? `2px solid ${T.accent}` : isAutoFilled ? `3px solid ${T.accent}` : isRestoredToDefault ? '2px solid #1976d2' : rowDirty ? '3px solid #e65100' : rowSavedMod ? '3px solid #2e7d32' : isManual ? '3px solid #7b1fa2' : '3px solid transparent';
-  const rowBg = isStateCorrected ? alpha(T.accent, 0.02) : isAutoFilled ? T.accentFaint : isRestoredToDefault ? 'rgba(33,150,243,0.03)' : rowDirty ? alpha('#e65100', 0.04) : rowSavedMod ? alpha('#2e7d32', 0.04) : isManual ? alpha('#7b1fa2', 0.04) : index % 2 === 0 ? '#fff' : T.rowOdd;
-
   return (
-    <Box sx={{ borderBottom: `1px solid ${T.divider}`, borderLeft: leftBorder, transition: 'background 0.13s', bgcolor: rowBg, '&:hover': { bgcolor: isAutoFilled ? alpha(T.accent, 0.09) : T.rowHover }, minWidth: 0, animation: isAutoFilled ? 'autoFillPulse 0.6s ease-out' : 'none' }}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: RECORDS_ROW_GRID, px: 2, py: 1, gap: 1.25, alignItems: 'center', minWidth: MOD_TABLE_MIN_WIDTH }}>
-        {/* Employee ID + Status */}
-        <Box>
-          <Typography sx={{ fontWeight: 600, fontSize: '0.78rem', color: T.text, fontFamily: T.font }}>
-            {record.personID}
-          </Typography>
+    <Box sx={rowCardSx({ editing: rowDirty || active })} onClickCapture={(e) => { if (isRowActionTarget(e.target)) onActivate?.(rowKey); }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: RECORDS_ROW_GRID, px: ROW_CARD_PX, py: 1, gap: 1.25, alignItems: 'center' }}>
+        {/* Date */}
+        <DateCell date={record.date} day={record.Day} weekend={isWeekend(record.Day)} />
+        {/* Status (the employee is shown in the left panel, so not repeated per row) */}
+        <Box sx={{ minWidth: 0 }}>
+          {!isAutoFilled && !isManual && !rowDirty && !rowSavedMod && !record.remarks && !record.autofill_remarks && !leaveFill && (
+            <RowStatusPill icon={AccessTime} label="DEVICE" color={T.muted} bg="rgba(0,0,0,0.06)" />
+          )}
           <RecordStatusChips
+            compact
             isAutoFilled={isAutoFilled}
             isManual={isManual}
             rowDirty={rowDirty}
@@ -903,12 +1114,9 @@ const RecordsRow = memo(function RecordsRow({
               && !isRestoredToDefault && !isStateCorrected
             }
             showAutofillFromDb={!rowDirty && !isAutoFilled && !!record.autofill_remarks}
+            isOnLeave={!!leaveFill}
           />
         </Box>
-        {/* Date */}
-        <Typography sx={{ fontSize: '0.76rem', color: T.muted, fontWeight: 500, fontFamily: T.font, pt: 0.25 }}>{record.date}</Typography>
-        {/* Day */}
-        <Typography sx={{ fontSize: '0.76rem', color: T.muted, fontWeight: 500, fontFamily: T.font, pt: 0.25 }}>{record.Day}</Typography>
 
         {/* Time fields */}
         {EDITABLE_FIELDS.map((field) => {
@@ -927,8 +1135,8 @@ const RecordsRow = memo(function RecordsRow({
               <Box
                 key="fill-break"
                 sx={{
-                  // Records grid: emp | date | day | timeIN | brkIN | brkOUT | timeOUT | …
-                  gridColumn: '5 / 7',
+                  // Records grid: date | status | timeIN | brkIN | brkOUT | timeOUT | …
+                  gridColumn: '4 / 6',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'flex-start',
@@ -948,7 +1156,7 @@ const RecordsRow = memo(function RecordsRow({
                 onChange={(e) => onFieldChange(index, field, e.target.value)}
                 unsaved={unsaved}
                 savedMod={savedMod}
-                autoFilled={isAutoFilled}
+                autoFilled={isAutoFilled && rowDirty}
                 defaultAmPm={DEFAULT_AMPM_BY_FIELD[field] || 'AM'}
               />
               {showWas && (
@@ -973,24 +1181,26 @@ const RecordsRow = memo(function RecordsRow({
           );
         })}
 
-        {/* FILL NOTE */}
-        <Box sx={{ minWidth: 0, overflow: 'hidden' }}>
-          <FillNoteCell
-            showFillButton={!!hasOfficialTimes && !isAutoFilled}
-            onAutoFill={() => onAutoFill(index)}
-            isAutoFilled={isAutoFilled}
-            pendingAutofillRemarks={pendingAutofillRemarks}
-            savedAutofillRemarks={savedAutofillRemarks}
-          />
-        </Box>
+        {/* FILL */}
+        <FillActionsCell
+          showFillButton={!!hasOfficialTimes && !isAutoFilled}
+          onAutoFill={() => onAutoFill(index)}
+          leaveFill={leaveFill}
+          showFillLeave={!!hasOfficialTimes && !rowDirty}
+          onFillLeave={(anchorEl) => onFillLeave(index, anchorEl)}
+          onViewLeaveFill={() => onViewLeaveFill(index)}
+        />
 
-        {/* EDIT NOTE */}
-        <Box sx={{ minWidth: 0, overflow: 'hidden' }}>
-          <EditNoteCell
-            savedRemarks={savedRemarks}
-            wasModified={(rowEverModified || rowDirty || !!savedRemarks) && !isStateCorrected}
-          />
-        </Box>
+        {/* REMARKS */}
+        <RemarksCell
+          isAutoFilled={isAutoFilled}
+          pendingAutofillRemarks={pendingAutofillRemarks}
+          savedAutofillRemarks={savedAutofillRemarks}
+          leaveFill={leaveFill}
+          leaveVoidReason={record.leave_fill_void_reason}
+          savedRemarks={savedRemarks}
+          wasModified={(rowEverModified || rowDirty || !!savedRemarks) && !isStateCorrected}
+        />
       </Box>
     </Box>
   );
@@ -1010,8 +1220,13 @@ const FullMonthRow = memo(function FullMonthRow({
   selected = false,
   onToggleSelect,
   canSelectForFill = false,
+  onFillLeave,
+  onViewLeaveFill,
+  active = false,
+  onActivate,
 }) {
   const rowKey = record.date;
+  const leaveFill = leaveFillOf(record);
   const isAutoFilled = autoFilledRows.has(rowKey);
   const autoFillMeta = autoFilledRows.get(rowKey);
 
@@ -1037,19 +1252,16 @@ const FullMonthRow = memo(function FullMonthRow({
   const breakBothEmpty = isNoBreakValue(record.breaktimeIN) && isNoBreakValue(record.breaktimeOUT);
   const showFillBreak = !isAutoFilled && breakBothEmpty;
 
-  const leftBorder = isStateCorrected ? `2px solid ${T.accent}` : isAutoFilled ? `3px solid ${T.accent}` : isRestoredToDefault ? '2px solid #1976d2' : rowDirty ? '3px solid #e65100' : rowSavedMod ? '3px solid #2e7d32' : hasTyped ? '3px solid #f59e0b' : '3px solid transparent';
-  const rowBg = isStateCorrected ? alpha(T.accent, 0.02) : isAutoFilled ? T.accentFaint : isRestoredToDefault ? 'rgba(33,150,243,0.03)' : rowDirty ? alpha('#e65100', 0.04) : rowSavedMod ? alpha('#2e7d32', 0.04) : record.isNew ? T.noRecord : weekend ? T.weekend : index % 2 === 0 ? '#fff' : T.rowOdd;
-
   return (
-    <Box sx={{ borderBottom: `1px solid ${T.divider}`, borderLeft: leftBorder, transition: 'background 0.13s', bgcolor: rowBg, '&:hover': { bgcolor: isAutoFilled ? alpha(T.accent, 0.09) : T.rowHover }, minWidth: 0, animation: isAutoFilled ? 'autoFillPulse 0.6s ease-out' : 'none' }}>
-      <Box sx={{ display: 'grid', gridTemplateColumns: FULL_MONTH_ROW_GRID, px: 2, py: 1, gap: 1.25, alignItems: 'center', minWidth: MOD_TABLE_MIN_WIDTH }}>
+    <Box sx={rowCardSx({ editing: rowDirty || hasTyped || active, isNew: record.isNew })} onClickCapture={(e) => { if (isRowActionTarget(e.target)) onActivate?.(rowKey); }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: FULL_MONTH_ROW_GRID, px: ROW_CARD_PX, py: 1, gap: 1.25, alignItems: 'center' }}>
         {/* Select */}
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Tooltip
             title={
               canSelectForFill
                 ? 'Select for bulk auto-fill'
-                : 'Already auto-filled'
+                : leaveFill ? 'Filled as leave' : 'Already auto-filled'
             }
             placement="top"
           >
@@ -1069,12 +1281,14 @@ const FullMonthRow = memo(function FullMonthRow({
             </span>
           </Tooltip>
         </Box>
+        {/* Date */}
+        <DateCell date={record.date} day={record.Day} weekend={weekend} />
         {/* Status */}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.35, alignItems: 'center' }}>
           {record.isNew ? (
-            <RowStatusPill icon={InfoOutlined} label="NO REC" color="#92400e" bg={alpha('#f59e0b', 0.14)} border={alpha('#f59e0b', 0.35)} />
+            <RowStatusPill icon={InfoOutlined} label="NO REC" color="#92400e" bg={alpha('#f59e0b', 0.16)} />
           ) : (
-            <RowStatusPill icon={CheckCircle} label="HAS REC" color="#1b5e20" bg={alpha('#2e7d32', 0.1)} border={alpha('#2e7d32', 0.25)} />
+            <RowStatusPill icon={CheckCircle} label="HAS REC" color="#1b5e20" bg={alpha('#2e7d32', 0.12)} />
           )}
           <RecordStatusChips
             compact
@@ -1088,12 +1302,9 @@ const FullMonthRow = memo(function FullMonthRow({
               && !isRestoredToDefault && !isStateCorrected
             }
             showAutofillFromDb={!record.isNew && !rowDirty && !isAutoFilled && !!record.autofill_remarks}
+            isOnLeave={!!leaveFill}
           />
         </Box>
-        {/* Date */}
-        <Typography sx={{ fontSize: '0.76rem', color: weekend ? T.accentMid : T.muted, fontWeight: weekend ? 700 : 500, fontFamily: T.font, pt: 0.25 }}>{record.date}</Typography>
-        {/* Day */}
-        <Typography sx={{ fontSize: '0.76rem', color: T.muted, fontWeight: 500, fontFamily: T.font, pt: 0.25 }}>{record.Day}</Typography>
 
         {/* Time fields */}
         {EDITABLE_FIELDS.map((field) => {
@@ -1112,8 +1323,8 @@ const FullMonthRow = memo(function FullMonthRow({
               <Box
                 key="fill-break"
                 sx={{
-                  // Full-month grid: select | status | date | day | timeIN | brkIN | brkOUT | timeOUT | …
-                  gridColumn: '6 / 8',
+                  // Full-month grid: select | date | status | timeIN | brkIN | brkOUT | timeOUT | …
+                  gridColumn: '5 / 7',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'flex-start',
@@ -1134,7 +1345,7 @@ const FullMonthRow = memo(function FullMonthRow({
                 unsaved={unsaved}
                 savedMod={savedMod}
                 isNewRow={record.isNew}
-                autoFilled={isAutoFilled}
+                autoFilled={isAutoFilled && rowDirty}
                 defaultAmPm={DEFAULT_AMPM_BY_FIELD[field] || 'AM'}
               />
               {showWas && (
@@ -1159,103 +1370,30 @@ const FullMonthRow = memo(function FullMonthRow({
           );
         })}
 
-        {/* FILL NOTE */}
-        <Box sx={{ minWidth: 0, overflow: 'hidden' }}>
-          <FillNoteCell
-            showFillButton={!!showAutoFill}
-            onAutoFill={() => onAutoFill(index)}
-            isAutoFilled={isAutoFilled}
-            pendingAutofillRemarks={pendingAutofillRemarks}
-            savedAutofillRemarks={savedAutofillRemarks}
-          />
-        </Box>
+        {/* FILL */}
+        <FillActionsCell
+          showFillButton={!!showAutoFill}
+          onAutoFill={() => onAutoFill(index)}
+          leaveFill={leaveFill}
+          showFillLeave={hasOfficialTimes && !rowDirty && !hasTyped}
+          onFillLeave={(anchorEl) => onFillLeave(index, anchorEl)}
+          onViewLeaveFill={() => onViewLeaveFill(index)}
+        />
 
-        {/* EDIT NOTE */}
-        <Box sx={{ minWidth: 0, overflow: 'hidden' }}>
-          <EditNoteCell
-            savedRemarks={savedRemarks}
-            wasModified={(rowEverModified || rowDirty || (record.isNew && hasAnyTime(record)) || !!savedRemarks) && !isStateCorrected}
-          />
-        </Box>
+        {/* REMARKS */}
+        <RemarksCell
+          isAutoFilled={isAutoFilled}
+          pendingAutofillRemarks={pendingAutofillRemarks}
+          savedAutofillRemarks={savedAutofillRemarks}
+          leaveFill={leaveFill}
+          leaveVoidReason={record.leave_fill_void_reason}
+          savedRemarks={savedRemarks}
+          wasModified={(rowEverModified || rowDirty || (record.isNew && hasAnyTime(record)) || !!savedRemarks) && !isStateCorrected}
+        />
       </Box>
     </Box>
   );
 });
-
-const RowBtn = ({ icon, label, onClick, color, hoverBg, disabled = false }) => (
-  <button onClick={onClick} disabled={disabled}
-    style={{ background: 'transparent', border: `1px solid ${color}40`, borderRadius: '6px', padding: '4px 10px', cursor: disabled ? 'default' : 'pointer', color, display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', fontWeight: 700, fontFamily: T.font, transition: 'background-color 0.15s, border-color 0.15s', whiteSpace: 'nowrap', opacity: disabled ? 0.5 : 1 }}
-    onMouseEnter={(e) => { if (!disabled) { e.currentTarget.style.backgroundColor = hoverBg; e.currentTarget.style.borderColor = color; } }}
-    onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.borderColor = `${color}40`; }}
-  >
-    {icon}{label}
-  </button>
-);
-
-const HeaderActionBtn = ({ icon, label, onClick, disabled = false, variant = 'outlined' }) => {
-  const isContained = variant === 'contained';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        background: isContained
-          ? (disabled ? alpha(T.accent, 0.35) : T.accent)
-          : (disabled ? '#fafafa' : '#fff'),
-        border: isContained ? 'none' : `1px solid ${disabled ? T.divider : T.accent}`,
-        borderRadius: '8px',
-        padding: '7px 12px',
-        cursor: disabled ? 'not-allowed' : 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        color: isContained ? '#FEF9E1' : (disabled ? T.faint : T.accent),
-        fontSize: '0.75rem',
-        fontWeight: 700,
-        fontFamily: T.font,
-        transition: 'all 0.15s',
-        boxShadow: isContained && !disabled ? `0 2px 8px ${alpha(T.accent, 0.28)}` : 'none',
-        whiteSpace: 'nowrap',
-        opacity: disabled && !isContained ? 0.55 : 1,
-      }}
-      onMouseEnter={(e) => {
-        if (disabled) return;
-        if (isContained) e.currentTarget.style.backgroundColor = T.accentDark;
-        else {
-          e.currentTarget.style.backgroundColor = T.accentFaint;
-          e.currentTarget.style.borderColor = T.accentDark;
-        }
-      }}
-      onMouseLeave={(e) => {
-        if (isContained) {
-          e.currentTarget.style.backgroundColor = disabled ? alpha(T.accent, 0.35) : T.accent;
-        } else {
-          e.currentTarget.style.backgroundColor = disabled ? '#fafafa' : '#fff';
-          e.currentTarget.style.borderColor = disabled ? T.divider : T.accent;
-        }
-      }}
-    >
-      {icon}{label}
-    </button>
-  );
-};
-
-const TabBtn = ({ active, icon: Icon, label, badge, onClick }) => (
-  <button onClick={onClick}
-    style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '7px 14px', borderRadius: '8px 8px 0 0', border: `1px solid ${active ? T.accentBorder : 'transparent'}`, borderBottom: active ? '1px solid #fff' : `1px solid ${T.divider}`, background: active ? '#fff' : 'transparent', cursor: 'pointer', color: active ? T.accent : T.muted, fontSize: '0.78rem', fontWeight: active ? 800 : 600, fontFamily: T.font, marginBottom: active ? '-1px' : '0', transition: 'all 0.15s ease', position: 'relative', zIndex: active ? 2 : 1 }}
-    onMouseEnter={(e) => { if (!active) { e.currentTarget.style.color = T.accent; e.currentTarget.style.background = T.accentFaint; } }}
-    onMouseLeave={(e) => { if (!active) { e.currentTarget.style.color = T.muted; e.currentTarget.style.background = 'transparent'; } }}
-  >
-    <Icon sx={{ fontSize: 13 }} />
-    {label}
-    {badge != null && (
-      <Box sx={{ px: 0.75, py: 0.1, borderRadius: '10px', bgcolor: active ? T.accent : 'rgba(0,0,0,0.1)', color: active ? '#fff' : T.muted, fontSize: '0.65rem', fontWeight: 800, lineHeight: 1.6, minWidth: 18, textAlign: 'center' }}>
-        {badge}
-      </Box>
-    )}
-  </button>
-);
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 const deepClone = (arr) => arr.map((r) => ({ ...r }));
@@ -1277,6 +1415,12 @@ const buildModificationChangeSummary = (entries) =>
     })
     .join(' · ');
 const isWeekend = (dayName) => dayName === 'Saturday' || dayName === 'Sunday';
+/** '2026-07-01' → 'Jul 1, 2026' */
+const fmtRangeDate = (ymd) => {
+  const [y, m, d] = String(ymd || '').slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return ymd || '';
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
 const hasAnyTime = (record) => EDITABLE_FIELDS.some((f) => record[f] && String(record[f]).trim() !== '');
 const getEmployeeIdentifier = (emp) => {
   if (!emp || typeof emp !== 'object') return '';
@@ -1375,7 +1519,8 @@ const EmployeeProfileRow = ({
           bgcolor: T.accent,
           fontSize: avatarSize <= 30 ? '0.65rem' : '0.8rem',
           fontWeight: 800,
-          borderRadius: avatarSize <= 30 ? '4px' : '8px',
+          fontFamily: T.font,
+          borderRadius: '50%',
           flexShrink: 0,
         }}
       >
@@ -1384,9 +1529,9 @@ const EmployeeProfileRow = ({
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography
           sx={{
-            fontWeight: 700,
+            fontWeight: 800,
             fontSize: avatarSize <= 30 ? '0.78rem' : '0.84rem',
-            color: T.text,
+            color: T.title,
             lineHeight: 1.2,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
@@ -1434,11 +1579,10 @@ const EmployeeProfileCard = ({
         display: 'flex',
         alignItems: 'center',
         gap: 1.25,
-        px: 1.25,
-        py: 1,
-        borderRadius: 2,
-        border: `1px solid ${T.accentBorder}`,
-        bgcolor: '#fafafa',
+        px: 1.5,
+        py: 1.25,
+        borderRadius: '12px',
+        bgcolor: T.tile,
       }}
     >
       <EmployeeProfileRow
@@ -1446,7 +1590,7 @@ const EmployeeProfileCard = ({
         deptMap={deptMap}
         empCatMap={empCatMap}
         sexMap={sexMap}
-        avatarSize={44}
+        avatarSize={40}
       />
       {loading && (
         <CircularProgress size={14} sx={{ color: T.accent, flexShrink: 0 }} />
@@ -1454,6 +1598,7 @@ const EmployeeProfileCard = ({
     </Box>
   );
 };
+
 
 // ─── Remarks Dialog (for auto-fill) ────────────────────────────────────────
 const RemarksDialog = ({ open, onClose, onConfirm, date, isNew, bulkCount = 0 }) => {
@@ -1463,66 +1608,53 @@ const RemarksDialog = ({ open, onClose, onConfirm, date, isNew, bulkCount = 0 })
   const isBulk = bulkCount > 1;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth
-      PaperProps={{ sx: { borderRadius: '12px', overflow: 'hidden', border: `1.5px solid ${T.accentBorder}`, boxShadow: `0 20px 60px ${alpha(T.accent, 0.22)}`, fontFamily: T.font } }}
-    >
-      <DialogTitle sx={{ p: 0 }}>
-        <Box sx={{ px: 3, py: 2.5, background: `linear-gradient(135deg, #4a0e0e 0%, ${T.accent} 50%, ${T.accentMid} 100%)`, display: 'flex', alignItems: 'center', gap: 2, position: 'relative', overflow: 'hidden' }}>
-          <Box sx={{ position: 'absolute', top: -40, right: -40, width: 160, height: 160, borderRadius: '50%', background: 'radial-gradient(circle,rgba(254,249,225,0.1) 0%,transparent 70%)' }} />
-          <Box sx={{ width: 44, height: 44, borderRadius: '50%', bgcolor: 'rgba(254,249,225,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1.5px solid rgba(254,249,225,0.3)', flexShrink: 0, zIndex: 1 }}>
-            <EventAvailable sx={{ fontSize: 22, color: '#FEF9E1' }} />
-          </Box>
-          <Box sx={{ zIndex: 1 }}>
-            <Typography sx={{ fontSize: '1rem', fontWeight: 800, color: '#FEF9E1', lineHeight: 1.2, fontFamily: T.font }}>
-              {isBulk ? `Auto-Fill ${bulkCount} Days` : 'Auto-Fill Official Time'}
-            </Typography>
-            <Typography sx={{ fontSize: '0.75rem', color: 'rgba(254,249,225,0.75)', mt: 0.3, fontFamily: T.font }}>
-              {isBulk
-                ? `${bulkCount} selected days — bulk schedule fill`
-                : `${date} — ${isNew ? 'Create new record' : 'Override all time fields'}`}
-            </Typography>
-          </Box>
-        </Box>
-      </DialogTitle>
-      <DialogContent sx={{ p: 0, bgcolor: '#FFFDF5' }}>
-        <Box sx={{ px: 3, pt: 2.5, pb: 2 }}>
-          <Typography sx={{ fontSize: '0.82rem', color: T.muted, mb: 2, fontFamily: T.font, lineHeight: 1.6 }}>
+    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: modalPaperSx }}>
+      <ModalHeader
+        icon={EventAvailable}
+        title={isBulk ? `Auto-Fill ${bulkCount} Days` : 'Auto-Fill Official Time'}
+        subtitle={isBulk
+          ? `${bulkCount} selected days — bulk schedule fill`
+          : `${date} — ${isNew ? 'Create new record' : 'Override all time fields'}`}
+        onClose={onClose}
+      />
+      <DialogContent sx={{ p: 2, bgcolor: T.panelBg }}>
+        <Box sx={{ ...modalCardSx, px: 2, py: 1.5, mb: 1.5, display: 'flex', gap: 1.25, alignItems: 'flex-start' }}>
+          <InfoOutlined sx={{ fontSize: 17, color: T.accentMid, mt: 0.2, flexShrink: 0 }} />
+          <Typography sx={{ fontSize: '0.8rem', color: T.text, fontFamily: T.font, lineHeight: 1.6 }}>
             {isBulk ? (
               <>This will <strong>overwrite all four time fields</strong> on <strong>{bulkCount} selected days</strong>, using each day&apos;s official schedule. One reason will apply to all selected rows (e.g. PVP / leave with pay).</>
             ) : (
-              <>This will <strong>overwrite all four time fields</strong> (Time IN, Breaktime IN, Breaktime OUT, Time OUT) using the employee&apos;s official schedule for this date. Please provide a reason below.</>
+              <>This will <strong>overwrite all four time fields</strong> (Time IN, Breaktime IN, Breaktime OUT, Time OUT) using the employee&apos;s official schedule for this date.</>
             )}
           </Typography>
-          <Box sx={{ p: 2, borderRadius: '8px', border: `1.5px solid ${remarks.trim() ? T.accentBorder : alpha(T.accent, 0.12)}`, bgcolor: remarks.trim() ? T.accentFaint : '#fff', transition: 'all 0.2s' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
-              <NotesIcon sx={{ fontSize: 14, color: remarks.trim() ? T.accent : T.faint }} />
-              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: remarks.trim() ? T.accent : T.faint, fontFamily: T.font, transition: 'color 0.2s' }}>
-                Reason / Remarks <span style={{ color: '#C62828' }}>*</span>
-              </Typography>
-            </Box>
-            <textarea
-              value={remarks} onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Describe the reason for this auto-fill (e.g. missed punch, system error, schedule override…)"
-              rows={3}
-              style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: `1px solid ${remarks.trim() ? T.accentBorder : alpha(T.accent, 0.18)}`, fontSize: '0.82rem', fontFamily: T.font, resize: 'vertical', outline: 'none', boxSizing: 'border-box', background: '#fff', color: T.text, transition: 'border-color 0.18s', lineHeight: 1.6 }}
-              onFocus={(e) => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 1.5px ${T.accent}22`; }}
-              onBlur={(e) => { e.target.style.borderColor = remarks.trim() ? T.accentBorder : alpha(T.accent, 0.18); e.target.style.boxShadow = 'none'; }}
-            />
-            {!remarks.trim() && <Typography sx={{ fontSize: '0.68rem', color: '#C62828', mt: 0.5, fontFamily: T.font }}>A reason is required to proceed.</Typography>}
-          </Box>
+        </Box>
+        <Box sx={{ ...modalCardSx, p: 2 }}>
+          <ModalFieldLabel icon={NotesIcon} active={!!remarks.trim()}>
+            REASON / REMARKS <span style={{ color: '#C62828' }}>*</span>
+          </ModalFieldLabel>
+          <Box
+            component="textarea"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder="Describe the reason for this fill (e.g. missed punch, system error, schedule override…)"
+            rows={3}
+            sx={modalTextareaSx}
+          />
+          {!remarks.trim() && <Typography sx={{ fontSize: '0.68rem', color: '#C62828', mt: 0.5, fontFamily: T.font }}>A reason is required to proceed.</Typography>}
         </Box>
       </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2, bgcolor: '#FFFDF5', borderTop: `1px solid ${T.divider}`, gap: 1.5 }}>
-        <RowBtn icon={<Cancel sx={{ fontSize: 13 }} />} label="Cancel" onClick={onClose} color="#C62828" hoverBg="rgba(198,40,40,0.08)" />
-        <button
-          onClick={() => canConfirm && onConfirm(remarks.trim())} disabled={!canConfirm}
-          style={{ flex: 1, background: canConfirm ? `linear-gradient(135deg, #4a0e0e 0%, ${T.accent} 100%)` : 'rgba(0,0,0,0.08)', border: 'none', borderRadius: '8px', padding: '10px 20px', cursor: canConfirm ? 'pointer' : 'not-allowed', color: canConfirm ? '#FEF9E1' : 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 700, fontFamily: T.font, transition: 'all 0.18s', boxShadow: canConfirm ? `0 4px 14px ${alpha(T.accent, 0.35)}` : 'none' }}
-          onMouseEnter={(e) => { if (canConfirm) e.currentTarget.style.background = `linear-gradient(135deg, #3a0a0a 0%, ${T.accentDark} 100%)`; }}
-          onMouseLeave={(e) => { if (canConfirm) e.currentTarget.style.background = `linear-gradient(135deg, #4a0e0e 0%, ${T.accent} 100%)`; }}
+      <DialogActions sx={{ px: 3, py: 1.75, bgcolor: '#fff', borderTop: `1px solid ${T.divider}`, gap: 1.5 }}>
+        <AccentButton variant="outlined" onClick={onClose} sx={accentOutlinedSx}>Cancel</AccentButton>
+        <AccentButton
+          variant="contained"
+          fullWidth
+          startIcon={<EventAvailable sx={{ fontSize: '16px !important' }} />}
+          onClick={() => canConfirm && onConfirm(remarks.trim())}
+          disabled={!canConfirm}
+          sx={{ ...accentContainedSx, py: 1 }}
         >
-          <EventAvailable sx={{ fontSize: 15 }} />
-          Confirm Auto-Fill
-        </button>
+          Confirm auto-fill
+        </AccentButton>
       </DialogActions>
     </Dialog>
   );
@@ -1583,32 +1715,29 @@ const AuthorizationDialog = ({
   const canConfirm = acknowledged && changedRows.length > 0 && (!remarksRequired || remarks.trim().length > 0);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '12px', overflow: 'hidden', border: `1.5px solid ${alpha(T.accent, 0.2)}`, boxShadow: `0 20px 60px ${alpha(T.accent, 0.25)}`, fontFamily: T.font } }}>
-      <DialogTitle sx={{ p: 0 }}>
-        <Box sx={{ px: 3, py: 2.5, background: `linear-gradient(135deg, #4a0e0e 0%, ${T.accent} 50%, ${T.accentMid} 100%)`, display: 'flex', alignItems: 'center', gap: 2, position: 'relative', overflow: 'hidden' }}>
-          <Box sx={{ position: 'absolute', top: -40, right: -40, width: 160, height: 160, borderRadius: '50%', background: 'radial-gradient(circle,rgba(254,249,225,0.1) 0%,transparent 70%)' }} />
-          <Box sx={{ width: 44, height: 44, borderRadius: '50%', bgcolor: 'rgba(254,249,225,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1.5px solid rgba(254,249,225,0.3)', flexShrink: 0, zIndex: 1 }}>
-            <AdminPanelSettings sx={{ fontSize: 22, color: '#FEF9E1' }} />
-          </Box>
-          <Box sx={{ zIndex: 1 }}>
-            <Typography sx={{ fontSize: '1rem', fontWeight: 800, color: '#FEF9E1', lineHeight: 1.2, fontFamily: T.font }}>Confirm Modification</Typography>
-            <Typography sx={{ fontSize: '0.75rem', color: 'rgba(254,249,225,0.75)', mt: 0.3, fontFamily: T.font }}>
-              {isFullMonth ? 'Full month attendance modification (includes new insertions)' : 'Attendance record modification'}
-            </Typography>
-          </Box>
-        </Box>
-      </DialogTitle>
-      <DialogContent sx={{ p: 0, bgcolor: '#FFFDF5' }}>
-        <Box sx={{ px: 3, pt: 2.5, pb: 1 }}>
-          <Box onClick={() => setShowDiff((p) => !p)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', px: 2, py: 1.25, borderRadius: '8px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, '&:hover': { bgcolor: 'rgba(109,35,35,0.10)' }, transition: 'all 0.18s' }}>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: modalPaperSx }}>
+      <ModalHeader
+        icon={AdminPanelSettings}
+        title="Confirm Modification"
+        subtitle={isFullMonth ? 'Full month attendance modification (includes new insertions)' : 'Attendance record modification'}
+        onClose={onClose}
+      />
+      <DialogContent sx={{ p: 2, bgcolor: T.panelBg, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <Box sx={{ ...modalCardSx, overflow: 'hidden' }}>
+          <Box onClick={() => setShowDiff((p) => !p)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', px: 2, py: 1.25, '&:hover': { bgcolor: T.accentFaint }, transition: 'background-color 0.15s' }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <CompareArrows sx={{ fontSize: 16, color: T.accent }} />
-              <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>Pending Changes Summary</Typography>
+              <Box sx={{ width: 28, height: 28, borderRadius: '8px', bgcolor: T.tile, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <CompareArrows sx={{ fontSize: 16, color: T.accent }} />
+              </Box>
+              <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: T.title, fontFamily: T.font }}>Pending Changes Summary</Typography>
+              {changedRows.length > 0 && (
+                <Box component="span" sx={{ px: 0.8, borderRadius: '10px', bgcolor: T.accent, color: '#fff', fontSize: '0.64rem', fontWeight: 800, lineHeight: 1.6, fontFamily: T.font }}>{changedRows.length}</Box>
+              )}
             </Box>
-            <Typography sx={{ fontSize: '0.7rem', color: T.faint, fontFamily: T.font }}>{showDiff ? 'Hide ▲' : 'Show ▼'}</Typography>
+            {showDiff ? <ExpandLess sx={{ fontSize: 20, color: T.accentMid }} /> : <ExpandMore sx={{ fontSize: 20, color: T.accentMid }} />}
           </Box>
           <Collapse in={showDiff}>
-            <Box sx={{ mt: 1.5, maxHeight: 260, overflowY: 'auto', borderRadius: '8px', border: `1px solid ${T.accentBorder}` }}>
+            <Box sx={{ maxHeight: 260, overflowY: 'auto', borderTop: `1px solid ${T.divider}`, ...scrollbarSx }}>
               {changedRows.length === 0 ? (
                 <Box sx={{ py: 4, textAlign: 'center' }}>
                   <CheckCircle sx={{ color: '#4caf50', fontSize: 36, mb: 1 }} />
@@ -1618,29 +1747,35 @@ const AuthorizationDialog = ({
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
-                      {['Date', 'Day', 'Type', 'Field', 'Before', 'After'].map((h) => (
-                        <TableCell key={h} sx={{ fontWeight: 700, color: T.accent, fontSize: '0.72rem', bgcolor: T.accentFaint, py: 1, letterSpacing: '0.05em', fontFamily: T.font }}>{h}</TableCell>
+                      {['DATE', 'DAY', 'TYPE', 'FIELD', 'BEFORE', 'AFTER'].map((h) => (
+                        <TableCell key={h} sx={{ fontWeight: 700, color: T.muted, fontSize: '0.6rem', bgcolor: '#fff', py: 1, letterSpacing: '0.08em', fontFamily: T.font, borderBottom: `1px solid ${T.divider}` }}>{h}</TableCell>
                       ))}
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {changedRows.flatMap((row, ri) =>
                       row.changes.map((ch, ci) => (
-                        <TableRow key={`${ri}-${ci}`} sx={{ '&:nth-of-type(even)': { bgcolor: 'rgba(109,35,35,0.02)' } }}>
+                        <TableRow key={`${ri}-${ci}`} sx={{ '& td': { borderBottom: `1px solid ${T.divider}` } }}>
                           {ci === 0 && (
                             <>
-                              <TableCell rowSpan={row.changes.length} sx={{ fontWeight: 600, color: T.accent, borderRight: `1px solid ${T.divider}`, verticalAlign: 'top', pt: 1.5, fontSize: '0.78rem', fontFamily: T.font }}>{row.date}</TableCell>
-                              <TableCell rowSpan={row.changes.length} sx={{ color: T.muted, borderRight: `1px solid ${T.divider}`, verticalAlign: 'top', pt: 1.5, fontSize: '0.78rem', fontFamily: T.font }}>{row.day}</TableCell>
-                              <TableCell rowSpan={row.changes.length} sx={{ verticalAlign: 'top', pt: 1.5 }}>
-                                <Box sx={{ display: 'inline-flex', px: 1, py: 0.25, borderRadius: '4px', bgcolor: row.isInsert ? alpha('#f59e0b', 0.12) : alpha(T.accent, 0.08), border: `1px solid ${row.isInsert ? alpha('#f59e0b', 0.3) : T.accentBorder}` }}>
-                                  <Typography sx={{ fontSize: '0.67rem', fontWeight: 800, color: row.isInsert ? '#b45309' : T.accent, fontFamily: T.font }}>{row.isInsert ? 'NEW' : 'EDIT'}</Typography>
-                                </Box>
+                              <TableCell rowSpan={row.changes.length} sx={{ fontWeight: 700, color: T.title, verticalAlign: 'top', pt: 1.25, fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap' }}>{row.date}</TableCell>
+                              <TableCell rowSpan={row.changes.length} sx={{ color: T.muted, verticalAlign: 'top', pt: 1.25, fontSize: '0.76rem', fontFamily: T.font }}>{row.day}</TableCell>
+                              <TableCell rowSpan={row.changes.length} sx={{ verticalAlign: 'top', pt: 1.1 }}>
+                                <RowStatusPill label={row.isInsert ? 'NEW' : 'EDIT'} color={row.isInsert ? '#b45309' : T.accent} bg={row.isInsert ? alpha('#f59e0b', 0.16) : alpha(T.accent, 0.1)} />
                               </TableCell>
                             </>
                           )}
                           <TableCell sx={{ fontSize: '0.78rem', fontWeight: 600, color: T.text, fontFamily: T.font }}>{ch.label}</TableCell>
-                          <TableCell><Box sx={{ display: 'inline-flex', alignItems: 'center', px: 1, py: 0.25, borderRadius: '4px', bgcolor: alpha('#d32f2f', 0.08), border: `1px solid ${alpha('#d32f2f', 0.2)}` }}><Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: '#b71c1c', fontFamily: 'monospace' }}>{ch.before}</Typography></Box></TableCell>
-                          <TableCell><Box sx={{ display: 'inline-flex', alignItems: 'center', px: 1, py: 0.25, borderRadius: '4px', bgcolor: alpha('#2e7d32', 0.08), border: `1px solid ${alpha('#2e7d32', 0.2)}` }}><Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: '#1b5e20', fontFamily: 'monospace' }}>{ch.after}</Typography></Box></TableCell>
+                          <TableCell>
+                            <Box sx={{ display: 'inline-flex', px: 1, py: 0.3, borderRadius: '999px', bgcolor: alpha('#d32f2f', 0.09) }}>
+                              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: '#b71c1c', fontFamily: T.font, fontVariantNumeric: 'tabular-nums', textDecoration: ch.before !== '—' ? 'line-through' : 'none', textDecorationColor: alpha('#b71c1c', 0.5) }}>{ch.before}</Typography>
+                            </Box>
+                          </TableCell>
+                          <TableCell>
+                            <Box sx={{ display: 'inline-flex', px: 1, py: 0.3, borderRadius: '999px', bgcolor: alpha('#2e7d32', 0.1) }}>
+                              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: '#1b5e20', fontFamily: T.font, fontVariantNumeric: 'tabular-nums' }}>{ch.after}</Typography>
+                            </Box>
+                          </TableCell>
                         </TableRow>
                       )),
                     )}
@@ -1651,76 +1786,73 @@ const AuthorizationDialog = ({
           </Collapse>
         </Box>
 
-        {/* ── Remarks box ── */}
-        <Box sx={{ px: 3, pt: 1.5, pb: 1 }}>
-          <Box sx={{ p: 2, borderRadius: '8px', border: `1.5px solid ${remarks.trim() ? T.accentBorder : alpha(T.accent, 0.12)}`, bgcolor: remarks.trim() ? T.accentFaint : '#fff', transition: 'all 0.25s ease' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
-              <NotesIcon sx={{ fontSize: 14, color: remarks.trim() ? T.accent : T.faint }} />
-              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: remarks.trim() ? T.accent : T.faint, fontFamily: T.font, transition: 'color 0.2s' }}>
-                Remarks / Reason for modification{' '}
-                {remarksRequired
-                  ? <span style={{ color: '#C62828' }}>*</span>
-                  : <span style={{ color: T.faint, fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional — auto-fill notes already recorded)</span>
-                }
-              </Typography>
-            </Box>
-            <textarea
-              value={remarks}
-              onChange={(e) => setRemarks(e.target.value)}
-              placeholder={
-                remarksRequired
-                  ? 'Describe the reason for this attendance adjustment (required)…'
-                  : 'Add an optional note, or leave blank — each auto-fill already has its own remark…'
-              }
-              rows={3}
-              style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: `1px solid ${remarks.trim() ? T.accentBorder : alpha(T.accent, 0.18)}`, fontSize: '0.82rem', fontFamily: T.font, resize: 'vertical', outline: 'none', boxSizing: 'border-box', background: '#fff', color: T.text, transition: 'border-color 0.18s', lineHeight: 1.6 }}
-              onFocus={(e) => { e.target.style.borderColor = T.accent; e.target.style.boxShadow = `0 0 0 1.5px ${T.accent}22`; }}
-              onBlur={(e) => { e.target.style.borderColor = remarks.trim() ? T.accentBorder : alpha(T.accent, 0.18); e.target.style.boxShadow = 'none'; }}
-            />
-            {remarksRequired && !remarks.trim() && (
-              <Typography sx={{ fontSize: '0.68rem', color: '#C62828', mt: 0.5, fontFamily: T.font }}>
-                A reason is required before saving.
-              </Typography>
-            )}
-            {!remarksRequired && (
-              <Typography sx={{ fontSize: '0.68rem', color: T.accentMid, mt: 0.5, fontFamily: T.font }}>
-                Each auto-filled row already has its fill remark recorded individually.
-              </Typography>
-            )}
-          </Box>
+        {/* ── Remarks ── */}
+        <Box sx={{ ...modalCardSx, p: 2 }}>
+          <ModalFieldLabel icon={NotesIcon} active={!!remarks.trim()}>
+            REMARKS / REASON FOR MODIFICATION{' '}
+            {remarksRequired
+              ? <span style={{ color: '#C62828' }}>*</span>
+              : <span style={{ color: T.faint, fontWeight: 500, letterSpacing: 0 }}>(optional — auto-fill notes already recorded)</span>}
+          </ModalFieldLabel>
+          <Box
+            component="textarea"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder={
+              remarksRequired
+                ? 'Describe the reason for this attendance adjustment (required)…'
+                : 'Add an optional note, or leave blank — each auto-fill already has its own remark…'
+            }
+            rows={3}
+            sx={modalTextareaSx}
+          />
+          {remarksRequired && !remarks.trim() && (
+            <Typography sx={{ fontSize: '0.68rem', color: '#C62828', mt: 0.5, fontFamily: T.font }}>
+              A reason is required before saving.
+            </Typography>
+          )}
+          {!remarksRequired && (
+            <Typography sx={{ fontSize: '0.68rem', color: T.accentMid, mt: 0.5, fontFamily: T.font }}>
+              Each auto-filled row already has its fill remark recorded individually.
+            </Typography>
+          )}
         </Box>
 
-        {/* ── Acknowledgement checkbox ── */}
-        <Box sx={{ px: 3, pt: 1, pb: 2.5 }}>
-          <Box sx={{ p: 2, borderRadius: '8px', border: `1.5px solid ${acknowledged ? alpha('#2e7d32', 0.35) : T.accentBorder}`, bgcolor: acknowledged ? alpha('#2e7d32', 0.04) : T.accentFaint, transition: 'all 0.25s ease' }}>
-            <FormControlLabel
-              control={<Checkbox checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} sx={{ color: T.accent, '&.Mui-checked': { color: '#2e7d32' }, '& .MuiSvgIcon-root': { fontSize: 20 } }} />}
-              label={<Typography sx={{ fontSize: '0.8rem', fontWeight: 500, color: T.text, lineHeight: 1.6, fontFamily: T.font }}>I hereby confirm that the above attendance records are accurate and formally authorize the requested modifications. I acknowledge full responsibility for the accuracy and validity of these changes.</Typography>}
-              sx={{ alignItems: 'flex-start', '& .MuiFormControlLabel-label': { mt: 0.3 } }}
-            />
-          </Box>
+        {/* ── Acknowledgement ── */}
+        <Box sx={{ ...modalCardSx, px: 1.5, py: 0.75, borderColor: acknowledged ? alpha('#2e7d32', 0.4) : 'rgba(0,0,0,0.07)', bgcolor: acknowledged ? '#f6fbf6' : '#fff', transition: 'border-color 0.2s, background-color 0.2s' }}>
+          <FormControlLabel
+            control={<Checkbox size="small" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} sx={{ color: T.accentMid, '&.Mui-checked': { color: '#2e7d32' } }} />}
+            label={<Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, fontFamily: T.font }}>I confirm these changes are accurate and I authorize them.</Typography>}
+          />
         </Box>
       </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2, bgcolor: '#FFFDF5', borderTop: `1px solid ${T.divider}`, gap: 1.5 }}>
-        <RowBtn icon={<Cancel sx={{ fontSize: 13 }} />} label="Cancel" onClick={onClose} color="#C62828" hoverBg="rgba(198,40,40,0.08)" />
-        <button
-          onClick={() => onConfirm(remarks.trim())} disabled={!canConfirm}
-          style={{ flex: 1, background: canConfirm ? 'linear-gradient(135deg,#2e7d32 0%,#388e3c 100%)' : 'rgba(0,0,0,0.08)', border: 'none', borderRadius: '8px', padding: '10px 20px', cursor: canConfirm ? 'pointer' : 'not-allowed', color: canConfirm ? '#fff' : 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 700, fontFamily: T.font, transition: 'all 0.18s', boxShadow: canConfirm ? '0 4px 14px rgba(46,125,50,0.3)' : 'none' }}
-          onMouseEnter={(e) => { if (canConfirm) e.currentTarget.style.background = 'linear-gradient(135deg,#1b5e20 0%,#2e7d32 100%)'; }}
-          onMouseLeave={(e) => { if (canConfirm) e.currentTarget.style.background = 'linear-gradient(135deg,#2e7d32 0%,#388e3c 100%)'; }}
+      <DialogActions sx={{ px: 3, py: 1.75, bgcolor: '#fff', borderTop: `1px solid ${T.divider}`, gap: 1.5 }}>
+        <AccentButton variant="outlined" onClick={onClose} sx={accentOutlinedSx}>Cancel</AccentButton>
+        <AccentButton
+          variant="contained"
+          fullWidth
+          startIcon={<VerifiedUser sx={{ fontSize: '16px !important' }} />}
+          onClick={() => onConfirm(remarks.trim())}
+          disabled={!canConfirm}
+          sx={{ ...accentContainedSx, py: 1 }}
         >
-          <VerifiedUser sx={{ fontSize: 15 }} />
-          Confirm &amp; Save Changes
-        </button>
+          Confirm &amp; save {changedRows.length > 0 ? `${changedRows.length} ${changedRows.length === 1 ? 'row' : 'rows'}` : 'changes'}
+        </AccentButton>
       </DialogActions>
     </Dialog>
   );
 };
 
 // ─── Main Component ────────────────────────────────────────────────────────
-/** @param {{ embedded?: boolean, initialContext?: object|null, onClose?: () => void, onRecordsSaved?: () => void }} props */
+/**
+ * @param {{ embedded?: boolean, initialContext?: object|null, onClose?: () => void, onRecordsSaved?: () => void,
+ *   auditSource?: string }} props
+ * auditSource: the page this panel was opened from (e.g. "Daily Time Record (Overall)"),
+ * written into the audit entries of views and saves made here.
+ */
 const AttendanceSearch = ({
   embedded = false,
+  auditSource = null,
   initialContext = null,
   onClose,
   onRecordsSaved,
@@ -1786,6 +1918,8 @@ const AttendanceSearch = ({
   const [autoFilledRecordsRows, setAutoFilledRecordsRows] = useState(new Map());
   const [autoFilledFullRows, setAutoFilledFullRows] = useState(new Map());
   const [selectedFullMonthDates, setSelectedFullMonthDates] = useState(new Set());
+  /** Row whose action was last clicked — stays highlighted until saved, discarded or cancelled. */
+  const [activeRowKey, setActiveRowKey] = useState(null);
   const [pendingAutoFill, setPendingAutoFill] = useState(null);
   const [remarksDialogOpen, setRemarksDialogOpen] = useState(false);
   const [pendingAutoFillDate, setPendingAutoFillDate] = useState('');
@@ -1801,7 +1935,6 @@ const AttendanceSearch = ({
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
-  const [snackbarCountdown, setSnackbarCountdown] = useState(6);
 
   const resultsRef = useRef(null);
   const fullResultsRef = useRef(null);
@@ -1878,14 +2011,8 @@ const AttendanceSearch = ({
     });
   };
 
-  const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(6); };
+  const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); };
   const handleCloseSnackbar = () => setSnackbar((p) => ({ ...p, open: false }));
-
-  useEffect(() => {
-    let timer;
-    if (snackbar.open && snackbarCountdown > 0) timer = setInterval(() => setSnackbarCountdown((p) => p - 1), 1000);
-    return () => clearInterval(timer);
-  }, [snackbar.open, snackbarCountdown]);
 
   useEffect(() => { if (!accessLoading) setPageLoading(false); }, [accessLoading]);
 
@@ -1992,9 +2119,11 @@ const AttendanceSearch = ({
         monthLabel: getModificationMonthLabel(),
         recordsCount,
         viewType,
+        auditSource,
       });
     },
     [
+      auditSource,
       submittedID,
       personID,
       startDate,
@@ -2080,7 +2209,7 @@ const AttendanceSearch = ({
     } catch (err) {
       if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
       const msg = 'Failed to fetch attendance records. Please try again.';
-      setError(msg); showSnackbar(msg, 'error');
+      setError(msg);
     } finally { if (showLoading && recordsControllerRef.current === controller) setLoading(false); }
   };
 
@@ -2156,7 +2285,7 @@ const AttendanceSearch = ({
     } catch (err) {
       if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
       const msg = 'Failed to fetch full-month attendance records. Please try again.';
-      setError(msg); showSnackbar(msg, 'error');
+      setError(msg);
     } finally { if (showLoading && fullControllerRef.current === controller) setLoading(false); }
   };
 
@@ -2167,7 +2296,7 @@ const AttendanceSearch = ({
     setBaselineRecordsMap(new Map()); setBaselineFullMap(new Map());
     setLoadedTabs(new Set());
     setRecordsVisibleCount(INITIAL_VISIBLE_ROWS); setFullVisibleCount(INITIAL_VISIBLE_ROWS);
-    setAutoFilledRecordsRows(new Map()); setAutoFilledFullRows(new Map());
+    setAutoFilledRecordsRows(new Map()); setAutoFilledFullRows(new Map()); setActiveRowKey(null);
     setSelectedFullMonthDates(new Set());
     setHasSearched(true); setSubmittedID(String(personID || '').trim());
     const timer = setTimeout(() => {
@@ -2198,6 +2327,7 @@ const AttendanceSearch = ({
 
   const handleTabSwitch = (tab) => {
     setActiveTab(tab);
+    setActiveRowKey(null);
     if (tab === 'records') setRecordsVisibleCount(INITIAL_VISIBLE_ROWS);
     if (tab === 'fullMonth') setFullVisibleCount(INITIAL_VISIBLE_ROWS);
     if (!personID || !startDate || !endDate) return;
@@ -2254,7 +2384,8 @@ const AttendanceSearch = ({
         getAuthHeaders(),
       );
       const msg = response.data.message || 'Records saved successfully!';
-      setSuccess(msg); showSnackbar(msg, 'success');
+      setSuccess(msg);
+      setActiveRowKey(null);
 
       const newModifiedRowKeys = new Set(modifiedRowKeys);
       changedRowKeys.forEach((k) => newModifiedRowKeys.add(k));
@@ -2266,6 +2397,10 @@ const AttendanceSearch = ({
 
       if (changeEntries.length > 0) {
         const targetId = String(submittedID || personID || '').trim();
+        // Auto-filled rows carry their own reason (typed in the Fill dialog)
+        const fillRemarks = recordsWithAutofill
+          .filter((rec) => rec._rowChanged && autoFilledRecordsRows.get(`${rec.personID}-${rec.date}`)?.remarks)
+          .map((rec) => `${rec.date}: ${autoFilledRecordsRows.get(`${rec.personID}-${rec.date}`).remarks}`);
         logAttendanceModificationSave({
           targetEmployeeNumber: targetId,
           targetUsername: getModificationTargetUsername(),
@@ -2275,13 +2410,15 @@ const AttendanceSearch = ({
           rowsChanged: changeEntries.length,
           changesSummary,
           saveRemarks: remarks || null,
+          fillRemarks: fillRemarks.length ? fillRemarks.join(' · ') : null,
           viewType: 'records',
+          auditSource,
         });
       }
       if (typeof onRecordsSaved === 'function') onRecordsSaved();
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to save records. Please try again.';
-      setError(msg); showSnackbar(msg, 'error');
+      setError(msg);
     } finally { setLoading(false); }
   };
 
@@ -2338,7 +2475,8 @@ const AttendanceSearch = ({
         getAuthHeaders(),
       );
       const msg = response.data.message || 'Records saved successfully!';
-      setSuccess(msg); showSnackbar(msg, 'success');
+      setSuccess(msg);
+      setActiveRowKey(null);
 
       const newFullModifiedRowKeys = new Set(fullModifiedRowKeys);
       changedDateKeys.forEach((k) => newFullModifiedRowKeys.add(k));
@@ -2349,6 +2487,10 @@ const AttendanceSearch = ({
       setFullModifiedRowKeys(newFullModifiedRowKeys);
 
       const targetId = String(submittedID || personID || '').trim();
+      // Auto-filled days carry their own reason (typed in the Fill dialog)
+      const fillRemarks = toSave
+        .filter((rec) => autoFilledFullRows.get(rec.date)?.remarks)
+        .map((rec) => `${rec.date}: ${autoFilledFullRows.get(rec.date).remarks}`);
       logAttendanceModificationSave({
         targetEmployeeNumber: targetId,
         targetUsername: getModificationTargetUsername(),
@@ -2358,12 +2500,14 @@ const AttendanceSearch = ({
         rowsChanged: changeEntries.length,
         changesSummary,
         saveRemarks: remarks || null,
+        fillRemarks: fillRemarks.length ? fillRemarks.join(' · ') : null,
         viewType: 'full_month',
+        auditSource,
       });
       if (typeof onRecordsSaved === 'function') onRecordsSaved();
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to save records. Please try again.';
-      setError(msg); showSnackbar(msg, 'error');
+      setError(msg);
     } finally { setLoading(false); }
   };
 
@@ -2429,6 +2573,94 @@ const AttendanceSearch = ({
     setPendingAutoFillBulkCount(0);
     setRemarksDialogOpen(true);
   }, [fullRecords]);
+
+  // ── Fill Leave — dropdown, confirm and view/void live in AttendanceLeaveFill ──
+  const [leaveFillTarget, setLeaveFillTarget] = useState(null);
+
+  const handleFillLeaveRecords = useCallback((index, anchorEl) => {
+    const record = records[index]; if (!record) return;
+    setLeaveFillTarget({ mode: 'menu', anchorEl, record });
+  }, [records]);
+
+  const handleFillLeaveFull = useCallback((index, anchorEl) => {
+    const record = fullRecords[index]; if (!record) return;
+    setLeaveFillTarget({ mode: 'menu', anchorEl, record });
+  }, [fullRecords]);
+
+  const handleViewLeaveFillRecords = useCallback((index) => {
+    const record = records[index]; if (record) setLeaveFillTarget({ mode: 'view', record });
+  }, [records]);
+
+  const handleViewLeaveFillFull = useCallback((index) => {
+    const record = fullRecords[index]; if (record) setLeaveFillTarget({ mode: 'view', record });
+  }, [fullRecords]);
+
+  // Patch only the affected day in both tabs (and their saved copies) so unsaved edits on
+  // other rows survive; cached pages are dropped so the next load comes from the server.
+  const patchLeaveFillDay = useCallback((date, patch) => {
+    const apply = (rows) => rows.map((r) => (r.date === date ? { ...r, ...patch } : r));
+    setRecords(apply); setSavedRecords(apply);
+    setFullRecords(apply); setSavedFullRecords(apply);
+    recordsCacheRef.current.clear(); fullCacheRef.current.clear();
+    // A day the fill created is missing from the Records tab until it reloads.
+    setLoadedTabs((prev) => { const s = new Set(prev); s.delete(activeTabRef.current === 'records' ? 'fullMonth' : 'records'); return s; });
+  }, []);
+
+  const handleLeaveFilled = useCallback((record, data) => {
+    // data.row has the same leave_fill* columns the attendance view endpoints return.
+    const row = data?.row || {};
+    patchLeaveFillDay(record.date, {
+      ...row,
+      timeIN: row.timeIN ?? '', breaktimeIN: row.breaktimeIN ?? '', breaktimeOUT: row.breaktimeOUT ?? '', timeOUT: row.timeOUT ?? '',
+      isNew: false,
+    });
+  }, [patchLeaveFillDay]);
+
+  const handleLeaveFillVoided = useCallback((record, data) => {
+    // The row is kept (with empty times when the fill created it) and carries the void reason.
+    const prev = data?.previous || {};
+    patchLeaveFillDay(record.date, {
+      timeIN: prev.timeIN ?? '', breaktimeIN: prev.breaktimeIN ?? '', breaktimeOUT: prev.breaktimeOUT ?? '', timeOUT: prev.timeOUT ?? '',
+      remarks: prev.remarks ?? null, autofill_remarks: prev.autofill_remarks ?? null,
+      leave_fill: null, leave_fill_void_reason: data?.void_reason || null,
+    });
+  }, [patchLeaveFillDay]);
+
+  // ── Unsaved rows (save bar) + Discard ─────────────────────────────────────
+  const recordsUnsaved = useMemo(
+    () => records.filter((r, i) => isDirty(r, savedRecords[i])).length,
+    [records, savedRecords],
+  );
+  const fullUnsaved = useMemo(
+    () => fullRecords.filter((r, i) => (r.isNew ? hasAnyTime(r) : isDirty(r, savedFullRecords[i]))).length,
+    [fullRecords, savedFullRecords],
+  );
+
+  /** Put the active tab back to its last saved state, including unsaved Fill Schd. rows. */
+  const handleDiscardChanges = useCallback(() => {
+    const resetFillMap = (prev, dirtyRows, keyOf) => {
+      const next = new Map(prev);
+      dirtyRows.forEach((saved) => {
+        const key = keyOf(saved);
+        if (saved?.autofill_remarks) next.set(key, { remarks: saved.autofill_remarks, originalValues: {} });
+        else next.delete(key);
+      });
+      return next;
+    };
+    if (activeTab === 'records') {
+      const dirtySaved = records.map((r, i) => (isDirty(r, savedRecords[i]) ? savedRecords[i] : null)).filter(Boolean);
+      setRecords(deepClone(savedRecords));
+      setAutoFilledRecordsRows((prev) => resetFillMap(prev, dirtySaved, (s) => `${s.personID}-${s.date}`));
+    } else {
+      const dirtySaved = fullRecords
+        .map((r, i) => ((r.isNew ? hasAnyTime(r) : isDirty(r, savedFullRecords[i])) ? savedFullRecords[i] : null))
+        .filter(Boolean);
+      setFullRecords(deepClone(savedFullRecords));
+      setAutoFilledFullRows((prev) => resetFillMap(prev, dirtySaved, (s) => s.date));
+      setSelectedFullMonthDates(new Set());
+    }
+    setActiveRowKey(null);
+  }, [activeTab, records, savedRecords, fullRecords, savedFullRecords]);
 
   const handleToggleFullMonthSelect = useCallback((date) => {
     setSelectedFullMonthDates((prev) => {
@@ -2511,7 +2743,6 @@ const AttendanceSearch = ({
       setRecords(updated);
       const key = `${record.personID}-${record.date}`;
       setAutoFilledRecordsRows((prev) => new Map([...prev, [key, { remarks, originalValues }]]));
-      showSnackbar(`Auto-filled times for ${record.date}. Click Save to persist.`, 'info');
     } else if (bulk && Array.isArray(dates) && dates.length > 0) {
       const updated = [...fullRecords];
       let filledCount = 0;
@@ -2541,12 +2772,7 @@ const AttendanceSearch = ({
         return next;
       });
       setSelectedFullMonthDates(new Set());
-      showSnackbar(
-        filledCount > 0
-          ? `Auto-filled ${filledCount} day(s). Click Save to persist.`
-          : 'No rows were auto-filled.',
-        filledCount > 0 ? 'info' : 'warning',
-      );
+      if (filledCount === 0) showSnackbar('No rows were auto-filled.', 'warning');
     } else {
       const record = fullRecords[index]; if (!record) return;
       const originalValues = {};
@@ -2560,7 +2786,6 @@ const AttendanceSearch = ({
       updated[index] = filled;
       setFullRecords(updated);
       setAutoFilledFullRows((prev) => new Map([...prev, [record.date, { remarks, originalValues }]]));
-      showSnackbar(`Auto-filled times for ${record.date}. Click Save to persist.`, 'info');
     }
     setPendingAutoFill(null);
     setPendingAutoFillBulkCount(0);
@@ -2595,7 +2820,7 @@ const AttendanceSearch = ({
     setError(''); setSuccess(''); setSelectedMonth(null); setQuickDatePreset('');
     setLoadedTabs(new Set()); setRecordsVisibleCount(INITIAL_VISIBLE_ROWS); setFullVisibleCount(INITIAL_VISIBLE_ROWS);
     setSubmittedID(''); setHasSearched(false); setLoading(false);
-    setAutoFilledRecordsRows(new Map()); setAutoFilledFullRows(new Map());
+    setAutoFilledRecordsRows(new Map()); setAutoFilledFullRows(new Map()); setActiveRowKey(null);
     setSelectedFullMonthDates(new Set());
     recordsCacheRef.current.clear(); fullCacheRef.current.clear();
     recordsControllerRef.current?.abort(); fullControllerRef.current?.abort();
@@ -2617,163 +2842,246 @@ const AttendanceSearch = ({
     return <AccessDenied title="Access Denied" message="You do not have permission to access Attendance Modification. Contact your administrator to request access." returnPath="/admin-home" returnButtonText="Return to Home" />;
 
   // ─── Left sidebar panel ────────────────────────────────────────────────
-  const renderLeftPanel = () => (
-    <Box sx={filterPanelScrollSx}>
-      <AttendanceEmployeeSearchSection selected={Boolean(selectedEmployee)}>
-        <AttendanceEmployeeSearchField
-          searchApi="remittance"
-          browseOnFocus
-          selectedEmployee={selectedEmployee}
-          value={personID}
-          onSelect={(emp) => {
-            const resolvedEmployeeId = getEmployeeIdentifier(emp);
-            setSelectedEmployee(toProfileEmployee(emp));
-            setPersonID(resolvedEmployeeId);
-          }}
-          onClear={() => { setSelectedEmployee(null); setPersonID(''); }}
-          deptMap={departmentAssignmentsMap}
-          empCatMap={empCatMap}
-          sexMap={sexMap}
-        />
-      </AttendanceEmployeeSearchSection>
-      {displayEmployee && (
-        <Box sx={{ mb: 0.75 }}>
-          <EmployeeProfileCard
-            employee={displayEmployee}
+  const renderLeftPanel = () => {
+    const onCustomDate = (setter) => (e) => { setter(e.target.value); setQuickDatePreset(''); setSelectedMonth(null); };
+    return (
+      <Box sx={filterPanelScrollSx}>
+        <AttendanceEmployeeSearchSection selected={Boolean(selectedEmployee)}>
+          <AttendanceEmployeeSearchField
+            searchApi="remittance"
+            browseOnFocus
+            selectedEmployee={selectedEmployee}
+            value={personID}
+            onSelect={(emp) => {
+              const resolvedEmployeeId = getEmployeeIdentifier(emp);
+              setSelectedEmployee(toProfileEmployee(emp));
+              setPersonID(resolvedEmployeeId);
+            }}
+            onClear={() => { setSelectedEmployee(null); setPersonID(''); }}
             deptMap={departmentAssignmentsMap}
             empCatMap={empCatMap}
             sexMap={sexMap}
-            loading={loading}
           />
-        </Box>
-      )}
+        </AttendanceEmployeeSearchSection>
+        {displayEmployee && (
+          <Box sx={{ mb: 1.25 }}>
+            <EmployeeProfileCard
+              employee={displayEmployee}
+              deptMap={departmentAssignmentsMap}
+              empCatMap={empCatMap}
+              sexMap={sexMap}
+              loading={loading}
+            />
+          </Box>
+        )}
 
-      <AttendanceFilterDateControls
-        selectedYear={selectedYear}
-        onYearChange={(e) => {
-          setSelectedYear(parseInt(e.target.value));
-          setSelectedMonth(null);
-          showSnackbar('Year changed — please click a month to load records.', 'info');
-        }}
-        yearOptions={yearOptions}
-        selectedMonth={selectedMonth}
-        onMonthClick={handleMonthClick}
-        onMonthClear={() => { setSelectedMonth(null); setStartDate(''); setEndDate(''); }}
-        onQuickDate={handleQuickDatePresetChange}
-        quickValue={quickDatePreset}
-        months={months}
-      />
+        <AttendanceFilterDateControls
+          selectedYear={selectedYear}
+          onYearChange={(e) => {
+            setSelectedYear(parseInt(e.target.value));
+            setSelectedMonth(null);
+          }}
+          yearOptions={yearOptions}
+          selectedMonth={selectedMonth}
+          onMonthClick={handleMonthClick}
+          onMonthClear={() => { setSelectedMonth(null); setStartDate(''); setEndDate(''); }}
+          onQuickDate={handleQuickDatePresetChange}
+          quickValue={quickDatePreset}
+          months={months}
+        />
 
-      <AttendanceFilterSummaryBox
-        title="Summary"
-        primary={loading ? 'Loading…' : hasSearched ? `${recordsCount} records` : 'No data loaded'}
-        secondary={startDate && endDate ? `${startDate} → ${endDate}` : 'Select a period'}
-      />
-      {hasSearched && fullDaysCount > 0 && activeTab === 'fullMonth' && (
-        <Typography sx={{ fontSize: '0.68rem', color: missingCount > 0 ? '#b45309' : '#2e7d32', mt: 0.5, fontFamily: T.font }}>
-          {missingCount > 0 ? `${missingCount} missing days` : 'All days accounted for'}
-        </Typography>
-      )}
-      {hasSearched && (recordsCount > 0 || fullDaysCount > 0) && (
-        <Box sx={{ mt: 1 }}>
-          <AttendanceFilterSectionLabel icon={CalendarToday}>Custom Range</AttendanceFilterSectionLabel>
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: '0.55rem', fontWeight: 700, color: alpha(T.accent, 0.55), mb: 0.3, fontFamily: T.font, letterSpacing: '0.06em', textTransform: 'uppercase' }}>From</Typography>
-              <NativeInput type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); setQuickDatePreset(''); setSelectedMonth(null); }} style={{ width: '100%' }} />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: '0.55rem', fontWeight: 700, color: alpha(T.accent, 0.55), mb: 0.3, fontFamily: T.font, letterSpacing: '0.06em', textTransform: 'uppercase' }}>To</Typography>
-              <NativeInput type="date" value={endDate} onChange={(e) => { setEndDate(e.target.value); setQuickDatePreset(''); setSelectedMonth(null); }} style={{ width: '100%' }} />
+        <AttendanceFilterSummaryBox
+          title="Summary"
+          primary={loading ? 'Loading…' : hasSearched ? `${recordsCount} records` : 'No data loaded'}
+          secondary={startDate && endDate ? `${startDate} → ${endDate}` : 'Select a period'}
+        />
+        {hasSearched && fullDaysCount > 0 && activeTab === 'fullMonth' && (
+          <Typography sx={{ fontSize: '0.68rem', fontWeight: 600, color: missingCount > 0 ? '#b45309' : '#2e7d32', mt: 0.75, fontFamily: T.font }}>
+            {missingCount > 0 ? `${missingCount} missing days` : 'All days accounted for'}
+          </Typography>
+        )}
+        {hasSearched && (recordsCount > 0 || fullDaysCount > 0) && (
+          <Box sx={{ mt: 1.5 }}>
+            <AttendanceFilterSectionLabel icon={CalendarToday}>Custom Range</AttendanceFilterSectionLabel>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: '0.58rem', fontWeight: 700, color: alpha(T.accent, 0.55), mb: 0.4, fontFamily: T.font, letterSpacing: '0.06em', textTransform: 'uppercase' }}>From</Typography>
+                <AttendanceFilterDateInput value={startDate} onChange={onCustomDate(setStartDate)} />
+              </Box>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: '0.58rem', fontWeight: 700, color: alpha(T.accent, 0.55), mb: 0.4, fontFamily: T.font, letterSpacing: '0.06em', textTransform: 'uppercase' }}>To</Typography>
+                <AttendanceFilterDateInput value={endDate} onChange={onCustomDate(setEndDate)} />
+              </Box>
             </Box>
           </Box>
-        </Box>
-      )}
-    </Box>
-  );
+        )}
+      </Box>
+    );
+  };
 
   // ─── Right panel content ───────────────────────────────────────────────
   const renderRightPanel = () => {
     if (!hasSearched || !submittedID || !startDate || !endDate) {
       return (
-        <Box sx={{ py: 10, textAlign: 'center', flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-          <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 2 }}>
-            <Person sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-          </Box>
-          <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted, mb: 0.5, fontFamily: T.font }}>Select an Employee &amp; Period</Typography>
-          <Typography sx={{ fontSize: '0.78rem', color: T.faint, fontFamily: T.font }}>Choose an employee, then pick a month or date range from the left panel.</Typography>
-        </Box>
+        <EmptyState
+          icon={Person}
+          title="Select an Employee & Period"
+          subtitle="Choose an employee, then pick a month or date range from the left panel."
+        />
       );
     }
 
-    const recordsColumns = ['EMP #', 'DATE', 'DAY', 'TIME IN', 'BRK IN', 'BRK OUT', 'TIME OUT', 'FILL REMARKS', 'EDIT REMARKS'];
-    const fullColumns    = ['', 'STATUS', 'DATE', 'DAY', 'TIME IN', 'BRK IN', 'BRK OUT', 'TIME OUT', 'FILL REMARKS', 'EDIT REMARKS'];
+    const isRecordsTab = activeTab === 'records';
+    const columns = ['DATE', 'STATUS', 'TIME IN', 'BREAK IN', 'BREAK OUT', 'TIME OUT', 'FILL', 'REMARKS'];
+    const rangeLabel = `${fmtRangeDate(startDate)} – ${fmtRangeDate(endDate)}`;
+    const hasSelection = !isRecordsTab && selectedFullMonthDates.size > 0;
+    const loadMoreBtn = (remaining, onClick) => (
+      <Box sx={{ px: 2.5, py: 1, display: 'flex', justifyContent: 'center' }}>
+        <AccentButton variant="outlined" size="small" onClick={onClick} sx={accentOutlinedSx}>
+          Show more ({remaining} remaining)
+        </AccentButton>
+      </Box>
+    );
+
+    const legendHelp = isRecordsTab ? (
+      <LegendHelp
+        items={[
+          { color: T.accent, label: 'Unsaved edits (also on hover)' },
+        ]}
+        help={(
+          <>
+            Type the digits of a time and click AM/PM to switch.<br />
+            <b>Fill Schd.</b> copies the official schedule into the row.<br />
+            <b>Fill Leave</b> files the day as HR-approved leave.<br />
+            <b>Fill Break</b> adds a 12:00–1:00 PM break.<br />
+            &ldquo;was:&rdquo; shows the value before your edit.
+          </>
+        )}
+      />
+    ) : (
+      <LegendHelp
+        items={[
+          { color: '#f59e0b', label: 'No record' },
+          { color: T.accent, label: 'Unsaved edits (also on hover)' },
+        ]}
+        help={(
+          <>
+            Tick days, then <b>Fill schedule</b> to copy the official time into all of them (e.g. PVP / leave with pay).<br />
+            <b>Clear times</b> empties the times on the ticked days.<br />
+            Each row also has <b>Fill Schd.</b>, <b>Fill Leave</b> and <b>Fill Break</b>.
+          </>
+        )}
+      />
+    );
 
     return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
-        {/* Tab bar */}
-        <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 0.5, px: 2, pt: 1.5, borderBottom: `1px solid ${T.divider}`, flexShrink: 0, minWidth: 0 }}>
-          <TabBtn active={activeTab === 'records'} icon={TableRows} label="Device Records" badge={recordsCount > 0 ? recordsCount : null} onClick={() => handleTabSwitch('records')} />
-          <TabBtn active={activeTab === 'fullMonth'} icon={EventNote} label="Full Month Records" badge={fullDaysCount > 0 ? fullDaysCount : null} onClick={() => handleTabSwitch('fullMonth')} />
-          {activeTab === 'fullMonth' && missingCount > 0 && (
-            <Box sx={{ ml: 1, mb: 0.5, display: 'flex', alignItems: 'center', gap: 0.5, px: 1.25, py: 0.3, borderRadius: 5, bgcolor: alpha('#f59e0b', 0.12), border: `1px solid ${alpha('#f59e0b', 0.3)}` }}>
-              <AddCircleOutline sx={{ fontSize: 12, color: '#b45309' }} />
-              <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: '#b45309', fontFamily: T.font }}>{missingCount} missing {missingCount === 1 ? 'day' : 'days'}</Typography>
-            </Box>
-          )}
+      <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden', bgcolor: T.panelBg }}>
+        {/* ── Pill switch + DTR shortcut ── */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, pt: 2, flexShrink: 0, minWidth: 0, flexWrap: 'wrap' }}>
+          <SegmentedTabs
+            value={activeTab}
+            onChange={handleTabSwitch}
+            options={[
+              { value: 'records', label: 'Device Records', count: recordsCount > 0 ? recordsCount : null },
+              { value: 'fullMonth', label: 'Full Month', count: fullDaysCount > 0 ? fullDaysCount : null },
+            ]}
+          />
           {!embedded && (
-            <Box sx={{ ml: 'auto', mb: 0.5, display: 'flex', alignItems: 'center' }}>
-              <HeaderActionBtn
-                variant="contained"
-                icon={<AccessTime sx={{ fontSize: 15 }} />}
-                label="Go to DTR Overall"
-                onClick={handleGoToOverallDTR}
-                disabled={!personID || !startDate || !endDate}
-              />
-            </Box>
+            <AccentButton
+              variant="contained"
+              size="small"
+              startIcon={<AccessTime sx={{ fontSize: '14px !important' }} />}
+              onClick={handleGoToOverallDTR}
+              disabled={!personID || !startDate || !endDate}
+              sx={{ ...accentContainedSx, ml: 'auto' }}
+            >
+              Go to DTR Overall
+            </AccentButton>
           )}
         </Box>
 
-        {/* ── Records-only tab ── */}
-        {activeTab === 'records' && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
-            {recordsCount > 0 && (
-              <Box sx={{ px: 2.5, py: 0.75, bgcolor: '#fafafa', borderBottom: `1px solid ${T.divider}`, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
-                {[{ color: '#e65100', label: 'Unsaved' }, { color: '#2e7d32', label: 'Saved mod' }, { color: '#7b1fa2', label: 'Admin added' }, { color: T.accent, label: 'Auto-filled' }].map(({ color, label }) => (
-                  <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                    <Box sx={{ width: 8, height: 8, borderRadius: '2px', bgcolor: color, flexShrink: 0 }} />
-                    <Typography sx={{ fontSize: '0.65rem', color: T.faint, fontFamily: T.font }}>{label}</Typography>
-                  </Box>
-                ))}
-                <Typography sx={{ fontSize: '0.64rem', color: T.faint, fontStyle: 'italic', ml: 'auto', fontFamily: T.font }}>
-                 Type digits · Click AM/PM to toggle · Fill = auto-fill · Fill Break = quick 12PM–1PM break · "was:" = original DB value · Click remarks to expand
-                </Typography>
+        {/* ── Title row (or bulk-selection bar on Full Month) ── */}
+        <Box sx={{ mx: 2, mt: 1.5, mb: 1, ...(hasSelection ? { px: 1.75, py: 1, borderRadius: '12px', bgcolor: alpha(T.accent, 0.09) } : {}), flexShrink: 0, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', transition: 'background-color 0.2s' }}>
+          {hasSelection ? (
+            <>
+              <Checkbox
+                size="small"
+                checked
+                indeterminate={!allFillableSelected}
+                onChange={() => setSelectedFullMonthDates(new Set())}
+                sx={{ p: 0, color: T.accent, '&.Mui-checked, &.MuiCheckbox-indeterminate': { color: T.accent } }}
+              />
+              <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>
+                {selectedFullMonthDates.size} {selectedFullMonthDates.size === 1 ? 'day' : 'days'} selected
+              </Typography>
+              <Box sx={{ ml: 'auto', display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <AccentButton variant="text" size="small" onClick={() => setSelectedFullMonthDates(new Set())} sx={{ color: T.muted, '&:hover': { bgcolor: T.accentFaint } }}>
+                  Deselect
+                </AccentButton>
+                <AccentButton
+                  variant="outlined"
+                  size="small"
+                  startIcon={<Clear sx={{ fontSize: '14px !important' }} />}
+                  onClick={handleClearSelectedTimesFull}
+                  sx={{ color: '#b71c1c', borderColor: alpha('#b71c1c', 0.35), bgcolor: '#fff', '&:hover': { bgcolor: alpha('#b71c1c', 0.05), borderColor: '#b71c1c' } }}
+                >
+                  Clear times
+                </AccentButton>
+                <AccentButton
+                  variant="contained"
+                  size="small"
+                  startIcon={<EventAvailable sx={{ fontSize: '14px !important' }} />}
+                  onClick={handleBulkAutoFillClickFull}
+                  disabled={selectedFillableCount === 0}
+                  sx={accentContainedSx}
+                >
+                  Fill schedule ({selectedFillableCount})
+                </AccentButton>
               </Box>
-            )}
+            </>
+          ) : (
+            <>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: '1.1rem', fontWeight: 800, color: T.title, fontFamily: T.font, lineHeight: 1.25 }}>
+                  {isRecordsTab ? 'Days with device punches' : 'Every day in the period'}
+                </Typography>
+                <Typography noWrap sx={{ fontSize: '0.72rem', fontWeight: 600, color: T.accentMid, fontFamily: T.font }}>{rangeLabel}</Typography>
+              </Box>
+              <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 1 }}>
+                {!isRecordsTab && fullDaysCount > 0 && (
+                  <>
+                    <RowStatusPill icon={CheckCircle} label={`${fullDaysCount - missingCount} with record`} color="#1b5e20" bg={alpha('#2e7d32', 0.12)} />
+                    {missingCount > 0 && (
+                      <RowStatusPill icon={InfoOutlined} label={`${missingCount} no record`} color="#92400e" bg={alpha('#f59e0b', 0.16)} />
+                    )}
+                  </>
+                )}
+                {legendHelp}
+              </Box>
+            </>
+          )}
+        </Box>
+
+        {/* ── Device Records ── */}
+        {isRecordsTab && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
             <Box ref={resultsRef} sx={{ flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overflowX: 'auto', ...scrollbarSx }}>
               {recordsCount > 0 && (
-                <Box sx={{
-                  display: 'grid',
-                  gridTemplateColumns: RECORDS_ROW_GRID,
-                  px: 2,
-                  py: 1.1,
-                  bgcolor: T.accent,
-                  gap: 1.25,
-                  minWidth: MOD_TABLE_MIN_WIDTH,
-                  position: 'sticky',
-                  top: 0,
-                  zIndex: 2,
-                }}>
-                  {recordsColumns.map((col, i) => (
-                    <Typography key={col} sx={{ color: i >= 7 ? (i === 7 ? '#ffd080' : '#a0e8b0') : '#FEF9E1', fontSize: '0.58rem', fontWeight: 700, letterSpacing: '0.07em', fontFamily: T.font }}>{col}</Typography>
-                  ))}
-                </Box>
+                <TableHeaderRow grid={RECORDS_ROW_GRID}>
+                  {columns.map((col) => <HeaderLabel key={col}>{col}</HeaderLabel>)}
+                </TableHeaderRow>
               )}
               {recordsCount === 0 && !loading ? (
-                <Box sx={{ py: 8, textAlign: 'center' }}>
-                  <EventNote sx={{ fontSize: 36, color: T.accentBorder, mb: 1 }} />
-                  <Typography sx={{ fontSize: '0.84rem', color: T.muted, fontFamily: T.font }}>No records found for this employee and date range.</Typography>
-                </Box>
+                <EmptyState
+                  icon={EventNote}
+                  title="No device records"
+                  subtitle="This employee has no punches in the selected period. Open Full Month to add the missing days."
+                  action={(
+                    <AccentButton variant="outlined" size="small" startIcon={<EventNote sx={{ fontSize: '14px !important' }} />} onClick={() => handleTabSwitch('fullMonth')} sx={accentOutlinedSx}>
+                      Open Full Month
+                    </AccentButton>
+                  )}
+                />
               ) : (
                 visibleRecords.map((record, index) => (
                   <RecordsRow
@@ -2787,197 +3095,62 @@ const AttendanceSearch = ({
                     autoFilledRows={autoFilledRecordsRows}
                     onAutoFill={handleAutoFillClickRecords}
                     onFillBreak={handleFillBreakRecords}
+                    onFillLeave={handleFillLeaveRecords}
+                    onViewLeaveFill={handleViewLeaveFillRecords}
+                    active={activeRowKey === `${record.personID}-${record.date}`}
+                    onActivate={setActiveRowKey}
                   />
                 ))
               )}
-              {records.length > recordsVisibleCount && (
-                <Box sx={{ px: 2.5, py: 1.5, display: 'flex', justifyContent: 'center', borderTop: `1px solid ${T.divider}` }}>
-                  <button type="button" onClick={() => setRecordsVisibleCount((p) => Math.min(records.length, p + VISIBLE_ROWS_STEP))}
-                    style={{ background: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, borderRadius: '8px', padding: '7px 14px', cursor: 'pointer', color: T.accent, fontSize: '0.74rem', fontWeight: 700, fontFamily: T.font }}>
-                    Load more ({records.length - recordsVisibleCount} remaining)
-                  </button>
-                </Box>
-              )}
+              {records.length > recordsVisibleCount &&
+                loadMoreBtn(records.length - recordsVisibleCount, () => setRecordsVisibleCount((p) => Math.min(records.length, p + VISIBLE_ROWS_STEP)))}
             </Box>
             {recordsCount > 0 && (
-              <Box sx={{ px: 2.5, py: 1.25, bgcolor: T.accentFaint, borderTop: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 0 }}>
-                <button onClick={() => setAuthDialogOpen(true)} disabled={loading}
-                  style={{ background: loading ? T.accentFaint : T.accent, border: `1px solid ${loading ? T.accentBorder : T.accent}`, borderRadius: '6px', padding: '5px 12px', cursor: loading ? 'not-allowed' : 'pointer', color: loading ? T.accentMid : '#fff', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.72rem', fontWeight: 700, fontFamily: T.font, transition: 'all 0.15s', opacity: loading ? 0.65 : 1 }}
-                  onMouseEnter={(e) => { if (!loading) e.currentTarget.style.backgroundColor = T.accentDark; }}
-                  onMouseLeave={(e) => { if (!loading) e.currentTarget.style.backgroundColor = T.accent; }}
-                >
-                  <SaveAs sx={{ fontSize: 13 }} />
-                  Save Changes
-                </button>
-              </Box>
+              <SaveBar
+                summary={`${recordsCount} ${recordsCount === 1 ? 'record' : 'records'}`}
+                unsaved={recordsUnsaved}
+                onDiscard={handleDiscardChanges}
+                onSave={() => setAuthDialogOpen(true)}
+                disabled={loading}
+              />
             )}
           </Box>
         )}
 
-        {/* ── Full Month tab ── */}
-        {activeTab === 'fullMonth' && (
+        {/* ── Full Month ── */}
+        {!isRecordsTab && (
           <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflow: 'hidden' }}>
-            <Box sx={{ px: 2.5, py: 1.5, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexShrink: 0, flexWrap: 'wrap' }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                <EventNote sx={{ fontSize: 14, color: T.accent }} />
-                <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.text, fontFamily: T.font }}>Full Month</Typography>
-                {fullDaysCount > 0 && (
-                  <Box sx={{ px: 1.25, py: 0.25, borderRadius: '5px', bgcolor: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}` }}>
-                    <Typography sx={{ fontSize: '0.72rem', color: T.accent, fontWeight: 700, fontFamily: T.font }}>{fullDaysCount - missingCount} / {fullDaysCount} days</Typography>
-                  </Box>
-                )}
-                {missingCount > 0 && (
-                  <Box sx={{ px: 1.25, py: 0.25, borderRadius: '5px', bgcolor: alpha('#f59e0b', 0.12), border: `1px solid ${alpha('#f59e0b', 0.3)}` }}>
-                    <Typography sx={{ fontSize: '0.72rem', color: '#b45309', fontWeight: 700, fontFamily: T.font }}>{missingCount} no record</Typography>
-                  </Box>
-                )}
-              </Box>
-              {fullDaysCount > 0 && (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-                  <Typography sx={{ fontSize: '0.68rem', color: T.muted, fontFamily: T.font }}>
-                    {selectedFillableCount > 0
-                      ? `${selectedFillableCount} selected`
-                      : `${fillableFullMonthDates.length} fillable`}
-                  </Typography>
-                  {selectedFillableCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedFullMonthDates(new Set())}
-                      style={{
-                        background: 'transparent',
-                        border: `1px solid ${T.accentBorder}`,
-                        borderRadius: '6px',
-                        padding: '4px 10px',
-                        cursor: 'pointer',
-                        color: T.accent,
-                        fontSize: '0.68rem',
-                        fontWeight: 700,
-                        fontFamily: T.font,
-                      }}
-                    >
-                      Clear
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleBulkAutoFillClickFull}
-                    disabled={selectedFillableCount === 0}
-                    style={{
-                      background: selectedFillableCount > 0 ? T.accent : T.accentFaint,
-                      border: `1px solid ${selectedFillableCount > 0 ? T.accent : T.accentBorder}`,
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      cursor: selectedFillableCount > 0 ? 'pointer' : 'not-allowed',
-                      color: selectedFillableCount > 0 ? '#FEF9E1' : T.accentMid,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      fontFamily: T.font,
-                      opacity: selectedFillableCount > 0 ? 1 : 0.65,
-                    }}
-                  >
-                    <EventAvailable sx={{ fontSize: 14 }} />
-                    Fill Selected ({selectedFillableCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearSelectedTimesFull}
-                    disabled={selectedFullMonthDates.size === 0}
-                    title="Clear Time IN, Break IN/OUT, and Time OUT on selected rows"
-                    style={{
-                      background: selectedFullMonthDates.size > 0 ? '#fff' : T.accentFaint,
-                      border: `1px solid ${selectedFullMonthDates.size > 0 ? '#b71c1c' : T.accentBorder}`,
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      cursor: selectedFullMonthDates.size > 0 ? 'pointer' : 'not-allowed',
-                      color: selectedFullMonthDates.size > 0 ? '#b71c1c' : T.accentMid,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      fontFamily: T.font,
-                      opacity: selectedFullMonthDates.size > 0 ? 1 : 0.65,
-                    }}
-                  >
-                    <Clear sx={{ fontSize: 14 }} />
-                    Clear All ({selectedFullMonthDates.size})
-                  </button>
-                </Box>
-              )}
-            </Box>
-
-            {fullDaysCount > 0 && (
-              <Box sx={{ px: 2.5, py: 0.75, bgcolor: '#fafafa', borderBottom: `1px solid ${T.divider}`, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
-                {[{ color: '#f59e0b', label: 'No record' }, { color: '#e65100', label: 'Unsaved' }, { color: '#2e7d32', label: 'Saved mod' }, { color: T.accentMid, label: 'Weekend' }, { color: T.accent, label: 'Auto-filled' }].map(({ color, label }) => (
-                  <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                    <Box sx={{ width: 8, height: 8, borderRadius: '2px', bgcolor: color, flexShrink: 0 }} />
-                    <Typography sx={{ fontSize: '0.65rem', color: T.faint, fontFamily: T.font }}>{label}</Typography>
-                  </Box>
-                ))}
-                <Typography sx={{ fontSize: '0.64rem', color: T.faint, fontStyle: 'italic', ml: 'auto', fontFamily: T.font }}>
-                  Select rows for bulk fill (PVP / leave with pay) · Fill Selected = auto-fill · Clear All = wipe Time IN/Break/Time OUT · Fill Break = quick 12PM–1PM break
-                </Typography>
-              </Box>
-            )}
             <Box ref={fullResultsRef} sx={{ flexGrow: 1, flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overflowX: 'auto', ...scrollbarSx }}>
               {fullDaysCount > 0 && (
-                <Box sx={{
-                  display: 'grid',
-                  gridTemplateColumns: FULL_MONTH_ROW_GRID,
-                  px: 2,
-                  py: 1.1,
-                  bgcolor: T.accent,
-                  gap: 1.25,
-                  minWidth: MOD_TABLE_MIN_WIDTH,
-                  position: 'sticky',
-                  top: 0,
-                  zIndex: 2,
-                }}>
-                  {fullColumns.map((col, i) => (
-                    i === 0 ? (
-                      <Box key="select-all" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <Tooltip title="Select all fillable days" placement="top">
-                          <Checkbox
-                            size="small"
-                            checked={allFillableSelected}
-                            indeterminate={someFillableSelected}
-                            disabled={fillableFullMonthDates.length === 0}
-                            onChange={handleSelectAllFillableFullMonth}
-                            sx={{
-                              p: 0,
-                              color: 'rgba(254,249,225,0.55)',
-                              '&.Mui-checked': { color: '#FEF9E1' },
-                              '&.MuiCheckbox-indeterminate': { color: '#FEF9E1' },
-                            }}
-                          />
-                        </Tooltip>
-                      </Box>
-                    ) : (
-                      <Typography
-                        key={col}
-                        sx={{
-                          color: i >= 8 ? (i === 8 ? '#ffd080' : '#a0e8b0') : '#FEF9E1',
-                          fontSize: '0.58rem',
-                          fontWeight: 700,
-                          letterSpacing: '0.07em',
-                          fontFamily: T.font,
-                        }}
-                      >
-                        {col}
-                      </Typography>
-                    )
-                  ))}
-                </Box>
+                <TableHeaderRow grid={FULL_MONTH_ROW_GRID}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Tooltip title="Select all days that can be filled" placement="top">
+                      <span>
+                        <Checkbox
+                          size="small"
+                          checked={allFillableSelected}
+                          indeterminate={someFillableSelected}
+                          disabled={fillableFullMonthDates.length === 0}
+                          onChange={handleSelectAllFillableFullMonth}
+                          sx={{ p: 0, color: alpha(T.accent, 0.35), '&.Mui-checked, &.MuiCheckbox-indeterminate': { color: T.accent } }}
+                        />
+                      </span>
+                    </Tooltip>
+                  </Box>
+                  {columns.map((col) => <HeaderLabel key={col}>{col}</HeaderLabel>)}
+                </TableHeaderRow>
               )}
               {fullDaysCount === 0 && !loading ? (
-                <Box sx={{ py: 8, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5 }}>
-                  <EventNote sx={{ fontSize: 36, color: T.accentBorder }} />
-                  <Typography sx={{ fontSize: '0.84rem', color: T.muted, fontFamily: T.font }}>No calendar data loaded yet.</Typography>
-                  <button onClick={() => fetchFullRecords(true, { force: true, auditView: true })} style={{ background: T.accent, border: 'none', borderRadius: '8px', padding: '9px 20px', cursor: 'pointer', color: '#FEF9E1', fontSize: '0.8rem', fontWeight: 700, fontFamily: T.font }}>Load Full Month</button>
-                </Box>
+                <EmptyState
+                  icon={EventNote}
+                  title="Full month not loaded yet"
+                  subtitle="Load every day of the period, including days without a record."
+                  action={(
+                    <AccentButton variant="contained" size="small" onClick={() => fetchFullRecords(true, { force: true, auditView: true })} sx={accentContainedSx}>
+                      Load full month
+                    </AccentButton>
+                  )}
+                />
               ) : (
                 visibleFullRecords.map((record, index) => (
                   <FullMonthRow
@@ -2994,39 +3167,25 @@ const AttendanceSearch = ({
                     selected={selectedFullMonthDates.has(record.date)}
                     onToggleSelect={handleToggleFullMonthSelect}
                     canSelectForFill={canFullMonthAutoFill(record, autoFilledFullRows)}
+                    onFillLeave={handleFillLeaveFull}
+                    onViewLeaveFill={handleViewLeaveFillFull}
+                    active={activeRowKey === record.date}
+                    onActivate={setActiveRowKey}
                   />
                 ))
               )}
-              {fullRecords.length > fullVisibleCount && (
-                <Box sx={{ px: 2.5, py: 1.5, display: 'flex', justifyContent: 'center', borderTop: `1px solid ${T.divider}` }}>
-                  <button type="button" onClick={() => setFullVisibleCount((p) => Math.min(fullRecords.length, p + VISIBLE_ROWS_STEP))}
-                    style={{ background: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, borderRadius: '8px', padding: '7px 14px', cursor: 'pointer', color: T.accent, fontSize: '0.74rem', fontWeight: 700, fontFamily: T.font }}>
-                    Load more ({fullRecords.length - fullVisibleCount} remaining)
-                  </button>
-                </Box>
-              )}
+              {fullRecords.length > fullVisibleCount &&
+                loadMoreBtn(fullRecords.length - fullVisibleCount, () => setFullVisibleCount((p) => Math.min(fullRecords.length, p + VISIBLE_ROWS_STEP)))}
             </Box>
 
             {fullDaysCount > 0 && (
-              <Box sx={{ px: 2.5, py: 1, bgcolor: T.accentFaint, borderTop: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
-                <AddCircleOutline sx={{ fontSize: 12, color: T.accentMid }} />
-                <Typography sx={{ fontSize: '0.68rem', color: T.muted, fontFamily: T.font }}>
-                  Select multiple <strong style={{ color: '#92400e' }}>NO REC</strong> or existing rows, then use <strong style={{ color: T.accent }}>Fill Selected</strong> for PVP / leave-with-pay batches. Individual rows still have <strong style={{ color: '#1565c0' }}>Fill Schd.</strong>
-                </Typography>
-              </Box>
-            )}
-
-            {fullDaysCount > 0 && (
-              <Box sx={{ px: 2.5, py: 1.25, bgcolor: T.accentFaint, borderTop: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 0 }}>
-                <button onClick={() => setAuthDialogOpen(true)} disabled={loading}
-                  style={{ background: loading ? T.accentFaint : T.accent, border: `1px solid ${loading ? T.accentBorder : T.accent}`, borderRadius: '6px', padding: '5px 12px', cursor: loading ? 'not-allowed' : 'pointer', color: loading ? T.accentMid : '#fff', display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.72rem', fontWeight: 700, fontFamily: T.font, transition: 'all 0.15s', opacity: loading ? 0.65 : 1 }}
-                  onMouseEnter={(e) => { if (!loading) e.currentTarget.style.backgroundColor = T.accentDark; }}
-                  onMouseLeave={(e) => { if (!loading) e.currentTarget.style.backgroundColor = T.accent; }}
-                >
-                  <SaveAs sx={{ fontSize: 13 }} />
-                  Save Changes
-                </button>
-              </Box>
+              <SaveBar
+                summary={`${fullDaysCount} ${fullDaysCount === 1 ? 'day' : 'days'}`}
+                unsaved={fullUnsaved}
+                onDiscard={handleDiscardChanges}
+                onSave={() => setAuthDialogOpen(true)}
+                disabled={loading}
+              />
             )}
           </Box>
         )}
@@ -3061,11 +3220,19 @@ const AttendanceSearch = ({
             setRemarksDialogOpen(false);
             setPendingAutoFill(null);
             setPendingAutoFillBulkCount(0);
+            setActiveRowKey(null);
           }}
           onConfirm={handleAutoFillConfirm}
           date={pendingAutoFillDate}
           isNew={pendingIsNew}
           bulkCount={pendingAutoFillBulkCount}
+        />
+
+        <AttendanceLeaveFill
+          target={leaveFillTarget}
+          onClose={() => { setLeaveFillTarget(null); setActiveRowKey(null); }}
+          onFilled={handleLeaveFilled}
+          onVoided={handleLeaveFillVoided}
         />
 
         <AuthorizationDialog
@@ -3079,14 +3246,11 @@ const AttendanceSearch = ({
           isFullMonthTab={activeTab === 'fullMonth'}
         />
 
-        <Snackbar open={snackbar.open} autoHideDuration={6000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
+        <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
           <Alert onClose={handleCloseSnackbar} severity={snackbar.severity} variant="filled"
             sx={{ width: '100%', fontWeight: 600, fontFamily: T.font, backgroundColor: snackbar.severity === 'success' ? '#4caf50' : undefined, color: snackbar.severity === 'success' ? '#ffffff' : undefined, '& .MuiAlert-icon': { color: snackbar.severity === 'success' ? '#ffffff' : undefined } }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <span>{snackbar.message}</span>
-              {snackbar.open && snackbarCountdown > 0 && (
-                <Chip label={`${snackbarCountdown}s`} size="small" sx={{ backgroundColor: snackbar.severity === 'success' ? 'rgba(255,255,255,0.3)' : undefined, color: snackbar.severity === 'success' ? '#ffffff' : undefined, fontWeight: 700, fontFamily: T.font }} />
-              )}
             </Box>
           </Alert>
         </Snackbar>
@@ -3140,13 +3304,17 @@ const AttendanceSearch = ({
                 </Box>
               </Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
-                <HeaderActionBtn
-                  variant="outlined"
-                  icon={<Refresh sx={{ fontSize: 15 }} />}
-                  label="Refresh"
-                  onClick={handleRefresh}
-                  disabled={!personID || !startDate || !endDate}
-                />
+                <Tooltip title="Reload from the server">
+                  <span>
+                    <IconButton
+                      onClick={handleRefresh}
+                      disabled={!personID || !startDate || !endDate}
+                      sx={iconBtnSx}
+                    >
+                      <Refresh sx={{ fontSize: 18 }} />
+                    </IconButton>
+                  </span>
+                </Tooltip>
                 {typeof onClose === 'function' && (
                   <Tooltip title="Close panel">
                     <IconButton
@@ -3156,6 +3324,7 @@ const AttendanceSearch = ({
                         color: '#fff',
                         bgcolor: T.accent,
                         width: 34,
+                        borderRadius: '10px',
                         height: 34,
                         border: `1px solid ${T.accentDark}`,
                         boxShadow: `0 2px 6px ${alpha(T.accent, 0.35)}`,
@@ -3188,18 +3357,19 @@ const AttendanceSearch = ({
             >
               <Box sx={{ position: 'absolute', top: -50, right: -50, width: 200, height: 200, borderRadius: '50%', background: 'radial-gradient(circle,rgba(109,35,35,0.10) 0%,transparent 70%)' }} />
               <Box sx={{ position: 'absolute', bottom: -30, left: '30%', width: 150, height: 150, borderRadius: '50%', background: 'radial-gradient(circle,rgba(109,35,35,0.07) 0%,transparent 70%)' }} />
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5, position: 'relative', zIndex: 1, minWidth: 0 }}>
-                <Edit sx={{ fontSize: 30, color: T.accent, flexShrink: 0 }} />
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, position: 'relative', zIndex: 1, minWidth: 0 }}>
+                <Edit sx={{ fontSize: 32, color: T.accent, flexShrink: 0 }} />
                 <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontSize: '1.2rem', fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.25, fontFamily: T.font }}>
-                    Attendance Management
+                  <Typography sx={{ fontSize: '1.25rem', fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.3, fontFamily: T.font }}>
+                    Attendance Modification
                   </Typography>
-                  <Typography sx={{ fontSize: '0.78rem', color: T.accentMid, fontWeight: 600, fontFamily: T.font }}>
-                    Admin Portal · Review and manage attendance records
+                  <Typography sx={{ fontSize: '0.82rem', color: T.accentMid, fontWeight: 700, opacity: 0.9, fontFamily: T.font }}>
+                    Administrative Panel - Correct times, fill schedules and file leave
                   </Typography>
                 </Box>
               </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, position: 'relative', zIndex: 1, flexShrink: 0 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, position: 'relative', zIndex: 1, flexShrink: 0 }}>
+                <Box sx={workflowNavSx}>
                 <AttendanceWorkflowNav
                   inline
                   prevStep={prevStep}
@@ -3207,19 +3377,27 @@ const AttendanceSearch = ({
                   onPrevious={goPrevious}
                   onNext={goNext}
                 />
-                <HeaderActionBtn
-                  variant="outlined"
-                  icon={<EditCalendarIcon sx={{ fontSize: 15 }} />}
-                  label="Adjustment Report"
+                </Box>
+                <AccentButton
+                  variant="contained"
+                  size="small"
+                  startIcon={<EditCalendarIcon sx={{ fontSize: '14px !important' }} />}
                   onClick={() => navigate('/attendance-adjustment-reports')}
-                />
-                <HeaderActionBtn
-                  variant="outlined"
-                  icon={<Refresh sx={{ fontSize: 15 }} />}
-                  label="Refresh"
-                  onClick={handleRefresh}
-                  disabled={!personID || !startDate || !endDate}
-                />
+                  sx={accentContainedSx}
+                >
+                  Adjustment Report
+                </AccentButton>
+                <Tooltip title="Reload from the server">
+                  <span>
+                    <IconButton
+                      onClick={handleRefresh}
+                      disabled={!personID || !startDate || !endDate}
+                      sx={iconBtnSx}
+                    >
+                      <Refresh sx={{ fontSize: 18 }} />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               </Box>
             </Box>
           </SectionCard>

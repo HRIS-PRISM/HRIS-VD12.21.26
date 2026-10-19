@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../utils/auditOutput';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
@@ -579,6 +580,7 @@ const Reports = () => {
       const fileName = `HRIS_Report_${monthNames[period.month - 1]}_${period.year}.pdf`;
       
       pdf.save(fileName);
+      logDownloadAudit({ module: 'Reports', item: `HRIS Report (${monthNames[period.month - 1]} ${period.year})`, format: 'PDF', fileName });
 
       setToast({
         message: 'PDF report downloaded successfully!',

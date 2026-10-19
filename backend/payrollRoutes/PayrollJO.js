@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 // =========================
 // CRUD ROUTES
@@ -67,7 +68,8 @@ router.get('/payroll-jo', authenticateToken, requireAdmin, (req, res) => {
     oar.overallRenderedOfficialTime,
     oar.overallRenderedOfficialTimeTardiness AS hms,
     COALESCE(rt.sss, '0') AS sssContribution,
-    COALESCE(rt.pagibig, '0') AS pagibigContribution
+    COALESCE(rt.pagibig, '0') AS pagibigContribution,
+    COALESCE(ph.PhilHealthContribution, 0) AS philhealthContribution
   FROM payroll_processing p
   LEFT JOIN person_table pt ON TRIM(pt.agencyEmployeeNum) REGEXP '^[0-9]+$' AND TRIM(pt.agencyEmployeeNum) = p.employeeNumber
   LEFT JOIN (
@@ -92,6 +94,13 @@ router.get('/payroll-jo', authenticateToken, requireAdmin, (req, res) => {
     AND oar.endDate = p.endDate
   LEFT JOIN remittance_table rt 
     ON TRIM(rt.employeeNumber) REGEXP '^[0-9]+$' AND CAST(TRIM(rt.employeeNumber) AS UNSIGNED) = p.employeeNumber
+  -- Latest PhilHealth contribution, same source as the regular payroll.
+  LEFT JOIN (
+    SELECT employeeNumber, MAX(id) AS max_id
+    FROM philhealth
+    GROUP BY employeeNumber
+  ) ph_max ON ph_max.employeeNumber = p.employeeNumber
+  LEFT JOIN philhealth ph ON ph.employeeNumber = p.employeeNumber AND ph.id = ph_max.max_id
   WHERE p.rh IS NOT NULL AND p.rh != ""
   ORDER BY p.dateCreated DESC
 `;
@@ -341,12 +350,50 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
       });
     }
 
+    // Attendance Summary's "Send to Payroll JO" sends source: 'attendance-summary'
+    const fromSummary = req.body?.source === 'attendance-summary';
+    const periodText = startDate
+      ? new Date(`${String(startDate).slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'long', year: 'numeric', timeZone: 'UTC',
+      })
+      : 'this period';
     logAudit(
       req.user,
-      'insert',
+      fromSummary ? 'Sent to Job Order Payroll' : 'Added to Job Order Payroll',
       'Payroll Processing (JO)',
       result.insertId,
-      employeeNumber
+      employeeNumber,
+      auditDiff('create', null, {
+        startDate,
+        endDate,
+        h: h || 0,
+        m: m || 0,
+        s: s || 0,
+        rh: Number(rh) || 0,
+        rm: rm || null,
+        rs: rs || null,
+        department: department || null,
+      }, {
+        labels: {
+          startDate: 'Period start',
+          endDate: 'Period end',
+          h: 'Tardiness (hours)',
+          m: 'Tardiness (minutes)',
+          s: 'Tardiness (seconds)',
+          rh: 'Rendered (hours)',
+          rm: 'Rendered (minutes)',
+          rs: 'Rendered (seconds)',
+          department: 'Department',
+        },
+        extra: {
+          description: fromSummary
+            ? `Sent the ${periodText} attendance summary to Job Order Payroll`
+            : `Added the ${periodText} Job Order payroll entry`,
+          ...(fromSummary ? { audit_source: 'Attendance Summary' } : {}),
+          period_start: startDate || null,
+          period_end: endDate || null,
+        },
+      }),
     );
 
     notifyPayrollChanged('created', {
@@ -371,8 +418,9 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
 });
 
 // UPDATE JO payroll record
-router.put('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_processing', id);
   const {
     employeeNumber,
     name,
@@ -424,7 +472,10 @@ router.put('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
       if (result.affectedRows === 0)
         return res.status(404).json({ message: 'Payroll record not found' });
 
-      logAudit(req.user, 'Update', 'payroll_processing_jo', id, employeeNumber);
+      logAudit(req.user, 'Update', 'payroll_processing_jo', id, employeeNumber,
+        auditDiff('update', before, {
+          employeeNumber, name, startDate, endDate, h, m, s, rh, rm, rs, grossSalary, netSalary,
+        }));
       notifyPayrollChanged('updated', {
         module: 'payroll-jo',
         id,
@@ -436,8 +487,9 @@ router.put('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
 });
 
 // DELETE JO payroll record
-router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_processing', id);
   const sql = `DELETE FROM payroll_processing WHERE id = ?`;
 
   db.query(sql, [id], (err, result) => {
@@ -449,7 +501,8 @@ router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => 
     if (result.affectedRows === 0)
       return res.status(404).json({ message: 'Payroll record not found' });
 
-    logAudit(req.user, 'Delete', 'payroll_processing_jo', id, null);
+    logAudit(req.user, 'Delete', 'payroll_processing_jo', id, before?.employeeNumber || null,
+      auditDiff('delete', before, null));
     notifyPayrollChanged('deleted', { module: 'payroll-jo', id });
     res.json({ message: 'JO payroll record deleted successfully' });
   });
@@ -465,7 +518,7 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
   }
 
   // First, check if remittance record exists for this employee
-  const checkSql = `SELECT id FROM remittance_table WHERE employeeNumber = ?`;
+  const checkSql = `SELECT id, sss, pagibig FROM remittance_table WHERE employeeNumber = ?`;
   
   db.query(checkSql, [employeeNumber], (err, result) => {
     if (err) {
@@ -488,7 +541,8 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
             logAudit(req.user, 'Insert Failed', 'remittance_table', null, employeeNumber);
             return res.status(500).json({ message: 'Error creating remittance record' });
           }
-          logAudit(req.user, 'Create', 'remittance_table', insertResult.insertId, employeeNumber);
+          logAudit(req.user, 'Create', 'remittance_table', insertResult.insertId, employeeNumber,
+            auditDiff('create', null, { sss: sssContribution || 0, pagibig: pagibigContribution || 0 }));
           notifyPayrollChanged('updated', {
             module: 'remittance',
             employeeNumber,
@@ -512,7 +566,8 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
             logAudit(req.user, 'Update Failed', 'remittance_table', result[0].id, employeeNumber);
             return res.status(500).json({ message: 'Error updating remittance record' });
           }
-          logAudit(req.user, 'Update', 'remittance_table', result[0].id, employeeNumber);
+          logAudit(req.user, 'Update', 'remittance_table', result[0].id, employeeNumber,
+            auditDiff('update', result[0], { sss: sssContribution || 0, pagibig: pagibigContribution || 0 }));
           notifyPayrollChanged('updated', {
             module: 'remittance',
             employeeNumber,
@@ -528,19 +583,12 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
 // GET official time schedule with smart day formatting
 router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdmin('employeeNumber'), (req, res) => {
   const { employeeNumber } = req.params;
-  // Optional payroll period (YYYY-MM-DD) — picks the schedule block covering it.
-  const periodStart = /^\d{4}-\d{2}-\d{2}/.test(String(req.query.start || '')) ? String(req.query.start).slice(0, 10) : null;
-  const periodEnd = /^\d{4}-\d{2}-\d{2}/.test(String(req.query.end || '')) ? String(req.query.end).slice(0, 10) : null;
 
   const sql = `
-    SELECT
+    SELECT 
       day,
       officialTimeIN,
-      officialTimeOUT,
-      officialBreaktimeIN,
-      officialBreaktimeOUT,
-      startDate,
-      endDate
+      officialTimeOUT
     FROM officialtime
     WHERE employeeID = ?
       AND officialTimeIN IS NOT NULL 
@@ -553,26 +601,11 @@ router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdm
       FIELD(day, 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
   `;
 
-  db.query(sql, [employeeNumber], (err, allRows) => {
+  db.query(sql, [employeeNumber], (err, result) => {
     if (err) {
       console.error('Error fetching official time:', err);
       return res.status(500).json({ message: 'Error fetching official time' });
     }
-
-    // An employee can have several schedule blocks (one per date range). Use the
-    // block overlapping the payroll period (latest start wins); otherwise the latest block.
-    const blockKey = (r) => `${r.startDate || ''}|${r.endDate || ''}`;
-    const blocks = [...new Set(allRows.map(blockKey))]
-      .map((key) => {
-        const [start, end] = key.split('|');
-        return { key, start, end };
-      })
-      .sort((a, b) => String(b.start).localeCompare(String(a.start)));
-    const overlapping = periodStart && periodEnd
-      ? blocks.find((b) => (!b.start || b.start <= periodEnd) && (!b.end || b.end >= periodStart))
-      : null;
-    const chosen = overlapping || blocks[0];
-    const result = chosen ? allRows.filter((r) => blockKey(r) === chosen.key) : [];
 
     if (result.length === 0) {
       return res.json({
@@ -580,39 +613,10 @@ router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdm
         daysCovered: '—',
         numberOfDays: 0,
         timeRange: '—',
-        dailyHours: null,
-        hoursByDay: {},
       });
     }
 
-    // "hh:mm:ss AM" → minutes after midnight; hour "00" is the blank placeholder.
-    const toMinutes = (value) => {
-      const m = String(value || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i);
-      if (!m || Number(m[1]) === 0) return null;
-      const h = Number(m[1]) % 12 + (m[3].toUpperCase() === 'PM' ? 12 : 0);
-      return h * 60 + Number(m[2]);
-    };
-    // Hours per day = (time out − time in) − the part of the break inside that span.
-    const hoursByDay = {};
-    for (const r of result) {
-      const tin = toMinutes(r.officialTimeIN);
-      const tout = toMinutes(r.officialTimeOUT);
-      if (tin == null || tout == null || tout <= tin) continue;
-      const bin = toMinutes(r.officialBreaktimeIN);
-      const bout = toMinutes(r.officialBreaktimeOUT);
-      const breakMin = bin != null && bout != null && bout > bin
-        ? Math.max(0, Math.min(bout, tout) - Math.max(bin, tin))
-        : 0;
-      hoursByDay[r.day] = Math.round(((tout - tin - breakMin) / 60) * 100) / 100;
-    }
-    // Most common daily hours (ties → the longer day) is the length of one "day".
-    const freq = {};
-    Object.values(hoursByDay).forEach((h) => { freq[h] = (freq[h] || 0) + 1; });
-    const dailyHours = Object.keys(freq).length
-      ? Number(Object.keys(freq).sort((a, b) => freq[b] - freq[a] || b - a)[0])
-      : null;
-
-    const days = [...new Set(result.map((row) => row.day))];
+    const days = result.map((row) => row.day);
     const dayAbbreviations = {
       Monday: 'M',
       Tuesday: 'T',
@@ -675,12 +679,6 @@ router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdm
       timeRange: timeRange,
       officialTimeIN: timeIN,
       officialTimeOUT: timeOUT,
-      breakTimeIN: result[0].officialBreaktimeIN || null,
-      breakTimeOUT: result[0].officialBreaktimeOUT || null,
-      dailyHours,
-      hoursByDay,
-      scheduleStart: chosen.start || null,
-      scheduleEnd: chosen.end || null,
     });
   });
 });
@@ -697,7 +695,7 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
   const insertQuery = `
     INSERT INTO payroll_processed (
       employeeNumber, department, startDate, endDate, name, position,
-      grossSalary, h, m, s, netSalary, sss, rh, abs
+      grossSalary, h, m, s, netSalary, sss, rh, abs, pagibigFundCont, PhilHealthContribution
     ) VALUES ?
   `;
 
@@ -717,6 +715,8 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
     row.sssContribution || row.sss || 0, // Support both field names
     row.rh || 0,
     row.abs || 0,
+    row.pagibigContribution || 0,
+    row.philhealthContribution || 0,
   ]);
 
   db.query(insertQuery, [values], (err, result) => {
@@ -754,7 +754,16 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
       'create',
       'payroll_processed',
       result.insertId,
-      employeeNumbers
+      employeeNumbers,
+      {
+        operation: 'create',
+        changes: payrollData.map((row) => ({
+          field: String(row.employeeNumber || ''),
+          label: `${row.name || 'Employee'} (#${row.employeeNumber || '—'}) · ${row.startDate || ''} – ${row.endDate || ''}`,
+          old: null,
+          new: `Gross ${row.grossAmount || row.grossSalary || 0} · Net ${row.netSalary || 0}`,
+        })),
+      },
     );
 
     // Update status in payroll_processing to 1 (processed)
@@ -799,7 +808,18 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
         'status_update',
         'payroll_processing',
         result.insertId,
-        employeeNumbers
+        employeeNumbers,
+        {
+          operation: 'update',
+          changes: [
+            {
+              field: 'status',
+              label: `Status (${updateResult.affectedRows} payroll row(s))`,
+              old: 'Pending',
+              new: 'Processed',
+            },
+          ],
+        },
       );
 
       notifyPayrollChanged('finalized', {

@@ -532,7 +532,7 @@ export const componentMapping = {
     icon: SupervisedUserCircle,
   },
   'daily-time-record-supervisor': {
-    componentPath: 'components/ATTENDANCE/DailyTimeRecordSupervisor.jsx',
+    componentPath: 'components/ATTENDANCE/DailyTimeRecordOverall.jsx', // variant="supervisor"
     routePath: '/daily-time-record-supervisor',
     componentName: 'DailyTimeRecordSupervisor',
     description: 'Daily Time Record - Supervisor',

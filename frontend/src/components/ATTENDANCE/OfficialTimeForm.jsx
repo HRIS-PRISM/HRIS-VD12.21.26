@@ -1,8 +1,7 @@
 import API_BASE_URL from "../../apiConfig";
+import UploadDiscrepancyDialog from "./UploadDiscrepancyDialog";
+import { collectUploadDiscrepancies } from "../../utils/officialTimeUploadDiscrepancies";
 import {
-  logOfficialTimeAdd,
-  logOfficialTimeDelete,
-  logOfficialTimeEdit,
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
 import React, {
@@ -41,7 +40,6 @@ import {
   Card,
   Grid,
   InputAdornment,
-  Avatar,
   Tooltip,
   Chip,
   Fade,
@@ -53,8 +51,6 @@ import {
   Select,
   MenuItem,
   Popover,
-  List,
-  ListItem,
 } from "@mui/material";
 import { TablePagination } from "@mui/material";
 import { alpha } from "@mui/material/styles";
@@ -75,9 +71,8 @@ import {
   ArrowForward,
   CalendarToday,
   RadioButtonUnchecked,
-  ExpandMore,
-  ExpandLess,
   Circle,
+  InfoOutlined,
 } from "@mui/icons-material";
 
 import LoadingOverlay from "../LoadingOverlay";
@@ -89,17 +84,31 @@ import AccessDenied from "../AccessDenied";
 import CircularProgress from "@mui/material/CircularProgress";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import AttendanceEmployeeSearchField from "./AttendanceEmployeeSearchField";
+import {
+  ATTENDANCE_COMPACT_PAGE_SX,
+  AttendanceFilterHeader,
+  AttendanceEmployeeSearchSection,
+  AttendanceFilterSectionLabel,
+  AttendanceFilterSummaryBox,
+  filterPanelScrollSx,
+} from "./attendanceFilterLayout";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THEME TOKENS
 // ─────────────────────────────────────────────────────────────────────────────
+// Same values as the other Attendance modules (AttendanceState / AttendanceDevice /
+// AttendanceModification / attendanceFilterLayout's FILTER_T).
 const T = {
   accent: "#6d2323",
   accentDark: "#5a1d1d",
   accentMid: "#8B4545",
   accentFaint: "rgba(109,35,35,0.06)",
+  accentSoft: "rgba(109,35,35,0.10)",
   accentBorder: "rgba(109,35,35,0.14)",
   accentHover: "rgba(109,35,35,0.10)",
+  headerGrad: "linear-gradient(180deg, #6d2323 0%, #5a1d1d 100%)",
+  pageHeaderBg: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)",
   rowOdd: "rgba(109,35,35,0.025)",
   rowHover: "rgba(109,35,35,0.055)",
   text: "#1a1a1a",
@@ -107,6 +116,27 @@ const T = {
   faint: "#a0a0a0",
   surface: "#ffffff",
   divider: "rgba(0,0,0,0.08)",
+  hairline: "rgba(0,0,0,0.09)",
+  canvas: "#fbf6f6",
+  ring: "0 0 0 3px rgba(109,35,35,0.12)",
+  lift: "0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)",
+  pop: "0 12px 32px rgba(109,35,35,0.16)",
+};
+
+// Primary (filled) button — same as the "Fetch Records" button in AttendanceDevice / AttendanceState.
+const primaryBtnSx = {
+  bgcolor: T.accent, color: "#fff", borderRadius: "6px",
+  textTransform: "none", fontWeight: 600, fontSize: "0.74rem",
+  boxShadow: `0 2px 8px ${alpha("#6d2323", 0.28)}`,
+  "&:hover": { bgcolor: T.accentDark },
+  "&.Mui-disabled": { bgcolor: alpha("#6d2323", 0.35), color: "#fff" },
+};
+
+// Secondary (outlined) button — same as AttendanceWorkflowNav's "Back".
+const secondaryBtnSx = {
+  borderRadius: "8px", textTransform: "none", fontWeight: 700, fontSize: "0.74rem",
+  color: T.accent, borderColor: T.accentBorder, bgcolor: "#fff",
+  "&:hover": { borderColor: T.accent, bgcolor: alpha("#6d2323", 0.06) },
 };
 
 // #H: fallback color when an employment type has no colorHex assigned
@@ -114,15 +144,6 @@ const DEFAULT_CATEGORY_COLOR = "#757575";
 
 // [NEW #K] Palette for day-pattern presets — mirrors the concept prototype
 const PATTERN_COLORS = ["#6d2323", "#2e6b4f", "#1d5b8b", "#8a5a1d", "#6a1f8a", "#0d7a7a", "#a3781d"];
-
-// Outlined accent button for the pattern shortcuts (Save a pattern / Manage).
-const patternButtonSx = {
-  height: 40, flexShrink: 0, px: 1.75, borderRadius: "8px",
-  textTransform: "none", fontWeight: 700, fontSize: "0.8rem",
-  color: T.accent, borderColor: alpha(T.accent, 0.45), bgcolor: "#fff",
-  "&:hover": { borderColor: T.accent, bgcolor: T.accentFaint },
-  "&.Mui-disabled": { color: T.faint, borderColor: T.accentBorder },
-};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SHIMMER
@@ -251,62 +272,158 @@ const OfficialTimeWireframe = () => (
 // ─────────────────────────────────────────────────────────────────────────────
 // STYLED COMPONENTS
 // ─────────────────────────────────────────────────────────────────────────────
+// Card shell — same radius/shadow/border as the other Attendance modules.
 const SectionCard = styled(Card)({
   borderRadius: 12,
-  boxShadow: "0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)",
-  border: "0.5px solid rgba(0,0,0,0.09)",
+  boxShadow: T.lift,
+  border: `0.5px solid ${T.hairline}`,
   overflow: "hidden",
-  background: "#fff",
+  background: T.surface,
   transition: "none",
 });
 
-const PanelHeader = ({ icon: Icon, title, rightContent }) => (
-  <Box
-    sx={{
-      px: 2.5,
-      py: 1.5,
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      borderBottom: `1px solid ${T.divider}`,
-      bgcolor: T.accentFaint,
-    }}
-  >
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-      {Icon && <Icon sx={{ fontSize: 15, color: T.accent }} />}
-      <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: T.accent }}>
-        {title}
-      </Typography>
-    </Box>
-    {rightContent}
+/** Small rounded icon tile, as in the Attendance main-panel toolbars. */
+const IconTile = ({ children, size = 28, sx = {} }) => (
+  <Box sx={{
+    width: size, height: size, borderRadius: "8px", flexShrink: 0,
+    display: "flex", alignItems: "center", justifyContent: "center",
+    bgcolor: T.accentSoft, color: T.accent, ...sx,
+  }}>
+    {children}
   </Box>
 );
 
+/** Main-panel toolbar header — matches "Attendance Summaries" / "Attendance States". */
+const PanelHeader = ({ icon: Icon, title, hint, rightContent }) => (
+  <Box
+    sx={{
+      px: 2.5,
+      py: 1.75,
+      display: "flex",
+      alignItems: "center",
+      gap: 1.5,
+      borderBottom: `1px solid ${T.divider}`,
+      bgcolor: T.accentFaint,
+      flexShrink: 0,
+    }}
+  >
+    {Icon && <IconTile><Icon sx={{ fontSize: 16 }} /></IconTile>}
+    <Box sx={{ minWidth: 0, flex: 1, display: "flex", alignItems: "baseline", gap: 1.25 }}>
+      <Typography sx={{ fontSize: "0.9rem", fontWeight: 800, color: T.text, letterSpacing: "-0.005em", flexShrink: 0 }} noWrap>
+        {title}
+      </Typography>
+      {hint && <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontWeight: 600, minWidth: 0 }} noWrap>{hint}</Typography>}
+    </Box>
+    {rightContent && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>{rightContent}</Box>}
+  </Box>
+);
+
+/** "STEP n" badge row — same look as the STEP 2 badge in attendanceFilterLayout. */
+const StepLabel = ({ n, children, action = null }) => (
+  <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.75, mb: 0.85 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+      <Box sx={{
+        px: 0.75, py: 0.2, borderRadius: "5px", flexShrink: 0,
+        bgcolor: alpha(T.accent, 0.12), color: T.accent,
+        fontSize: "0.58rem", fontWeight: 800, letterSpacing: "0.06em",
+      }}>
+        STEP {n}
+      </Box>
+      <Typography sx={{ fontSize: "0.64rem", color: T.muted, fontWeight: 600, lineHeight: 1.3 }}>{children}</Typography>
+    </Box>
+    {action}
+  </Box>
+);
+
+const dropdownScrollbarSx = {
+  "&::-webkit-scrollbar": { width: 6 },
+  "&::-webkit-scrollbar-thumb": { bgcolor: "rgba(109,35,35,0.22)", borderRadius: 3 },
+  "&::-webkit-scrollbar-thumb:hover": { bgcolor: "rgba(109,35,35,0.4)" },
+  "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
+};
+
+// Small "i" icon that holds help text in a tooltip instead of inline notes.
+const HelpTip = ({ title }) => (
+  <Tooltip title={title} placement="top" arrow>
+    <InfoOutlined sx={{ fontSize: 17, color: T.faint, cursor: "help", "&:hover": { color: T.accent } }} />
+  </Tooltip>
+);
+
+// Compact Excel picker: "Choose file" → removable file chip, plus Validate.
+const ExcelUploadControls = ({ inputId, file, onFileChange, onValidate, validating, disabled, validateDisabled }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+    <input
+      type="file" accept=".xlsx,.xls" id={inputId} style={{ display: "none" }}
+      disabled={disabled}
+      onChange={(e) => { onFileChange(e.target.files[0] || null); e.target.value = ""; }}
+    />
+    {file ? (
+      <Chip
+        icon={<UploadFile sx={{ fontSize: "15px !important" }} />}
+        label={file.name}
+        onDelete={() => onFileChange(null)}
+        size="small"
+        sx={{
+          maxWidth: 190, height: 30, fontSize: "0.74rem", fontWeight: 600, borderRadius: "8px",
+          bgcolor: T.accentFaint, color: T.accent, border: `1px solid ${T.accentBorder}`,
+          "& .MuiChip-icon": { color: T.accent },
+          "& .MuiChip-deleteIcon": { color: alpha(T.accent, 0.5), "&:hover": { color: T.accent } },
+        }}
+      />
+    ) : (
+      <label htmlFor={inputId}>
+        <Button variant="outlined" component="span" size="small" disabled={disabled} startIcon={<CloudUploadIcon />} sx={{ ...secondaryBtnSx, height: 30 }}>
+          Choose file
+        </Button>
+      </label>
+    )}
+    <Button
+      variant="contained" size="small" disableElevation
+      onClick={onValidate}
+      disabled={!file || validateDisabled || disabled}
+      startIcon={validating ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <SearchIcon />}
+      sx={{ ...primaryBtnSx, height: 30, ml: "auto", px: 1.75 }}
+    >
+      {validating ? "Validating…" : "Validate"}
+    </Button>
+  </Box>
+);
+
+// Same input look as AttendanceSummary's compactFieldSx.
 const ModernTextField = styled(TextField)(() => ({
   "& .MuiOutlinedInput-root": {
     borderRadius: 8,
+    fontSize: "0.8rem",
     backgroundColor: "#fff",
-    transition: "border-color 0.18s",
-    "&:hover fieldset": { borderColor: T.accent },
-    "&.Mui-focused fieldset": { borderColor: T.accent },
+    transition: "border-color 0.18s ease, box-shadow 0.18s ease",
+    "& fieldset": { borderColor: T.accentBorder, transition: "border-color 0.18s ease" },
+    "&:hover fieldset": { borderColor: "rgba(109,35,35,0.28)" },
+    "&.Mui-focused fieldset": { borderColor: T.accent, borderWidth: 1.5, boxShadow: "0 0 0 3px rgba(109,35,35,0.10)" },
   },
   "& label.Mui-focused": { color: T.accent },
-  "& .MuiInputLabel-root": { fontWeight: 500 },
+  "& .MuiInputLabel-root": { fontWeight: 500, fontSize: "0.8rem" },
 }));
+
+// Same as AttendanceSummary's compactFieldSx, for raw TextFields in the sidebar.
+const compactFieldSx = {
+  "& .MuiOutlinedInput-root": {
+    borderRadius: "8px", fontSize: "0.78rem", bgcolor: "#fff",
+    transition: "border-color 0.18s ease, box-shadow 0.18s ease",
+    "& fieldset": { borderColor: T.accentBorder, transition: "border-color 0.18s ease" },
+    "&:hover fieldset": { borderColor: "rgba(109,35,35,0.28)" },
+    "&.Mui-focused fieldset": { borderColor: T.accent, borderWidth: "1.5px", boxShadow: "0 0 0 3px rgba(109,35,35,0.10)" },
+  },
+  "& .MuiOutlinedInput-input": { py: "7px", px: 1.25 },
+};
 
 const PremiumTableContainer = styled(TableContainer)(() => ({
   borderRadius: 10,
   overflow: "auto",
   boxShadow: "none",
-  border: `1px solid ${T.accentBorder}`,
+  border: `1px solid ${T.divider}`,
   maxHeight: "500px",
-  "&::-webkit-scrollbar": { width: "6px", height: "6px" },
-  "&::-webkit-scrollbar-track": { background: T.accentFaint, borderRadius: "4px" },
-  "&::-webkit-scrollbar-thumb": {
-    background: alpha(T.accent, 0.4),
-    borderRadius: "4px",
-    "&:hover": { background: alpha(T.accent, 0.6) },
-  },
+  ...dropdownScrollbarSx,
+  "&::-webkit-scrollbar": { width: 6, height: 6 },
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -321,10 +438,10 @@ const StatusBadge = ({ active }) => (
       gap: 0.5,
       px: 1,
       py: 0.3,
-      borderRadius: "9px",
+      borderRadius: "8px",
       fontSize: "0.72rem",
-      fontWeight: 600,
-      border: "0.5px solid",
+      fontWeight: 700,
+      border: "1px solid",
       ...(active
         ? { bgcolor: "rgba(46,125,50,0.08)", color: "#2e7d32", borderColor: "rgba(46,125,50,0.3)" }
         : { bgcolor: "rgba(237,108,2,0.08)", color: "#b45309", borderColor: "rgba(237,108,2,0.3)" }),
@@ -386,241 +503,44 @@ const SCHEDULE_TABS = [
 ];
 
 const ScheduleTabBar = ({ activeTab, setTab }) => (
-  <Box
-    sx={{
-      display: "flex",
-      border: `1px solid ${T.accentBorder}`,
-      borderRadius: 1,
-      overflow: "hidden",
-      flex: 1,
-      minWidth: 280,
-    }}
-  >
-    {SCHEDULE_TABS.map(({ key, label }, i, arr) => (
-      <Button
-        key={key}
-        onClick={() => setTab(key)}
-        disableElevation
-        fullWidth
-        sx={{
-          borderRadius: 0,
-          textTransform: "none",
-          fontWeight: activeTab === key ? 700 : 400,
-          fontSize: "0.82rem",
-          py: 0.9,
-          bgcolor: activeTab === key ? T.accent : "#fff",
-          color: activeTab === key ? "#fff" : "#444",
-          borderRight: i < arr.length - 1 ? `1px solid ${T.accentBorder}` : "none",
-          "&:hover": { bgcolor: activeTab === key ? T.accentDark : T.accentFaint },
-        }}
-      >
-        {label}
-      </Button>
-    ))}
+  // Same pills as AttendanceFilterToggleRow, sized for a panel toolbar.
+  <Box sx={{ display: "flex", gap: "4px", flex: 1, minWidth: 280 }}>
+    {SCHEDULE_TABS.map(({ key, label }) => {
+      const active = activeTab === key;
+      return (
+        <Button
+          key={key}
+          onClick={() => setTab(key)}
+          disableElevation
+          fullWidth
+          sx={{
+            borderRadius: "6px",
+            textTransform: "none",
+            fontWeight: active ? 700 : 500,
+            fontSize: "0.76rem",
+            py: 0.6,
+            border: `1px solid ${active ? T.accent : T.accentBorder}`,
+            bgcolor: active ? T.accent : "#fff",
+            color: active ? "#fff" : T.text,
+            transition: "all 0.14s ease",
+            "&:hover": active ? { bgcolor: T.accentDark } : { bgcolor: T.accentFaint, borderColor: T.accent },
+          }}
+        >
+          {label}
+        </Button>
+      );
+    })}
   </Box>
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// EMPLOYEE AUTOCOMPLETE — debounced, lazy load, mirrors Children.jsx
+// EMPLOYEE NAME HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
-const EmployeeSearchField = ({ onSelect, selectedEmployee, onClear, disabled = false }) => {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [open, setOpen] = useState(false);
-  const debounceRef = useRef(null);
-  const dropdownRef = useRef(null);
-  const inputRef = useRef(null);
+// Collapse whitespace so a blank name ("   " from empty name parts) reads as empty.
+const cleanName = (v) => String(v || "").replace(/\s+/g, " ").trim();
+// "Surname, First Middle" like the other employee pickers.
+const employeeLabel = (e) => e?.surnameFirst || e?.name || "";
 
-  useEffect(() => {
-    const handler = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
-
-  useEffect(() => {
-    if (!selectedEmployee) setQuery("");
-    else setQuery(selectedEmployee.name || "");
-  }, [selectedEmployee]);
-
-  const fetchAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const r = await axios.get(`${API_BASE_URL}/Remittance/employees/department/search`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-      setResults(r.data || []);
-    } catch {
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const fetchByQuery = useCallback(async (q) => {
-    setLoading(true);
-    try {
-      const r = await axios.get(
-        `${API_BASE_URL}/Remittance/employees/department/search?q=${encodeURIComponent(q)}`,
-        { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } },
-      );
-      setResults(r.data || []);
-    } catch {
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const handleInputChange = (e) => {
-    const val = e.target.value;
-    setQuery(val);
-    setOpen(true);
-    if (selectedEmployee) onClear();
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      if (val.trim().length === 0) fetchAll();
-      else if (val.trim().length >= 2) fetchByQuery(val.trim());
-      else setResults([]);
-    }, 300);
-  };
-
-  const handleFocus = () => {
-    setOpen(true);
-    if (!results.length && !loading) {
-      query.trim().length >= 2 ? fetchByQuery(query.trim()) : fetchAll();
-    }
-  };
-
-  const handleSelect = (emp) => {
-    setQuery(emp.name || "");
-    setOpen(false);
-    onSelect(emp);
-  };
-
-  const handleClear = () => {
-    setQuery("");
-    setResults([]);
-    onClear();
-    setOpen(false);
-    inputRef.current?.focus();
-  };
-
-  return (
-    <Box sx={{ position: "relative", width: "100%" }} ref={dropdownRef}>
-      <ModernTextField
-        inputRef={inputRef}
-        fullWidth
-        size="small"
-        placeholder="Type name or employee number…"
-        value={query}
-        onChange={handleInputChange}
-        onFocus={handleFocus}
-        onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-        disabled={disabled}
-        autoComplete="off"
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <Person sx={{ color: T.accentMid, fontSize: 18 }} />
-            </InputAdornment>
-          ),
-          endAdornment: (
-            <InputAdornment position="end">
-              {loading ? (
-                <CircularProgress size={14} sx={{ color: T.accent }} />
-              ) : selectedEmployee ? (
-                <IconButton size="small" onClick={handleClear} sx={{ p: 0.25 }}>
-                  <Close sx={{ fontSize: 14, color: T.faint }} />
-                </IconButton>
-              ) : (
-                <IconButton
-                  size="small"
-                  onClick={() => { setOpen((o) => !o); if (!open && !results.length) fetchAll(); }}
-                  sx={{ p: 0.25 }}
-                >
-                  {open ? <ExpandLess sx={{ fontSize: 16, color: T.faint }} /> : <ExpandMore sx={{ fontSize: 16, color: T.faint }} />}
-                </IconButton>
-              )}
-            </InputAdornment>
-          ),
-        }}
-        sx={{
-          "& .MuiOutlinedInput-root": {
-            borderColor: selectedEmployee ? T.accent : undefined,
-            "& fieldset": selectedEmployee ? { borderColor: T.accent, borderWidth: 1.5 } : {},
-          },
-        }}
-      />
-
-      {open && (
-        <Paper
-          elevation={6}
-          sx={{
-            position: "absolute",
-            top: "100%",
-            left: 0,
-            right: 0,
-            zIndex: 1400,
-            maxHeight: 260,
-            overflow: "auto",
-            mt: 0.5,
-            borderRadius: "10px",
-            border: `1px solid ${T.accentBorder}`,
-            "&::-webkit-scrollbar": { width: "5px" },
-            "&::-webkit-scrollbar-thumb": { background: "#d0b8b8", borderRadius: "4px" },
-          }}
-        >
-          {loading ? (
-            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, py: 2.5 }}>
-              <CircularProgress size={16} sx={{ color: T.accent }} />
-              <Typography sx={{ fontSize: "0.8rem", color: T.muted }}>Searching…</Typography>
-            </Box>
-          ) : results.length > 0 ? (
-            <List dense disablePadding>
-              {results.map((emp) => (
-                <ListItem
-                  key={emp.employeeNumber}
-                  button
-                  onClick={() => handleSelect(emp)}
-                  sx={{
-                    py: 1,
-                    px: 1.5,
-                    borderBottom: `1px solid ${T.divider}`,
-                    "&:hover": { bgcolor: T.accentFaint },
-                    "&:last-child": { borderBottom: "none" },
-                  }}
-                >
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                    <Avatar sx={{ width: 30, height: 30, fontSize: "0.72rem", bgcolor: alpha(T.accent, 0.15), color: T.accent, fontWeight: 700 }}>
-                      {emp.name?.charAt(0)?.toUpperCase() || "?"}
-                    </Avatar>
-                    <Box>
-                      <Typography sx={{ fontSize: "0.83rem", fontWeight: 700, color: T.text, lineHeight: 1.2 }}>
-                        {emp.name}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.72rem", color: T.muted }}>
-                        #{emp.employeeNumber}{emp.department ? ` · ${emp.department}` : ""}
-                      </Typography>
-                    </Box>
-                  </Box>
-                </ListItem>
-              ))}
-            </List>
-          ) : (
-            <Box sx={{ py: 2.5, textAlign: "center" }}>
-              <Typography sx={{ fontSize: "0.8rem", color: T.faint, fontStyle: "italic" }}>
-                {query.length >= 2 ? `No results for "${query}"` : "Type to search or browse"}
-              </Typography>
-            </Box>
-          )}
-        </Paper>
-      )}
-    </Box>
-  );
-};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ACADEMIC YEAR AUTOCOMPLETE
@@ -1024,6 +944,8 @@ const getAuthHeaders = () => ({
     "Content-Type": "application/json",
   },
 });
+// The form shadows getAuthHeaders to add X-Audit-Source when it is a panel
+const getBaseAuthHeaders = getAuthHeaders;
 
 // [NEW] Client-side mirror of the backend's OFFICIAL_TIME_ADMIN_ROLES check
 // (administrator / superadmin / technical). Decodes the same JWT already
@@ -1133,6 +1055,13 @@ const formatMinutesToTime = (m) => {
   return `${h12}:${String(min).padStart(2, "0")} ${ap}`;
 };
 
+// "8:00 AM – 5:00 PM" for a saved day pattern.
+const patternTimeLabel = (p) => {
+  const tIn = formatMinutesToTime(parseTimeToMinutes(p?.timeIn));
+  const tOut = formatMinutesToTime(parseTimeToMinutes(p?.timeOut));
+  return tIn && tOut ? `${tIn} – ${tOut}` : "";
+};
+
 const checkTimeOverlaps = (rows) => {
   if (!rows?.length) return { valid: true };
   for (const row of rows) {
@@ -1215,6 +1144,35 @@ const TIME_FIELDS = {
     { key: "officialOverTimeIN", label: "OT In" },
     { key: "officialOverTimeOUT", label: "OT Out" },
   ],
+};
+
+// Minutes covered by one day's row for the given tab. Work Days subtract the
+// break only when it sits inside Time In/Out (same rule as checkTimeOverlaps),
+// so the "00:00 AM – 00:00 PM" placeholder break is ignored.
+const computeRowMinutes = (r, view) => {
+  if (!r) return 0;
+  if (view === "workDays") {
+    const tIn = parseTimeToMinutes(r.officialTimeIN);
+    const tOut = parseTimeToMinutes(r.officialTimeOUT);
+    if (tIn == null || tOut == null || tIn >= tOut) return 0;
+    const bIn = parseTimeToMinutes(r.officialBreaktimeIN);
+    const bOut = parseTimeToMinutes(r.officialBreaktimeOUT);
+    const hasBreak = bIn != null && bOut != null && bIn > tIn && bOut < tOut && bIn < bOut;
+    return tOut - tIn - (hasBreak ? bOut - bIn : 0);
+  }
+  const [inF, outF] = TIME_FIELDS[view] || [];
+  if (!inF || !outF) return 0;
+  const s = parseTimeToMinutes(r[inF.key]);
+  const e = parseTimeToMinutes(r[outF.key]);
+  if (s == null || e == null || s >= e || (s === 0 && e === 12 * 60)) return 0;
+  return e - s;
+};
+
+const formatHours = (mins) => {
+  if (!mins) return "0h";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1312,6 +1270,9 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
     return isNoTimeValue(row.officialBreaktimeIN) && isNoTimeValue(row.officialBreaktimeOUT);
   };
 
+  const rowMinutes = records.map((r) => computeRowMinutes(r, scheduleView));
+  const totalMinutes = rowMinutes.reduce((sum, m) => sum + m, 0);
+
   return (
     <>
       <TableHead>
@@ -1335,6 +1296,14 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
               {f.label}
             </TableCell>
           ))}
+          <TableCell
+            sx={{
+              color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 1.25,
+              width: 80, position: "sticky", top: 0, zIndex: 1, bgcolor: T.accent,
+            }}
+          >
+            Hours
+          </TableCell>
           {!readOnly && (
             <TableCell
               sx={{
@@ -1390,6 +1359,10 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                 </TableCell>
               ))}
 
+              <TableCell sx={{ py: 0.6, verticalAlign: "middle", fontSize: "0.82rem", fontFamily: "monospace", color: rowMinutes[index] ? T.text : T.faint }}>
+                {rowMinutes[index] ? formatHours(rowMinutes[index]) : "—"}
+              </TableCell>
+
               {!readOnly && (
                 <TableCell sx={{ py: 0.6, verticalAlign: "middle" }}>
                   <Box sx={{ display: "flex", alignItems: "center", gap: 0.6, flexWrap: "nowrap" }}>
@@ -1443,6 +1416,24 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
             </TableRow>
           );
         })}
+
+        <TableRow sx={{ bgcolor: T.accentFaint }}>
+          <TableCell
+            colSpan={fields.length + 1}
+            align="right"
+            sx={{ fontWeight: 700, color: T.text, fontSize: "0.8rem", py: 1 }}
+          >
+            Weekly total
+          </TableCell>
+          <TableCell sx={{ py: 1 }}>
+            <Chip
+              size="small"
+              label={formatHours(totalMinutes)}
+              sx={{ fontWeight: 700, fontSize: "0.75rem", bgcolor: T.accent, color: "#fff" }}
+            />
+          </TableCell>
+          {!readOnly && <TableCell sx={{ py: 1 }} />}
+        </TableRow>
       </TableBody>
     </>
   );
@@ -1452,26 +1443,26 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
 // VIEW TOGGLE (Single / All Users)
 // ─────────────────────────────────────────────────────────────────────────────
 const ViewToggle = ({ value, onChange }) => (
-  <Box sx={{ display: "flex", border: `1.5px solid ${alpha(T.accent, 0.35)}`, borderRadius: 2, overflow: "hidden", bgcolor: alpha(T.accent, 0.04) }}>
+  // Same button pair look as AttendanceWorkflowNav (outlined + contained).
+  <Box sx={{ display: "flex", gap: 0.75, alignItems: "center" }}>
     {[
-      { key: "single", label: "Single Employee", icon: <Person sx={{ fontSize: 16 }} /> },
-      { key: "allUsers", label: "All Users", icon: <PeopleIcon sx={{ fontSize: 16 }} /> },
-    ].map(({ key, label, icon }, i) => {
+      { key: "single", label: "Single Employee", icon: <Person sx={{ fontSize: "15px !important" }} /> },
+      { key: "allUsers", label: "All Users", icon: <PeopleIcon sx={{ fontSize: "15px !important" }} /> },
+    ].map(({ key, label, icon }) => {
       const active = value === key;
       return (
         <Button
           key={key}
+          size="small"
+          variant={active ? "contained" : "outlined"}
           onClick={() => onChange(key)}
           startIcon={icon}
           disableElevation
           sx={{
-            borderRadius: 0, textTransform: "none",
-            fontWeight: active ? 700 : 500, fontSize: "0.85rem", px: 2.5, py: 1,
-            bgcolor: active ? T.accent : "transparent",
-            color: active ? "#fff" : T.accent,
-            borderRight: i === 0 ? `1px solid ${alpha(T.accent, 0.25)}` : "none",
-            transition: "all 0.18s ease",
-            "&:hover": { bgcolor: active ? T.accentDark : alpha(T.accent, 0.1) },
+            textTransform: "none", fontWeight: 700, fontSize: "0.74rem", px: 1.5,
+            ...(active
+              ? { bgcolor: T.accent, color: "#fff", boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`, "&:hover": { bgcolor: T.accentDark } }
+              : { borderColor: T.accentBorder, color: T.accent, bgcolor: "#fff", "&:hover": { bgcolor: alpha(T.accent, 0.06), borderColor: T.accent } }),
           }}
         >
           {label}
@@ -1562,9 +1553,9 @@ const MonthSetupStatusCard = ({
   return (
     <SectionCard
       sx={{
-        height: embedded ? "100%" : { lg: "calc(100vh - 295px)" },
-        minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" },
-        maxHeight: embedded ? "100%" : { lg: "calc(100vh - 295px)" },
+        height: embedded ? "100%" : { lg: "calc(100vh - 280px)" },
+        minHeight: embedded ? 0 : { lg: "calc(100vh - 280px)" },
+        maxHeight: embedded ? "100%" : { lg: "calc(100vh - 280px)" },
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
@@ -1821,9 +1812,20 @@ const OfficialTimeForm = ({
   initialContext = null,
   onClose,
   onScheduleSaved,
+  // Page this panel was opened from (e.g. "Daily Time Record (Overall)") —
+  // sent as X-Audit-Source so every audit entry made here names it.
+  auditSource = null,
 } = {}) => {
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess("official-time");
+
+  // Shadows the module-level helper for every request this form makes
+  const getAuthHeaders = useCallback(() => {
+    const base = getBaseAuthHeaders();
+    return auditSource
+      ? { ...base, headers: { ...base.headers, "X-Audit-Source": auditSource } }
+      : base;
+  }, [auditSource]);
 
   // [NEW] Admin roles get an Edit/Delete bypass on every schedule block,
   // active or inactive — see the matching backend bypass in
@@ -2024,6 +2026,14 @@ const OfficialTimeForm = ({
 
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
+  // { items, proceed } while the upload discrepancy warning is open
+  const [discrepancyPrompt, setDiscrepancyPrompt] = useState(null);
+  /** Confirm & Upload: list discrepancies first, upload only if the user continues. */
+  const confirmWithDiscrepancyCheck = (result, proceed) => {
+    const items = collectUploadDiscrepancies(result);
+    if (!items.length) return proceed();
+    setDiscrepancyPrompt({ items, proceed });
+  };
   const [warningMessage, setWarningMessage] = useState("");
   const [warningOverlap, setWarningOverlap] = useState(null);
 
@@ -2269,7 +2279,11 @@ const OfficialTimeForm = ({
   // never paint over the current one (the embedded seed can fire again while
   // the earlier request is still in flight).
   const employeeSelectSeqRef = useRef(0);
-  const handleEmployeeSelect = useCallback(async (emp) => {
+  const handleEmployeeSelect = useCallback(async (picked) => {
+    // Keep a readable name even when the record has blank name parts, and give the
+    // shared search field a ready "Surname, First" label so it never reorders it.
+    const name = cleanName(picked.name) || cleanName(picked.surnameFirst) || `#${picked.employeeNumber}`;
+    const emp = { ...picked, name, surnameFirst: cleanName(picked.surnameFirst) || name };
     const selectSeq = ++employeeSelectSeqRef.current;
     setSelectedEmployee(emp);
     setEmployeeID(String(emp.employeeNumber));
@@ -2312,6 +2326,7 @@ const OfficialTimeForm = ({
         targetName: emp?.name || String(emp.employeeNumber || id),
         scheduleCount: countUniqueSchedules(res.data),
         hadExisting,
+        auditSource,
       });
     } catch (err) {
       if (selectSeq !== employeeSelectSeqRef.current) return;
@@ -2320,7 +2335,7 @@ const OfficialTimeForm = ({
     } finally {
       if (selectSeq === employeeSelectSeqRef.current) setLoading(false);
     }
-  }, [buildDefaultRecords, showToast, stampServerRecords]);
+  }, [buildDefaultRecords, showToast, stampServerRecords, getAuthHeaders, auditSource]);
 
   const embeddedSeedRef = useRef("");
   useEffect(() => {
@@ -2386,12 +2401,6 @@ const OfficialTimeForm = ({
       await axios.delete(`${API_BASE_URL}/officialtimetable/${employeeID}`, {
         ...getAuthHeaders(),
         params: { startDate, endDate },
-      });
-      logOfficialTimeDelete({
-        targetEmployeeNumber: employeeID,
-        targetName: selectedEmployee?.name || employeeID,
-        periodStart: startDate,
-        periodEnd: endDate,
       });
       showToast(deleteScheduleTarget.wasActive ? "Active official time deleted." : "Inactive official time deleted.");
       setDeleteScheduleTarget(null);
@@ -2499,7 +2508,6 @@ const OfficialTimeForm = ({
       setLastSaved(new Date());
       showToast("Official time saved successfully.");
       setShowScheduleModal(false);
-      logOfficialTimeAdd({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: draftStartDate, periodEnd: draftEndDate, academicYear: academicYearForBackend });
       const res = await axios.get(`${API_BASE_URL}/officialtimetable/${employeeID}`, officialTimeGetConfig(true));
       const allRows = res.data || [];
       stampServerRecords(allRows);
@@ -2530,10 +2538,40 @@ const OfficialTimeForm = ({
   }, [viewScheduleRecords, viewScheduleView, viewScheduleInfo]);
 
   const handleCancelEditViewSchedule = useCallback(() => {
+    setShowViewScheduleModal(false);
     setIsEditingViewSchedule(false);
     setEditViewRecords([]);
     setEditViewEndDate(""); setEditViewStartDate("");
   }, []);
+
+  // Opens the View/Edit modal in read-only mode for a schedule block.
+  const openScheduleForView = (block) => {
+    const normStart = normalizeDateStr(block.startDate);
+    const normEnd = normalizeDateStr(block.endDate);
+    setViewScheduleInfo({ academicYear: block.academicYear, startDate: block.startDate, endDate: block.endDate, status: block.status });
+    setViewScheduleRecords([...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day)));
+    setViewScheduleView("workDays");
+    setIsEditingViewSchedule(false);
+    setEditViewRecords([]);
+    setEditViewEndDate(""); setEditViewStartDate("");
+    setShowViewScheduleModal(true);
+  };
+
+  // Opens the View/Edit modal directly in edit mode for a schedule block.
+  const openScheduleForEdit = (block) => {
+    const normStart = normalizeDateStr(block.startDate);
+    const normEnd = normalizeDateStr(block.endDate);
+    const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
+    setViewScheduleInfo({ academicYear: block.academicYear, startDate: block.startDate, endDate: block.endDate, status: block.status });
+    setViewScheduleRecords(rows);
+    setViewScheduleView("workDays");
+    setEditViewRecords(deepClone(rows));
+    setEditViewScheduleView("workDays");
+    setEditViewStartDate(normStart);
+    setEditViewEndDate(normEnd);
+    setIsEditingViewSchedule(true);
+    setShowViewScheduleModal(true);
+  };
 
   const handleSaveEditedSchedule = useCallback(async () => {
     if (!viewScheduleInfo || !employeeID) return;
@@ -2559,7 +2597,6 @@ const OfficialTimeForm = ({
         getAuthHeaders(),
       );
       showToast("Schedule updated successfully.");
-      logOfficialTimeEdit({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: newStartDate, periodEnd: newEndDate || normalizeDateStr(viewScheduleInfo.endDate) });
       setIsEditingViewSchedule(false);
       setEditViewRecords([]);
       setEditViewEndDate(""); setEditViewStartDate("");
@@ -3110,49 +3147,54 @@ const OfficialTimeForm = ({
                   bgcolor: "#f7f8fa",
                 }
               : {
-                  py: { xs: 1, md: 2 },
-                  mt: tamperDetected ? "56px" : { xs: 0, md: -2 },
-                  mb: { xs: 1, md: 2 },
-                  width: "100vw",
-                  maxWidth: "100%",
-                  position: "relative",
-                  left: "55%",
-                  transform: "translateX(-53%)",
-                  px: { xs: 2, sm: 3, md: 6 },
+                  // Same page frame as the other Attendance modules
+                  ...ATTENDANCE_COMPACT_PAGE_SX,
+                  mt: tamperDetected ? "56px" : ATTENDANCE_COMPACT_PAGE_SX.mt,
                   transition: "margin-top 0.2s ease",
                 }
           }
         >
-          {/* ══ PAGE HEADER ══ */}
+          {/* ══ PAGE HEADER — same card as AttendanceSummary / AttendanceState ══ */}
           <SectionCard sx={{ mb: embedded ? 1.5 : 2, flexShrink: 0 }}>
             <Box
               sx={{
                 px: embedded ? 2.5 : 4,
-                py: embedded ? 2 : 3,
-                background: "linear-gradient(135deg, #fdf5f5 0%, #f0dede 100%)",
+                py: embedded ? 1.75 : 3,
+                background: T.pageHeaderBg,
                 display: "flex", alignItems: "center", justifyContent: "space-between",
-                position: "relative", overflow: "hidden", gap: 1.5,
+                gap: 2, flexWrap: "wrap",
+                position: "relative", overflow: "hidden",
               }}
             >
               <Box sx={{ position: "absolute", top: -50, right: -50, width: 200, height: 200, borderRadius: "50%", background: "radial-gradient(circle,rgba(109,35,35,0.10) 0%,transparent 70%)", pointerEvents: "none" }} />
-              <Box sx={{ display: "flex", alignItems: "center", gap: embedded ? 1.5 : 2.5, position: "relative", zIndex: 1, minWidth: 0 }}>
-                <Schedule sx={{ fontSize: embedded ? 24 : 30, color: T.accent, flexShrink: 0 }} />
+              <Box sx={{ position: "absolute", bottom: -30, left: "30%", width: 150, height: 150, borderRadius: "50%", background: "radial-gradient(circle,rgba(109,35,35,0.07) 0%,transparent 70%)", pointerEvents: "none" }} />
+              <Box sx={{ display: "flex", alignItems: "center", gap: embedded ? 1.75 : 3, position: "relative", zIndex: 1, minWidth: 0 }}>
+                <Schedule sx={{ fontSize: embedded ? 26 : 32, color: T.accent, flexShrink: 0 }} />
                 <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontSize: embedded ? "1.05rem" : "1.2rem", fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.25 }}>
+                  <Typography sx={{ fontSize: embedded ? "1.05rem" : "1.25rem", fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.3 }}>
                     Official Time Schedule
                   </Typography>
-                  <Typography sx={{ fontSize: embedded ? "0.72rem" : "0.78rem", color: T.accentMid, fontWeight: 600 }}>
+                  <Typography sx={{ fontSize: embedded ? "0.74rem" : "0.82rem", color: T.accentMid, fontWeight: 700, opacity: 0.9 }} noWrap>
                     {embedded
                       ? "Manage schedules without leaving Daily Time Record"
-                      : "Search an employee to view and manage their official time schedules"}
+                      : showAllUsers
+                        ? "Administrative Panel - Check who has a schedule and create them in bulk"
+                        : "Administrative Panel - View, create and edit employee official time"}
                   </Typography>
                 </Box>
               </Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, position: "relative", zIndex: 1, flexShrink: 0 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", position: "relative", zIndex: 1 }}>
                 {lastSaved && (
-                  <Box sx={{ px: 2, py: 0.6, borderRadius: 5, bgcolor: alpha("#4caf50", 0.12), border: "1px solid rgba(76,175,80,0.25)" }}>
+                  <Box sx={{ px: 2, py: 0.6, borderRadius: 5, bgcolor: alpha("#2e7d32", 0.1), border: "1px solid rgba(46,125,50,0.25)" }}>
                     <Typography sx={{ fontSize: "0.72rem", color: "#2e7d32", fontWeight: 700 }}>
                       Saved {lastSaved.toLocaleTimeString()}
+                    </Typography>
+                  </Box>
+                )}
+                {!embedded && showSingleView && selectedEmployee && scheduleBlocks.length > 0 && (
+                  <Box sx={{ px: 2.5, py: 0.75, borderRadius: 8, bgcolor: alpha(T.accent, 0.08), border: `1px solid ${alpha(T.accent, 0.18)}` }}>
+                    <Typography sx={{ fontSize: "0.8rem", color: T.accent, fontWeight: 700 }}>
+                      {scheduleBlocks.length} schedule{scheduleBlocks.length === 1 ? "" : "s"}
                     </Typography>
                   </Box>
                 )}
@@ -3186,42 +3228,35 @@ const OfficialTimeForm = ({
               <Box
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: { xs: "1fr", lg: "340px minmax(0, 1fr) 300px" },
+                  gridTemplateColumns: { xs: "1fr", lg: "calc(25% - 8px) minmax(0, 1fr) 300px" },
                   gap: 2,
                   alignItems: "stretch",
                   ...(embedded
                     ? { flex: 1, minHeight: 0, overflow: "hidden", height: "100%" }
-                    : { height: { lg: "calc(100vh - 295px)" }, minHeight: { lg: "calc(100vh - 295px)" }, maxHeight: { lg: "calc(100vh - 295px)" } }),
+                    : { height: { lg: "calc(100vh - 280px)" }, minHeight: { lg: "calc(100vh - 280px)" }, maxHeight: { lg: "calc(100vh - 280px)" } }),
                 }}
               >
-                {/* ─── LEFT PANEL ─── */}
-                <SectionCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, display: "flex", flexDirection: "column", overflowY: "auto", overflowX: "hidden", boxSizing: "border-box" }}>
-                  <PanelHeader icon={Person} title="Step 1 — Search employee" />
-                  <Box sx={{ p: 2.5 }}>
-                    <EmployeeSearchField onSelect={handleEmployeeSelect} selectedEmployee={selectedEmployee} onClear={handleEmployeeClear} />
-                    {selectedEmployee ? (
-                      <Box sx={{ mt: 1.5, display: "flex", alignItems: "center", gap: 1.25, px: 1.75, py: 1.25, borderRadius: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
-                        <Avatar sx={{ width: 32, height: 32, bgcolor: alpha(T.accent, 0.15), color: T.accent, fontSize: "0.78rem", fontWeight: 700, flexShrink: 0 }}>
-                          {selectedEmployee.name?.charAt(0)?.toUpperCase() || "?"}
-                        </Avatar>
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Typography sx={{ fontSize: "0.85rem", fontWeight: 700, color: T.text, lineHeight: 1.2 }} noWrap>{selectedEmployee.name}</Typography>
-                          <Typography sx={{ fontSize: "0.72rem", color: T.muted }}>#{selectedEmployee.employeeNumber}{selectedEmployee.department ? ` · ${selectedEmployee.department}` : ""}</Typography>
-                        </Box>
-                      </Box>
-                    ) : (
-                      <Box sx={{ mt: 1.5, display: "flex", alignItems: "center", justifyContent: "center", border: `1.5px dashed ${T.accentBorder}`, borderRadius: 2, py: 1.75, bgcolor: alpha(T.accent, 0.02) }}>
-                        <Typography sx={{ fontSize: "0.75rem", color: T.faint, fontStyle: "italic" }}>No employee selected — type to search above</Typography>
-                      </Box>
-                    )}
-                  </Box>
+                {/* ─── LEFT: sidebar — same layout as the other Attendance filter panels ─── */}
+                <SectionCard sx={{ height: embedded ? "100%" : { xs: "auto", lg: "calc(100vh - 280px)" }, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                  <AttendanceFilterHeader title="Schedule Setup" />
+                  <Box sx={{ ...filterPanelScrollSx, py: 1.25 }}>
+                    <AttendanceEmployeeSearchSection selected={Boolean(selectedEmployee)}>
+                      <AttendanceEmployeeSearchField
+                        searchApi="department"
+                        browseOnFocus
+                        selectedEmployee={selectedEmployee}
+                        onSelect={handleEmployeeSelect}
+                        onClear={handleEmployeeClear}
+                      />
+                    </AttendanceEmployeeSearchSection>
 
-                  <Divider sx={{ borderColor: T.divider }} />
+                    <Box sx={{ opacity: selectedEmployee ? 1 : 0.55, transition: "opacity 0.2s", pointerEvents: selectedEmployee ? "auto" : "none" }}>
+                      <StepLabel n={2}>Set the schedule period, then create it</StepLabel>
 
-                  <PanelHeader icon={Add} title="Create new schedule" rightContent={<Typography sx={{ fontSize: "0.7rem", color: "#2e7d32", fontWeight: 700 }}>Status: Active</Typography>} />
-                  <Box sx={{ p: 2.5 }}>
-                    <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, mb: 1.5 }}>
-                      <AcademicYearAutocomplete value={draftAcademicYear} onChange={setDraftAcademicYear} />
+                      <AttendanceFilterSectionLabel icon={CalendarToday}>Academic year</AttendanceFilterSectionLabel>
+                      <AcademicYearAutocomplete value={draftAcademicYear} onChange={setDraftAcademicYear} label="" sx={{ mb: 1.25, ...compactFieldSx }} />
+
+                      <AttendanceFilterSectionLabel icon={CalendarToday}>Semester</AttendanceFilterSectionLabel>
                       <Autocomplete
                         freeSolo
                         options={["1st Semester","2nd Semester","Summer","Vacation","Christmas break","Midyear","Enrollment period"]}
@@ -3229,129 +3264,131 @@ const OfficialTimeForm = ({
                         onInputChange={(_, v) => setDraftSemester(v ?? "")}
                         onChange={(_, v) => setDraftSemester(typeof v === "string" ? v : "")}
                         renderInput={(params) => (
-                          <TextField {...params} size="small" label="Semester" placeholder="e.g. 1st Semester"
-                            sx={{ bgcolor: "#fff", "& .MuiOutlinedInput-root": { borderRadius: "8px", "&:hover fieldset": { borderColor: T.accent }, "&.Mui-focused fieldset": { borderColor: T.accent } }, "& label.Mui-focused": { color: T.accent } }}
-                          />
+                          <TextField {...params} size="small" placeholder="e.g. 1st Semester" sx={compactFieldSx} />
                         )}
+                        sx={{ mb: 1.25 }}
                       />
-                      <ModernTextField fullWidth size="small" label="Status" value="Active" disabled />
-                      <ModernTextField fullWidth size="small" label="Start Date" type="date" InputLabelProps={{ shrink: true }} value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} />
-                      <ModernTextField fullWidth size="small" label="End Date" type="date" InputLabelProps={{ shrink: true }} value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} />
-                    </Box>
 
-                    {/* [NEW #K] Pattern picker — optional, only row added to this panel */}
-                    {patterns.length > 0 ? (
-                      <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1, mb: 1.5 }}>
-                        <ModernTextField
-                          select fullWidth size="small" label="Pattern (optional)"
-                          value={selectedPatternId}
-                          onChange={(e) => setSelectedPatternId(e.target.value)}
-                          SelectProps={{
-                            renderValue: (val) => {
-                              if (!val) return <Typography sx={{ fontSize: "0.875rem", color: T.text }}>No pattern — start blank</Typography>;
+                      <AttendanceFilterSectionLabel icon={CalendarToday}>Date range</AttendanceFilterSectionLabel>
+                      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", mb: 1.25 }}>
+                        <TextField size="small" type="date" value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} inputProps={{ "aria-label": "Start date", max: draftEndDate || undefined }} sx={compactFieldSx} />
+                        <TextField size="small" type="date" value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} inputProps={{ "aria-label": "End date", min: draftStartDate || undefined }} sx={compactFieldSx} />
+                      </Box>
+
+                      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <AttendanceFilterSectionLabel icon={AccessTime}>Pattern (optional)</AttendanceFilterSectionLabel>
+                        <Box sx={{ mb: 0.75 }}>
+                          <HelpTip title="Optional. A pattern pre-fills the daily times so you don't type them each time." />
+                        </Box>
+                      </Box>
+                      {/* [NEW #K] Pattern picker — optional */}
+                      {patterns.length > 0 ? (
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1.25 }}>
+                          <Select
+                            size="small" fullWidth displayEmpty
+                            value={selectedPatternId}
+                            onChange={(e) => setSelectedPatternId(e.target.value)}
+                            sx={{ borderRadius: "8px", fontSize: "0.78rem", bgcolor: "#fff", "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accentBorder }, "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accent }, "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: T.accent, borderWidth: "1.5px" }, "& .MuiSelect-select": { py: "7px !important" } }}
+                            renderValue={(val) => {
+                              if (!val) return <Typography sx={{ fontSize: "0.78rem", color: T.muted }}>No pattern — start blank</Typography>;
                               const found = patterns.find((p) => p.id === val);
                               if (!found) return val;
                               return (
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
                                   <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: found.color || T.accent, flexShrink: 0 }} />
-                                  <Typography sx={{ fontSize: "0.875rem" }}>{found.name}</Typography>
+                                  <Typography sx={{ fontSize: "0.78rem", flexShrink: 0 }}>{found.name}</Typography>
+                                  <Typography sx={{ fontSize: "0.7rem", color: T.muted }} noWrap>{patternTimeLabel(found)}</Typography>
                                 </Box>
                               );
-                            },
-                          }}
-                        >
-                          <MenuItem value="">No pattern — start blank</MenuItem>
-                          {patterns.map((p) => (
-                            <MenuItem key={p.id} value={p.id}>
-                              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: p.color || T.accent, flexShrink: 0 }} />
-                                <Typography sx={{ fontSize: "0.875rem" }}>{p.name}</Typography>
-                              </Box>
-                            </MenuItem>
-                          ))}
-                        </ModernTextField>
+                            }}
+                          >
+                            <MenuItem value="" sx={{ fontSize: "0.78rem" }}>No pattern — start blank</MenuItem>
+                            {patterns.map((p) => (
+                              <MenuItem key={p.id} value={p.id} sx={{ fontSize: "0.78rem" }}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+                                  <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: p.color || T.accent, flexShrink: 0 }} />
+                                  <Box sx={{ minWidth: 0 }}>
+                                    <Typography sx={{ fontSize: "0.78rem", lineHeight: 1.25 }}>{p.name}</Typography>
+                                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, lineHeight: 1.25 }}>
+                                      {patternTimeLabel(p)}{p.days?.length ? ` · ${p.days.map((d) => d.slice(0, 3)).join(", ")}` : ""}
+                                    </Typography>
+                                  </Box>
+                                </Box>
+                              </MenuItem>
+                            ))}
+                          </Select>
+                          <Button variant="outlined" size="small" onClick={() => setShowPatternManager(true)} sx={{ ...secondaryBtnSx, height: 32, flexShrink: 0 }}>
+                            Manage
+                          </Button>
+                        </Box>
+                      ) : (
                         <Button
-                          variant="outlined" size="small"
+                          fullWidth variant="outlined" size="small"
                           onClick={() => setShowPatternManager(true)}
-                          startIcon={<Edit sx={{ fontSize: 15 }} />}
-                          sx={patternButtonSx}
+                          disabled={patternsLoading}
+                          startIcon={patternsLoading ? <CircularProgress size={13} sx={{ color: T.accent }} /> : <Add sx={{ fontSize: "15px !important" }} />}
+                          sx={{ ...secondaryBtnSx, height: 32, mb: 1.25, borderStyle: "dashed", "&:hover": { ...secondaryBtnSx["&:hover"], borderStyle: "dashed" } }}
                         >
-                          Manage
+                          {patternsLoading ? "Loading saved patterns…" : "Save a pattern"}
                         </Button>
-                      </Box>
-                    ) : (
-                      <Button
-                        fullWidth variant="outlined" size="small"
-                        onClick={() => setShowPatternManager(true)}
-                        disabled={patternsLoading}
-                        startIcon={patternsLoading ? <CircularProgress size={14} sx={{ color: T.accent }} /> : <Add sx={{ fontSize: 17 }} />}
-                        sx={{ ...patternButtonSx, mb: 1.5, borderStyle: "dashed", "&:hover": { ...patternButtonSx["&:hover"], borderStyle: "dashed" } }}
-                      >
-                        {patternsLoading ? "Loading saved patterns…" : "Save a pattern (optional shortcut)"}
-                      </Button>
-                    )}
-
-                    <Button
-                      fullWidth variant="contained"
-                      onClick={openCreateScheduleModal}
-                      disabled={!selectedEmployee || !draftAcademicYear || !draftStartDate || !draftEndDate}
-                      startIcon={<Schedule sx={{ fontSize: 16 }} />}
-                      sx={{ bgcolor: T.accent, color: "#fff", borderRadius: "8px", fontWeight: 600, textTransform: "none", py: 1, boxShadow: `0 2px 10px ${alpha(T.accent, 0.35)}`, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
-                    >
-                      Create Schedule
-                    </Button>
-                  </Box>
-
-                  <Divider sx={{ borderColor: T.divider }} />
-
-                  <PanelHeader icon={CloudUploadIcon} title="Excel upload" rightContent={<Typography sx={{ fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>optional</Typography>} />
-                  <Box sx={{ p: 2.5 }}>
-                    {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-                      <input type="file" accept=".xlsx,.xls" id="upload-button" style={{ display: "none" }}
-                        disabled={!canUploadExcel}
-                        onChange={(e) => setFile(e.target.files[0] || null)} />
-                      <label htmlFor="upload-button">
-                        <Button variant="outlined" component="span" size="small" startIcon={<CloudUploadIcon />}
-                          disabled={!canUploadExcel}
-                          sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}>
-                          Choose file
-                        </Button>
-                      </label>
-                      {file && (
-                        <Typography variant="body2" sx={{ color: T.muted, bgcolor: T.accentFaint, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, px: 1.25, py: 0.5, fontSize: "0.8rem" }}>
-                          {file.name}
-                        </Typography>
                       )}
-                      <Button variant="contained" size="small" onClick={handleAnalyzeFile}
-                        disabled={!file || analyzing || confirming || !canUploadExcel}
-                        startIcon={analyzing ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <SearchIcon />}
-                        sx={{ bgcolor: T.accent, color: "#fff", textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentDark } }}>
-                        {analyzing ? "Validating…" : "Validate"}
+
+                      <Button
+                        fullWidth variant="contained"
+                        onClick={openCreateScheduleModal}
+                        disabled={!selectedEmployee || !draftAcademicYear || !draftStartDate || !draftEndDate}
+                        startIcon={<Add sx={{ fontSize: "15px !important" }} />}
+                        sx={{ ...primaryBtnSx, py: 0.75, mb: 0.75 }}
+                      >
+                        Create Schedule
                       </Button>
                     </Box>
-                    {file && !analyzing && (
-                      <Typography sx={{ mt: 1, fontSize: "0.71rem", color: T.faint }}>
-                        Click <strong>Validate</strong> to preview before uploading.
-                      </Typography>
-                    )}
-                    {/* [CHANGE I] Readability note for the optional Name column */}
-                    <Typography sx={{ mt: 1, fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>
-                      An optional "Name" column is supported for readability only — matching is always done by Employee Number.
-                    </Typography>
+
+                    <AttendanceFilterSummaryBox
+                      title="Schedule Summary"
+                      primary={
+                        !selectedEmployee
+                          ? "No employee selected"
+                          : loading
+                            ? "Loading schedules..."
+                            : `${scheduleBlocks.length} ${scheduleBlocks.length === 1 ? "schedule" : "schedules"} on file`
+                      }
+                      secondary={
+                        activeBlockData
+                          ? `${formatDateOnly(activeBlockData.startDate)} → ${formatDateOnly(activeBlockData.endDate)}`
+                          : "Find an employee to see their schedules."
+                      }
+                    />
+
+                    <Box sx={{ mt: 1.75, pt: 1.5, borderTop: `1px solid ${T.divider}` }}>
+                      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <AttendanceFilterSectionLabel icon={CloudUploadIcon}>Excel upload (optional)</AttendanceFilterSectionLabel>
+                        <Box sx={{ mb: 0.75 }}>
+                          <HelpTip title={'Choose a file, then Validate to preview it before anything is saved. A "Name" column is allowed for readability only — matching is always done by Employee Number.'} />
+                        </Box>
+                      </Box>
+                      {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
+                      <ExcelUploadControls
+                        inputId="upload-button"
+                        file={file}
+                        onFileChange={setFile}
+                        onValidate={handleAnalyzeFile}
+                        validating={analyzing}
+                        disabled={!canUploadExcel}
+                        validateDisabled={analyzing || confirming}
+                      />
+                    </Box>
                   </Box>
                 </SectionCard>
 
                 {/* ─── CENTER PANEL ─── */}
-                <SectionCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 295px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                <SectionCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 280px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 280px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
                   {!selectedEmployee ? (
-                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 2, p: 4, textAlign: "center" }}>
-                      <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <Schedule sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                      </Box>
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 1.75, p: 4, textAlign: "center", bgcolor: T.canvas }}>
+                      <IconTile size={64} sx={{ borderRadius: 3 }}><Person sx={{ fontSize: 30 }} /></IconTile>
                       <Box>
-                        <Typography sx={{ fontSize: "1rem", fontWeight: 700, color: T.accent, mb: 0.5 }}>No employee selected</Typography>
-                        <Typography sx={{ fontSize: "0.82rem", color: T.faint }}>Search for an employee on the left to view their official time schedule.</Typography>
+                        <Typography sx={{ fontSize: "1rem", fontWeight: 700, color: T.text, mb: 0.5 }}>Pick an employee to begin</Typography>
+                        <Typography sx={{ fontSize: "0.82rem", color: T.muted }}>Their schedules will show here.</Typography>
                       </Box>
                     </Box>
                   ) : loading ? (
@@ -3360,150 +3397,92 @@ const OfficialTimeForm = ({
                       <Typography sx={{ fontSize: "0.88rem", color: T.muted }}>Loading schedules…</Typography>
                     </Box>
                   ) : !activeBlockData ? (
-                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 2, p: 4, textAlign: "center" }}>
-                      <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <Schedule sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                      </Box>
+                    <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 1.75, p: 4, textAlign: "center", bgcolor: T.canvas }}>
+                      <IconTile size={64} sx={{ borderRadius: 3 }}><Schedule sx={{ fontSize: 30 }} /></IconTile>
                       <Box>
-                        <Typography sx={{ fontSize: "1rem", fontWeight: 700, color: T.accent, mb: 0.5 }}>No schedules yet</Typography>
-                        <Typography sx={{ fontSize: "0.82rem", color: T.faint, mb: 1.5 }}>Fill the schedule details on the left and click "Create Schedule".</Typography>
-                        <Chip label={selectedEmployee.name} size="small" sx={{ bgcolor: T.accentFaint, color: T.accent, border: `0.5px solid ${T.accentBorder}`, fontWeight: 600 }} />
+                        <Typography sx={{ fontSize: "1rem", fontWeight: 700, color: T.text, mb: 0.5 }}>No schedules yet</Typography>
+                        <Typography sx={{ fontSize: "0.82rem", color: T.muted, mb: 1.5 }}>Fill in steps 2–3 on the left, then click Create Schedule.</Typography>
+                        <Chip label={employeeLabel(selectedEmployee) || selectedEmployee.name} size="small" sx={{ bgcolor: T.accentSoft, color: T.accent, fontWeight: 700, borderRadius: 1 }} />
                       </Box>
                     </Box>
                   ) : (
                     <>
                       <PanelHeader
                         icon={Schedule}
-                        title={`${activeBlockData.academicYear || "Schedule"}`}
-                        rightContent={
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                            <StatusBadge active={String(activeBlockData.status || "active").toLowerCase() === "active"} />
-                            {(String(activeBlockData.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
-                              <Tooltip title="Edit this schedule">
-                                <IconButton
-                                  size="small"
-                                  onClick={() => {
-                                    const normStart = normalizeDateStr(activeBlockData.startDate);
-                                    const normEnd = normalizeDateStr(activeBlockData.endDate);
-                                    const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
-                                    setViewScheduleInfo({ academicYear: activeBlockData.academicYear, startDate: activeBlockData.startDate, endDate: activeBlockData.endDate, status: activeBlockData.status });
-                                    setViewScheduleRecords(rows);
-                                    setViewScheduleView("workDays");
-                                    setIsEditingViewSchedule(false);
-                                    setEditViewRecords([]);
-                                    setEditViewEndDate(""); setEditViewStartDate("");
-                                    setShowViewScheduleModal(true);
-                                  }}
-                                  sx={{ width: 26, height: 26, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
-                                >
-                                  <Edit sx={{ fontSize: 13 }} />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                          </Box>
-                        }
+                        title={formatScheduleDisplayText(activeBlockData.academicYear) || "Schedule"}
+                        hint={`${employeeLabel(selectedEmployee) || selectedEmployee.name} · #${employeeID}`}
+                        rightContent={<StatusBadge active={String(activeBlockData.status || "active").toLowerCase() === "active"} />}
                       />
 
-                      <Box sx={{ px: 3, py: 2, flex: 1, minHeight: 0, overflow: "auto" }}>
-                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, mb: 2.5, p: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: "10px", alignItems: "center" }}>
-                          {[
-                            { label: "Employee", value: selectedEmployee.name },
-                            { label: "Employee No.", value: `#${employeeID}` },
-                            { label: "Start Date", value: formatDateLong(activeBlockData.startDate) || formatDateOnly(activeBlockData.startDate) },
-                            { label: "End Date", value: formatDateLong(activeBlockData.endDate) || formatDateOnly(activeBlockData.endDate) },
-                          ].map(({ label, value }) => (
-                            <Box key={label}>
-                              <Typography sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.04em" }}>{label}</Typography>
-                              <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.85rem", mt: 0.25 }}>{value}</Typography>
-                            </Box>
-                          ))}
-                          <Box sx={{ ml: "auto", alignSelf: "flex-start" }}>
-                            <Box component="span" sx={{ display: "inline-flex", alignItems: "center", fontSize: "0.68rem", fontWeight: 700, bgcolor: alpha(T.accent, 0.1), color: T.accent, border: `0.5px solid ${T.accentBorder}`, borderRadius: "9px", px: 0.9, py: 0.2, whiteSpace: "nowrap" }}>
-                              {scheduleBlocks.length} schedule{scheduleBlocks.length === 1 ? "" : "s"}
-                            </Box>
-                          </Box>
+                      <Box sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflow: "auto", ...dropdownScrollbarSx }}>
+                        {/* Summary chips */}
+                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 2, alignItems: "center" }}>
+                          <Chip
+                            size="small"
+                            icon={<CalendarToday sx={{ fontSize: "14px !important" }} />}
+                            label={`${formatDateLong(activeBlockData.startDate) || formatDateOnly(activeBlockData.startDate)} – ${formatDateLong(activeBlockData.endDate) || formatDateOnly(activeBlockData.endDate)}`}
+                            sx={{ height: 30, fontSize: "0.78rem", fontWeight: 600, bgcolor: "#fff", color: T.text, border: `1px solid ${T.divider}`, borderRadius: 1.25, "& .MuiChip-icon": { color: T.accent } }}
+                          />
+                          <Tooltip title="Total Work Days hours per week (breaks excluded)" arrow>
+                            <Chip
+                              size="small"
+                              icon={<AccessTime sx={{ fontSize: "14px !important" }} />}
+                              label={`${formatHours(activeBlockRecords.reduce((sum, r) => sum + computeRowMinutes(r, "workDays"), 0))} / week`}
+                              sx={{ height: 30, fontSize: "0.78rem", fontWeight: 700, background: T.headerGrad, color: "#fff", borderRadius: 1.25, "& .MuiChip-icon": { color: "#fff" } }}
+                            />
+                          </Tooltip>
                         </Box>
 
-                        <Box sx={{ mb: 1.75, border: `1px solid ${T.accentBorder}`, borderRadius: 1.5, overflow: "hidden", bgcolor: alpha(T.accent, 0.02) }}>
-                          <Box sx={{ px: 1.5, py: 0.75, display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: `1px solid ${T.accentBorder}`, bgcolor: "#fff" }}>
-                            <Typography sx={{ fontSize: "0.75rem", color: T.accent, fontWeight: 700, letterSpacing: "0.03em", textTransform: "uppercase" }}>Existing schedules</Typography>
-                            <Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 700, bgcolor: alpha("#2e7d32", 0.1), color: "#2e7d32", border: "0.5px solid rgba(46,125,50,0.3)", borderRadius: "9px", px: 1, py: 0.25 }}>
+                        {/* All schedules for this employee */}
+                        <Box sx={{ mb: 2, border: `1px solid ${T.divider}`, borderRadius: 1.75, overflow: "hidden", bgcolor: "#fff" }}>
+                          <Box sx={{ px: 1.75, py: 1, display: "flex", alignItems: "center", gap: 0.75, borderBottom: `1px solid ${T.divider}`, bgcolor: T.canvas }}>
+                            <Typography sx={{ fontSize: "0.8rem", color: T.text, fontWeight: 700 }}>All schedules</Typography>
+                            <Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 700, bgcolor: T.accentSoft, color: T.accent, borderRadius: 1, px: 0.8, py: 0.1 }}>
                               {scheduleBlocks.length}
                             </Box>
+                            <Box sx={{ flex: 1 }} />
+                            <HelpTip title="Click a schedule to show its times below. Green dot = Active, grey dot = Inactive." />
                           </Box>
-                          <Box sx={{ maxHeight: 148, overflowY: "auto", "&::-webkit-scrollbar": { width: "6px" }, "&::-webkit-scrollbar-thumb": { background: "#d0b8b8", borderRadius: "4px" } }}>
+                          <Box sx={{ maxHeight: 184, overflowY: "auto", ...dropdownScrollbarSx }}>
                             {scheduleBlockRows.map((row, rowIndex) => (
-                              <Box key={`schedule-row-${rowIndex}`} sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, borderBottom: rowIndex < scheduleBlockRows.length - 1 ? `0.5px solid ${T.accentBorder}` : "none" }}>
+                              <Box key={`schedule-row-${rowIndex}`} sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, borderBottom: rowIndex < scheduleBlockRows.length - 1 ? `1px solid ${T.hairline}` : "none" }}>
                                 {row.map((v, colIndex) => {
                                   const absoluteIndex = rowIndex * 2 + colIndex;
                                   const isActive = String(v.status || "active").toLowerCase() === "active";
                                   const isSelected = activeScheduleKey === v.key || (!activeScheduleKey && absoluteIndex === 0);
+                                  const iconBtnSx = { width: 28, height: 28, borderRadius: 1.25, color: T.muted, "&:hover": { color: T.accent, bgcolor: T.accentHover } };
                                   return (
                                     <Box key={v.key} onClick={() => setActiveScheduleKey(v.key)}
-                                      sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.25, py: 0.65, borderLeft: isActive ? "3px solid #2e7d32" : "3px solid transparent", borderRight: { md: colIndex === 0 ? `0.5px solid ${T.accentBorder}` : "none" }, cursor: "pointer", bgcolor: isSelected ? alpha(T.accent, 0.06) : "transparent", transition: "all 0.15s", "&:hover": { bgcolor: T.accentFaint } }}
+                                      sx={{ position: "relative", display: "flex", alignItems: "center", gap: 1.1, pl: 1.75, pr: 1, py: 0.9, borderRight: { md: colIndex === 0 ? `1px solid ${T.hairline}` : "none" }, cursor: "pointer", bgcolor: isSelected ? T.accentSoft : "#fff", transition: "background-color 0.15s ease", "&:hover": { bgcolor: isSelected ? T.accentHover : T.accentFaint },
+                                        "&::before": { content: '""', position: "absolute", left: 0, top: 0, bottom: 0, width: 3, bgcolor: isSelected ? T.accent : "transparent" } }}
                                     >
-                                      <Box sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: isActive ? "#2e7d32" : "#b7b7b7", flexShrink: 0 }} />
+                                      <Tooltip title={isActive ? "Active" : "Inactive"}>
+                                        <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: isActive ? "#2e7d32" : "#b7b7b7", flexShrink: 0 }} />
+                                      </Tooltip>
                                       <Box sx={{ flex: 1, minWidth: 0 }}>
-                                        <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, color: T.text, lineHeight: 1.2 }} noWrap>{formatScheduleDisplayText(v.academicYear)}</Typography>
-                                        <Typography sx={{ fontSize: "0.68rem", color: T.faint, mt: 0.1 }} noWrap>
-                                          {formatDateLong(v.startDate) || formatDateOnly(v.startDate)} to {formatDateLong(v.endDate) || formatDateOnly(v.endDate)}
+                                        <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: isSelected ? T.accent : T.text, lineHeight: 1.25 }} noWrap>{formatScheduleDisplayText(v.academicYear)}</Typography>
+                                        <Typography sx={{ fontSize: "0.7rem", color: T.muted, mt: 0.15 }} noWrap>
+                                          {formatDateLong(v.startDate) || formatDateOnly(v.startDate)} – {formatDateLong(v.endDate) || formatDateOnly(v.endDate)}
                                         </Typography>
                                       </Box>
-                                      <Tooltip title="View in modal">
-                                        <IconButton size="small"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            const normStart = normalizeDateStr(v.startDate);
-                                            const normEnd = normalizeDateStr(v.endDate);
-                                            setViewScheduleInfo({ academicYear: v.academicYear, startDate: v.startDate, endDate: v.endDate, status: v.status });
-                                            setViewScheduleRecords([...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day)));
-                                            setViewScheduleView("workDays");
-                                            setIsEditingViewSchedule(false);
-                                            setEditViewRecords([]);
-                                            setEditViewEndDate(""); setEditViewStartDate("");
-                                            setShowViewScheduleModal(true);
-                                          }}
-                                          sx={{ width: 22, height: 22, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.25, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
-                                        >
-                                          <Visibility sx={{ fontSize: 11.5 }} />
+                                      <Tooltip title="View">
+                                        <IconButton size="small" onClick={(e) => { e.stopPropagation(); openScheduleForView(v); }} sx={iconBtnSx}>
+                                          <Visibility sx={{ fontSize: 16 }} />
                                         </IconButton>
                                       </Tooltip>
                                       {(isActive || isOfficialTimeAdmin) && (
-                                        <Tooltip title={isActive ? "Edit this schedule" : "Edit this inactive schedule (admin)"}>
-                                          <IconButton size="small"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              const normStart = normalizeDateStr(v.startDate);
-                                              const normEnd = normalizeDateStr(v.endDate);
-                                              const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
-                                              setActiveScheduleKey(v.key);
-                                              setViewScheduleInfo({ academicYear: v.academicYear, startDate: v.startDate, endDate: v.endDate, status: v.status });
-                                              setViewScheduleRecords(rows);
-                                              setViewScheduleView("workDays");
-                                              // Open straight into edit mode
-                                              setEditViewRecords(deepClone(rows));
-                                              setEditViewScheduleView("workDays");
-                                              setEditViewStartDate(normStart);
-                                              setEditViewEndDate(normEnd);
-                                              setIsEditingViewSchedule(true);
-                                              setShowViewScheduleModal(true);
-                                            }}
-                                            sx={{ width: 22, height: 22, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.25, color: T.faint, "&:hover": { borderColor: T.accent, color: T.accent, bgcolor: T.accentFaint } }}
-                                          >
-                                            <Edit sx={{ fontSize: 11.5 }} />
+                                        <Tooltip title={isActive ? "Edit" : "Edit inactive schedule (admin)"}>
+                                          <IconButton size="small" onClick={(e) => { e.stopPropagation(); setActiveScheduleKey(v.key); openScheduleForEdit(v); }} sx={iconBtnSx}>
+                                            <Edit sx={{ fontSize: 16 }} />
                                           </IconButton>
                                         </Tooltip>
                                       )}
                                       {(!isActive || isOfficialTimeAdmin) && (
-                                        <Tooltip title={isActive ? "Delete this ACTIVE schedule (admin)" : "Delete inactive official time"}>
-                                          <IconButton size="small"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              requestDeleteInactiveSchedule(v);
-                                            }}
-                                            sx={{ width: 22, height: 22, border: "0.5px solid rgba(198,40,40,0.35)", borderRadius: 1.25, color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.08)" } }}
+                                        <Tooltip title={isActive ? "Delete ACTIVE schedule (admin)" : "Delete"}>
+                                          <IconButton size="small" onClick={(e) => { e.stopPropagation(); requestDeleteInactiveSchedule(v); }}
+                                            sx={{ ...iconBtnSx, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.08)" } }}
                                           >
-                                            <Delete sx={{ fontSize: 12 }} />
+                                            <Delete sx={{ fontSize: 16 }} />
                                           </IconButton>
                                         </Tooltip>
                                       )}
@@ -3516,7 +3495,7 @@ const OfficialTimeForm = ({
                           </Box>
                         </Box>
 
-                        <Box sx={{ mb: 2 }}>
+                        <Box sx={{ mb: 1.5 }}>
                           <ScheduleTabBar activeTab={scheduleView} setTab={setScheduleView} />
                         </Box>
 
@@ -3532,39 +3511,28 @@ const OfficialTimeForm = ({
                         </PremiumTableContainer>
                       </Box>
 
-                      <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 1.75, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
-                        <Typography sx={{ fontSize: "0.72rem", color: T.faint, flex: 1 }}>
+                      <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: T.canvas, px: 2.5, py: 1.5, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1, flexShrink: 0 }}>
+                        <Typography sx={{ fontSize: "0.72rem", color: T.muted, flex: 1 }}>
                           {isOfficialTimeAdmin
-                            ? "Admin mode — you can edit or delete this schedule regardless of status"
+                            ? "Admin mode — edit or delete regardless of status"
                             : String(activeBlockData.status || "active").toLowerCase() === "active"
-                              ? "Viewing in read-only mode — click Edit to make changes"
-                              : "This official time is inactive — Delete removes it permanently"}
+                              ? "Read-only view"
+                              : "Inactive schedule"}
                         </Typography>
                         {(String(activeBlockData.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
                           <Button
-                            variant="outlined" size="small" startIcon={<Delete sx={{ fontSize: 14 }} />}
+                            variant="text" size="small" startIcon={<Delete sx={{ fontSize: 15 }} />}
                             onClick={() => requestDeleteInactiveSchedule(activeBlockData)}
-                            sx={{ borderColor: "rgba(198,40,40,0.4)", color: "#c62828", textTransform: "none", fontWeight: 700, "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
+                            sx={{ color: "#c62828", textTransform: "none", fontWeight: 700, borderRadius: "10px", height: 36, px: 1.5, "&:hover": { bgcolor: "rgba(198,40,40,0.06)" } }}
                           >
                             Delete
                           </Button>
                         )}
                         {(String(activeBlockData.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
                           <Button
-                            variant="outlined" size="small" startIcon={<Edit sx={{ fontSize: 14 }} />}
-                            onClick={() => {
-                              const normStart = normalizeDateStr(activeBlockData.startDate);
-                              const normEnd = normalizeDateStr(activeBlockData.endDate);
-                              const rows = [...records.filter((r) => normalizeDateStr(r.startDate) === normStart && normalizeDateStr(r.endDate) === normEnd)].sort((a, b) => DAYS_ORDER.indexOf(a.day) - DAYS_ORDER.indexOf(b.day));
-                              setViewScheduleInfo({ academicYear: activeBlockData.academicYear, startDate: activeBlockData.startDate, endDate: activeBlockData.endDate, status: activeBlockData.status });
-                              setViewScheduleRecords(rows);
-                              setViewScheduleView("workDays");
-                              setIsEditingViewSchedule(false);
-                              setEditViewRecords([]);
-                              setEditViewEndDate(""); setEditViewStartDate("");
-                              setShowViewScheduleModal(true);
-                            }}
-                            sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
+                            variant="contained" disableElevation size="small" startIcon={<Edit sx={{ fontSize: 15 }} />}
+                            onClick={() => openScheduleForEdit(activeBlockData)}
+                            sx={{ ...primaryBtnSx, height: 36, px: 2.25 }}
                           >
                             Edit Schedule
                           </Button>
@@ -3584,217 +3552,139 @@ const OfficialTimeForm = ({
               <Box
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: { xs: "1fr", lg: "340px minmax(0, 1fr) 300px" },
+                  gridTemplateColumns: { xs: "1fr", lg: "calc(25% - 8px) minmax(0, 1fr) 300px" },
                   gap: 2,
                   alignItems: "stretch",
-                  height: { lg: "calc(100vh - 295px)" },
-                  minHeight: { lg: "calc(100vh - 295px)" },
-                  maxHeight: { lg: "calc(100vh - 295px)" },
+                  height: { lg: "calc(100vh - 280px)" },
+                  minHeight: { lg: "calc(100vh - 280px)" },
+                  maxHeight: { lg: "calc(100vh - 280px)" },
                 }}
               >
-                {/* ─── LEFT PANEL ─── */}
-                <SectionCard
-                  sx={{
-                    height: { lg: "calc(100vh - 295px)" },
-                    minHeight: { lg: "calc(100vh - 295px)" },
-                    maxHeight: { lg: "calc(100vh - 295px)" },
-                    display: "flex",
-                    flexDirection: "column",
-                    overflowY: "auto",
-                    overflowX: "hidden",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <PanelHeader icon={PeopleIcon} title="Bulk actions" />
-                  <Box sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 1.25 }}>
+                {/* ─── LEFT: sidebar — same layout as the other Attendance filter panels ─── */}
+                <SectionCard sx={{ height: { xs: "auto", lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                  <AttendanceFilterHeader title="Bulk Actions" />
+                  <Box sx={{ ...filterPanelScrollSx, py: 1.25 }}>
+                    <StepLabel n={1}>Tick employees in the table, or fill everyone missing</StepLabel>
+                    <AttendanceFilterSectionLabel icon={PeopleIcon}>Bulk create</AttendanceFilterSectionLabel>
                     <Button
                       fullWidth variant="contained" size="small"
                       onClick={openBulkModalForSelected}
                       disabled={selectedUsers.size === 0}
-                      startIcon={<CheckCircleIcon sx={{ fontSize: 16 }} />}
-                      sx={{
-                        bgcolor: T.accent, color: "#fff", borderRadius: "8px", fontWeight: 600,
-                        textTransform: "none", py: 1, boxShadow: `0 2px 10px ${alpha(T.accent, 0.35)}`,
-                        "&:hover": { bgcolor: T.accentDark },
-                        "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" },
-                      }}
+                      startIcon={<CheckCircleIcon sx={{ fontSize: "14px !important" }} />}
+                      sx={{ ...primaryBtnSx, py: 0.75, mb: 0.75 }}
                     >
-                      Bulk Create (Selected: {selectedUsers.size})
+                      Create for selected ({selectedUsers.size})
                     </Button>
                     <Button
                       fullWidth variant="outlined" size="small"
                       onClick={openBulkModalForAllMissing}
                       disabled={allUsers.filter((u) => !u.hasDefaultOfficialTime).length === 0}
-                      sx={{
-                        borderColor: T.accentBorder, color: T.accent, textTransform: "none",
-                        fontWeight: 600, py: 1, borderRadius: "8px",
-                        "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent },
-                      }}
+                      sx={{ ...secondaryBtnSx, py: 0.75, mb: 1.25 }}
                     >
-                      Bulk Create (All Missing)
+                      Create for everyone missing one ({allUsers.filter((u) => !u.hasDefaultOfficialTime).length})
                     </Button>
-                  </Box>
 
-                  <Divider sx={{ borderColor: T.divider }} />
-
-                  <PanelHeader
-                    icon={CloudUploadIcon}
-                    title="Excel upload by department"
-                    rightContent={<Typography sx={{ fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>optional</Typography>}
-                  />
-                  {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
-                  <Box sx={{ p: 2.5 }}>
-                    <Typography sx={{ fontSize: "0.71rem", color: T.faint, mb: 1.5 }}>
-                      Only rows for employees in the selected department will be processed.
-                    </Typography>
-
-                    <DepartmentAutocomplete
-                      TextFieldComponent={ModernTextField}
-                      label="Target department"
-                      placeholder="Select department…"
-                      value={deptUploadDepartment}
-                      disabled={!canUploadExcel}
-                      onChange={setDeptUploadDepartment}
-                      departments={departmentTableList}
-                      allValue={null}
-                      fontSize="0.85rem"
-                      sx={{ mb: 1.5 }}
+                    <AttendanceFilterSummaryBox
+                      title="Coverage"
+                      primary={`${allUsers.filter((u) => u.hasDefaultOfficialTime).length} of ${allUsers.length} have a schedule`}
+                      secondary={selectedUsers.size > 0 ? `${selectedUsers.size} selected in the table` : "Nobody selected yet."}
                     />
 
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-                      <input type="file" accept=".xlsx,.xls" id="dept-upload-button" style={{ display: "none" }} onChange={(e) => setDeptFile(e.target.files[0] || null)} />
-                      <label htmlFor="dept-upload-button">
-                        <Button
-                          variant="outlined" component="span" size="small" startIcon={<CloudUploadIcon />}
-                          sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
-                        >
-                          Choose file
-                        </Button>
-                      </label>
-                      <Button
-                        variant="contained" size="small"
-                        onClick={handleAnalyzeDeptFile}
-                        disabled={!deptFile || !deptUploadDepartment || deptAnalyzing || deptConfirming || !canUploadExcel}
-                        startIcon={deptAnalyzing ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <SearchIcon />}
-                        sx={{ bgcolor: T.accent, color: "#fff", textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentDark } }}
-                      >
-                        {deptAnalyzing ? "Validating…" : "Validate"}
-                      </Button>
+                    <Box sx={{ mt: 1.75, pt: 1.5, borderTop: `1px solid ${T.divider}` }}>
+                      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <AttendanceFilterSectionLabel icon={CloudUploadIcon}>Upload by department</AttendanceFilterSectionLabel>
+                        <Box sx={{ mb: 0.75 }}>
+                          <HelpTip title={'Optional. Only rows for employees in the selected department are processed. A "Name" column is allowed for readability only — Department is always taken from the system by Employee Number.'} />
+                        </Box>
+                      </Box>
+                      {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
+                      <DepartmentAutocomplete
+                        TextFieldComponent={ModernTextField}
+                        label=""
+                        placeholder="Select department…"
+                        value={deptUploadDepartment}
+                        disabled={!canUploadExcel}
+                        onChange={setDeptUploadDepartment}
+                        departments={departmentTableList}
+                        allValue={null}
+                        fontSize="0.78rem"
+                        sx={{ mb: 1 }}
+                      />
+                      <ExcelUploadControls
+                        inputId="dept-upload-button"
+                        file={deptFile}
+                        onFileChange={setDeptFile}
+                        onValidate={handleAnalyzeDeptFile}
+                        validating={deptAnalyzing}
+                        disabled={!canUploadExcel}
+                        validateDisabled={!deptUploadDepartment || deptAnalyzing || deptConfirming}
+                      />
+                      {deptFile && !deptUploadDepartment && (
+                        <Typography sx={{ mt: 0.75, fontSize: "0.66rem", color: "#b45309" }}>
+                          Pick a target department to validate.
+                        </Typography>
+                      )}
                     </Box>
 
-                    {deptFile && (
-                      <Typography
-                        variant="body2"
-                        sx={{ mt: 1, color: T.muted, bgcolor: T.accentFaint, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, px: 1.25, py: 0.5, fontSize: "0.8rem", display: "inline-block" }}
-                      >
-                        {deptFile.name}
-                      </Typography>
-                    )}
-                    {deptFile && !deptUploadDepartment && (
-                      <Typography sx={{ mt: 1, fontSize: "0.71rem", color: "#b45309" }}>
-                        Select a target department before validating — rows for other departments will be skipped.
-                      </Typography>
-                    )}
-                    {/* [CHANGE I] Readability note for the optional Name column */}
-                    <Typography sx={{ mt: 1, fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>
-                      An optional "Name" column is supported for readability only — Department is always resolved from the system by Employee Number, not from the Excel file.
-                    </Typography>
-                  </Box>
-
-                  <Divider sx={{ borderColor: T.divider }} />
-
-                  {/* Excel upload by Employment Category — mirrors the Department
-                      upload panel above, but scopes rows to a single Employment Category
-                      (e.g. "Non-Teaching | General Administration") instead of a Department.
-                      [CHANGE H] Target dropdown items now show a colorHex dot matching
-                      the type's color from EmploymentCategoryManagement.jsx. */}
-                  <PanelHeader
-                    icon={CloudUploadIcon}
-                    title="Excel upload by employment category"
-                    rightContent={<Typography sx={{ fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>optional</Typography>}
-                  />
-                  {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
-                  <Box sx={{ p: 2.5 }}>
-                    <Typography sx={{ fontSize: "0.71rem", color: T.faint, mb: 1.5 }}>
-                      Only rows for employees assigned to the selected employment category will be processed.
-                    </Typography>
-
-                    <ModernTextField
-                      select fullWidth size="small" label="Target employment category"
-                      value={catUploadCategory}
-                      disabled={!canUploadExcel}
-                      onChange={(e) => setCatUploadCategory(e.target.value)}
-                      sx={{ mb: 1.5 }}
-                      SelectProps={{
-                        renderValue: (val) => {
-                          if (!val) return <Typography sx={{ color: T.faint, fontSize: "0.875rem" }}>Select employment category…</Typography>;
+                    {/* Excel upload by Employment Category — mirrors the Department upload above.
+                        [CHANGE H] Target dropdown items show a colorHex dot matching
+                        the type's color from EmploymentCategoryManagement.jsx. */}
+                    <Box sx={{ mt: 1.75, pt: 1.5, borderTop: `1px solid ${T.divider}` }}>
+                      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <AttendanceFilterSectionLabel icon={CloudUploadIcon}>Upload by employment category</AttendanceFilterSectionLabel>
+                        <Box sx={{ mb: 0.75 }}>
+                          <HelpTip title={'Optional. Only rows for employees in the selected employment category are processed. A "Name" column is allowed for readability only — the category is always taken from the system by Employee Number.'} />
+                        </Box>
+                      </Box>
+                      {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
+                      <Select
+                        size="small" fullWidth displayEmpty
+                        value={catUploadCategory}
+                        disabled={!canUploadExcel}
+                        onChange={(e) => setCatUploadCategory(e.target.value)}
+                        sx={{ mb: 1, borderRadius: "8px", fontSize: "0.78rem", bgcolor: "#fff", "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accentBorder }, "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accent }, "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: T.accent, borderWidth: "1.5px" }, "& .MuiSelect-select": { py: "7px !important" } }}
+                        renderValue={(val) => {
+                          if (!val) return <Typography sx={{ color: T.muted, fontSize: "0.78rem" }}>Select employment category…</Typography>;
                           const found = employmentCategoryList.find((c) => String(c.id) === String(val));
                           if (!found) return val;
                           return (
                             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                               <Circle sx={{ fontSize: 8, color: found.colorHex || DEFAULT_CATEGORY_COLOR }} />
-                              <Typography sx={{ fontSize: "0.875rem" }}>{found.label}</Typography>
+                              <Typography sx={{ fontSize: "0.78rem" }}>{found.label}</Typography>
                             </Box>
                           );
-                        },
-                      }}
-                    >
-                      <MenuItem value="" disabled>
-                        <Typography sx={{ color: T.faint, fontSize: "0.875rem" }}>Select employment category…</Typography>
-                      </MenuItem>
-                      {employmentCategoryList.map((c) => (
-                        <MenuItem key={c.id} value={String(c.id)}>
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                            <Circle sx={{ fontSize: 8, color: c.colorHex || DEFAULT_CATEGORY_COLOR }} />
-                            <Typography sx={{ fontSize: "0.875rem" }}>{c.label}</Typography>
-                          </Box>
-                        </MenuItem>
-                      ))}
-                    </ModernTextField>
-
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-                      <input type="file" accept=".xlsx,.xls" id="cat-upload-button" style={{ display: "none" }} onChange={(e) => setCatFile(e.target.files[0] || null)} />
-                      <label htmlFor="cat-upload-button">
-                        <Button
-                          variant="outlined" component="span" size="small" startIcon={<CloudUploadIcon />}
-                          sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
-                        >
-                          Choose file
-                        </Button>
-                      </label>
-                      <Button
-                        variant="contained" size="small"
-                        onClick={handleAnalyzeCatFile}
-                        disabled={!catFile || !catUploadCategory || catAnalyzing || catConfirming || !canUploadExcel}
-                        startIcon={catAnalyzing ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <SearchIcon />}
-                        sx={{ bgcolor: T.accent, color: "#fff", textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentDark } }}
+                        }}
                       >
-                        {catAnalyzing ? "Validating…" : "Validate"}
-                      </Button>
+                        <MenuItem value="" disabled sx={{ fontSize: "0.78rem" }}>Select employment category…</MenuItem>
+                        {employmentCategoryList.map((c) => (
+                          <MenuItem key={c.id} value={String(c.id)} sx={{ fontSize: "0.78rem" }}>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                              <Circle sx={{ fontSize: 8, color: c.colorHex || DEFAULT_CATEGORY_COLOR }} />
+                              {c.label}
+                            </Box>
+                          </MenuItem>
+                        ))}
+                      </Select>
+                      <ExcelUploadControls
+                        inputId="cat-upload-button"
+                        file={catFile}
+                        onFileChange={setCatFile}
+                        onValidate={handleAnalyzeCatFile}
+                        validating={catAnalyzing}
+                        disabled={!canUploadExcel}
+                        validateDisabled={!catUploadCategory || catAnalyzing || catConfirming}
+                      />
+                      {catFile && !catUploadCategory && (
+                        <Typography sx={{ mt: 0.75, fontSize: "0.66rem", color: "#b45309" }}>
+                          Pick a target employment category to validate.
+                        </Typography>
+                      )}
                     </Box>
-
-                    {catFile && (
-                      <Typography
-                        variant="body2"
-                        sx={{ mt: 1, color: T.muted, bgcolor: T.accentFaint, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, px: 1.25, py: 0.5, fontSize: "0.8rem", display: "inline-block" }}
-                      >
-                        {catFile.name}
-                      </Typography>
-                    )}
-                    {catFile && !catUploadCategory && (
-                      <Typography sx={{ mt: 1, fontSize: "0.71rem", color: "#b45309" }}>
-                        Select a target employment category before validating — rows for other categories will be skipped.
-                      </Typography>
-                    )}
-                    {/* [CHANGE I] Readability note for the optional Name column */}
-                    <Typography sx={{ mt: 1, fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>
-                      An optional "Name" column is supported for readability only — Employment Category is always resolved from the system by Employee Number, not from the Excel file.
-                    </Typography>
                   </Box>
                 </SectionCard>
 
                 {/* ─── RIGHT PANEL — table card, with Search & Filter bar at the top ─── */}
-                <SectionCard sx={{ height: { lg: "calc(100vh - 295px)" }, minHeight: { lg: "calc(100vh - 295px)" }, maxHeight: { lg: "calc(100vh - 295px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                <SectionCard sx={{ height: { lg: "calc(100vh - 280px)" }, minHeight: { lg: "calc(100vh - 280px)" }, maxHeight: { lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
                   <PanelHeader
                     icon={PeopleIcon}
                     title="All Users — Official Time Status"
@@ -4203,7 +4093,6 @@ const OfficialTimeForm = ({
                 </>
               ) : (
                 <>
-                  <Button variant="outlined" onClick={() => setShowViewScheduleModal(false)} sx={{ fontWeight: 700, textTransform: "none", borderColor: "#ccc", color: "#444", "&:hover": { bgcolor: "#f5f5f5" } }}>Close</Button>
                   {viewScheduleInfo && (String(viewScheduleInfo.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
                     <Button variant="outlined" startIcon={<Delete />} onClick={() => requestDeleteInactiveSchedule(viewScheduleInfo)}
                       sx={{ fontWeight: 700, textTransform: "none", borderColor: "rgba(198,40,40,0.4)", color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
@@ -4302,6 +4191,13 @@ const OfficialTimeForm = ({
           </Dialog>
 
           {/* ── Warning / Error ── */}
+          <UploadDiscrepancyDialog
+            open={!!discrepancyPrompt}
+            items={discrepancyPrompt?.items || []}
+            onCancel={() => setDiscrepancyPrompt(null)}
+            onContinue={() => { const proceed = discrepancyPrompt?.proceed; setDiscrepancyPrompt(null); proceed?.(); }}
+          />
+
           <Dialog open={showWarningModal} onClose={() => { setShowWarningModal(false); setWarningOverlap(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
@@ -4824,7 +4720,7 @@ const OfficialTimeForm = ({
                 {analyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {analyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmUpload} disabled={confirming || !uploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(analyzeResult, handleConfirmUpload)} disabled={confirming || !uploadAcknowledgeChecked}
                   startIcon={confirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4953,7 +4849,7 @@ const OfficialTimeForm = ({
                 {deptAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {deptAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmDeptUpload} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(deptAnalyzeResult, handleConfirmDeptUpload)} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
                   startIcon={deptConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -5090,7 +4986,7 @@ const OfficialTimeForm = ({
                 {catAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {catAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmCatUpload} disabled={catConfirming || !catUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(catAnalyzeResult, handleConfirmCatUpload)} disabled={catConfirming || !catUploadAcknowledgeChecked}
                   startIcon={catConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >

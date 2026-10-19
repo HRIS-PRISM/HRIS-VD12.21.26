@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 const { authenticateToken, logAudit, requireAdmin, requireSuperAdmin, requireSelfOrAdmin, requireRoles } = require('../middleware/auth');
 const transporter = require('../config/email');
 const { notifyPayrollChanged } = require('../socket/socketService');
+const { auditDiff, fetchAuditRowWhere } = require('../utils/auditChanges');
 
 // Helper function to validate email
 const validateEmail = (email, isRestricted) => {
@@ -380,6 +381,44 @@ router.put('/send-registration-emails', authenticateToken, requireAdmin, async (
 
 // --- END NEW SETTING ---
 
+/**
+ * Saves the department chosen at registration as the employee's single
+ * department_assignment row: updates their latest row when one already exists
+ * (e.g. left over from a re-used employee number), otherwise inserts one.
+ * Resolves the row id, or null when no department was given.
+ */
+const upsertDepartmentAssignment = async (employeeNumber, department, name) => {
+  const code = String(department ?? '').trim();
+  if (!code) return null;
+  const [rows] = await db.promise().query(
+    'SELECT id FROM department_assignment WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
+    [employeeNumber],
+  );
+  let id;
+  let action;
+  if (rows.length) {
+    id = rows[0].id;
+    action = 'updated';
+    await db.promise().query(
+      'UPDATE department_assignment SET code = ?, name = COALESCE(?, name) WHERE id = ?',
+      [code, name || null, id],
+    );
+  } else {
+    action = 'created';
+    const [result] = await db.promise().query(
+      'INSERT INTO department_assignment (code, name, employeeNumber) VALUES (?, ?, ?)',
+      [code, name || null, employeeNumber],
+    );
+    id = result.insertId;
+  }
+  try {
+    notifyPayrollChanged(action, { module: 'department-assignment', id, employeeNumber, code });
+  } catch (notifyErr) {
+    console.error('Error notifying payroll change:', notifyErr);
+  }
+  return id;
+};
+
 // REGISTER - Updated with email notification and 5 categories and email domain validation
 router.post('/register', async (req, res) => {
   const {
@@ -591,6 +630,21 @@ router.post('/register', async (req, res) => {
                       return res.status(500).send({
                         error: 'Failed to create employment category record',
                       });
+                    }
+
+                    // Save the department picked in the form ("Surname, First Middle Ext")
+                    try {
+                      await upsertDepartmentAssignment(
+                        employeeNumber,
+                        department,
+                        [lastName, [firstName, middleName, nameExtension].filter(Boolean).join(' ')]
+                          .filter(Boolean)
+                          .join(', '),
+                      );
+                    } catch (deptErr) {
+                      // The account itself is created; the department can still be set
+                      // from Department Assignment, so do not fail the registration.
+                      console.error('Error saving department assignment:', deptErr);
                     }
 
                     // Grant default page access for staff role
@@ -1067,45 +1121,16 @@ router.post('/excel-register', authenticateToken, requireAdmin, async (req, res)
                           );
 
                           // Create department assignment if department is provided
-                          if (
-                            user.department &&
-                            user.department.trim() !== ''
-                          ) {
-                            const deptAssignmentQuery = `
-                              INSERT INTO department_assignment (code, name, employeeNumber)
-                              VALUES (?, ?, ?)
-                            `;
-                            db.query(
-                              deptAssignmentQuery,
-                              [
-                                user.department.trim(),
-                                null,
-                                user.employeeNumber,
-                              ],
-                              (deptErr, deptResult) => {
-                                if (deptErr) {
-                                  console.error(
-                                    `Error creating department assignment for ${user.employeeNumber}:`,
-                                    deptErr,
-                                  );
-                                } else {
-                                  try {
-                                    notifyPayrollChanged('created', {
-                                      module: 'department-assignment',
-                                      id: deptResult.insertId,
-                                      employeeNumber: user.employeeNumber,
-                                      code: user.department.trim(),
-                                    });
-                                  } catch (notifyErr) {
-                                    console.error(
-                                      'Error notifying payroll change:',
-                                      notifyErr,
-                                    );
-                                  }
-                                }
-                              },
+                          upsertDepartmentAssignment(
+                            user.employeeNumber,
+                            user.department,
+                            null,
+                          ).catch((deptErr) => {
+                            console.error(
+                              `Error creating department assignment for ${user.employeeNumber}:`,
+                              deptErr,
                             );
-                          }
+                          });
 
                           results.push({
                             employeeNumber: user.employeeNumber,
@@ -1604,7 +1629,8 @@ router.put('/users/:employeeNumber/role', authenticateToken, requireSuperAdmin, 
 
       // Log audit
       try {
-        logAudit(req.user, 'Update', 'users', employeeNumber, employeeNumber);
+        logAudit(req.user, 'Update', 'users', employeeNumber, employeeNumber,
+          auditDiff('update', { role: currentRole }, { role: newRole }));
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -1668,7 +1694,8 @@ router.put('/users/:employeeNumber/status', authenticateToken, requireSuperAdmin
       }
       // Log audit
       try {
-        logAudit(req.user, 'Update', 'users', employeeNumber, employeeNumber);
+        logAudit(req.user, 'Update', 'users', employeeNumber, employeeNumber,
+          auditDiff('update', { status: currentStatus }, { status: newStatus }));
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -1736,7 +1763,10 @@ router.put('/users/:employeeNumber/branch', authenticateToken, requireSuperAdmin
       }
 
       try {
-        logAudit(req.user, 'Update', 'users', employeeNumber, employeeNumber);
+        const branchName = (code) =>
+          code === 0 ? 'Manila' : code === 1 ? 'Cavite' : code == null ? null : String(code);
+        logAudit(req.user, 'Update', 'users', employeeNumber, employeeNumber,
+          auditDiff('update', { branch: branchName(currentBranch) }, { branch: branchName(branchCode) }));
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -1913,10 +1943,18 @@ router.post('/users/reset-password', authenticateToken, requireAdmin, async (req
             try {
               logAudit(
                 req.user,
-                'Update',
+                'Reset Password',
                 'users',
                 employeeNumber,
                 employeeNumber,
+                {
+                  operation: 'update',
+                  // Never the password itself — only that it was reset and where it was sent
+                  changes: [
+                    { field: 'password', label: 'Password', old: '••••••', new: '•••••• (reset to surname)' },
+                    { field: 'email', label: 'Notice sent to', old: null, new: user.email || null },
+                  ],
+                },
               );
             } catch (e) {
               console.error('Audit log error:', e);
@@ -1930,6 +1968,18 @@ router.post('/users/reset-password', authenticateToken, requireAdmin, async (req
             });
           } catch (emailErr) {
             console.error('Error sending email:', emailErr);
+            // The reset still happened — log it even though the notice was not sent
+            try {
+              logAudit(req.user, 'Reset Password', 'users', employeeNumber, employeeNumber, {
+                operation: 'update',
+                changes: [
+                  { field: 'password', label: 'Password', old: '••••••', new: '•••••• (reset to surname)' },
+                  { field: 'email', label: 'Notice sent to', old: null, new: 'Not sent (email failed)' },
+                ],
+              });
+            } catch (e) {
+              console.error('Audit log error:', e);
+            }
             // Password was updated but email failed - still return success but with warning
             res.status(200).json({
               message:
@@ -2139,6 +2189,11 @@ router.put(
                                       'users',
                                       newEmployeeNumber,
                                       newEmployeeNumber,
+                                      auditDiff(
+                                        'update',
+                                        { employeeNumber },
+                                        { employeeNumber: newEmployeeNumber },
+                                      ),
                                     );
                                   } catch (e) {
                                     console.error('Audit log error:', e);
@@ -2182,6 +2237,8 @@ router.put('/users/:employeeNumber/email', authenticateToken, requireAdmin, (req
         : String(email);
 
   const updateUserQuery = 'UPDATE users SET email = ? WHERE employeeNumber = ?';
+  db.query('SELECT email FROM users WHERE employeeNumber = ? LIMIT 1', [employeeNumber], (oldErr, oldRows) => {
+  const oldEmail = !oldErr && oldRows?.[0] ? oldRows[0].email || null : null;
   db.query(
     updateUserQuery,
     [newEmail || '', employeeNumber],
@@ -2203,6 +2260,15 @@ router.put('/users/:employeeNumber/email', authenticateToken, requireAdmin, (req
             console.error('Error updating person_table email:', errPerson);
             // User email was updated; still return success
           }
+          try {
+            logAudit(req.user, `Changed email of #${employeeNumber}`, 'Account Settings', null, employeeNumber, {
+              audit_event: 'security',
+              operation: 'update',
+              changes: [{ field: 'email', label: 'Email', old: oldEmail, new: newEmail || null }],
+            });
+          } catch (e) {
+            console.error('Audit log error:', e);
+          }
           res.status(200).json({
             message: 'Email updated successfully',
             employeeNumber,
@@ -2211,15 +2277,26 @@ router.put('/users/:employeeNumber/email', authenticateToken, requireAdmin, (req
       );
     },
   );
+  });
 });
 
 // DELETE: Delete user
-router.delete('/users/:employeeNumber', authenticateToken, requireSuperAdmin, (req, res) => {
+router.delete('/users/:employeeNumber', authenticateToken, requireSuperAdmin, async (req, res) => {
   const { employeeNumber } = req.params;
 
   if (!employeeNumber) {
     return res.status(400).json({ error: 'Employee number is required' });
   }
+
+  // The person record is deleted too, so capture who this was for the audit trail
+  const before = await fetchAuditRowWhere(
+    `SELECT u.employeeNumber, u.username, u.email, u.role, u.status,
+            TRIM(CONCAT_WS(' ', p.firstName, p.middleName, p.lastName)) AS fullName
+       FROM users u
+       LEFT JOIN person_table p ON p.agencyEmployeeNum = u.employeeNumber
+      WHERE u.employeeNumber = ? LIMIT 1`,
+    [employeeNumber],
+  );
 
   // Check if user exists
   const checkQuery =
@@ -2329,6 +2406,9 @@ router.delete('/users/:employeeNumber', authenticateToken, requireSuperAdmin, (r
                       'users',
                       employeeNumber,
                       employeeNumber,
+                      auditDiff('delete', before, null, {
+                        extra: { target_name: before?.fullName || before?.username || null },
+                      }),
                     );
                   } catch (e) {
                     console.error('Audit log error:', e);

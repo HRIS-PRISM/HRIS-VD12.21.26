@@ -250,12 +250,7 @@ const DepartmentTable = () => {
         getAuthHeaders(),
       );
       setData(Array.isArray(r.data) ? r.data : []);
-    } catch {
-      showSnackbar(
-        "Failed to fetch department data. Please try again.",
-        "error",
-      );
-    }
+    } catch (err) { console.error(err); }
   };
 
   const addEntry = async () => {
@@ -1127,7 +1122,7 @@ const DepartmentTable = () => {
 
         <Snackbar
           open={snackbar.open}
-          autoHideDuration={3000}
+          autoHideDuration={4000}
           onClose={() => setSnackbar({ ...snackbar, open: false })}
           anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         >

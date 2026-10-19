@@ -6,21 +6,25 @@ let express,
   authenticateToken,
   logAudit,
   ADMIN_ROLES,
+  requireEmployeeAccess,
   upload,
   xlsx,
   fs,
   fillExemptAttendance,
-  notifyAttendanceChanged;
+  notifyAttendanceChanged,
+  diffRows;
 try {
   express = require("express");
   router = express.Router();
   db = require("../db");
   ({ authenticateToken, logAudit, ADMIN_ROLES } = require("../middleware/auth"));
   ({ upload } = require("../middleware/upload"));
+  ({ requireEmployeeAccess } = require("../utils/employeeAccess"));
   ({ fillExemptAttendance } = require("../services/autoAttendanceService"));
   ({ notifyAttendanceChanged } = require("../socket/socketService"));
   xlsx = require("xlsx");
   fs = require("fs");
+  ({ diffRows } = require("../utils/auditChanges"));
 } catch (depErr) {
   console.error(
     "[officialtime] FATAL: Failed to load dependency —",
@@ -36,6 +40,66 @@ try {
   module.exports = fallback;
   return;
 }
+
+// ── Audit: per-day before → after of a schedule ──────────────────────────────
+const OT_AUDIT_LABELS = {
+  officialTimeIN: "Time IN",
+  officialBreaktimeIN: "Break IN",
+  officialBreaktimeOUT: "Break OUT",
+  officialTimeOUT: "Time OUT",
+  officialHonorariumTimeIN: "Honorarium IN",
+  officialHonorariumTimeOUT: "Honorarium OUT",
+  officialServiceCreditTimeIN: "Service Credit IN",
+  officialServiceCreditTimeOUT: "Service Credit OUT",
+  officialOverTimeIN: "Overtime IN",
+  officialOverTimeOUT: "Overtime OUT",
+  breaktime: "Breaktime",
+};
+const OT_AUDIT_FIELDS = Object.keys(OT_AUDIT_LABELS);
+
+/** Rows of one schedule (any shape with .day + time fields) → { Monday: {…}, … } */
+const scheduleByDay = (rows) => {
+  const out = {};
+  (rows || []).forEach((r) => {
+    if (!r || !r.day) return;
+    out[r.day] = Object.fromEntries(OT_AUDIT_FIELDS.map((f) => [f, r[f] ?? null]));
+  });
+  return out;
+};
+
+/** "Monday · Time IN: 8:00 AM → 7:30 AM" style changes between two schedules. */
+const scheduleAuditChanges = (beforeRows, afterRows, period = {}) => {
+  const before = scheduleByDay(beforeRows);
+  const after = scheduleByDay(afterRows);
+  const days = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort(
+    (a, b) => DAYS_ORDER.indexOf(a) - DAYS_ORDER.indexOf(b),
+  );
+  const changes = [];
+  if (period.before || period.after) {
+    changes.push(
+      ...diffRows(period.before ? "update" : "create", period.before || null, period.after || {}, {
+        labels: { startDate: "Start date", endDate: "End date" },
+      }),
+    );
+  }
+  days.forEach((day) => {
+    const op = !before[day] ? "create" : !after[day] ? "delete" : "update";
+    diffRows(op, before[day] || null, after[day] || null, { labels: OT_AUDIT_LABELS }).forEach(
+      (c) => changes.push({ ...c, label: `${day} · ${c.label}` }),
+    );
+  });
+  return changes;
+};
+
+/** Active schedule rows for an employee (or one period), for the "before" snapshot. */
+const fetchScheduleRows = (employeeID, where = "status = 'active'", params = []) =>
+  new Promise((resolve) => {
+    db.query(
+      `SELECT * FROM officialtime WHERE employeeID = ? AND ${where}`,
+      [employeeID, ...params],
+      (err, rows) => resolve(err ? [] : rows || []),
+    );
+  });
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // #15: 10 MB hard cap
@@ -897,6 +961,93 @@ function getActiveSchedulesForEmployees(employeeIDs) {
   });
 }
 
+// ── Upload name check ────────────────────────────────────────────────────────
+// The Excel "Name" column is display-only (rows match by employeeID), so a wrong
+// ID would silently load a schedule onto someone else. Validate compares it with
+// the system record and returns the mismatches for the user to double-check.
+const NAME_SUFFIXES = new Set(["jr", "sr", "ii", "iii", "iv", "v"]);
+const nameTokens = (value) =>
+  String(value || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t && !NAME_SUFFIXES.has(t));
+
+/** Order / middle name / initials / punctuation tolerant: last name + first given name must appear. */
+function fileNameMatchesPerson(fileName, person) {
+  const file = nameTokens(fileName);
+  const fileSet = new Set(file);
+  const fileJoined = file.join("");
+  const has = (tokens) =>
+    tokens.every((t) => fileSet.has(t)) || fileJoined.includes(tokens.join(""));
+  const last = nameTokens(person.lastName);
+  const first = nameTokens(person.firstName);
+  const lastOk = !last.length || has(last);
+  const firstOk = !first.length || fileSet.has(first[0]) || fileJoined.includes(first.join(""));
+  return lastOk && firstOk;
+}
+
+const personDisplayName = (p) =>
+  [p.firstName, p.middleName, p.lastName, p.nameExtension]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean)
+    .join(" ");
+
+/**
+ * [{ employeeID, fileName, systemName, kind }] where kind is
+ *  - "name_mismatch": the file's Name is not the name on record for that ID
+ *  - "not_found":     no employee record for that ID
+ *  - "no_name":       the employee has no name on record, so the file cannot be confirmed
+ * Never throws — a failed lookup returns [] so validation itself is unaffected.
+ */
+async function findUploadNameDiscrepancies(scheduleList) {
+  const fileNameById = new Map();
+  (scheduleList || []).forEach((s) => {
+    const id = String(s.employeeID || "").trim();
+    if (id && !fileNameById.has(id)) fileNameById.set(id, s.employeeName || null);
+    else if (id && !fileNameById.get(id) && s.employeeName) fileNameById.set(id, s.employeeName);
+  });
+  const ids = [...fileNameById.keys()];
+  if (!ids.length) return [];
+  const ph = ids.map(() => "?").join(",");
+  try {
+    const [[people], [users]] = await Promise.all([
+      db.promise().query(
+        `SELECT agencyEmployeeNum AS id, firstName, middleName, lastName, nameExtension
+         FROM person_table WHERE agencyEmployeeNum IN (${ph})`,
+        ids,
+      ),
+      db.promise().query(`SELECT employeeNumber AS id FROM users WHERE employeeNumber IN (${ph})`, ids),
+    ]);
+    const personById = new Map((people || []).map((p) => [String(p.id), p]));
+    const userIds = new Set((users || []).map((u) => String(u.id)));
+
+    const out = [];
+    ids.forEach((id) => {
+      const fileName = fileNameById.get(id);
+      const person = personById.get(id);
+      if (!person && !userIds.has(id)) {
+        out.push({ employeeID: id, fileName, systemName: null, kind: "not_found" });
+        return;
+      }
+      const hasName = person && (String(person.firstName || "").trim() || String(person.lastName || "").trim());
+      if (!hasName) {
+        out.push({ employeeID: id, fileName, systemName: null, kind: "no_name" });
+        return;
+      }
+      if (fileName && !fileNameMatchesPerson(fileName, person)) {
+        out.push({ employeeID: id, fileName, systemName: personDisplayName(person), kind: "name_mismatch" });
+      }
+    });
+    return out;
+  } catch (e) {
+    console.error("Upload name check failed:", e.message);
+    return [];
+  }
+}
+
 // #1 & #3: Transaction helpers
 function beginTransaction(conn) {
   return new Promise((resolve, reject) =>
@@ -1320,7 +1471,7 @@ router.post("/officialtime/school-year", authenticateToken, (req, res) =>
 
 const OFFICIAL_TIME_BATCH_CHUNK = 250;
 
-router.post("/officialtimetable/batch", authenticateToken, (req, res) => {
+router.post("/officialtimetable/batch", authenticateToken, requireEmployeeAccess((req) => req.body?.employeeNumbers), (req, res) => {
   const { employeeNumbers, startDate, endDate } = req.body || {};
   const ids = Array.isArray(employeeNumbers)
     ? [...new Set(employeeNumbers.map((n) => String(n).trim()).filter(Boolean))]
@@ -1411,7 +1562,7 @@ router.post("/officialtimetable/batch", authenticateToken, (req, res) => {
 // for employees in their former department, per product requirement.]
 // ─────────────────────────────────────────────────────────────────────────────
 
-router.get("/officialtimetable/:employeeID", authenticateToken, (req, res) => {
+router.get("/officialtimetable/:employeeID", authenticateToken, requireEmployeeAccess((req) => req.params.employeeID), (req, res) => {
   const { employeeID } = req.params;
   const { date, startDate, endDate } = req.query;
 
@@ -1545,6 +1696,9 @@ router.post("/officialtimetable", authenticateToken, async (req, res) => {
     r.breaktime ?? null,
   ]);
 
+  // Audit "before": the schedule this save replaces (it is set inactive below)
+  const previousSchedule = await fetchScheduleRows(employeeID);
+
   let conn;
   // #1: Transaction
   try {
@@ -1568,6 +1722,22 @@ router.post("/officialtimetable", authenticateToken, async (req, res) => {
       [values],
     );
     await commitTransaction(conn);
+
+    try {
+      const prev = previousSchedule[0];
+      logAudit(req.user, "Saved official time schedule", "Official Time", null, employeeID, {
+        operation: previousSchedule.length ? "update" : "create",
+        period_start: normDate(startDate),
+        period_end: normDate(endDate),
+        academic_year: academicYearVal,
+        changes: scheduleAuditChanges(previousSchedule, records, {
+          before: prev ? { startDate: normDate(prev.startDate), endDate: normDate(prev.endDate) } : null,
+          after: { startDate: normDate(startDate), endDate: normDate(endDate) },
+        }),
+      });
+    } catch (e) {
+      console.error("Audit log error:", e);
+    }
 
     if (saveSupervisorHistory === true) {
       try {
@@ -1732,6 +1902,8 @@ if (!supervisorStatus) { safeUnlink(filePath); return; }
           endDate: s.endDate,
           rows: s.rows.length,
         })),
+        // Excel Name vs. the record for that employee ID (see findUploadNameDiscrepancies)
+        discrepancies: await findUploadNameDiscrepancies(scheduleList),
         warnings: [
           ...skippedRows.map((r) => `Row ${r.row} skipped: ${r.reason}`),
           ...existingScheduleWarnings,
@@ -2309,6 +2481,8 @@ router.post(
           endDate: s.endDate,
           rows: s.rows.length,
         })),
+        // Excel Name vs. the record for that employee ID (see findUploadNameDiscrepancies)
+        discrepancies: await findUploadNameDiscrepancies(scheduleList),
         warnings: [
           ...skippedRows.map((r) => `Row ${r.row} skipped: ${r.reason}`),
           ...multiDeptWarnings,
@@ -2843,6 +3017,8 @@ if (!supervisorStatus) { safeUnlink(filePath); return; }
           endDate: s.endDate,
           rows: s.rows.length,
         })),
+        // Excel Name vs. the record for that employee ID (see findUploadNameDiscrepancies)
+        discrepancies: await findUploadNameDiscrepancies(scheduleList),
         warnings: [
           ...skippedRows.map((r) => `Row ${r.row} skipped: ${r.reason}`),
           ...multiCategoryWarnings,
@@ -4038,6 +4214,12 @@ router.delete(
         });
       }
 
+      const deletedSchedule = await fetchScheduleRows(
+        employeeID,
+        `DATE(startDate) = ? AND DATE(endDate) = ?${isAdminBypass ? "" : " AND LOWER(status) = 'inactive'"}`,
+        [startDate, endDate],
+      );
+
       const result = await new Promise((resolve, reject) => {
         db.query(
           `DELETE FROM officialtime
@@ -4063,18 +4245,25 @@ router.delete(
           "Delete",
           "Official Time",
           employeeID,
-          null,
-          buildOfficialTimeActionAuditDetails({
-            source: "delete-inactive-schedule",
-            employeeID,
-            affectedEmployeeNumbers: [employeeID],
-            startDate,
-            endDate,
-            rowCount: deletedCount,
-            notes: activeCount > 0
-              ? "Deleted ACTIVE official time period (admin)"
-              : "Deleted inactive official time period",
-          }),
+          employeeID,
+          {
+            ...buildOfficialTimeActionAuditDetails({
+              source: "delete-inactive-schedule",
+              employeeID,
+              affectedEmployeeNumbers: [employeeID],
+              startDate,
+              endDate,
+              rowCount: deletedCount,
+              notes: activeCount > 0
+                ? "Deleted ACTIVE official time period (admin)"
+                : "Deleted inactive official time period",
+            }),
+            operation: "delete",
+            changes: scheduleAuditChanges(deletedSchedule, [], {
+              before: { startDate, endDate },
+              after: { startDate: null, endDate: null },
+            }),
+          },
         );
       } catch (e) {
         console.error("Audit log error:", e);
@@ -4250,6 +4439,12 @@ router.put(
         }
       }
 
+      const scheduleBefore = await fetchScheduleRows(
+        employeeID,
+        `startDate = ? AND endDate = ?${statusClause}`,
+        [lookupStartDate, lookupEndDate],
+      );
+
       let updatedCount = 0;
       for (const r of records) {
         const result = await new Promise((resolve, reject) => {
@@ -4285,6 +4480,28 @@ router.put(
         return res.status(404).json({
           message: `No active rows were updated for employee ${employeeID}. Ensure the selected schedule still exists and is active.`,
         });
+      }
+
+      try {
+        logAudit(req.user, "Edited official time schedule", "Official Time", null, employeeID, {
+          operation: "update",
+          period_start: normalizedStartDate,
+          period_end: normalizedEndDate,
+          changes: scheduleAuditChanges(
+            scheduleBefore,
+            // Days not in this edit keep their old times
+            [
+              ...scheduleBefore.filter((b) => !records.some((r) => r.day === b.day)),
+              ...records,
+            ],
+            {
+              before: { startDate: lookupStartDate, endDate: lookupEndDate },
+              after: { startDate: normalizedStartDate, endDate: normalizedEndDate },
+            },
+          ),
+        });
+      } catch (e) {
+        console.error("Audit log error:", e);
       }
 
       if (saveSupervisorHistory === true) {
@@ -4665,6 +4882,13 @@ router.post("/officialtime/patterns", authenticateToken, async (req, res) => {
     try {
       logAudit(req.user, "Create", "official_time_patterns", result.insertId, null, {
         name: value.name,
+        operation: "create",
+        changes: diffRows("create", null, {
+          name: value.name,
+          days: value.days.join(", "),
+          time_in: value.timeIn,
+          time_out: value.timeOut,
+        }),
       });
     } catch {
       /* audit is best-effort */
@@ -4723,7 +4947,23 @@ router.delete("/officialtime/patterns/:id", authenticateToken, async (req, res) 
     if (!row) return res.status(404).json({ error: "Pattern not found." });
     await patternQuery("DELETE FROM official_time_patterns WHERE id = ?", [id]);
     try {
-      logAudit(req.user, "Delete", "official_time_patterns", id, null, { name: row.name });
+      logAudit(req.user, "Delete", "official_time_patterns", id, null, {
+        name: row.name,
+        operation: "delete",
+        changes: diffRows("delete", {
+          name: row.name,
+          days: (() => {
+            try {
+              const d = JSON.parse(row.days);
+              return Array.isArray(d) ? d.join(", ") : row.days;
+            } catch {
+              return row.days;
+            }
+          })(),
+          time_in: row.time_in,
+          time_out: row.time_out,
+        }, null),
+      });
     } catch {
       /* audit is best-effort */
     }

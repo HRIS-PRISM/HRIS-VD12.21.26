@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { isStillShowing } from "../utils/carouselVisibility";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import ReCAPTCHA from "react-google-recaptcha";
 import {
@@ -22,6 +23,7 @@ import {
   StepLabel,
   useMediaQuery,
   useTheme,
+  alpha,
 } from "@mui/material";
 import {
   BadgeOutlined,
@@ -40,20 +42,18 @@ import {
   MarkEmailReadOutlined,
   EmailOutlined,
   LockResetOutlined,
+  CalendarMonthOutlined,
 } from "@mui/icons-material";
 import LoadingOverlay from "../components/LoadingOverlay";
+import { RichTextView } from "./shared/RichTextEditor";
+import { formatSuspensionEffectiveTime } from "../utils/dtrFormatHelpers";
+import { EVENT_TYPE_COLORS } from "../constants/eventTypeColors";
 import bg from "../assets/EaristBG.PNG";
 import logo from "../assets/logo.PNG";
 
 // ─── Expiry helpers ───────────────────────────────────────────────────────────
-const isNotExpired = (date_end) => {
-  if (!date_end) return true;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const e = new Date(date_end);
-  e.setHours(0, 0, 0, 0);
-  return today <= e;
-};
+// Slideshow items stay up for a week after their end date.
+const isNotExpired = (date_end) => isStillShowing(date_end);
 
 // ─── Build combined carousel items ───────────────────────────────────────────
 const buildCarouselItems = (announcements = [], suspensions = [], rawHolidays = []) => {
@@ -69,6 +69,8 @@ const buildCarouselItems = (announcements = [], suspensions = [], rawHolidays = 
       date_start: h.date_start || h.date,
       date_end: h.date_end || h.date,
       image: h.image || null,
+      holiday_type: h.holiday_type,
+      effective_time: h.effective_time,
     }));
 
   const suspensionItems = suspensions
@@ -82,6 +84,8 @@ const buildCarouselItems = (announcements = [], suspensions = [], rawHolidays = 
       date_start: s.date_start || s.date,
       date_end: s.date_end || s.date,
       image: s.image || null,
+      suspension_type: s.suspension_type,
+      effective_time: s.effective_time,
     }));
 
   const announcementItems = announcements
@@ -105,6 +109,210 @@ const getTypeLabel = (type) => {
   return "Announcement";
 };
 
+// ─── Slide details (opens when a carousel card is clicked) ───────────────────
+const SLIDE_STYLE = {
+  HOLIDAY: { color: EVENT_TYPE_COLORS.holiday, Icon: EventIcon },
+  SUSPENSION: { color: EVENT_TYPE_COLORS.suspension, Icon: BlockIcon },
+  ANNOUNCEMENT: { color: EVENT_TYPE_COLORS.announcement, Icon: AnnouncementIcon },
+};
+
+/** "YYYY-MM-DD" → local date (new Date("YYYY-MM-DD") would be UTC midnight). */
+const parseDay = (s) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const slideDateRange = (item) => {
+  const start = parseDay(item.date_start || item.date);
+  const end = parseDay(item.date_end);
+  if (!start) return "";
+  const full = { weekday: "short", month: "short", day: "numeric", year: "numeric" };
+  if (!end || end.getTime() === start.getTime()) return start.toLocaleDateString("en-US", full);
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const first = start.toLocaleDateString("en-US", sameYear ? { weekday: "short", month: "short", day: "numeric" } : full);
+  return `${first} – ${end.toLocaleDateString("en-US", full)}`;
+};
+
+const SlideDetailDialog = ({ item, onClose }) => {
+  const style = SLIDE_STYLE[item?.type] || SLIDE_STYLE.ANNOUNCEMENT;
+  if (!item) return <Dialog open={false} onClose={onClose} />;
+
+  const start = parseDay(item.date_start || item.date);
+  const end = parseDay(item.date_end) || start;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const status = !start
+    ? null
+    : today < start
+      ? { label: "Upcoming", color: "#1565c0" }
+      : end && today > end
+        ? { label: "Ended", color: "#757575" }
+        : { label: "Happening now", color: "#2e7d32" };
+  const days = start && end ? Math.round((end - start) / 86400000) + 1 : 1;
+  const isPartial = item.suspension_type === "partial_day" || item.holiday_type === "partial_day";
+  const time = isPartial && item.effective_time
+    ? `From ${formatSuspensionEffectiveTime(item.effective_time)}`
+    : item.type === "ANNOUNCEMENT"
+      ? ""
+      : "Whole day";
+
+  const meta = [
+    { icon: EventIcon, text: slideDateRange(item) },
+    time && { icon: AccessTimeIcon, text: time },
+    days > 1 && { icon: CalendarMonthOutlined, text: `${days} days` },
+  ].filter(Boolean);
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      fullWidth
+      maxWidth="sm"
+      PaperProps={{
+        sx: {
+          borderRadius: "18px",
+          overflow: "hidden",
+          maxHeight: "90vh",
+          display: "flex",
+          flexDirection: "column",
+          border: "none",
+          boxShadow: "0 30px 80px rgba(0,0,0,0.45)",
+        },
+      }}
+      BackdropProps={{ sx: { backgroundColor: "rgba(0,0,0,0.55)", backdropFilter: "blur(4px)" } }}
+    >
+      {/* Image (or a slim type-colored band when there is none) */}
+      <Box
+        sx={{
+          position: "relative",
+          flexShrink: 0,
+          height: item.image ? { xs: 180, sm: 250 } : 88,
+          bgcolor: "#111",
+          overflow: "hidden",
+        }}
+      >
+        {item.image ? (
+          <Box
+            component="img"
+            src={`${API_BASE_URL}${item.image}`}
+            alt={item.title || getTypeLabel(item.type)}
+            sx={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+        ) : (
+          <Box
+            sx={{
+              width: "100%",
+              height: "100%",
+              background: `linear-gradient(120deg, ${style.color} 0%, ${alpha(style.color, 0.7)} 60%, #2a0a0a 100%)`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              pr: 9, // clear of the close button
+            }}
+          >
+            <style.Icon sx={{ fontSize: 64, color: "rgba(255,255,255,0.14)" }} />
+          </Box>
+        )}
+        {/* Light shade at the top so the close button stays visible on bright photos */}
+        <Box sx={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, transparent 40%)" }} />
+        <IconButton
+          size="small"
+          onClick={onClose}
+          aria-label="Close"
+          sx={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            bgcolor: "rgba(0,0,0,0.45)",
+            color: "#fff",
+            backdropFilter: "blur(6px)",
+            width: 32,
+            height: 32,
+            transition: "all 0.2s",
+            "&:hover": { bgcolor: "rgba(0,0,0,0.7)", transform: "rotate(90deg)" },
+          }}
+        >
+          <CloseIcon sx={{ fontSize: 16 }} />
+        </IconButton>
+      </Box>
+      <Box sx={{ height: "3px", flexShrink: 0, bgcolor: style.color }} />
+
+      {/* Content */}
+      <Box sx={{ px: { xs: 2.5, sm: 3.5 }, pt: 2.5, pb: 3, overflowY: "auto" }}>
+        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1, mb: 1.25 }}>
+          <Box
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1.1,
+              py: 0.35,
+              borderRadius: 999,
+              bgcolor: alpha(style.color, 0.1),
+              color: style.color,
+              fontSize: "0.7rem",
+              fontWeight: 700,
+            }}
+          >
+            <style.Icon sx={{ fontSize: 13 }} />
+            {getTypeLabel(item.type)}
+          </Box>
+          {status && (
+            <Box
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.6,
+                px: 1.1,
+                py: 0.35,
+                borderRadius: 999,
+                bgcolor: alpha(status.color, 0.1),
+                color: status.color,
+                fontSize: "0.7rem",
+                fontWeight: 700,
+              }}
+            >
+              <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: status.color }} />
+              {status.label}
+            </Box>
+          )}
+        </Box>
+
+        <Typography
+          sx={{ fontSize: { xs: "1.3rem", sm: "1.6rem" }, fontWeight: 800, color: "#1a1a1a", lineHeight: 1.25, wordBreak: "break-word" }}
+        >
+          {item.title}
+        </Typography>
+
+        <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 2.25, rowGap: 0.75, mt: 1.25 }}>
+          {meta.map(({ icon: Icon, text }) => (
+            <Box key={text} sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+              <Icon sx={{ fontSize: 16, color: style.color }} />
+              <Typography sx={{ fontSize: "0.82rem", color: "#4a4a4a", fontWeight: 500 }}>{text}</Typography>
+            </Box>
+          ))}
+        </Box>
+
+        <Box sx={{ height: "1px", bgcolor: "rgba(0,0,0,0.08)", my: 2.25 }} />
+
+        <Typography
+          sx={{ fontSize: "0.66rem", fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: "#8a8a8a", mb: 0.75 }}
+        >
+          Details
+        </Typography>
+        <RichTextView
+          value={item.about}
+          fallback="No additional details provided."
+          accent={style.color}
+          sx={{ fontSize: "0.92rem", color: "#2a2a2a", lineHeight: 1.75, wordBreak: "break-word" }}
+        />
+      </Box>
+    </Dialog>
+  );
+};
+
 // ─── Forgot Password Sub-Component (inline) ──────────────────────────────────
 const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
   const [fpStep, setFpStep] = useState(0);
@@ -117,6 +325,8 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const recaptchaRef = useRef(null);
   const [recaptchaToken, setRecaptchaToken] = useState("");
+  // Issued by /verify-reset-code; /reset-password only accepts it
+  const [fpResetToken, setFpResetToken] = useState("");
 
   const steps = ["Enter Email", "Verify Code", "New Password"];
 
@@ -161,7 +371,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
         body: JSON.stringify({ email: fpData.email, code: fpData.verificationCode }),
       });
       const data = await res.json();
-      if (res.ok) setFpStep(2);
+      if (res.ok) { setFpResetToken(data.resetToken || ""); setFpStep(2); }
       else setFpError(data.error || "Invalid verification code.");
     } catch { setFpError("Something went wrong. Please try again."); }
     finally { setFpLoading(false); }
@@ -178,7 +388,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       const res = await fetch(`${API_BASE_URL}/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: fpData.email, newPassword: fpData.newPassword, confirmPassword: fpData.confirmPassword }),
+        body: JSON.stringify({ email: fpData.email, resetToken: fpResetToken, newPassword: fpData.newPassword, confirmPassword: fpData.confirmPassword }),
       });
       const data = await res.json();
       if (res.ok) setShowSuccessModal(true);
@@ -520,6 +730,8 @@ const Login = () => {
   const [twoFactorError, setTwoFactorError] = useState("");
   const [success, setSuccess] = useState("");
   const [userEmail, setUserEmail] = useState("");
+  // Pending sign-in issued by /login after the password check; the OTP step needs it
+  const [challengeId, setChallengeId] = useState("");
   const [attempts, setAttempts] = useState(0);
   const [isLocked, setIsLocked] = useState(false);
   const [lockTimer, setLockTimer] = useState(0);
@@ -534,6 +746,7 @@ const Login = () => {
   const [suspensions, setSuspensions] = useState([]);
 
   const [currentSlide, setCurrentSlide] = useState(0);
+  const [selectedSlide, setSelectedSlide] = useState(null); // carousel card opened in the details dialog
   const [currentTime, setCurrentTime] = useState(new Date());
   const [openPolicy, setOpenPolicy] = useState(false);
   const [openFAQ, setOpenFAQ] = useState(false);
@@ -619,11 +832,6 @@ const Login = () => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showIntro]);
-
-  const employeeNumberForRequests = useMemo(
-    () => resolvedEmployeeNumber || employeeNumber,
-    [resolvedEmployeeNumber, employeeNumber]
-  );
 
   const pin = useMemo(() => pinDigits.join(""), [pinDigits]);
 
@@ -768,23 +976,33 @@ const Login = () => {
     setResolvedEmployeeNumber("");
   };
 
-  const send2FACode = async (email, empNumber, options = {}) => {
-    const { isResend = false } = options;
+  /** Back to the password form — the server ended this sign-in attempt. */
+  const restartLogin = (message) => {
+    setShow2FA(false); setChallengeId(""); setAttempts(0); setIsLocked(false);
+    setPinDigits(Array(OTP_LENGTH).fill(""));
+    setFormData((prev) => ({ ...prev, password: "" }));
+    setErrorMessage(message || "Please log in again.");
+  };
+
+  const resend2FACode = async () => {
     setResendLoading(true);
     try {
       const res = await fetch(`${API_BASE_URL}/send-2fa-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, employeeNumber: empNumber }),
+        body: JSON.stringify({ challengeId }),
       });
       const data = await res.json();
       if (res.ok) {
         setSuccess("Verification code sent to your email.");
-        setCodeExpireTimer(OTP_RESEND_SECONDS);
-        if (isResend) setResendTimer(OTP_RESEND_SECONDS);
-        setAttempts(0); setIsLocked(false); setTwoFactorError("");
+        setCodeExpireTimer(data.codeExpiresIn || OTP_RESEND_SECONDS);
+        setResendTimer(OTP_RESEND_SECONDS);
+        setIsLocked(false); setTwoFactorError("");
         setPinDigits(Array(OTP_LENGTH).fill(""));
+      } else if (res.status === 400) {
+        restartLogin(data.error);
       } else {
+        if (data.retryAfter) setResendTimer(data.retryAfter);
         setTwoFactorError(data.error || "Failed to send code.");
       }
     } catch {
@@ -851,33 +1069,24 @@ const Login = () => {
     if (isLocked) { setTwoFactorError(`Too many failed attempts. Wait ${formatTime(lockTimer)}.`); return; }
     setTwoFactorLoading(true);
     try {
+      // A correct code finishes the sign-in: the token comes back in this response
       const res = await fetch(`${API_BASE_URL}/verify-2fa-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: userEmail, code: pin }),
+        body: JSON.stringify({ challengeId, code: pin }),
       });
       const data = await res.json();
-      if (res.ok && data.verified) {
-        const loginRes = await fetch(`${API_BASE_URL}/complete-2fa-login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: userEmail, employeeNumber: employeeNumberForRequests }),
-        });
-        const loginData = await loginRes.json();
-        if (loginRes.ok) handlePostLoginFlow(loginData);
-        else setTwoFactorError(loginData.error || "Login completion failed.");
+      if (res.ok && data.verified && data.token) {
+        setChallengeId("");
+        handlePostLoginFlow(data);
+      } else if (data.restart) {
+        restartLogin(data.error);
       } else {
-        const newAttempts = attempts + 1;
-        setAttempts(newAttempts);
-        if (newAttempts >= 3) {
-          setIsLocked(true); setLockTimer(60);
-          setTwoFactorError("Too many failed attempts. Locked for 1 min.");
-          setPinDigits(Array(OTP_LENGTH).fill(""));
-        } else {
-          setTwoFactorError(data.error || "Invalid verification code. Try again.");
-          setPinDigits(Array(OTP_LENGTH).fill(""));
-          setTimeout(() => pinInputRefs.current[0]?.focus(), 80);
-        }
+        // The server counts attempts; this only mirrors what it reports
+        if (typeof data.attemptsLeft === "number") setAttempts(5 - data.attemptsLeft);
+        setTwoFactorError(data.error || "Invalid verification code. Try again.");
+        setPinDigits(Array(OTP_LENGTH).fill(""));
+        setTimeout(() => pinInputRefs.current[0]?.focus(), 80);
       }
     } catch {
       setTwoFactorError("Verification failed. Please try again.");
@@ -941,8 +1150,8 @@ const Login = () => {
 
   const attemptMessage = useMemo(() => {
     if (isLocked) return "Account locked";
-    if (attempts > 0 && attempts < 3) {
-      const remaining = 3 - attempts;
+    if (attempts > 0 && attempts < 5) {
+      const remaining = 5 - attempts;
       return `${remaining} attempt${remaining !== 1 ? "s" : ""} left`;
     }
     return "";
@@ -963,61 +1172,28 @@ const Login = () => {
         body: JSON.stringify({ employeeNumber, password: formData.password }),
       });
       const data = await response.json();
-      if (response.ok) {
+      // The server decides whether a code is needed, counts failed attempts and locks accounts
+      if (response.ok && data.token) {
         setLoginAttempts(0); localStorage.removeItem("loginLockData");
-        const canonicalEmp = data.employeeNumber || employeeNumber;
-        setResolvedEmployeeNumber(canonicalEmp); setUserEmail(data.email);
-        try {
-          let globalMfaEnabled = true;
-          try {
-            const globalMfaResponse = await fetch(`${API_BASE_URL}/api/system-settings/global_mfa_enabled`);
-            if (globalMfaResponse.ok) {
-              const globalMfaData = await globalMfaResponse.json();
-              const globalRaw = globalMfaData.setting_value;
-              globalMfaEnabled = globalRaw === "true" || globalRaw === true || globalRaw === "1" || globalRaw === 1;
-            }
-          } catch {}
-          if (!globalMfaEnabled) {
-            const loginRes = await fetch(`${API_BASE_URL}/complete-2fa-login`, {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: data.email, employeeNumber: canonicalEmp }),
-            });
-            const loginData = await loginRes.json();
-            if (loginRes.ok) handlePostLoginFlow(loginData);
-            else setErrorMessage(loginData.error || "Login completion failed.");
-          } else {
-            const prefResponse = await fetch(`${API_BASE_URL}/api/user-preferences/${canonicalEmp}`);
-            let mfaEnabled = true;
-            if (prefResponse.ok) {
-              const prefData = await prefResponse.json();
-              mfaEnabled = !(prefData.enable_mfa === 0 || prefData.enable_mfa === false);
-            }
-            if (mfaEnabled) {
-              await send2FACode(data.email, canonicalEmp); setShow2FA(true);
-            } else {
-              const loginRes = await fetch(`${API_BASE_URL}/complete-2fa-login`, {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: data.email, employeeNumber: canonicalEmp }),
-              });
-              const loginData = await loginRes.json();
-              if (loginRes.ok) handlePostLoginFlow(loginData);
-              else setErrorMessage(loginData.error || "Login completion failed.");
-            }
-          }
-        } catch {
-          await send2FACode(data.email, canonicalEmp); setShow2FA(true);
-        }
+        handlePostLoginFlow(data);
+      } else if (response.ok && data.mfaRequired) {
+        setLoginAttempts(0); localStorage.removeItem("loginLockData");
+        setResolvedEmployeeNumber(employeeNumber);
+        setUserEmail(data.maskedEmail || "");
+        setChallengeId(data.challengeId);
+        setSuccess("Verification code sent to your email.");
+        setCodeExpireTimer(data.codeExpiresIn || OTP_RESEND_SECONDS);
+        setResendTimer(60);
+        setAttempts(0); setIsLocked(false); setTwoFactorError("");
+        setShow2FA(true);
+      } else if (response.status === 429 && data.retryAfter) {
+        // Too many tries from this computer: the countdown only mirrors the server's limit.
+        // (A locked account (423) is per employee, so the form stays usable for others.)
+        setIsLoginLocked(true); setLoginLockTimer(data.retryAfter);
+        localStorage.setItem("loginLockData", JSON.stringify({ lockUntil: Date.now() + data.retryAfter * 1000 }));
+        setErrorMessage(data.message || data.error || "Too many failed login attempts. Please wait and try again.");
       } else {
-        const newLoginAttempts = loginAttempts + 1;
-        setLoginAttempts(newLoginAttempts);
-        if (newLoginAttempts >= 3) {
-          setIsLoginLocked(true); setLoginLockTimer(2 * 60);
-          localStorage.setItem("loginLockData", JSON.stringify({ lockUntil: Date.now() + 2 * 60 * 1000 }));
-          setErrorMessage("Too many failed login attempts. Your account is locked for 2 minutes.");
-        } else {
-          const remaining = 3 - newLoginAttempts;
-          setErrorMessage(`${data.error || data.message || "Invalid credentials"}. ${remaining} attempt${remaining !== 1 ? "s" : ""} remaining.`);
-        }
+        setErrorMessage(data.message || data.error || "Invalid employee number or password");
       }
     } catch {
       setErrorMessage("Connection error. Please try again.");
@@ -1057,6 +1233,7 @@ const Login = () => {
 
       <Box sx={{ position: "fixed", inset: 0, zIndex: 10, overflowX: "hidden", overflowY: isCompact ? "auto" : "hidden" }}>
         <LoadingOverlay open={loading} message="Please wait..." />
+        <SlideDetailDialog item={selectedSlide} onClose={() => setSelectedSlide(null)} />
 
         <Box
           sx={{
@@ -1093,7 +1270,12 @@ const Login = () => {
                 {carouselItems.map((item) => (
                   <Box
                     key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedSlide(item)}
+                    onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSelectedSlide(item)}
                     sx={{
+                      cursor: "pointer",
                       flex: carouselItems.length > 1 ? "0 0 88%" : "0 0 100%",
                       scrollSnapAlign: "center",
                       borderRadius: { xs: "16px", sm: "18px" },
@@ -1130,10 +1312,10 @@ const Login = () => {
                           mb: { xs: 0.4, sm: 0.75 },
                           bgcolor:
                             item.type === "HOLIDAY"
-                              ? "rgba(237,108,2,0.85)"
+                              ? alpha(EVENT_TYPE_COLORS.holiday, 0.9)
                               : item.type === "SUSPENSION"
-                              ? "rgba(211,47,47,0.85)"
-                              : "rgba(128,0,32,0.85)",
+                              ? alpha(EVENT_TYPE_COLORS.suspension, 0.9)
+                              : alpha(EVENT_TYPE_COLORS.announcement, 0.9),
                           color: "#fff",
                           fontWeight: 700,
                           fontSize: { xs: "0.52rem", sm: "0.6rem" },
@@ -1208,7 +1390,12 @@ const Login = () => {
                     {carouselDuped.map((item) => (
                       <Box
                         key={item._key}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedSlide(item)}
+                        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSelectedSlide(item)}
                         sx={{
+                          cursor: "pointer",
                           flex: `0 0 ${CARD_W}px`,
                           borderRadius: "16px",
                           overflow: "hidden",
@@ -1248,10 +1435,10 @@ const Login = () => {
                               mb: 1,
                               bgcolor:
                                 item.type === "HOLIDAY"
-                                  ? "rgba(237,108,2,0.85)"
+                                  ? alpha(EVENT_TYPE_COLORS.holiday, 0.9)
                                   : item.type === "SUSPENSION"
-                                  ? "rgba(211,47,47,0.85)"
-                                  : "rgba(128,0,32,0.85)",
+                                  ? alpha(EVENT_TYPE_COLORS.suspension, 0.9)
+                                  : alpha(EVENT_TYPE_COLORS.announcement, 0.9),
                               color: "#fff",
                               fontWeight: 700,
                               fontSize: "0.62rem",
@@ -1576,7 +1763,7 @@ const Login = () => {
                 <VerifiedUserOutlined sx={{ fontSize: 16 }} />
                 {twoFactorLoading ? "Verifying..." : "Verify code"}
               </Button>
-              <Button fullWidth variant="outlined" onClick={() => send2FACode(userEmail, employeeNumberForRequests, { isResend: true })} disabled={resendLoading || resendTimer > 0}
+              <Button fullWidth variant="outlined" onClick={resend2FACode} disabled={resendLoading || resendTimer > 0}
                 sx={{ py: 1.2, px: 1.5, borderRadius: "10px", textTransform: "none", borderColor: "rgba(128,0,32,0.3)", color: crimson, fontSize: 13, gap: 1, "&:hover": { borderColor: "rgba(128,0,32,0.3)", bgcolor: "rgba(128,0,32,0.05)" }, "&:disabled": { bgcolor: "rgba(128,0,32,0.04)", borderColor: "rgba(128,0,32,0.15)", color: "rgba(128,0,32,0.4)" } }}>
                 <AccessTimeIcon sx={{ fontSize: 14 }} />
                 {resendLoading ? "Sending..." : resendTimer > 0 ? "Resend available in" : "Resend code"}

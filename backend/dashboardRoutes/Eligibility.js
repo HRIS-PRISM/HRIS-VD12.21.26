@@ -6,6 +6,7 @@ const xlsx = require("xlsx");
 const router = express.Router();
 const socketService = require("../socket/socketService");
 const authenticateToken = require("./authMiddleware");
+const { requireEmployeeAccess, requireRowOwner, scopeListResponse } = require("../utils/employeeAccess");
 const {
   fetchDashboardRow,
   logDashboardCreate,
@@ -27,7 +28,7 @@ function excelDateToUTCDate(excelDate) {
 
 
 //data
-router.get("/data", (req, res) => {
+router.get("/data", scopeListResponse('person_id'), (req, res) => {
   const query = `SELECT * FROM eligibility_table`;
   db.query(query, (err, result) => {
     if (err) return res.status(500).send(err);
@@ -36,7 +37,7 @@ router.get("/data", (req, res) => {
 });
 
 // Read (Get All Eligibility Data)
-router.get("/eligibility", (req, res) => {
+router.get("/eligibility", scopeListResponse('person_id'), (req, res) => {
   const query = "SELECT * FROM eligibility_table";
   db.query(query, (err, result) => {
     if (err) return res.status(500).send(err);
@@ -45,7 +46,7 @@ router.get("/eligibility", (req, res) => {
 });
 
 // For eligibility records
-router.get('/eligibility-by-person/:person_id', (req, res) => {
+router.get('/eligibility-by-person/:person_id', requireEmployeeAccess((req) => req.params.person_id), (req, res) => {
   const { person_id } = req.params;
   const sql = `SELECT * FROM eligibility_table WHERE person_id = ?`;
   db.query(sql, [person_id], (err, results) => {
@@ -59,7 +60,7 @@ router.get('/eligibility-by-person/:person_id', (req, res) => {
 });
 
 // Create (Add New Eligibility)
-router.post("/eligibility", (req, res) => {
+router.post("/eligibility", requireEmployeeAccess((req) => req.body.person_id, { write: true }), (req, res) => {
   const { eligibilityName, eligibilityRating, eligibilityDateOfExam, eligibilityPlaceOfExam, licenseNumber, DateOfValidity, person_id } = req.body;
   const query = "INSERT INTO eligibility_table (eligibilityName, eligibilityRating, eligibilityDateOfExam, eligibilityPlaceOfExam, licenseNumber, DateOfValidity, person_id) VALUES (?, ?, ?, ?, ?, ?, ?)";
   db.query(query, [eligibilityName, eligibilityRating, eligibilityDateOfExam, eligibilityPlaceOfExam, licenseNumber, DateOfValidity, person_id], (err, result) => {
@@ -80,7 +81,7 @@ router.post("/eligibility", (req, res) => {
 });
 
 // Update Eligibility Record
-router.put("/eligibility/:id", (req, res) => {
+router.put("/eligibility/:id", requireRowOwner('eligibility_table'), (req, res) => {
   const { eligibilityName, eligibilityRating, eligibilityDateOfExam, eligibilityPlaceOfExam, licenseNumber, DateOfValidity, person_id } = req.body;
   const { id } = req.params;
   const query = "UPDATE eligibility_table SET eligibilityName = ?, eligibilityRating = ?, eligibilityDateOfExam = ?, eligibilityPlaceOfExam = ?, licenseNumber = ?, DateOfValidity = ?, person_id = ? WHERE id = ?";
@@ -108,7 +109,7 @@ router.put("/eligibility/:id", (req, res) => {
 });
 
 // Delete Eligibility Record
-router.delete("/eligibility/:id", (req, res) => {
+router.delete("/eligibility/:id", requireRowOwner('eligibility_table'), (req, res) => {
   const { id } = req.params;
   const query = "DELETE FROM eligibility_table WHERE id = ?";
 

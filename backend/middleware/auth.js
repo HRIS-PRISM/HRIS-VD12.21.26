@@ -1,10 +1,13 @@
 const jwt = require('jsonwebtoken');
 const db = require('../db');
+const { JWT_SECRET, VERIFY_OPTIONS } = require('../config/jwt');
+const { isSessionActive } = require('../utils/sessions');
 const {
   broadcastNewAuditLog,
   broadcastNewAdminActionTrail,
 } = require('../socket/socketService');
 const { PAGE_ACCESS_ACTIVE_SQL } = require('../utils/pageAccess');
+const { sourceFor, currentAuditSource, noteAudited } = require('../utils/auditRequestContext');
 const {
   resolveCanonicalEmployeeNumber,
   fetchSupervisorDepartments,
@@ -17,6 +20,9 @@ const SUPERADMIN_ROLES = ['superadmin', 'technical'];
 const TECHNICAL_ROLES = ['technical'];
 /** Roles whose actions are written to admin_action_trail (excludes technical). */
 const TRAILED_ADMIN_ROLES = ['superadmin', 'administrator', 'admin'];
+/** users.status values that may not sign in or use a token ('Default'/'Active'/blank may). */
+const BLOCKED_STATUSES = ['inactive', 'resigned', 'terminated', 'retired'];
+const isBlockedStatus = (status) => BLOCKED_STATUSES.includes(String(status || '').trim().toLowerCase());
 
 /**
  * Admin Action Trail should only capture consequential admin work — not browsing.
@@ -84,6 +90,30 @@ const ADMIN_TRAIL_INCLUDE = [
   'post',
   'generate',
   'send',
+  // Leave / earnings / commutation work that changes balances
+  'appl', // apply, applied
+  'deduct',
+  'void',
+  'cancel',
+  'revers', // reversal, reversed: undoing an approved deduction / earning
+  'archiv', // archive, archived
+  'deny', // deny, denies
+  ' denied ', // "… denied <name>'s leave request"; not bare "access denied"
+  'request denied', // "Leave Request Denied"
+  'borrow', // borrowed leave credit limits, repayments
+  'commut',
+  'restor',
+  'roll back',
+  'rolled back',
+  'charge',
+  'fill',
+  'adjust',
+  'transfer',
+  'carr', // carry, carried
+  // System-wide request capture (utils/auditRequestContext): "Created …" (via 'create'), "Access denied: …"; 'submit' kept for older rows
+  'submit',
+  'access denied:',
+  'saved',
 ];
 
 function shouldTrailAdminAction(action, tableName = '') {
@@ -171,7 +201,7 @@ async function enrichUserFromDb(user) {
 
   if (user.id) {
     const [rows] = await db.promise().query(
-      'SELECT employeeNumber, role, email FROM users WHERE id = ? LIMIT 1',
+      'SELECT employeeNumber, role, email, status FROM users WHERE id = ? LIMIT 1',
       [user.id],
     );
     if (rows[0]?.employeeNumber) {
@@ -181,7 +211,11 @@ async function enrichUserFromDb(user) {
         employeeNumber: canonical || String(rows[0].employeeNumber).trim(),
         role: rows[0].role || user.role,
         email: rows[0].email || user.email,
+        status: rows[0].status ?? null,
       };
+    } else if (!rows[0]) {
+      // Account was deleted — treat its token like a blocked account
+      enriched = { ...user, status: 'inactive' };
     }
   } else if (user.employeeNumber) {
     const canonical = await resolveCanonicalEmployeeNumber(user.employeeNumber);
@@ -193,12 +227,14 @@ async function enrichUserFromDb(user) {
       employeeNumber: enriched.employeeNumber,
       role: enriched.role,
       email: enriched.email,
+      status: enriched.status,
     });
   } else if (cacheKey && user.employeeNumber) {
     setCachedEnrich(cacheKey, {
       employeeNumber: enriched.employeeNumber,
       role: enriched.role,
       email: enriched.email,
+      status: enriched.status,
     });
   }
 
@@ -213,19 +249,27 @@ function authenticateToken(req, res, next) {
     return res.status(401).json({ error: 'No token provided' });
   }
 
-  jwt.verify(token, process.env.JWT_SECRET || 'secret', (err, user) => {
+  jwt.verify(token, JWT_SECRET, VERIFY_OPTIONS, (err, user) => {
     if (err) {
       return res.status(403).json({ error: 'Invalid token' });
     }
-    enrichUserFromDb(user)
-      .then((enriched) => {
-        req.user = enriched;
-        next();
-      })
-      .catch(() => {
-        req.user = user;
-        next();
-      });
+    (async () => {
+      // Logged-out, password-reset and pre-upgrade tokens have no active session row
+      if (!(await isSessionActive(token))) {
+        return res.status(401).json({ error: 'Session expired. Please log in again.', code: 'SESSION_INVALID' });
+      }
+      let enriched;
+      try {
+        enriched = await enrichUserFromDb(user);
+      } catch {
+        enriched = user;
+      }
+      if (isBlockedStatus(enriched?.status)) {
+        return res.status(401).json({ error: 'This account is not active.', code: 'SESSION_INVALID' });
+      }
+      req.user = enriched;
+      next();
+    })().catch(next);
   });
 }
 
@@ -285,6 +329,27 @@ function employeeNumbersMatch(a, b) {
   return left === right;
 }
 
+/** A signed-in employee asked for someone else's records: record it as a security event. */
+function auditBlockedAccess(req, target) {
+  try {
+    logAudit(
+      req.user,
+      `Blocked attempt to access records of employee #${String(target || '').slice(0, 64)}`,
+      'Access Control',
+      null,
+      target ? String(target).slice(0, 64) : null,
+      {
+        outcome: 'failed',
+        audit_event: 'security',
+        method: req.method,
+        path: String(req.originalUrl || '').split('?')[0].slice(0, 200),
+      },
+    );
+  } catch (e) {
+    console.error('[auth] access audit error:', e.message);
+  }
+}
+
 function requireSelfOrAdmin(paramName = 'employeeNumber') {
   return (req, res, next) => {
     (async () => {
@@ -309,6 +374,7 @@ function requireSelfOrAdmin(paramName = 'employeeNumber') {
         return next();
       }
 
+      auditBlockedAccess(req, target);
       return res.status(403).json({ error: 'Access denied' });
     })().catch(next);
   };
@@ -408,6 +474,7 @@ function requireSupervisorSelfOrAdmin(paramName = 'supervisorEmployeeNumber') {
         return next();
       }
 
+      auditBlockedAccess(req, target);
       return res.status(403).json({ error: 'Access denied' });
     })().catch(next);
   };
@@ -479,39 +546,86 @@ function logAudit(
     VALUES (?, ?, ?, ?, ?, ?, NOW())
   `;
 
+  // An object without employeeNumber must give null, not the object itself
+  // (mysql2 would expand it into `employeeNumber` = NULL and the insert fails)
   const employeeNumber =
-    user && typeof user === 'object' && user.employeeNumber
-      ? user.employeeNumber
-      : user || null;
+    user && typeof user === 'object' ? user.employeeNumber || null : user || null;
 
   const actorRole =
     user && typeof user === 'object' && user.role
       ? String(user.role).toLowerCase()
       : null;
 
+  // record_id holds numeric ids only; a period ("2026-10-01 to 2026-10-31") or other
+  // reference is kept as text in details.record_ref instead of being cut to "2026".
   let safeRecordId = null;
+  let recordRef = null;
   if (recordId !== undefined && recordId !== null && recordId !== '') {
-    const n =
-      typeof recordId === 'bigint' ? Number(recordId) : parseInt(recordId, 10);
-    if (Number.isFinite(n) && n > 0) safeRecordId = n;
+    const raw = typeof recordId === 'bigint' ? String(recordId) : String(recordId).trim();
+    if (/^\d+$/.test(raw) && Number(raw) > 0 && Number(raw) <= 2147483647) safeRecordId = Number(raw);
+    else recordRef = raw.slice(0, 200);
   }
 
-  let detailsJson = null;
+  // Every entry records where it came from (IP + device) for the security trail
+  let detailsObj = null;
   if (details != null) {
     if (typeof details === 'string') {
-      detailsJson = details;
-    } else {
       try {
-        detailsJson = JSON.stringify(details);
-      } catch (e) {
-        detailsJson = JSON.stringify({
-          error: 'Failed to serialize audit details',
-        });
+        const parsed = JSON.parse(details);
+        detailsObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { message: details };
+      } catch {
+        detailsObj = { message: details };
       }
+    } else if (typeof details === 'object') {
+      detailsObj = Array.isArray(details) ? { items: details } : { ...details };
+    }
+  }
+  const source = sourceFor(employeeNumber);
+  // Page a panel was opened from (X-Audit-Source), e.g. the Official Time
+  // panel inside Daily Time Record (Overall)
+  const pageSource = currentAuditSource();
+  if (source || recordRef || pageSource) {
+    detailsObj = {
+      ...(detailsObj || {}),
+      ...(recordRef && detailsObj?.record_ref == null ? { record_ref: recordRef } : {}),
+      ...(source && !detailsObj?._source ? { _source: source } : {}),
+      ...(pageSource && !detailsObj?.audit_source ? { audit_source: pageSource } : {}),
+    };
+  }
+  noteAudited(employeeNumber);
+
+  let detailsJson = null;
+  if (detailsObj != null) {
+    try {
+      detailsJson = JSON.stringify(detailsObj);
+    } catch (e) {
+      detailsJson = JSON.stringify({
+        error: 'Failed to serialize audit details',
+      });
     }
   }
 
   const timestamp = new Date().toISOString();
+
+  // Most callers pass only { employeeNumber } (no role) — look it up once and share it
+  let rolePromise = null;
+  const resolveActorRole = () => {
+    if (!rolePromise) {
+      rolePromise = actorRole
+        ? Promise.resolve(actorRole)
+        : !employeeNumber
+          ? Promise.resolve('')
+          : new Promise((resolve) => {
+              db.query(
+                'SELECT role FROM users WHERE employeeNumber = ? LIMIT 1',
+                [String(employeeNumber)],
+                (roleErr, rows) =>
+                  resolve(roleErr ? '' : String(rows?.[0]?.role || '').toLowerCase()),
+              );
+            });
+    }
+    return rolePromise;
+  };
 
   db.query(
     auditQuery,
@@ -529,24 +643,46 @@ function logAudit(
         return;
       }
 
-      broadcastNewAuditLog({
-        id: result.insertId,
-        employeeNumber,
-        action,
-        table_name: tableName,
-        record_id: safeRecordId,
-        targetEmployeeNumber: targetEmployeeNumber || null,
-        details_json: detailsJson,
-        timestamp,
-      });
+      // Broadcast the stored NOW() value, not the Node clock: loaded rows carry the
+      // DB's naive DATETIME string, and mixing the two formats misorders live rows
+      // (a fresh login stuck at the top) whenever MySQL and the browser differ in timezone
+      db.query(
+        'SELECT timestamp FROM audit_log WHERE logID = ? LIMIT 1',
+        [result.insertId],
+        (tsErr, tsRows) => {
+          // Role travels with the live row so the Role column fills in right away
+          resolveActorRole().then((role) => {
+            const entry = {
+              id: result.insertId,
+              logID: result.insertId,
+              employeeNumber,
+              actor_role: role || null,
+              action,
+              table_name: tableName,
+              record_id: safeRecordId,
+              targetEmployeeNumber: targetEmployeeNumber || null,
+              details_json: detailsJson,
+              timestamp: (!tsErr && tsRows?.[0]?.timestamp) || timestamp,
+            };
+            broadcastNewAuditLog(entry);
+
+            // Admin Action Trail page shows the audit_log rows of admin / superadmin actors
+            if (TRAILED_ADMIN_ROLES.includes(role)) {
+              broadcastNewAdminActionTrail(entry);
+            }
+          });
+        },
+      );
     },
   );
 
-  if (actorRole && TRAILED_ADMIN_ROLES.includes(actorRole)) {
+  const writeTrail = (role) => {
+    if (!role || !TRAILED_ADMIN_ROLES.includes(role)) return;
     // Skip views/searches/loads — trail only consequential admin work
     if (!shouldTrailAdminAction(action, tableName)) {
       return;
     }
+    const actorRole = role;
 
     const trailQuery = `
       INSERT INTO admin_action_trail
@@ -565,26 +701,14 @@ function logAudit(
         targetEmployeeNumber,
         detailsJson,
       ],
-      (trailErr, trailResult) => {
-        if (trailErr) {
-          console.error('Error inserting admin action trail:', trailErr);
-          return;
-        }
-
-        broadcastNewAdminActionTrail({
-          id: trailResult.insertId,
-          employeeNumber,
-          actor_role: actorRole,
-          action,
-          table_name: tableName,
-          record_id: safeRecordId,
-          targetEmployeeNumber: targetEmployeeNumber || null,
-          details_json: detailsJson,
-          timestamp,
-        });
+      (trailErr) => {
+        // Live updates come from the audit_log insert above (the page reads audit_log)
+        if (trailErr) console.error('Error inserting admin action trail:', trailErr);
       },
     );
-  }
+  };
+
+  resolveActorRole().then(writeTrail);
 }
 
 function insertAuditLog(employeeNumber, action) {
@@ -614,6 +738,8 @@ module.exports = {
   logAudit,
   insertAuditLog,
   shouldTrailAdminAction,
+  isBlockedStatus,
+  BLOCKED_STATUSES,
   ADMIN_ROLES,
   SUPERADMIN_ROLES,
   TRAILED_ADMIN_ROLES,

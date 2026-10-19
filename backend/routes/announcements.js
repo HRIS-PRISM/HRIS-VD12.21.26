@@ -10,6 +10,7 @@ const {
   notifyAnnouncementChanged,
 } = require('../socket/socketService');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
+const { insertNotificationsBulk, deleteNotificationsFor } = require('../utils/bulkNotifications');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -166,54 +167,17 @@ router.post('/api/announcements', authenticateToken, requireAdmin, upload.single
           });
         }
 
-        if (users && users.length > 0) {
-          const employeeNumbers = Array.from(
-            new Set(
-              users
-                .map((u) => String(u.employeeNumber || '').trim())
-                .filter(Boolean),
-            ),
-          );
-
-          const notificationPromises = users.map((user) =>
-            new Promise((resolve) => {
-              const empNum = String(user.employeeNumber).trim();
-              if (!empNum) { resolve({ success: false }); return; }
-
-              db.query(
-                `INSERT INTO notifications
-                   (employeeNumber, description, read_status, notification_type, action_link, announcement_id)
-                 VALUES (?, ?, 0, 'announcement', ?, ?)`,
-                [empNum, notificationDescription, `/announcement/${announcementId}`, announcementId],
-                (notifErr) => {
-                  if (notifErr) {
-                    db.query(
-                      `INSERT INTO notifications
-                         (employeeNumber, description, read_status, notification_type, action_link)
-                       VALUES (?, ?, 0, 'announcement', ?)`,
-                      [empNum, notificationDescription, `/announcement/${announcementId}`],
-                      (fallbackErr) => {
-                        if (fallbackErr) {
-                          db.query(
-                            `INSERT INTO notifications (employeeNumber, description, read_status)
-                             VALUES (?, ?, 0)`,
-                            [empNum, notificationDescription],
-                            (finalErr) => resolve({ success: !finalErr, employeeNumber: empNum }),
-                          );
-                        } else resolve({ success: true, employeeNumber: empNum });
-                      },
-                    );
-                  } else resolve({ success: true, employeeNumber: empNum });
-                },
-              );
-            }),
-          );
-
-          Promise.all(notificationPromises).then((results) => {
-            const successful = results.filter((r) => r.success).length;
-            const failed     = results.filter((r) => !r.success).length;
-            console.log(`Created ${successful} announcement notifications${failed > 0 ? ` (${failed} failed)` : ''}`);
-
+        insertNotificationsBulk(
+          (users || []).map((u) => u.employeeNumber),
+          {
+            description: notificationDescription,
+            type: 'announcement',
+            link: `/announcement/${announcementId}`,
+            announcementId,
+          },
+        )
+          .then(({ inserted, employeeNumbers }) => {
+            console.log(`Created ${inserted} announcement notifications`);
             if (employeeNumbers.length > 0) {
               notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
                 notification_type: 'announcement',
@@ -221,8 +185,8 @@ router.post('/api/announcements', authenticateToken, requireAdmin, upload.single
                 description: notificationDescription,
               });
             }
-          }).catch((e) => console.error('Notification promise error:', e));
-        }
+          })
+          .catch((e) => console.error('Announcement notifications failed:', e.message));
 
         res.status(201).json({ message: 'Announcement created successfully', id: announcementId });
       });
@@ -305,6 +269,7 @@ router.delete('/api/announcements/:id', authenticateToken, requireAdmin, (req, r
     db.query('DELETE FROM announcements WHERE id = ?', [id], (err2) => {
       if (err2) return res.status(500).json({ error: 'Internal server error' });
 
+      deleteNotificationsFor(`/announcement/${id}`, parseInt(id, 10));
       notifyAnnouncementChanged('deleted', { id: parseInt(id) });
 
       broadcastToRoles(

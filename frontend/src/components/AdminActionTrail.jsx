@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../utils/auditOutput';
 import API_BASE_URL from '../apiConfig';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -23,6 +24,9 @@ import {
   TablePagination,
   Snackbar,
   InputAdornment,
+  Dialog,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import {
@@ -34,17 +38,37 @@ import {
   Close as CloseIcon,
   Security,
   AdminPanelSettings,
+  Lock as LockIcon,
+  Visibility as VisibilityIcon,
+  VisibilityOff as VisibilityOffIcon,
+  Warning,
 } from '@mui/icons-material';
 import { getUserInfo } from '../utils/auth';
 import AccessDenied from './AccessDenied';
 import { useSocket } from '../contexts/SocketContext';
+import {
+  buildAuditDescription,
+  extractAuditChanges,
+  formatAuditChangesText,
+  formatAuditDescriptionText,
+  auditTargetName,
+  exportSourceColumns,
+  auditOutcome,
+  auditOutputKind,
+} from '../utils/auditSentence';
+import {
+  shouldShowAuditLogEntry,
+  auditActionGroup,
+} from '../utils/auditLogFilters';
+import AuditChangesCell from './AuditChangesCell';
+import AuditDescriptionCell from './AuditDescriptionCell';
 import {
   downloadStyledExcel,
   excelTimestamp,
   excelExporterName,
 } from '../utils/styledExcelExport';
 
-/* ── Design tokens (aligned with PagesList / UsersList) ── */
+/* ── Design tokens (aligned with PagesList / AuditLogs) ── */
 const T = {
   accent: '#6d2323',
   accentDark: '#5a1d1d',
@@ -57,6 +81,7 @@ const T = {
   muted: '#6b6b6b',
   faint: '#a0a0a0',
   surface: '#ffffff',
+  headerGrad: 'linear-gradient(135deg,#6d2323 0%,#5a1d1d 100%)',
 };
 
 const BD = T.accentBorder;
@@ -65,6 +90,7 @@ const SUBTLE = 'rgba(109,35,35,0.03)';
 const GLOBAL_CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
   @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
   html { overflow-y: scroll; scrollbar-gutter: stable; }
 `;
 
@@ -109,6 +135,14 @@ const getAuthHeaders = () => {
   };
 };
 
+// ─── Session durations ───────────────────────────────────────────────────────
+const SESSION_KEY = 'adminActionTrailSession';
+const SESSION_DURATION_DEFAULT = 10 * 60 * 1000; // 10 minutes (superadmin)
+const SESSION_DURATION_TECHNICAL = 30 * 60 * 1000; // 30 minutes (technical)
+
+/** Only these actors appear in the Admin Action Trail. */
+const TRAILED_ROLES = ['superadmin', 'administrator', 'admin'];
+
 const formatTimestampParts = (ts) => {
   if (!ts) return { date: '—', time: '' };
   const d = new Date(ts);
@@ -142,47 +176,85 @@ const formatModuleName = (tableName) => {
   if (!tableName) return '—';
   return String(tableName)
     .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/\b(Pds|Dtr|Mfa)\b/g, (w) => w.toUpperCase());
 };
 
-/** Short badge label — full detail belongs in Summary. */
+/** Short badge label — full detail belongs in Description. */
 const shortActionLabel = (action) => {
   const raw = String(action || '').trim();
   if (!raw) return '—';
-  // "UPDATED ATTENDANCE RECORD | date | details..." → "UPDATED"
   const head = raw.split('|')[0].trim();
   const words = head.split(/\s+/).filter(Boolean);
   if (words.length === 0) return '—';
+  // Older entries stored the bare verb ("Update", "Insert") — show the same past tense as the rest
+  const PAST = { UPDATE: 'UPDATED', INSERT: 'CREATED', ADD: 'CREATED', CREATE: 'CREATED', DELETE: 'DELETED', VIEW: 'VIEWED' };
+  if (words.length === 1 && PAST[words[0].toUpperCase()]) return PAST[words[0].toUpperCase()];
   const first = words[0].toUpperCase();
-  // Keep common two-word verbs readable
   if (
     words.length >= 2 &&
-    ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE'].includes(first)
+    ['SAVED', 'BULK', 'RESET', 'GRANT', 'CHANGE', 'UPDATE', 'ACCESS', 'FAILED', 'LOGGED'].includes(first)
   ) {
     return `${first} ${words[1].toUpperCase()}`.slice(0, 28);
   }
   return first.slice(0, 22);
 };
 
-const buildTrailSummary = (log) => {
-  const action = String(log.action || '').trim();
-  if (action.includes('|')) return action;
-  const module = formatModuleName(log.table_name);
-  const record = log.record_id ? ` #${log.record_id}` : '';
-  return action ? `${action} on ${module}${record}` : `Action on ${module}${record}`;
+/** Badge label — prints / downloads older entries stored as a VIEW read PRINTED / DOWNLOADED. */
+const actionBadgeLabel = (log) => {
+  const kind = auditOutputKind(log);
+  if (kind === 'print') return 'PRINTED';
+  if (kind === 'download') return 'DOWNLOADED';
+  return shortActionLabel(log?.action);
+};
+
+/** Live socket rows lack joined names — borrow them from rows already loaded. */
+const fillNamesFromLoaded = (newLog, loaded) => {
+  const nameOf = (emp) => {
+    if (!emp) return null;
+    for (const l of loaded) {
+      if (l.employeeNumber === emp && l.actorName) return l.actorName;
+      if (l.targetEmployeeNumber === emp && l.targetName) return l.targetName;
+    }
+    return null;
+  };
+  return {
+    ...newLog,
+    actorName: newLog.actorName || nameOf(newLog.employeeNumber),
+    targetName: newLog.targetName || nameOf(newLog.targetEmployeeNumber),
+  };
 };
 
 const getActionColor = (action) => {
   if (!action) return T.accent;
   const a = action.toUpperCase();
+  if (a.includes('FAILED') || a.includes('ACCESS DENIED')) return '#c62828';
+  if (a.startsWith('PRINT')) return '#7c3aed';
+  if (a.startsWith('DOWNLOAD')) return '#0f766e';
   if (['DELETE', 'REMOVE', 'DESTROY'].some((k) => a.includes(k)))
     return '#c62828';
+  if (a.includes('REJECT')) return '#b91c1c';
+  if (['RESTORE', 'REVERS'].some((k) => a.includes(k))) return '#ec4899';
+  if (['DEDUCT', 'TARDINESS'].some((k) => a.includes(k))) return '#f97316';
+  if (a.includes('ASSIGN')) return '#6366f1';
   if (['UPDATE', 'EDIT', 'MODIFY', 'CHANGE'].some((k) => a.includes(k)))
     return '#1565c0';
   if (['VIEW', 'OPEN', 'READ'].some((k) => a.includes(k))) return '#00838f';
   if (['CREATE', 'ADD', 'INSERT', 'REGISTER'].some((k) => a.includes(k)))
     return '#2e7d32';
   return T.accent;
+};
+
+const formatTimer = (seconds) => {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+};
+
+const getTimerColor = (seconds) => {
+  if (seconds < 120) return '#ef4444';
+  if (seconds < 300) return '#f59e0b';
+  return '#10b981';
 };
 
 const headCellSx = {
@@ -218,34 +290,145 @@ const AdminActionTrail = () => {
   const [moduleFilter, setModuleFilter] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
+  const [resultFilter, setResultFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(true);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [sessionTimer, setSessionTimer] = useState(600);
+  const [sessionWarningShown, setSessionWarningShown] = useState(false);
+  const [sessionWarningOpen, setSessionWarningOpen] = useState(false);
+
+  const isTechnical = userRole === 'technical';
+  const canAccess = userRole === 'superadmin' || userRole === 'technical';
+
+  const isSessionValid = () => {
+    const sessionData = sessionStorage.getItem(SESSION_KEY);
+    if (!sessionData) return false;
+
+    try {
+      const { timestamp, role } = JSON.parse(sessionData);
+      const duration =
+        role === 'technical'
+          ? SESSION_DURATION_TECHNICAL
+          : SESSION_DURATION_DEFAULT;
+      return Date.now() - timestamp < duration;
+    } catch {
+      return false;
+    }
+  };
+
+  const storeSession = (role) => {
+    sessionStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        timestamp: Date.now(),
+        authenticated: true,
+        role: role || 'default',
+      }),
+    );
+  };
+
+  const clearSession = useCallback(() => {
+    sessionStorage.removeItem(SESSION_KEY);
+    setIsAuthenticated(false);
+    setPasswordDialogOpen(true);
+    setSessionWarningShown(false);
+  }, []);
 
   useEffect(() => {
     const info = getUserInfo();
     setUserRole(String(info?.role || '').toLowerCase());
   }, []);
 
-  const canAccess = userRole === 'superadmin' || userRole === 'technical';
+  useEffect(() => {
+    if (userRole === null) return;
+
+    if (userRole === 'technical') {
+      if (!isAuthenticated) {
+        storeSession('technical');
+        setIsAuthenticated(true);
+        setPasswordDialogOpen(false);
+        setSessionTimer(SESSION_DURATION_TECHNICAL / 1000);
+      }
+      setLoading(false);
+      return;
+    }
+
+    if (isSessionValid()) {
+      setIsAuthenticated(true);
+      setPasswordDialogOpen(false);
+    }
+    setLoading(false);
+  }, [userRole]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const remainingSeconds = () => {
+      const sd = sessionStorage.getItem(SESSION_KEY);
+      if (!sd) return null;
+      try {
+        const { timestamp, role } = JSON.parse(sd);
+        const duration =
+          role === 'technical'
+            ? SESSION_DURATION_TECHNICAL
+            : SESSION_DURATION_DEFAULT;
+        return Math.floor((duration - (Date.now() - timestamp)) / 1000);
+      } catch {
+        return null;
+      }
+    };
+
+    const initial = remainingSeconds();
+    if (initial != null) setSessionTimer(Math.max(0, initial));
+
+    const interval = setInterval(() => {
+      const secondsRemaining = remainingSeconds();
+      if (secondsRemaining == null) {
+        clearSession();
+        return;
+      }
+      if (secondsRemaining <= 0) {
+        clearSession();
+        setToast({
+          message: 'Session expired. Please re-authenticate.',
+          type: 'error',
+        });
+        return;
+      }
+      setSessionTimer(secondsRemaining);
+      if (secondsRemaining <= 120 && !sessionWarningShown) {
+        setSessionWarningOpen(true);
+        setSessionWarningShown(true);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isAuthenticated, sessionWarningShown, clearSession]);
 
   const loadLogs = useCallback(
     async (isRefresh = false) => {
+      if (!isAuthenticated || !canAccess) return;
+
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+
       try {
-        const params = {};
-        if (actionFilter.trim()) params.action = actionFilter.trim();
-        if (moduleFilter.trim()) params.module = moduleFilter.trim();
-        if (employeeFilter.trim()) params.employeeNumber = employeeFilter.trim();
-        if (roleFilter.trim()) params.actor_role = roleFilter.trim();
-        if (dateFilter) {
-          params.dateFrom = dateFilter;
-          params.dateTo = dateFilter;
-        }
-        const response = await axios.get(`${API_BASE_URL}/admin-action-trail`, {
-          ...getAuthHeaders(),
-          params,
-        });
-        setLogs(Array.isArray(response.data) ? response.data : []);
+        const response = await axios.get(
+          `${API_BASE_URL}/admin-action-trail`,
+          getAuthHeaders(),
+        );
+        setLogs(
+          Array.isArray(response.data)
+            ? response.data
+                .filter(shouldShowAuditLogEntry)
+                .map((log) => ({ ...log, targetName: auditTargetName(log) }))
+            : [],
+        );
       } catch (error) {
         console.error('Error loading admin action trail:', error);
         setLogs([]);
@@ -260,33 +443,29 @@ const AdminActionTrail = () => {
         setRefreshing(false);
       }
     },
-    [actionFilter, moduleFilter, employeeFilter, roleFilter, dateFilter],
+    [isAuthenticated, canAccess],
   );
 
   useEffect(() => {
-    if (!userRole) return;
-    if (!canAccess) {
-      setLoading(false);
-      return;
-    }
-    loadLogs();
-  }, [userRole, canAccess, loadLogs]);
+    if (isAuthenticated) loadLogs();
+  }, [isAuthenticated, loadLogs]);
 
   useEffect(() => {
-    setPage(0);
-  }, [actionFilter, moduleFilter, employeeFilter, roleFilter, dateFilter]);
+    if (!socket || !isAuthenticated || !canAccess) return;
 
-  useEffect(() => {
-    if (!socket || !canAccess) return;
     const handleNew = (newLog) => {
+      if (!TRAILED_ROLES.includes(String(newLog?.actor_role || '').toLowerCase())) return;
+      if (!shouldShowAuditLogEntry(newLog)) return;
       setLogs((prev) => {
-        if (prev.some((l) => l.id === newLog.id)) return prev;
-        return [newLog, ...prev];
+        if (prev.some((l) => (l.logID ?? l.id) === (newLog.logID ?? newLog.id))) return prev;
+        const filled = fillNamesFromLoaded(newLog, prev);
+        return [{ ...filled, targetName: auditTargetName(filled) }, ...prev];
       });
     };
+
     socket.on('adminActionTrailCreated', handleNew);
     return () => socket.off('adminActionTrailCreated', handleNew);
-  }, [socket, canAccess]);
+  }, [socket, isAuthenticated, canAccess]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -294,11 +473,15 @@ const AdminActionTrail = () => {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    setPage(0);
+  }, [actionFilter, moduleFilter, employeeFilter, roleFilter, resultFilter, dateFilter]);
+
   const uniqueActions = useMemo(
     () =>
-      [...new Set(logs.map((l) => l.action).filter(Boolean))].sort((a, b) =>
-        String(a).localeCompare(String(b)),
-      ),
+      [
+        ...new Set(logs.map((log) => auditActionGroup(log)).filter(Boolean)),
+      ].sort((a, b) => String(a).localeCompare(String(b))),
     [logs],
   );
 
@@ -311,35 +494,70 @@ const AdminActionTrail = () => {
   );
 
   const filteredLogs = useMemo(() => {
-    return logs.filter((log) => {
-      if (actionFilter && String(log.action || '') !== actionFilter) return false;
-      if (moduleFilter && String(log.table_name || '') !== moduleFilter)
-        return false;
-      if (employeeFilter) {
-        const q = employeeFilter.toLowerCase();
-        const emp = String(log.employeeNumber || '').toLowerCase();
-        const name = String(log.actorName || '').toLowerCase();
-        if (!emp.includes(q) && !name.includes(q)) return false;
+    let filtered = [...logs];
+
+    if (employeeFilter) {
+      const q = employeeFilter.toLowerCase().trim();
+      if (q) {
+        filtered = filtered.filter((log) =>
+          [
+            log.employeeNumber,
+            log.actorName,
+            log.targetEmployeeNumber,
+            log.targetName,
+            exportSourceColumns(log).ip,
+          ].some((v) => String(v || '').toLowerCase().includes(q)),
+        );
       }
-      if (
-        roleFilter &&
-        String(log.actor_role || '').toLowerCase() !== roleFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      if (dateFilter) {
-        const ts = log.timestamp ? new Date(log.timestamp) : null;
-        if (!ts || Number.isNaN(ts.getTime())) return false;
-        if (ts.toISOString().slice(0, 10) !== dateFilter) return false;
-      }
-      return true;
-    });
+    }
+
+    if (actionFilter) {
+      filtered = filtered.filter(
+        (log) => auditActionGroup(log) === actionFilter,
+      );
+    }
+
+    if (moduleFilter) {
+      filtered = filtered.filter(
+        (log) => log.table_name?.toLowerCase() === moduleFilter.toLowerCase(),
+      );
+    }
+
+    if (roleFilter) {
+      // "admin" and "administrator" are the same role under different names
+      const wanted =
+        roleFilter === 'superadmin' ? ['superadmin'] : ['administrator', 'admin'];
+      filtered = filtered.filter((log) =>
+        wanted.includes(String(log.actor_role || '').toLowerCase()),
+      );
+    }
+
+    if (resultFilter) {
+      filtered = filtered.filter((log) => auditOutcome(log) === resultFilter);
+    }
+
+    if (dateFilter) {
+      filtered = filtered.filter((log) => {
+        if (!log.timestamp) return false;
+        const logDate = new Date(log.timestamp).toISOString().split('T')[0];
+        return logDate === dateFilter;
+      });
+    }
+
+    filtered.sort(
+      (a, b) =>
+        new Date(b.timestamp || 0) - new Date(a.timestamp || 0) ||
+        (Number(b.logID ?? b.id) || 0) - (Number(a.logID ?? a.id) || 0),
+    );
+
+    return filtered;
   }, [
     logs,
+    employeeFilter,
     actionFilter,
     moduleFilter,
-    employeeFilter,
     roleFilter,
+    resultFilter,
     dateFilter,
   ]);
 
@@ -348,20 +566,64 @@ const AdminActionTrail = () => {
     return filteredLogs.slice(start, start + rowsPerPage);
   }, [filteredLogs, page, rowsPerPage]);
 
+  const handlePasswordSubmit = async () => {
+    if (!passwordInput) {
+      setPasswordError('Please enter an authorized password.');
+      return;
+    }
+
+    try {
+      const response = await axios.post(
+        `${API_BASE_URL}/api/confidential-password/verify`,
+        { password: passwordInput, purpose: 'open the Admin Action Trail' },
+        getAuthHeaders(),
+      );
+
+      if (response.data.verified) {
+        setPasswordError('');
+        setPasswordDialogOpen(false);
+        setIsAuthenticated(true);
+        storeSession(userRole);
+        setSessionWarningShown(false);
+        setToast({
+          message: 'Access granted. Your session has started.',
+          type: 'success',
+        });
+        setPasswordInput('');
+      } else {
+        setPasswordError('Incorrect password. Please try again.');
+        setPasswordInput('');
+      }
+    } catch (error) {
+      console.error('Error verifying authorized password:', error);
+      setPasswordError(
+        error.response?.data?.error ||
+          'Failed to verify password. Please try again.',
+      );
+      setPasswordInput('');
+    }
+  };
+
+  const handleCloseDialog = () => {
+    setPasswordDialogOpen(false);
+    navigate(-1);
+  };
+
   const handleExport = () => {
     try {
       const filterParts = [];
-      if (employeeFilter) filterParts.push(`Employee / name: ${employeeFilter}`);
+      if (employeeFilter) filterParts.push(`Employee: ${employeeFilter}`);
       if (actionFilter) filterParts.push(`Action: ${actionFilter}`);
       if (moduleFilter) filterParts.push(`Module: ${formatModuleName(moduleFilter)}`);
       if (roleFilter) filterParts.push(`Role: ${roleLabel(roleFilter)}`);
+      if (resultFilter) filterParts.push(`Result: ${resultFilter}`);
       if (dateFilter) filterParts.push(`Date: ${dateFilter}`);
 
       downloadStyledExcel({
         filename: `admin-action-trail-${new Date().toISOString().split('T')[0]}.xls`,
         sheetName: 'Admin Action Trail',
         title: 'Admin Action Trail',
-        subtitle: 'Confidential — critical admin actions only',
+        subtitle: 'Administrator and superadmin activity tracking',
         generatedAt: excelTimestamp(),
         exportedBy: excelExporterName(getUserInfo()),
         recordCount: filteredLogs.length,
@@ -369,33 +631,44 @@ const AdminActionTrail = () => {
         columns: [
           { key: 'when', header: 'When', width: 130, kind: 'mono' },
           { key: 'actor', header: 'Actor', width: 160 },
-          { key: 'employeeNumber', header: 'Employee No.', width: 100, kind: 'mono' },
+          { key: 'employeeNumber', header: 'Employee No.', width: 110, kind: 'mono' },
           { key: 'role', header: 'Role', width: 110 },
-          { key: 'action', header: 'Action', width: 110, kind: 'action' },
-          { key: 'module', header: 'Module', width: 140 },
-          { key: 'target', header: 'Target', width: 150 },
-          { key: 'targetEmployeeNumber', header: 'Target Emp. No.', width: 110, kind: 'mono' },
-          { key: 'recordId', header: 'Record ID', width: 80, kind: 'mono' },
-          { key: 'summary', header: 'Summary', width: 460, kind: 'wrap' },
+          { key: 'action', header: 'Action', width: 120, kind: 'action' },
+          { key: 'module', header: 'Module', width: 150 },
+          { key: 'targetName', header: 'Target', width: 150 },
+          { key: 'target', header: 'Target Emp. No.', width: 110, kind: 'mono' },
+          { key: 'changes', header: 'Changes (Before → After)', width: 300, kind: 'wrap' },
+          { key: 'description', header: 'Description', width: 400, kind: 'wrap' },
+          { key: 'result', header: 'Result', width: 140 },
+          { key: 'endpoint', header: 'Endpoint', width: 220, kind: 'mono' },
+          { key: 'ip', header: 'IP Address', width: 120, kind: 'mono' },
+          { key: 'device', header: 'Device', width: 160 },
         ],
         rows: filteredLogs.map((log) => ({
           when: formatTimestamp(log.timestamp || log.created_at),
           actor: log.actorName || '—',
           employeeNumber: log.employeeNumber || '—',
           role: roleLabel(log.actor_role),
-          action: shortActionLabel(log.action),
+          action: actionBadgeLabel(log),
           module: formatModuleName(log.table_name),
-          target: log.targetName || '—',
-          targetEmployeeNumber: log.targetEmployeeNumber || '—',
-          recordId: log.record_id || '—',
-          summary: buildTrailSummary(log).replace(/\s*\|\s*/g, '\n'),
+          targetName: log.targetName || '—',
+          target: log.targetEmployeeNumber || '—',
+          changes: formatAuditChangesText(extractAuditChanges(log)) || '—',
+          description: formatAuditDescriptionText(buildAuditDescription(log)),
+          ...exportSourceColumns(log),
         })),
       });
+      logDownloadAudit({ module: 'Admin Action Trail', item: 'Admin Action Trail', format: 'Excel', recordsCount: filteredLogs.length });
       setToast({ message: 'Export downloaded', type: 'success' });
     } catch (err) {
       console.error('Admin action trail export failed:', err);
       setToast({ message: 'Failed to generate export', type: 'error' });
     }
+  };
+
+  const handleRefresh = () => {
+    loadLogs(true);
+    setToast({ message: 'Logs refreshed', type: 'success' });
   };
 
   if (userRole && !canAccess) {
@@ -409,7 +682,7 @@ const AdminActionTrail = () => {
     );
   }
 
-  if (!userRole) {
+  if (!userRole || (loading && !isAuthenticated)) {
     return (
       <Box
         sx={{
@@ -421,6 +694,138 @@ const AdminActionTrail = () => {
       >
         <CircularProgress size={28} sx={{ color: T.accent }} />
       </Box>
+    );
+  }
+
+  if (!isAuthenticated && !isTechnical) {
+    return (
+      <>
+        <style>{GLOBAL_CSS}</style>
+        <Dialog
+          open={passwordDialogOpen}
+          onClose={handleCloseDialog}
+          maxWidth="sm"
+          fullWidth
+          PaperProps={{
+            sx: {
+              borderRadius: 3,
+              overflow: 'hidden',
+              border: `1px solid ${T.accentBorder}`,
+            },
+          }}
+        >
+          <Box
+            sx={{
+              px: 3,
+              py: 2,
+              background: T.headerGrad,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 2,
+            }}
+          >
+            <LockIcon sx={{ fontSize: 28, color: '#fff' }} />
+            <Box>
+              <Typography
+                sx={{ fontWeight: 800, color: '#fff', fontSize: '1.05rem' }}
+              >
+                Admin Action Trail Access
+              </Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: alpha('#fff', 0.85) }}>
+                This module requires authorization
+              </Typography>
+            </Box>
+          </Box>
+
+          <DialogContent sx={{ px: 3, pt: 2.5, pb: 1 }}>
+            <Alert
+              severity="info"
+              icon={<Security />}
+              sx={{
+                mb: 2.5,
+                borderRadius: 2,
+                bgcolor: T.accentFaint,
+                border: `1px solid ${T.accentBorder}`,
+                '& .MuiAlert-icon': { color: T.accent },
+              }}
+            >
+              <Typography sx={{ fontWeight: 600, fontSize: '0.85rem', mb: 1 }}>
+                Access Control Notice
+              </Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: T.muted, mb: 0.5 }}>
+                • Access is restricted to authorized personnel only
+              </Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: T.muted, mb: 0.5 }}>
+                • Sessions are limited to 10 minutes for security compliance
+              </Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>
+                • Re-authentication is required upon session expiration
+              </Typography>
+            </Alert>
+
+            <FieldInput
+              autoFocus
+              fullWidth
+              label="Enter Authorized Password"
+              type={showPassword ? 'text' : 'password'}
+              value={passwordInput}
+              onChange={(e) => {
+                setPasswordInput(e.target.value);
+                setPasswordError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handlePasswordSubmit();
+              }}
+              error={!!passwordError}
+              helperText={passwordError}
+              InputProps={{
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      onClick={() => setShowPassword((v) => !v)}
+                      edge="end"
+                    >
+                      {showPassword ? (
+                        <VisibilityOffIcon sx={{ fontSize: 18 }} />
+                      ) : (
+                        <VisibilityIcon sx={{ fontSize: 18 }} />
+                      )}
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              }}
+            />
+          </DialogContent>
+
+          <DialogActions sx={{ px: 3, pb: 2.5, pt: 1 }}>
+            <Button
+              onClick={handleCloseDialog}
+              variant="outlined"
+              sx={{
+                borderColor: T.accentBorder,
+                color: T.accent,
+                textTransform: 'none',
+                fontWeight: 600,
+              }}
+            >
+              Cancel
+            </Button>
+            <AccentButton
+              variant="contained"
+              startIcon={<LockIcon sx={{ fontSize: 16 }} />}
+              onClick={handlePasswordSubmit}
+              sx={{
+                bgcolor: T.accent,
+                color: '#fff',
+                '&:hover': { bgcolor: T.accentDark },
+              }}
+            >
+              Access
+            </AccentButton>
+          </DialogActions>
+        </Dialog>
+      </>
     );
   }
 
@@ -449,7 +854,7 @@ const AdminActionTrail = () => {
 
       <Snackbar
         open={!!toast}
-        autoHideDuration={3000}
+        autoHideDuration={4000}
         onClose={() => setToast(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
@@ -468,6 +873,76 @@ const AdminActionTrail = () => {
           </Alert>
         ) : null}
       </Snackbar>
+
+      <Dialog
+        open={sessionWarningOpen}
+        onClose={() => setSessionWarningOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            overflow: 'hidden',
+            border: `2px solid ${getTimerColor(sessionTimer)}`,
+          },
+        }}
+      >
+        <Box
+          sx={{
+            px: 3,
+            py: 2,
+            bgcolor: alpha(getTimerColor(sessionTimer), 0.1),
+            borderBottom: `3px solid ${getTimerColor(sessionTimer)}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+          }}
+        >
+          <Warning sx={{ fontSize: 28, color: getTimerColor(sessionTimer) }} />
+          <Box>
+            <Typography sx={{ fontWeight: 800, fontSize: '1rem', color: T.text }}>
+              Session Expiring Soon
+            </Typography>
+            <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>
+              Your access to the admin action trail will expire shortly
+            </Typography>
+          </Box>
+        </Box>
+        <DialogContent sx={{ pt: 2.5 }}>
+          <Alert
+            severity="warning"
+            icon={<Warning />}
+            sx={{
+              borderRadius: 2,
+              bgcolor: alpha(getTimerColor(sessionTimer), 0.05),
+              border: `1px solid ${alpha(getTimerColor(sessionTimer), 0.2)}`,
+            }}
+          >
+            <Typography sx={{ fontWeight: 600, mb: 0.5 }}>
+              Time Remaining: {formatTimer(sessionTimer)}
+            </Typography>
+            <Typography sx={{ fontSize: '0.82rem', color: T.muted }}>
+              For security purposes, your session will automatically expire.
+              {isTechnical
+                ? ' Technical accounts have a 30-minute session.'
+                : ' Access is limited to 10-minute sessions.'}
+            </Typography>
+          </Alert>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <AccentButton
+            variant="contained"
+            onClick={() => setSessionWarningOpen(false)}
+            sx={{
+              bgcolor: getTimerColor(sessionTimer),
+              color: '#fff',
+              '&:hover': { bgcolor: getTimerColor(sessionTimer), opacity: 0.9 },
+            }}
+          >
+            Continue
+          </AccentButton>
+        </DialogActions>
+      </Dialog>
 
       {/* Hero */}
       <SectionCard sx={{ mb: 1.5, flexShrink: 0, width: '100%' }}>
@@ -527,7 +1002,7 @@ const AdminActionTrail = () => {
                     opacity: 0.9,
                   }}
                 >
-                  Superadmin and administrator critical actions · read-only
+                  Administrator and superadmin activity tracking · read-only
                 </Typography>
               </Box>
             </Box>
@@ -539,6 +1014,7 @@ const AdminActionTrail = () => {
                 gap: 1.25,
                 position: 'relative',
                 zIndex: 1,
+                flexWrap: 'wrap',
               }}
             >
               <Box
@@ -557,6 +1033,33 @@ const AdminActionTrail = () => {
                   {filteredLogs.length !== 1 ? 's' : ''}
                 </Typography>
               </Box>
+
+              <Tooltip
+                title={
+                  isTechnical
+                    ? 'Technical accounts have a 30-minute session'
+                    : 'Access to the admin action trail is limited to 10-minute sessions'
+                }
+              >
+                <Chip
+                  icon={<LockIcon sx={{ fontSize: '14px !important' }} />}
+                  label={formatTimer(sessionTimer)}
+                  size="small"
+                  sx={{
+                    height: 28,
+                    bgcolor: alpha(getTimerColor(sessionTimer), 0.12),
+                    color: getTimerColor(sessionTimer),
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    border: `1px solid ${alpha(getTimerColor(sessionTimer), 0.25)}`,
+                    '& .MuiChip-icon': {
+                      color: getTimerColor(sessionTimer),
+                      animation:
+                        sessionTimer <= 120 ? 'pulse 1s infinite' : 'none',
+                    },
+                  }}
+                />
+              </Tooltip>
 
               <Tooltip title="Home">
                 <IconButton
@@ -579,7 +1082,7 @@ const AdminActionTrail = () => {
               <Tooltip title="Refresh">
                 <IconButton
                   size="small"
-                  onClick={() => loadLogs(true)}
+                  onClick={handleRefresh}
                   disabled={loading || refreshing}
                   sx={{
                     width: 34,
@@ -650,10 +1153,10 @@ const AdminActionTrail = () => {
             />
             <FieldInput
               size="small"
-              placeholder="Search employee # or name…"
+              placeholder="Search employee #, name or IP…"
               value={employeeFilter}
               onChange={(e) => setEmployeeFilter(e.target.value)}
-              sx={{ minWidth: 180, flex: 1, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
+              sx={{ minWidth: 160, flex: 1, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
               InputProps={{
                 endAdornment: employeeFilter ? (
                   <InputAdornment position="end">
@@ -666,6 +1169,7 @@ const AdminActionTrail = () => {
             />
             <FieldInput
               select
+              SelectProps={{ displayEmpty: true }}
               size="small"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
@@ -680,6 +1184,7 @@ const AdminActionTrail = () => {
             </FieldInput>
             <FieldInput
               select
+              SelectProps={{ displayEmpty: true }}
               size="small"
               value={moduleFilter}
               onChange={(e) => setModuleFilter(e.target.value)}
@@ -694,6 +1199,7 @@ const AdminActionTrail = () => {
             </FieldInput>
             <FieldInput
               select
+              SelectProps={{ displayEmpty: true }}
               size="small"
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
@@ -702,7 +1208,19 @@ const AdminActionTrail = () => {
               <MenuItem value="">All Roles</MenuItem>
               <MenuItem value="superadmin">Superadmin</MenuItem>
               <MenuItem value="administrator">Administrator</MenuItem>
-              <MenuItem value="admin">Admin</MenuItem>
+            </FieldInput>
+            <FieldInput
+              select
+              SelectProps={{ displayEmpty: true }}
+              size="small"
+              value={resultFilter}
+              onChange={(e) => setResultFilter(e.target.value)}
+              sx={{ minWidth: 130, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}
+            >
+              <MenuItem value="">All Results</MenuItem>
+              <MenuItem value="success">Successful</MenuItem>
+              <MenuItem value="failed">Failed</MenuItem>
+              <MenuItem value="denied">Access denied</MenuItem>
             </FieldInput>
             <FieldInput
               type="date"
@@ -742,19 +1260,20 @@ const AdminActionTrail = () => {
                 sx={{
                   width: '100%',
                   tableLayout: 'fixed',
-                  minWidth: 900,
+                  minWidth: 1150,
                 }}
               >
                 <TableHead>
                   <TableRow>
                     {[
-                      { label: 'When', w: '10%' },
-                      { label: 'Actor', w: '13%' },
-                      { label: 'Role', w: '10%' },
-                      { label: 'Action', w: '11%' },
-                      { label: 'Module', w: '13%' },
-                      { label: 'Target', w: '11%' },
-                      { label: 'Summary', w: '32%' },
+                      { label: 'When', w: '9%' },
+                      { label: 'Actor', w: '12%' },
+                      { label: 'Role', w: '9%' },
+                      { label: 'Action', w: '9%' },
+                      { label: 'Module', w: '10%' },
+                      { label: 'Target', w: '12%' },
+                      { label: 'Changes', w: '17%' },
+                      { label: 'Description', w: '22%' },
                     ].map((h) => (
                       <TableCell key={h.label} sx={{ ...headCellSx, width: h.w }}>
                         {h.label}
@@ -765,7 +1284,7 @@ const AdminActionTrail = () => {
                 <TableBody>
                   {pagedLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} align="center" sx={{ py: 8 }}>
+                      <TableCell colSpan={8} align="center" sx={{ py: 8 }}>
                         <History
                           sx={{
                             fontSize: 40,
@@ -780,23 +1299,26 @@ const AdminActionTrail = () => {
                             fontSize: '0.9rem',
                           }}
                         >
-                          No critical admin actions found
+                          No admin activity found
                         </Typography>
                         <Typography
                           sx={{ color: T.muted, fontSize: '0.78rem', mt: 0.5 }}
                         >
-                          Creates, updates, deletes, and security changes will appear here
+                          Administrator and superadmin activities will be logged here
                         </Typography>
                       </TableCell>
                     </TableRow>
                   ) : (
                     pagedLogs.map((log) => {
-                      const actionColor = getActionColor(log.action);
-                      const summary = buildTrailSummary(log);
-                      const actionLabel = shortActionLabel(log.action);
+                      const actionLabel = actionBadgeLabel(log);
+                      const actionColor = getActionColor(auditOutputKind(log) ? actionLabel : log.action);
+                      const description = buildAuditDescription(log);
+                      const { date, time } = formatTimestampParts(
+                        log.timestamp || log.created_at,
+                      );
                       return (
                         <TableRow
-                          key={log.id}
+                          key={log.logID ?? log.id ?? `${log.timestamp}-${log.employeeNumber}`}
                           sx={{
                             '&:nth-of-type(even)': { bgcolor: T.rowOdd },
                             '&:hover': { bgcolor: T.rowHover },
@@ -804,42 +1326,33 @@ const AdminActionTrail = () => {
                             borderBottom: `1px solid ${alpha(T.accent, 0.06)}`,
                           }}
                         >
-                          <TableCell sx={{ px: 1.5, py: 1.1 }}>
-                            {(() => {
-                              const { date, time } = formatTimestampParts(
-                                log.timestamp,
-                              );
-                              return (
-                                <>
-                                  <Typography
-                                    sx={{
-                                      fontFamily: "'JetBrains Mono', monospace",
-                                      fontSize: '0.72rem',
-                                      color: T.text,
-                                      fontWeight: 600,
-                                      lineHeight: 1.2,
-                                    }}
-                                  >
-                                    {date}
-                                  </Typography>
-                                  {time ? (
-                                    <Typography
-                                      sx={{
-                                        fontFamily: "'JetBrains Mono', monospace",
-                                        fontSize: '0.65rem',
-                                        color: T.faint,
-                                        mt: 0.2,
-                                        lineHeight: 1.2,
-                                      }}
-                                    >
-                                      {time}
-                                    </Typography>
-                                  ) : null}
-                                </>
-                              );
-                            })()}
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            <Typography
+                              sx={{
+                                fontFamily: "'JetBrains Mono', monospace",
+                                fontSize: '0.72rem',
+                                color: T.text,
+                                fontWeight: 600,
+                                lineHeight: 1.2,
+                              }}
+                            >
+                              {date}
+                            </Typography>
+                            {time ? (
+                              <Typography
+                                sx={{
+                                  fontFamily: "'JetBrains Mono', monospace",
+                                  fontSize: '0.65rem',
+                                  color: T.faint,
+                                  mt: 0.2,
+                                  lineHeight: 1.2,
+                                }}
+                              >
+                                {time}
+                              </Typography>
+                            ) : null}
                           </TableCell>
-                          <TableCell sx={{ px: 1.5, py: 1.1 }}>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
                             <Typography
                               sx={{
                                 fontWeight: 600,
@@ -864,7 +1377,7 @@ const AdminActionTrail = () => {
                               #{log.employeeNumber || '—'}
                             </Typography>
                           </TableCell>
-                          <TableCell sx={{ px: 1.5, py: 1.1 }}>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
                             <Chip
                               size="small"
                               icon={
@@ -888,7 +1401,7 @@ const AdminActionTrail = () => {
                               }}
                             />
                           </TableCell>
-                          <TableCell sx={{ px: 1.5, py: 1.1 }}>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
                             <Tooltip title={String(log.action || '')} placement="top">
                               <Box
                                 sx={{
@@ -916,7 +1429,7 @@ const AdminActionTrail = () => {
                               </Box>
                             </Tooltip>
                           </TableCell>
-                          <TableCell sx={{ px: 1.5, py: 1.1 }}>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
                             <Typography
                               sx={{
                                 fontSize: '0.78rem',
@@ -931,36 +1444,42 @@ const AdminActionTrail = () => {
                               {formatModuleName(log.table_name)}
                             </Typography>
                           </TableCell>
-                          <TableCell sx={{ px: 1.5, py: 1.1 }}>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            {log.targetName ? (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.78rem',
+                                  color: T.text,
+                                  lineHeight: 1.2,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={log.targetName}
+                              >
+                                {log.targetName}
+                              </Typography>
+                            ) : null}
                             <Typography
                               sx={{
-                                fontSize: '0.78rem',
-                                color: T.text,
+                                fontFamily: "'JetBrains Mono', monospace",
+                                fontSize: log.targetName ? '0.65rem' : '0.72rem',
+                                color: log.targetName ? T.faint : T.muted,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                               }}
-                              title={
-                                log.targetName ||
-                                log.targetEmployeeNumber ||
-                                ''
-                              }
                             >
-                              {log.targetName || log.targetEmployeeNumber || '—'}
+                              {log.targetEmployeeNumber
+                                ? `#${log.targetEmployeeNumber}`
+                                : '—'}
                             </Typography>
                           </TableCell>
                           <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
-                            <Typography
-                              sx={{
-                                fontSize: '0.75rem',
-                                color: T.muted,
-                                lineHeight: 1.45,
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                              }}
-                            >
-                              {summary.replace(/\s*\|\s*/g, '\n')}
-                            </Typography>
+                            <AuditChangesCell changes={extractAuditChanges(log)} />
+                          </TableCell>
+                          <TableCell sx={{ px: 1.5, py: 1.1, verticalAlign: 'top' }}>
+                            <AuditDescriptionCell description={description} />
                           </TableCell>
                         </TableRow>
                       );

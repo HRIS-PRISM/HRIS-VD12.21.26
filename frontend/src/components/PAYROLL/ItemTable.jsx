@@ -879,7 +879,7 @@ const ItemTable = () => {
         })
       );
       setEmployeeNames(namesMap);
-    } catch { showSnackbar('Failed to fetch item records. Please try again.', 'error'); }
+    } catch (err) { console.error(err); }
   }, [showSnackbar]);
 
   usePayrollRealtimeRefresh(() => { fetchSalaryGrades(); fetchItems(); });
@@ -1848,7 +1848,7 @@ const ItemTable = () => {
         </Modal>
 
         {/* ── Snackbar ── */}
-        <Snackbar open={snackbar.open} autoHideDuration={3000} onClose={() => setSnackbar((p) => ({ ...p, open: false }))} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((p) => ({ ...p, open: false }))} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
           <Alert onClose={() => setSnackbar((p) => ({ ...p, open: false }))} severity={snackbar.severity} sx={{ width: '100%', borderRadius: 2 }}>
             {snackbar.message}
           </Alert>

@@ -9,6 +9,7 @@ const socketService = require("../socket/socketService");
 
 const router = express.Router();
 const authenticateToken = require("./authMiddleware");
+const { requireEmployeeAccess, requireRowOwner, scopeListResponse } = require("../utils/employeeAccess");
 const {
   fetchDashboardRow,
   logDashboardCreate,
@@ -20,7 +21,7 @@ router.use(authenticateToken);
 
 
 
-router.get("/graduate-table", (req, res) => {
+router.get("/graduate-table", scopeListResponse('person_id'), (req, res) => {
   const query = "SELECT * FROM graduate_table";
   db.query(query, (err, results) => {
     if (err) {
@@ -31,7 +32,7 @@ router.get("/graduate-table", (req, res) => {
   });
 });
 
-router.get('/graduate-by-person/:person_id', (req, res) => {
+router.get('/graduate-by-person/:person_id', requireEmployeeAccess((req) => req.params.person_id), (req, res) => {
   const { person_id } = req.params;
   const sql = `SELECT * FROM graduate_table WHERE person_id = ?`;
 
@@ -46,7 +47,7 @@ router.get('/graduate-by-person/:person_id', (req, res) => {
 });
 
 // CREATE - Add new graduate study
-router.post("/graduate-table", (req, res) => {
+router.post("/graduate-table", requireEmployeeAccess((req) => req.body.person_id, { write: true }), (req, res) => {
   console.log("POST Data Received:", req.body);
 
   const {
@@ -112,7 +113,7 @@ router.post("/graduate-table", (req, res) => {
 });
 
 // UPDATE - Update a graduate study by ID
-router.put("/graduate-table/:id", (req, res) => {
+router.put("/graduate-table/:id", requireRowOwner('graduate_table'), (req, res) => {
   const { id } = req.params;
   const {
     person_id,
@@ -178,7 +179,7 @@ router.put("/graduate-table/:id", (req, res) => {
 });
 
 // DELETE - Remove a graduate study by ID
-router.delete("/graduate-table/:id", (req, res) => {
+router.delete("/graduate-table/:id", requireRowOwner('graduate_table'), (req, res) => {
   const { id } = req.params;
   const query = `DELETE FROM graduate_table WHERE id = ?`;
 

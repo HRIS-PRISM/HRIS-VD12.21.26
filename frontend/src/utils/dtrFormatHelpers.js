@@ -441,18 +441,13 @@ export const fetchEmployeeDisplayName = async (
   const id = String(employeeID || '').trim();
   if (!id || !apiBaseUrl) return '';
   try {
+    // Single-employee lookup (self or admin) — the search endpoint is admin-only, so an
+    // employee opening their own DTR got a 403 logged as "Access denied: Remittance"
     const { data } = await axios.get(
-      `${apiBaseUrl}/Remittance/employees/search?q=${encodeURIComponent(id)}`,
+      `${apiBaseUrl}/Remittance/employees/${encodeURIComponent(id)}`,
       authConfig,
     );
-    const list = Array.isArray(data) ? data : [];
-    const match =
-      list.find(
-        (e) =>
-          String(e.employeeNumber ?? e.agencyEmployeeNum ?? '') === id,
-      ) || list[0];
-    if (!match) return '';
-    return formatFullName(match);
+    return data ? formatFullName(data) : '';
   } catch {
     return '';
   }

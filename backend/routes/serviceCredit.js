@@ -25,6 +25,7 @@ const {
   isScPeriodKeyClosed,
 } = require('../utils/serviceCreditBalanceUtils');
 const { getPromiseConnection } = require('../services/leaveCreditUsageService');
+const { findPayrollLockedMonths } = require('../services/leaveRequestRules');
 const { commuteServiceCreditPeriod } = require('./commutation');
 const { notifyEarningsChanged } = require('../socket/socketService');
 
@@ -105,6 +106,27 @@ const fmtPeriod = (y, m) => {
   return `${yy}-${mm}`;
 };
 
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/** "February 2026"; null when the period is unknown (e.g. a plain row delete). */
+const fmtMonthLabel = (y, m) => {
+  const yy = parseInt(y, 10);
+  const mm = parseInt(m, 10);
+  if (!Number.isFinite(yy) || !(mm >= 1 && mm <= 12)) return null;
+  return `${MONTH_NAMES[mm - 1]} ${yy}`;
+};
+
+/** "non_commutative" → "Non-commutative"; null when the type is unknown. */
+const fmtScTypeLabel = (scType) => {
+  const t = String(scType || '').trim();
+  if (!t) return null;
+  const words = t.replace(/_/g, '-');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 const auditSc = async ({ req, action, recordId, targetEmployeeNumber, details }) => {
   try {
     logAudit(
@@ -129,6 +151,8 @@ const logScBalanceChange = async ({
   balBeforeRem,
   balAfterRem,
   details = {},
+  extraChanges = [],
+  reason = null,
 }) => {
   const actorEmp = getActorEmpNum(req);
   const emp = String(targetEmp || "").trim();
@@ -150,7 +174,18 @@ const logScBalanceChange = async ({
   const balPart = hasBal
     ? ` Balance updated: ${b0.toFixed(3)} hrs → ${b1.toFixed(3)} hrs (${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(3)} hrs).`
     : "";
-  const msg = `${actorDisplay} ${action} Service Credit for ${targetDisplay} (record #${recordId}) for period ${fmtPeriod(period_year, period_month)}.${balPart}`;
+  const extraPart = extraChanges.length
+    ? ` ${extraChanges.map((c) => `${c.label}: ${c.new}`).join("; ")}.`
+    : "";
+  const typeLabel = fmtScTypeLabel(details.sc_type);
+  const monthLabel = fmtMonthLabel(period_year, period_month);
+  const scLabel = typeLabel ? `${typeLabel} Service Credit` : 'Service Credit';
+  const assignedHrs = action === 'assigned' && details.earned_hours != null
+    ? ` ${toNum(details.earned_hours).toFixed(3)} hrs of`
+    : '';
+  // Audit Logs shows this as the entry's description: what, which type, which month
+  const description = `${action.charAt(0).toUpperCase()}${action.slice(1)}${assignedHrs} ${scLabel}${monthLabel ? ` for ${monthLabel}` : ''}`;
+  const msg = `${actorDisplay} ${action} ${scLabel} for ${targetDisplay} (record #${recordId}) for period ${monthLabel || fmtPeriod(period_year, period_month)}.${reason ? ` Reason: ${reason}.` : ''}${balPart}${extraPart}`;
   await insertTransactionLog(emp, msg);
   await auditSc({
     req,
@@ -158,8 +193,30 @@ const logScBalanceChange = async ({
     recordId,
     targetEmployeeNumber: emp,
     details: {
+      // countScUndoClicksUsedAsync matches entries on these, so every entry carries them
+      period_year,
+      period_month,
       ...details,
       transaction_message: msg,
+      ...(reason ? { reason } : {}),
+      description,
+      // Shown under the description: "+80.000 hrs (10.000 days)" · "0.000 → 80.000 hrs"
+      ...(hasBal
+        ? {
+            amount_label: `${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(3)} hrs (${(Math.abs(delta) / 8).toFixed(3)} days)`,
+            balance_label: `${b0.toFixed(3)} → ${b1.toFixed(3)} hrs`,
+          }
+        : {}),
+      period: fmtPeriod(period_year, period_month),
+      ...(monthLabel ? { month_label: monthLabel } : {}),
+      ...(typeLabel ? { sc_type_label: typeLabel } : {}),
+      operation: "update",
+      changes: [
+        ...(hasBal
+          ? [{ field: "remaining", label: "Service Credit remaining (hrs)", old: b0.toFixed(3), new: b1.toFixed(3) }]
+          : []),
+        ...extraChanges,
+      ],
       ...(hasBal
         ? {
             balance_before_remaining: b0,
@@ -583,7 +640,7 @@ router.post('/service_credit', authenticateToken, requireAdmin, async (req, res)
             balAfterRem: rem,
             details: {
               employeeNumber: emp,
-              sc_type,
+              sc_type: sc_type || 'non_commutative',
               earned_hours: earned,
               period_year,
               period_month,
@@ -743,6 +800,14 @@ router.put('/service_credit/:id', authenticateToken, requireAdmin, (req, res) =>
 router.delete('/service_credit/:id/void-period', authenticateToken, requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  // A void must say why: it is kept in the audit log and the transaction history
+  const voidReason = String(req.body?.reason ?? req.query?.reason ?? '').trim().slice(0, 500);
+  if (voidReason.length < 5) {
+    return res.status(400).json({
+      code: 'REASON_REQUIRED',
+      error: 'A reason is required to void a Service Credit period (at least 5 characters).',
+    });
+  }
 
   try {
     const seedRows = await queryAsync(db, 'SELECT * FROM service_credit WHERE id = ? LIMIT 1', [id]);
@@ -786,72 +851,131 @@ router.delete('/service_credit/:id/void-period', authenticateToken, requireAdmin
       ? parseInt(rec.period_month, 10)
       : null;
 
-    getServiceCreditRunningTotals(emp, scType, async (errBefore, curBefore) => {
-      const balBefore = errBefore ? 0 : toNum(curBefore?.remaining);
+    // Payroll already used this period's balance (the browser checks too, but can be stale)
+    const lockedMonths = await findPayrollLockedMonths(
+      emp,
+      pm != null
+        ? [`${py}-${String(pm).padStart(2, '0')}-01`]
+        : Array.from({ length: 12 }, (_, i) => `${py}-${String(i + 1).padStart(2, '0')}-01`),
+    );
+    if (lockedMonths.length) {
+      return res.status(409).json({
+        code: 'PAYROLL_LOCKED',
+        payroll_locked_months: lockedMonths,
+        error: `Cannot void: ${lockedMonths.join(', ')} is already in Payroll Processing. Remove it there first.`,
+      });
+    }
 
-      const voidSc = () =>
-        new Promise((resolve, reject) => {
-          let sql = `UPDATE service_credit SET voided_at = NOW()
-                     WHERE employeeNumber = ? AND sc_type = ? AND voided_at IS NULL
-                       AND period_year = ?`;
-          const params = [emp, scType, py];
-          if (pm != null) {
-            sql += ' AND period_month = ?';
-            params.push(pm);
-          } else {
-            sql += ' AND period_month IS NULL';
-          }
-          db.query(sql, params, (err, r) => (err ? reject(err) : resolve(r)));
-        });
+    // A failed balance read is recorded as unknown (null), never as a fabricated 0
+    const readRemaining = () =>
+      new Promise((resolve) =>
+        getServiceCreditRunningTotals(emp, scType, (err, cur) => resolve(err ? null : toNum(cur?.remaining))),
+      );
+    const balBefore = await readRemaining();
 
-      const voidEarnings = () =>
-        new Promise((resolve, reject) => {
-          let sql = `UPDATE sc_earnings SET voided_at = NOW(), voided = 1, is_applied = 0
-                     WHERE employee_number = ? AND sc_type = ? AND voided_at IS NULL
-                       AND period_year = ?`;
-          const params = [emp, scType, py];
-          if (pm != null) {
-            sql += ' AND period_month = ?';
-            params.push(pm);
-          } else {
-            sql += ' AND period_month IS NULL';
-          }
-          db.query(sql, params, (err, r) => (err ? reject(err) : resolve(r)));
-        });
-
-      try {
-        await voidSc();
-        await voidEarnings();
-
-        getServiceCreditRunningTotals(emp, scType, async (errAfter, curAfter) => {
-          const balAfter = errAfter ? 0 : toNum(curAfter?.remaining);
-          try {
-            await logScBalanceChange({
-              req,
-              targetEmp: emp,
-              recordId: voidId,
-              action: 'voided current period',
-              period_year: py,
-              period_month: pm,
-              balBeforeRem: balBefore,
-              balAfterRem: balAfter,
-              details: { voided_service_credit_id: voidId, sc_type: scType },
-            });
-            emitScChanged('deleted', {
-              employeeNumber: emp,
-              period_year: py,
-              period_month: pm,
-              service_credit_id: voidId,
-            });
-            res.json({ message: 'Period voided', id: voidId, employeeNumber: emp, balance_after: balAfter });
-          } catch (e) {
-            console.error('[service_credit] void-period audit:', e.message);
-            res.status(500).json({ error: 'Voided but failed to write audit log' });
-          }
-        });
-      } catch (e) {
-        res.status(500).json({ error: e.message || 'Failed to void period' });
+    // Ledger + earnings are voided together so the audit entry never describes a half-done void
+    const periodWhere = pm != null ? 'AND period_month = ?' : 'AND period_month IS NULL';
+    const periodParams = pm != null ? [py, pm] : [py];
+    const conn = await getPromiseConnection();
+    let ledgerRows = 0;
+    let earningRows = 0;
+    try {
+      await conn.beginTransaction();
+      const [scRes] = await conn.execute(
+        `UPDATE service_credit SET voided_at = NOW()
+         WHERE employeeNumber = ? AND sc_type = ? AND voided_at IS NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, scType, ...periodParams],
+      );
+      ledgerRows = scRes.affectedRows || 0;
+      if (ledgerRows === 0) {
+        // Voided by another request in the meantime — nothing to do or log
+        await conn.rollback();
+        return res.status(409).json({ error: 'Period was already voided' });
       }
+      // Ids first: the attendance coverage pointing at them is removed with them
+      const [earnIdRows] = await conn.execute(
+        `SELECT id FROM sc_earnings
+         WHERE employee_number = ? AND sc_type = ? AND voided_at IS NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, scType, ...periodParams],
+      );
+      const [ledgerIdRows] = await conn.execute(
+        `SELECT id FROM service_credit
+         WHERE employeeNumber = ? AND sc_type = ? AND voided_at IS NOT NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, scType, ...periodParams],
+      );
+      const [earnRes] = await conn.execute(
+        `UPDATE sc_earnings SET voided_at = NOW(), voided = 1, is_applied = 0
+         WHERE employee_number = ? AND sc_type = ? AND voided_at IS NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, scType, ...periodParams],
+      );
+      earningRows = earnRes.affectedRows || 0;
+      // Absences / tardiness these covered no longer show as "covered by SC"
+      const earnIds = earnIdRows.map((r) => r.id);
+      if (earnIds.length) {
+        await conn.query(
+          `DELETE FROM attendance_result WHERE sc_earning_id IN (?) OR source_key IN (?)`,
+          [earnIds, earnIds.map((i) => `SC_EARNING:${i}`)],
+        );
+      }
+      const ledgerIds = ledgerIdRows.map((r) => r.id);
+      if (ledgerIds.length) {
+        await conn.query(
+          `DELETE FROM attendance_result WHERE source_key IN (?)`,
+          [ledgerIds.map((i) => `SC_SERVICE_CREDIT:${i}`)],
+        );
+      }
+      await conn.commit();
+    } catch (e) {
+      try { await conn.rollback(); } catch {}
+      return res.status(500).json({ error: e.message || 'Failed to void period' });
+    } finally {
+      conn.release();
+    }
+
+    const balAfter = await readRemaining();
+    try {
+      await logScBalanceChange({
+        req,
+        targetEmp: emp,
+        recordId: voidId,
+        action: 'voided current period', // exact string: countScUndoClicksUsedAsync resets on it
+        reason: voidReason,
+        period_year: py,
+        period_month: pm,
+        balBeforeRem: balBefore,
+        balAfterRem: balAfter,
+        details: {
+          voided_service_credit_id: voidId,
+          sc_type: scType,
+          ledger_rows_voided: ledgerRows,
+          earnings_voided: earningRows,
+        },
+        extraChanges: [
+          { field: 'ledger', label: 'SC ledger rows voided', old: null, new: String(ledgerRows) },
+          { field: 'earnings', label: 'SC earnings voided', old: null, new: String(earningRows) },
+        ],
+      });
+    } catch (e) {
+      // The void is committed; report success and keep the logging failure in the server log
+      console.error('[service_credit] void-period audit:', e.message);
+    }
+    emitScChanged('deleted', {
+      employeeNumber: emp,
+      period_year: py,
+      period_month: pm,
+      service_credit_id: voidId,
+    });
+    res.json({
+      message: 'Period voided',
+      id: voidId,
+      employeeNumber: emp,
+      ledger_rows_voided: ledgerRows,
+      earnings_voided: earningRows,
+      balance_after: balAfter,
     });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Failed to void period' });
@@ -969,6 +1093,7 @@ router.post('/service_credit/:id/action', authenticateToken, requireAdmin, (req,
                 details: {
                   source_service_credit_id: id,
                   service_credit_id: newScId,
+                  sc_type: rec.sc_type || 'non_commutative',
                   action,
                   hours_applied: apply,
                   target_leave_code: targetLeaveCode || null,

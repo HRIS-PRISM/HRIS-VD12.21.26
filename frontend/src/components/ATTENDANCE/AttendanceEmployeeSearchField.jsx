@@ -57,6 +57,9 @@ const formatFullName = (fullName) => {
 };
 
 export const buildDisplayName = (e) => {
+  // Backend-built "Surname, First Middle" (department search with sort=surname)
+  const surnameFirst = String(e?.surnameFirst || '').replace(/\s+/g, ' ').trim();
+  if (surnameFirst) return surnameFirst;
   const last = (e?.lastName || '').trim();
   const first = (e?.firstName || '').trim();
   const mid = (e?.middleName || '').trim();
@@ -182,6 +185,11 @@ const AttendanceEmployeeSearchField = ({
   deptMap = {},
   empCatMap = {},
   sexMap = {},
+  /**
+   * Search this list on the client instead of calling a search API — e.g. the
+   * supervisor's own department employees, who cannot use the admin searches.
+   */
+  localEmployees = null,
 }) => {
   const [query, setQuery] = useState(value || '');
   const [debouncedQuery, setDebouncedQuery] = useState(value || '');
@@ -236,18 +244,36 @@ const AttendanceEmployeeSearchField = ({
       return;
     }
 
+    if (Array.isArray(localEmployees)) {
+      const needle = trimmed.toLowerCase();
+      setResults(
+        localEmployees
+          .filter((e) => !needle || `${buildDisplayName(e)} ${getEmployeeIdentifier(e)}`.toLowerCase().includes(needle))
+          .slice(0, 20),
+      );
+      setHighlightIndex(0);
+      setLoading(false);
+      onLoadingChange?.(false);
+      return;
+    }
+
     setLoading(true);
     onLoadingChange?.(true);
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // 'department' = supervisor-scoped search (supervisors only see their own
+    // department), listed A–Z by surname. Used by Official Time.
     const url = searchApi === 'users'
       ? `${API_BASE_URL}/users/search`
-      : `${API_BASE_URL}/Remittance/employees/search`;
+      : searchApi === 'department'
+        ? `${API_BASE_URL}/Remittance/employees/department/search`
+        : `${API_BASE_URL}/Remittance/employees/search`;
 
-    const params = browseAll && !trimmed
-      ? {}
-      : { q: trimmed };
+    const params = {
+      ...(browseAll && !trimmed ? {} : { q: trimmed }),
+      ...(searchApi === 'department' ? { sort: 'surname' } : {}),
+    };
 
     axios
       .get(url, {
@@ -273,7 +299,7 @@ const AttendanceEmployeeSearchField = ({
       });
 
     return () => controller.abort();
-  }, [searchApi, onLoadingChange]);
+  }, [searchApi, onLoadingChange, localEmployees]);
 
   useEffect(() => {
     if (!open) return undefined;

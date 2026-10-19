@@ -1,3 +1,5 @@
+import API_BASE_URL from '../apiConfig';
+
 /**
  * Authentication Utility Functions
  * 
@@ -109,9 +111,30 @@ export const getUserInfo = () => {
 };
 
 /**
+ * Tell the server the user is signing out, so the audit trail records it and the
+ * session row closes. Call before the token is removed; never blocks the logout.
+ * @param {'manual'|'idle-timeout'} reason
+ */
+export const recordServerLogout = (reason = 'manual') => {
+  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+  if (!token) return;
+  try {
+    fetch(`${API_BASE_URL}/logout`, {
+      method: 'POST',
+      keepalive: true, // still sent when the page navigates away right after
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }).catch(() => {});
+  } catch {
+    /* logout proceeds regardless */
+  }
+};
+
+/**
  * Clear authentication token (logout)
  */
 export const clearAuth = () => {
+  recordServerLogout();
   localStorage.removeItem('token');
   console.log('🔒 Authentication token cleared');
 };

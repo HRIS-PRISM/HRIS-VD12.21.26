@@ -206,7 +206,7 @@ export const rowsToByDateMap = (rows) => {
  * Bump when late/undertime formula changes so stored values recompute.
  * Values stay sticky when punches + official times are unchanged.
  */
-export const LATE_UNDERTIME_FORMULA_VERSION = 'v6-designated-no-break';
+export const LATE_UNDERTIME_FORMULA_VERSION = 'v8-partial-holiday';
 
 /**
  * True when any saved day carries an input hash from an older formula
@@ -503,6 +503,8 @@ export const persistDailyLateUndertimeFromModule = async ({
   half_day_review,
   forceOverwrite = false,
   storedByDate = null,
+  // Why this save happened, for the audit entry (e.g. "turned on the 1:00 missing-break charge")
+  auditReason = null,
 }) => {
   let mergedRows = (rows || []).map((r) => ({
     date: String(r.date).slice(0, 10),
@@ -564,7 +566,7 @@ export const persistDailyLateUndertimeFromModule = async ({
   try {
     await axios.put(
       `${API_BASE_URL}/attendance/api/overall_attendance_record/daily-late-undertime`,
-      payload,
+      auditReason ? { ...payload, auditReason } : payload,
       getAuthHeaders(),
     );
   } catch (err) {

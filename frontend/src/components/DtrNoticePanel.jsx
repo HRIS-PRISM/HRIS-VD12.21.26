@@ -128,6 +128,7 @@ const ISSUE_META = {
 export default function DtrNoticePanel({
   employeeNumber, holidays = [], startDate, endDate,
   monthsSpan = 1, initialOffsetMonths = 1,
+  canFileLeave = true, // false for Job Orders (no leave benefits)
 }) {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -382,22 +383,22 @@ export default function DtrNoticePanel({
             <Typography sx={{ fontSize: "0.75rem", color: T.muted }}>Checking your DTR…</Typography>
           </Box>
         ) : issues.length === 0 ? (
-          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center", px: 3 }}>
-            <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: "#e8f5e9", display: "flex", alignItems: "center", justifyContent: "center", mb: 1.5 }}>
-              <CheckCircleOutline sx={{ fontSize: 28, color: "#2e7d32" }} />
-            </Box>
-            <Typography sx={{ fontWeight: 700, color: T.text, fontSize: "0.85rem", mb: 0.5 }}>
-              No DTR issues this period
+          // Same empty-state look as the Leave Balances card (icon, short text, corner watermark).
+          <Box sx={{ position: "relative", overflow: "hidden", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", textAlign: "center", px: 3 }}>
+            <CheckCircleOutline sx={{ fontSize: 48, color: "rgba(46,125,50,0.4)", mb: 1 }} />
+            <Typography sx={{ color: T.muted, fontSize: "0.72rem", fontWeight: 600 }}>
+              No DTR issues this period.
             </Typography>
-            <Typography sx={{ color: T.muted, fontSize: "0.75rem", maxWidth: 240 }}>
+            <Typography sx={{ color: T.faint, fontSize: "0.66rem", maxWidth: 230, mt: 0.4, lineHeight: 1.45 }}>
               All scheduled days have complete time-in, time-out{"" /* and break punches where required */}, no unexplained absences.
             </Typography>
+            <CheckCircleOutline sx={{ position: "absolute", right: -8, bottom: -12, fontSize: 96, color: "rgba(109,35,35,0.04)", pointerEvents: "none" }} />
           </Box>
         ) : (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
             <Box sx={{ px: 0.5, pb: 0.5 }}>
               <Typography sx={{ fontSize: "0.72rem", color: T.muted }}>
-                {issues.length} day{issues.length !== 1 ? "s" : ""} need attention. Unresolved days may be treated as unpaid absence in payroll — file a leave to cover them if applicable.
+                {issues.length} day{issues.length !== 1 ? "s" : ""} need attention. Unresolved days may be treated as unpaid absence in payroll{canFileLeave ? " — file a leave to cover them if applicable" : ""}.
               </Typography>
             </Box>
             {issues.map((issue, idx) => {

@@ -291,7 +291,6 @@ const Leave = () => {
         `Application-for-Leave-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Application for Leave' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');
@@ -920,7 +919,7 @@ const Leave = () => {
 
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={handleCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >

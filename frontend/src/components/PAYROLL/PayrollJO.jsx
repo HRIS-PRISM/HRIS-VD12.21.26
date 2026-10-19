@@ -1,6 +1,8 @@
+import { logDownloadAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
   Table,
@@ -43,6 +45,12 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
+import usePinnedColumns, {
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
+
+// JO table order: Employee # and Name come before Department.
+const PINNED_JO_COLUMNS = ['checkbox', 'employeeNumber', 'name', 'department'];
 import SearchIcon from '@mui/icons-material/Search';
 import {
   Edit as EditIcon,
@@ -246,6 +254,8 @@ const ExcelTableCell = ({ children, ...props }) => (
 
 const PayrollJO = () => {
   const { settings } = useSystemSettings();
+  const navigate = useNavigate();
+  const pin = usePinnedColumns(PINNED_JO_COLUMNS);
 
   const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo');
 
@@ -343,25 +353,13 @@ const PayrollJO = () => {
   // of it, so e.g. 21:54 rendered is paid as 21.9 h rather than 21 h.
   const renderedHoursOf = (row) =>
     (parseFloat(row?.rh) || 0) + (parseFloat(row?.rm) || 0) / 60 + (parseFloat(row?.rs) || 0) / 3600;
-  // One rendered "day" is the employee's official hours for a day — time out minus
-  // time in minus the break (e.g. 7AM–6PM with a 12–1 break = 10 h). Falls back to
-  // 8 h when the official time is missing or can't be read.
-  const hoursPerDayOf = (row) => {
-    const h = parseFloat(row?.dailyHours);
-    return h > 0 ? h : 8;
-  };
-  const renderedSplit = (row) => {
-    const dayMin = Math.round(hoursPerDayOf(row) * 60);
-    const totalMin = Math.round(renderedHoursOf(row) * 60);
-    const days = Math.floor(totalMin / dayMin);
-    const restMin = totalMin % dayMin;
-    return { days, hours: Math.floor(restMin / 60), mins: restMin % 60 };
-  };
   const renderedLabel = (row) => {
-    const { days, hours, mins } = renderedSplit(row);
+    const totalMin = Math.round(renderedHoursOf(row) * 60);
+    const days = Math.floor(totalMin / 480);
+    const hours = Math.floor((totalMin % 480) / 60);
+    const mins = totalMin % 60;
     return `${days}d ${hours}h${mins ? ` ${mins}m` : ''}`;
   };
-  const formatHours = (h) => `${Number.isInteger(h) ? h : Number(h.toFixed(2))}h`;
 
   const computeHourDeduction = (ratePerDay, hours) =>
     !ratePerDay || !hours ? 0 : (ratePerDay / 8) * hours;
@@ -377,13 +375,15 @@ const PayrollJO = () => {
     minutes,
     sss,
     pagibig,
+    philhealth,
   ) => {
     const totalDeduction = computeTotalDeduction(ratePerDay, hours, minutes);
     return (
       (parseFloat(grossAmount) || 0) -
       totalDeduction -
       (parseFloat(sss) || 0) -
-      (parseFloat(pagibig) || 0)
+      (parseFloat(pagibig) || 0) -
+      (parseFloat(philhealth) || 0)
     );
   };
   const formatCurrency = (amount) =>
@@ -450,21 +450,15 @@ const PayrollJO = () => {
               );
               renderedDays = `${monthName} ${uniqueDays.join(', ')}`;
             }
-            // Official time for the schedule covering this payroll period.
-            const periodStart = String(row.startDate || '').slice(0, 10);
-            const periodEnd = String(row.endDate || '').slice(0, 10);
-            const officialTimeKey = `${row.employeeNumber}|${periodStart}|${periodEnd}`;
-            if (!officialTimeCache[officialTimeKey]) {
-              officialTimeCache[officialTimeKey] = axios
-                .get(
-                  `${API_BASE_URL}/PayrollJORoutes/official-time/${row.employeeNumber}`,
-                  { ...getAuthHeaders(), params: { start: periodStart, end: periodEnd } },
-                )
-                .then((r) => r.data);
+            if (!officialTimeCache[row.employeeNumber]) {
+              const officialTimeRes = await axios.get(
+                `${API_BASE_URL}/PayrollJORoutes/official-time/${row.employeeNumber}`,
+                getAuthHeaders(),
+              );
+              officialTimeCache[row.employeeNumber] = officialTimeRes.data;
             }
-            const {
-              daysCovered, numberOfDays, timeRange, dailyHours, breakTimeIN, breakTimeOUT,
-            } = await officialTimeCache[officialTimeKey];
+            const { daysCovered, numberOfDays, timeRange } =
+              officialTimeCache[row.employeeNumber];
             const ratePerDay = row.ratePerDay || 0;
             const grossAmount = (ratePerDay / 8) * renderedHoursOf(row);
             return {
@@ -474,11 +468,6 @@ const PayrollJO = () => {
               days: daysCovered,
               numberOfDays,
               officialTime: timeRange,
-              dailyHours: dailyHours || null,
-              breakTime:
-                breakTimeIN && breakTimeOUT && !/^0?0:/.test(breakTimeIN) && !/^0?0:/.test(breakTimeOUT)
-                  ? `${breakTimeIN} - ${breakTimeOUT}`
-                  : '',
               status: row.status || 0,
             };
           } catch (err) {
@@ -489,8 +478,6 @@ const PayrollJO = () => {
               days: '—',
               numberOfDays: 0,
               officialTime: '—',
-              dailyHours: null,
-              breakTime: '',
               status: row.status || 0,
               pagibigContribution: row.pagibigContribution || 0,
             };
@@ -520,6 +507,7 @@ const PayrollJO = () => {
               item.m,
               item.sssContribution,
               item.pagibigContribution,
+              item.philhealthContribution,
             ) || 0,
           ),
         0,
@@ -671,6 +659,7 @@ const PayrollJO = () => {
         const s = parseInt(row.s) || 0;
         const sssContribution = parseFloat(row.sssContribution) || 0;
         const pagibigContribution = parseFloat(row.pagibigContribution) || 0;
+        const philhealthContribution = parseFloat(row.philhealthContribution) || 0;
         const rh = parseFloat(row.rh) || 0;
         const ratePerDay = parseFloat(row.ratePerDay) || 0;
         return {
@@ -692,10 +681,12 @@ const PayrollJO = () => {
             m,
             sssContribution,
             pagibigContribution,
+            philhealthContribution,
           ),
           sssContribution,
           sss: sssContribution,
           pagibigContribution,
+          philhealthContribution,
           rh,
           abs: computeTotalDeduction(ratePerDay, h, m),
         };
@@ -708,10 +699,11 @@ const PayrollJO = () => {
       setLoadingOverlay(false);
       setSuccessAction('processing payroll');
       setSuccessOpen(true);
-      fetchFinalizedPayroll();
       setSelectedRows([]);
-      fetchPayrollData();
-      setTimeout(() => setSuccessOpen(false), 1500);
+      setTimeout(() => {
+        setSuccessOpen(false);
+        navigate('/payroll-processed-jo');
+      }, 1500);
     } catch (error) {
       console.error('Error exporting payroll:', error);
       setLoadingOverlay(false);
@@ -822,18 +814,16 @@ const PayrollJO = () => {
       'Days Covered': row.days || '',
       'No. of Days': row.numberOfDays || '',
       'Official Time': row.officialTime || '',
-      'Hours per Day': hoursPerDayOf(row),
       Period: row.renderedDays || '',
-      'No. of Days (Rendered)': renderedHoursOf(row) ? renderedSplit(row).days : '',
-      'No. of Hours (Rendered)': renderedHoursOf(row)
-        ? Number((renderedSplit(row).hours + renderedSplit(row).mins / 60).toFixed(2))
-        : '',
+      'No. of Days (Rendered)': renderedHoursOf(row) ? Math.floor(renderedHoursOf(row) / 8) : '',
+      'No. of Hours (Rendered)': renderedHoursOf(row) ? Number((renderedHoursOf(row) % 8).toFixed(2)) : '',
       'Gross Amount': row.grossAmount || 0,
       'Deduction (Hrs)': row.h || 0,
       'Deduction (Mins)': row.m || 0,
       'Total Deduction': computeTotalDeduction(row.ratePerDay, row.h, row.m),
       'SSS Contribution': row.sssContribution || 0,
       'PAGIBIG Contribution': row.pagibigContribution || 0,
+      'PhilHealth Contribution': row.philhealthContribution || 0,
       'Net Amount': computeNetAmount(
         row.grossAmount,
         row.ratePerDay,
@@ -841,12 +831,14 @@ const PayrollJO = () => {
         row.m,
         row.sssContribution,
         row.pagibigContribution,
+        row.philhealthContribution,
       ),
     }));
     const worksheet = XLSX.utils.json_to_sheet(excelData);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Payroll Data');
     XLSX.writeFile(workbook, 'JobOrder_Payroll.xlsx');
+    logDownloadAudit({ module: 'Payroll (Job Order)', item: 'Job Order Payroll', format: 'Excel', fileName: 'JobOrder_Payroll.xlsx' });
   };
 
   const handleChangePage = (event, newPage) => setPage(newPage);
@@ -1888,18 +1880,21 @@ const PayrollJO = () => {
                   <TableCell
                     padding="checkbox"
                     rowSpan={2}
+                    ref={pin.headerRef('checkbox')}
                     sx={{
                       borderBottom: `2px solid ${T.accentBorder}`,
                       py: 1.5,
                       px: 2,
                       bgcolor: alpha(T.accent, 0.03),
+                      ...pin.headerSx('checkbox'),
                     }}
                   >
                     <Checkbox
                       size="small"
                       sx={{
-                        color: T.accentBorder,
-                        '&.Mui-checked': { color: T.accent },
+                        color: '#fff',
+                        '&.Mui-checked': { color: '#fff' },
+                        '&.MuiCheckbox-indeterminate': { color: '#fff' },
                         p: 0,
                       }}
                       indeterminate={(() => {
@@ -1982,10 +1977,13 @@ const PayrollJO = () => {
                     ['Days Covered', null],
                     ['No. of Days', null],
                     ['Official Time', null],
-                  ].map(([label]) => (
+                  ].map(([label]) => {
+                    const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
+                    return (
                     <TableCell
                       key={label}
                       rowSpan={2}
+                      ref={pinKey ? pin.headerRef(pinKey) : undefined}
                       sx={{
                         borderBottom: `2px solid ${T.accentBorder}`,
                         py: 1.2,
@@ -1998,11 +1996,13 @@ const PayrollJO = () => {
                         whiteSpace: 'nowrap',
                         bgcolor: alpha(T.accent, 0.03),
                         fontFamily: T.font,
+                        ...(pinKey && pin.headerSx(pinKey)),
                       }}
                     >
                       {label}
                     </TableCell>
-                  ))}
+                    );
+                  })}
                   <TableCell
                     align="center"
                     colSpan={2}
@@ -2060,7 +2060,7 @@ const PayrollJO = () => {
                   >
                     Deductions
                   </TableCell>
-                  {['SSS', 'PAGIBIG', 'Net Amount'].map((h) => (
+                  {['SSS', 'PAGIBIG', 'PhilHealth', 'Net Amount'].map((h) => (
                     <TableCell
                       key={h}
                       rowSpan={2}
@@ -2144,7 +2144,7 @@ const PayrollJO = () => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={24} align="center" sx={{ py: 6 }}>
+                    <TableCell colSpan={25} align="center" sx={{ py: 6 }}>
                       <CircularProgress sx={{ color: T.accent }} />
                     </TableCell>
                   </TableRow>
@@ -2170,7 +2170,10 @@ const PayrollJO = () => {
                         row.m,
                         row.sssContribution,
                         row.pagibigContribution,
+                        row.philhealthContribution,
                       );
+                      const pinnedCellSx = (k) =>
+                        pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
                       return (
                         <TableRow
                           key={row.id}
@@ -2184,7 +2187,7 @@ const PayrollJO = () => {
                         >
                           <TableCell
                             padding="checkbox"
-                            sx={{ borderBottom: 'none', py: 1.5, px: 2 }}
+                            sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}
                           >
                             <Checkbox
                               size="small"
@@ -2217,12 +2220,13 @@ const PayrollJO = () => {
                               borderBottom: 'none',
                               fontFamily: 'monospace',
                               fontWeight: 600,
+                              ...pinnedCellSx('employeeNumber'),
                             }}
                           >
                             {row.employeeNumber || '—'}
                           </ExcelTableCell>
                           <ExcelTableCell
-                            sx={{ borderBottom: 'none', fontWeight: 600 }}
+                            sx={{ borderBottom: 'none', fontWeight: 600, ...pinnedCellSx('name') }}
                           >
                             {row.name || '—'}
                           </ExcelTableCell>
@@ -2234,7 +2238,7 @@ const PayrollJO = () => {
                               ? formatCurrency(row.ratePerDay)
                               : '—'}
                           </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
+                          <ExcelTableCell sx={{ borderBottom: 'none', ...pinnedCellSx('department') }}>
                             {row.department || '—'}
                           </ExcelTableCell>
                           <ExcelTableCell sx={{ borderBottom: 'none' }}>
@@ -2249,41 +2253,23 @@ const PayrollJO = () => {
                             sx={{ borderBottom: 'none', minWidth: 160 }}
                           >
                             {row.officialTime || '—'}
-                            {row.officialTime && row.officialTime !== '—' && (
-                              <Typography
-                                sx={{ fontSize: '0.66rem', color: T.muted, fontFamily: T.font, lineHeight: 1.3, mt: 0.25 }}
-                              >
-                                {row.breakTime ? `Break ${row.breakTime}` : 'No break'}
-                                {' · '}
-                                {row.dailyHours ? `${formatHours(row.dailyHours)}/day` : 'hours unreadable — using 8h/day'}
-                              </Typography>
-                            )}
                           </ExcelTableCell>
                           <ExcelTableCell
                             sx={{ borderBottom: 'none', minWidth: 90 }}
                           >
                             {renderedHoursOf(row) ? (
-                              <Tooltip
-                                title={`${formatHours(Number(renderedHoursOf(row).toFixed(2)))} rendered ÷ ${formatHours(hoursPerDayOf(row))} per day${row.dailyHours ? ' (from official time)' : ' (default — no readable official time)'}`}
-                              >
-                                <Box>
-                                  <Typography
-                                    sx={{
-                                      fontSize: '0.78rem',
-                                      fontWeight: 700,
-                                      fontFamily: T.font,
-                                      lineHeight: 1.2,
-                                    }}
-                                  >
-                                    {renderedLabel(row)}
-                                  </Typography>
-                                  <Typography
-                                    sx={{ fontSize: '0.64rem', color: row.dailyHours ? (T.muted) : '#b45309', fontFamily: T.font, lineHeight: 1.3 }}
-                                  >
-                                    at {formatHours(hoursPerDayOf(row))}/day
-                                  </Typography>
-                                </Box>
-                              </Tooltip>
+                              <Box>
+                                <Typography
+                                  sx={{
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    fontFamily: T.font,
+                                    lineHeight: 1.2,
+                                  }}
+                                >
+                                  {renderedLabel(row)}
+                                </Typography>
+                              </Box>
                             ) : (
                               '—'
                             )}
@@ -2331,6 +2317,11 @@ const PayrollJO = () => {
                           <ExcelTableCell sx={{ borderBottom: 'none' }}>
                             {row.pagibigContribution
                               ? formatCurrency(row.pagibigContribution)
+                              : '—'}
+                          </ExcelTableCell>
+                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
+                            {parseFloat(row.philhealthContribution)
+                              ? formatCurrency(row.philhealthContribution)
                               : '—'}
                           </ExcelTableCell>
                           <ExcelTableCell
@@ -2522,7 +2513,7 @@ const PayrollJO = () => {
                   },
                 }}
               >
-                Export Payroll Records
+                Process Payroll Records
               </AccentButton>
             </Box>
           </Slide>

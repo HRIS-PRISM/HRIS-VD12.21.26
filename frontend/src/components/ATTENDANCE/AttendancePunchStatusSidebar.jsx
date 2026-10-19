@@ -30,7 +30,6 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import useAttendanceRealtimeRefresh from '../../hooks/useAttendanceRealtimeRefresh';
-import { logAttendanceStateChange } from '../../utils/moduleEmployeeSearchAudit';
 import {
   detectUnmountedPunches,
   indexUnmountedIssues,
@@ -486,17 +485,7 @@ const AttendancePunchStatusSidebar = ({
         prev.map((r) => (r._rowKey === rowKey ? { ...r, AttendanceState: nextState } : r)),
       );
 
-      logAttendanceStateChange({
-        targetEmployeeNumber: String(record.PersonID || personID || '').trim(),
-        targetUsername: targetUsername || String(personID || '').trim(),
-        periodStart: startDate,
-        periodEnd: endDate,
-        monthLabel,
-        punchDate: record.Date,
-        punchTime: record.Time,
-        previousState,
-        newState: nextState,
-      });
+      // Audited by PATCH /attendance-record-state itself (punch time + before → after)
 
       onStatusUpdated?.({
         label: getAttendanceLabel(nextState),

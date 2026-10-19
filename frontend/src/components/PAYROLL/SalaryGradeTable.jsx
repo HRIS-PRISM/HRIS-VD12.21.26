@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
@@ -227,7 +228,6 @@ const SalaryGradeTable = () => {
       const res = await axios.get(`${API_BASE_URL}/SalaryGradeTable/salary-grade`, getAuthHeaders());
       setSalaryGrades(res.data);
     } catch (err) {
-      showSnackbar('Failed to fetch salary grades.', 'error');
       if (err.response?.status === 401 || err.response?.status === 403) alert('Session expired. Please login again.');
     } finally {
       setLoading(false);
@@ -338,6 +338,7 @@ const SalaryGradeTable = () => {
     const a = document.createElement('a');
     a.href = url;
     a.download = `salary_grade_template_${templateYear}.csv`;
+    logDownloadAudit({ module: 'Salary Grade Table', item: `Salary Grade Template (${templateYear})`, format: 'CSV', fileName: a.download });
     a.click();
     URL.revokeObjectURL(url);
     setTemplateDialog(false);
@@ -1151,7 +1152,7 @@ const SalaryGradeTable = () => {
           {/* ── Snackbar ── */}
           <Snackbar
             open={snackbar.open}
-            autoHideDuration={3000}
+            autoHideDuration={4000}
             onClose={() => setSnackbar(s => ({ ...s, open: false }))}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
           >

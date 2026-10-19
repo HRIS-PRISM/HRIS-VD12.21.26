@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
@@ -41,6 +42,10 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
+import usePinnedColumns, {
+  PINNED_PAYROLL_COLUMNS,
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
 import {
   Email,
   Payment,
@@ -173,6 +178,8 @@ const PayrollReleased = () => {
     loading: accessLoading,
     error: accessError,
   } = usePageAccess('payroll-released');
+
+  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
 
   const [releasedData, setReleasedData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -695,7 +702,9 @@ const PayrollReleased = () => {
       return `PayrollReleased_${startMonth}_${endMonth}_${year}.xlsx`;
     };
 
-    XLSX.writeFile(wb, generateFilename());
+    const fileName = generateFilename();
+    XLSX.writeFile(wb, fileName);
+    logDownloadAudit({ module: 'Payroll Released', item: 'Released Payroll', format: 'Excel', fileName });
   };
 
   // ── Stat cards ───────────────────────────────────────────────────────────
@@ -1306,19 +1315,22 @@ const PayrollReleased = () => {
                 <TableContainer
                   component={Paper}
                   elevation={0}
-                  sx={{ overflowX: 'auto', width: 'max-content', minWidth: '100%', borderRadius: 0 }}
+                  // overflow visible: the Box above is the scroll container the pinned columns stick to
+                  sx={{ overflow: 'visible', width: 'max-content', minWidth: '100%', borderRadius: 0 }}
                 >
                   <Table sx={{ minWidth: 'max-content', tableLayout: 'auto', borderCollapse: 'separate', borderSpacing: 0 }}>
                     <TableHead>
                       <TableRow sx={{ bgcolor: T.accent }}>
                         <TableCell
                           padding="checkbox"
+                          ref={pin.headerRef('checkbox')}
                           sx={{
                             borderBottom: `2px solid ${alpha('#fff', 0.25)}`,
                             bgcolor: T.accent,
                             py: 1.5,
                             px: 2,
                             height: 56,
+                            ...pin.headerSx('checkbox'),
                           }}
                         >
                           <Checkbox
@@ -1362,9 +1374,12 @@ const PayrollReleased = () => {
                           'Gross Salary',
                           'Net Salary',
                           'Date Released',
-                        ].map((h) => (
+                        ].map((h) => {
+                          const pinKey = PINNED_PAYROLL_HEADER_KEYS[h];
+                          return (
                           <TableCell
                             key={h}
+                            ref={pinKey ? pin.headerRef(pinKey) : undefined}
                             sx={{
                               borderBottom: `2px solid ${alpha('#fff', 0.25)}`,
                               py: 1.5, px: 2,
@@ -1377,17 +1392,21 @@ const PayrollReleased = () => {
                               bgcolor: T.accent,
                               fontFamily: T.font,
                               height: 56,
+                              ...(pinKey && pin.headerSx(pinKey)),
                             }}
                           >
                             {h}
                           </TableCell>
-                        ))}
+                          );
+                        })}
                       </TableRow>
                     </TableHead>
                     <TableBody>
                       {filteredReleasedData
                         .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                        .map((row, index) => (
+                        .map((row, index) => {
+                          const pinnedCellSx = (k) => pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
+                          return (
                           <TableRow
                             key={row.id}
                             sx={{
@@ -1398,7 +1417,7 @@ const PayrollReleased = () => {
                               borderBottom: `1px solid ${T.divider}`,
                             }}
                           >
-                            <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2 }}>
+                            <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}>
                               <Checkbox
                                 size="small"
                                 checked={selectedRows.includes(row.id)}
@@ -1416,10 +1435,10 @@ const PayrollReleased = () => {
                             <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', color: T.muted, fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
                               {page * rowsPerPage + index + 1}
                             </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
+                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2, ...pinnedCellSx('department') }}>
                               {row.department}
                             </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: 'monospace', fontWeight: 600, whiteSpace: 'nowrap', px: 2 }}>
+                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: 'monospace', fontWeight: 600, whiteSpace: 'nowrap', px: 2, ...pinnedCellSx('employeeNumber') }}>
                               {row.employeeNumber}
                             </TableCell>
                             <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
@@ -1428,7 +1447,7 @@ const PayrollReleased = () => {
                             <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
                               {row.endDate ? row.endDate.split('T')[0] : ''}
                             </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 600, color: T.text, fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
+                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 600, color: T.text, fontFamily: T.font, whiteSpace: 'nowrap', px: 2, ...pinnedCellSx('name') }}>
                               {row.name}
                             </TableCell>
                             <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
@@ -1444,7 +1463,8 @@ const PayrollReleased = () => {
                               {row.dateReleased ? new Date(row.dateReleased).toLocaleDateString() : ''}
                             </TableCell>
                           </TableRow>
-                        ))}
+                          );
+                        })}
                     </TableBody>
                   </Table>
                 </TableContainer>
@@ -1590,7 +1610,7 @@ const PayrollReleased = () => {
               '&:disabled': { bgcolor: alpha(T.accent, 0.25), color: alpha('#fff', 0.5) },
             }}
           >
-            Distribute Payslips{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
+            Distribute Payslips via Emails{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
           </AccentButton>
         </Box>
 

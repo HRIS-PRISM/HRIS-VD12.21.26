@@ -74,6 +74,7 @@ const ctoRoutes = require('./routes/ctoRoutes');
 const earningsRoutes = require('./routes/earningsRoutes');
 const deductionsRoutes = require('./routes/deductions');
 const leaveSalaryShortfallRoutes = require('./routes/leaveSalaryShortfallRoutes');
+const leaveBorrowRoutes = require('./routes/leaveBorrowRoutes');
 const attendanceResultRoutes = require('./routes/attendanceResultRoutes');
 const supervisorRoutes = require('./routes/supervisor');
 const attendanceComputationViewStateRoutes = require('./routes/attendanceComputationViewState');
@@ -118,7 +119,8 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    // X-Audit-Source: the page a panel was opened from (written into audit entries)
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Audit-Source'],
     exposedHeaders: [
       'Content-Type',
       'Authorization',
@@ -136,6 +138,14 @@ app.use(
 app.use(express.json({ limit: '50mb' }));
 app.use(bodyparser.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Audit trail: every data-changing or refused request is logged (unless its route already
+// wrote a detailed entry), and every entry records the caller's IP address and device.
+app.use(
+  require('./utils/auditRequestContext').createAuditTrailMiddleware(
+    require('./middleware/auth').logAudit,
+  ),
+);
 
 // Static file serving
 app.use('/uploads', express.static('uploads'));
@@ -268,32 +278,82 @@ db.query('ALTER TABLE audit_log ADD COLUMN details_json LONGTEXT NULL', (err) =>
   }
 });
 
-// Ensure auth_sessions table exists
+// Attendance Summary edits require a remark (see migrations/add_overall_edit_remarks.sql)
+[
+  'ALTER TABLE overall_attendance_record ADD COLUMN edit_remarks TEXT NULL',
+  'ALTER TABLE overall_attendance_record ADD COLUMN edited_by VARCHAR(64) NULL',
+  'ALTER TABLE overall_attendance_record ADD COLUMN edited_at DATETIME NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') {
+      console.error('Overall attendance edit remarks migration:', err.message);
+    }
+  });
+});
+
+// Ensure auth_sessions table exists (same columns as utils/sessions.js writes;
+// session_token holds the SHA-256 hex of the JWT, never the JWT itself)
 const ensureAuthSessionsTableSQL = `
   CREATE TABLE IF NOT EXISTS auth_sessions (
     id INT(11) NOT NULL AUTO_INCREMENT,
+    session_token VARCHAR(255) NOT NULL COMMENT 'SHA-256 hex of the session JWT',
     employee_number VARCHAR(64) NOT NULL COMMENT 'Employee number of the user',
-    email VARCHAR(255) NOT NULL COMMENT 'Email address of the user',
     ip_address VARCHAR(45) NULL DEFAULT NULL COMMENT 'IP address from which the user logged in',
     user_agent TEXT NULL DEFAULT NULL COMMENT 'User agent/browser information',
-    login_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the user logged in',
-    logout_time DATETIME NULL DEFAULT NULL COMMENT 'When the user logged out (NULL if still active)',
-    is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT 'Whether the session is still active (1 = active, 0 = logged out)',
-    token_expires_at DATETIME NULL DEFAULT NULL COMMENT 'When the JWT token expires',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'When the user logged in',
+    expires_at DATETIME NULL DEFAULT NULL COMMENT 'When the JWT expires',
+    last_activity DATETIME NULL DEFAULT NULL COMMENT 'Last login/logout activity',
+    is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 = usable, 0 = logged out / revoked',
     PRIMARY KEY (id),
     INDEX idx_employee_number (employee_number),
-    INDEX idx_email (email),
-    INDEX idx_login_time (login_time),
     INDEX idx_is_active (is_active)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Stores user authentication sessions for login tracking';
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Stores user authentication sessions';
 `;
 
 db.query(ensureAuthSessionsTableSQL, (err) => {
   if (err) {
     console.error('Failed to ensure auth_sessions table exists:', err);
-  } else {
-    console.log('Auth sessions table ready');
+    return;
   }
+  // Every API call looks a session up by its token hash
+  db.query('CREATE INDEX idx_session_token ON auth_sessions (session_token(64))', (idxErr) => {
+    if (idxErr && idxErr.code !== 'ER_DUP_KEYNAME') {
+      console.error('auth_sessions token index:', idxErr.message);
+    }
+  });
+});
+
+// Transaction history messages were varchar(255): MySQL silently cut longer ones
+// (balance lines, voided-entry lists). TEXT keeps the whole message.
+db.query("SHOW COLUMNS FROM transaction_table LIKE 'message'", (err, cols) => {
+  if (err || !cols?.length || !/^varchar/i.test(String(cols[0].Type))) return;
+  db.query('ALTER TABLE transaction_table MODIFY COLUMN message TEXT NOT NULL', (alterErr) => {
+    if (alterErr) console.error('transaction_table.message widen:', alterErr.message);
+    else console.log('transaction_table.message widened to TEXT');
+  });
+});
+
+// Salary deductions are voided, never deleted: who, when and why stay on the row
+[
+  'ALTER TABLE leave_salary_shortfall ADD COLUMN voided_at DATETIME NULL DEFAULT NULL',
+  'ALTER TABLE leave_salary_shortfall ADD COLUMN voided_by VARCHAR(64) NULL DEFAULT NULL',
+  'ALTER TABLE leave_salary_shortfall ADD COLUMN void_reason TEXT NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') console.error('Salary deduction void migration:', err.message);
+  });
+});
+
+// Failed-password lockout (kept in the database so a restart does not reset it)
+[
+  'ALTER TABLE users ADD COLUMN failed_login_count INT NOT NULL DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN locked_until DATETIME NULL DEFAULT NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') {
+      console.error('Login lockout migration:', err.message);
+    }
+  });
 });
 
 // Ensure holiday table exists (create if missing, then add optional columns)
@@ -338,6 +398,21 @@ db.query(ensureHolidayTableSQL, (err) => {
       if (e && e.code !== 'ER_DUP_FIELDNAME')
         console.error('Holiday migration branch:', e.message);
     });
+    // Compressed-week adjustment: comma list of attendance modules
+    // (NON_TEACHING, DESIGNATED_40HRS, FACULTY_30HRS). Empty = off.
+    db.query('ALTER TABLE holiday ADD COLUMN cws_scope VARCHAR(100) NULL DEFAULT NULL', (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration cws_scope:', e.message);
+    });
+    // Partial-day holiday (e.g. "holiday from 1:00 PM"), same shape as suspensions.
+    db.query("ALTER TABLE holiday ADD COLUMN holiday_type VARCHAR(32) NOT NULL DEFAULT 'whole_day'", (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration holiday_type:', e.message);
+    });
+    db.query('ALTER TABLE holiday ADD COLUMN effective_time TIME NULL', (e) => {
+      if (e && e.code !== 'ER_DUP_FIELDNAME')
+        console.error('Holiday migration effective_time:', e.message);
+    });
   }
 });
 
@@ -381,6 +456,8 @@ db.query(ensureSuspensionsTableSQL, (err) => {
   "ALTER TABLE suspensions ADD COLUMN suspension_type VARCHAR(32) NOT NULL DEFAULT 'whole_day'",
   'ALTER TABLE suspensions ADD COLUMN effective_time TIME NULL',
   'ALTER TABLE suspensions ADD COLUMN branch TINYINT NULL DEFAULT NULL',
+  // Compressed-week adjustment (same meaning as holiday.cws_scope)
+  'ALTER TABLE suspensions ADD COLUMN cws_scope VARCHAR(100) NULL DEFAULT NULL',
 ].forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME')
@@ -493,6 +570,87 @@ db.query(ensureWorkingHoursRatesTableSQL, (err) => {
   }
 });
 
+// Borrowed leave credits (services/leaveBorrowService.js). Created in order: later tables reference leave_borrow.
+// Same definitions as migrations/create_leave_borrow.sql.
+[
+  `CREATE TABLE IF NOT EXISTS leave_borrow_config (
+    leave_code VARCHAR(16) NOT NULL PRIMARY KEY,
+    max_hours DECIMAL(10,3) NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 0,
+    updated_by VARCHAR(100) NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `INSERT IGNORE INTO leave_borrow_config (leave_code, max_hours, is_active) VALUES ('VL', 0, 0), ('SL', 0, 0), ('SC', 0, 0), ('CTO', 0, 0)`,
+  `CREATE TABLE IF NOT EXISTS leave_borrow (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    employee_number VARCHAR(64) NOT NULL,
+    leave_code VARCHAR(16) NOT NULL,
+    borrowed_hours DECIMAL(14,6) NOT NULL,
+    repaid_hours DECIMAL(14,6) NOT NULL DEFAULT 0,
+    converted_hours DECIMAL(14,6) NOT NULL DEFAULT 0,
+    status VARCHAR(12) NOT NULL DEFAULT 'OPEN',
+    open_flag TINYINT NULL DEFAULT 1,
+    entry_kind VARCHAR(16) NOT NULL DEFAULT 'ABSENCE',
+    period_year INT NOT NULL,
+    period_month INT NOT NULL,
+    reference_date DATE NULL,
+    source_key VARCHAR(160) NULL,
+    cap_hours DECIMAL(10,3) NULL,
+    remarks VARCHAR(500) NULL,
+    created_by VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    settled_at TIMESTAMP NULL DEFAULT NULL,
+    voided_at TIMESTAMP NULL DEFAULT NULL,
+    voided_by VARCHAR(100) NULL,
+    void_reason VARCHAR(500) NULL,
+    UNIQUE KEY uq_lb_one_open (employee_number, leave_code, open_flag),
+    KEY idx_lb_employee (employee_number, leave_code),
+    KEY idx_lb_status (status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS leave_borrow_repayment (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    borrow_id INT NOT NULL,
+    earning_source VARCHAR(8) NOT NULL,
+    earning_id INT NOT NULL,
+    hours DECIMAL(14,6) NOT NULL,
+    created_by VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    voided_at TIMESTAMP NULL DEFAULT NULL,
+    void_reason VARCHAR(500) NULL,
+    KEY idx_lbr_borrow (borrow_id),
+    KEY idx_lbr_earning (earning_source, earning_id),
+    CONSTRAINT fk_lbr_borrow FOREIGN KEY (borrow_id) REFERENCES leave_borrow (id) ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS leave_borrow_conversion (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    borrow_id INT NOT NULL,
+    hours DECIMAL(14,6) NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    period_year INT NOT NULL,
+    period_month INT NOT NULL,
+    shortfall_id INT NULL,
+    source_key VARCHAR(160) NULL,
+    created_by VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    voided_at TIMESTAMP NULL DEFAULT NULL,
+    void_reason VARCHAR(500) NULL,
+    KEY idx_lbc_borrow (borrow_id),
+    CONSTRAINT fk_lbc_borrow FOREIGN KEY (borrow_id) REFERENCES leave_borrow (id) ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+].reduce(
+  (chain, sql) =>
+    chain.then(
+      () =>
+        new Promise((resolve) => {
+          db.query(sql, (err) => {
+            if (err) console.error('leave_borrow tables ensure:', err.message);
+            resolve();
+          });
+        }),
+    ),
+  Promise.resolve(),
+);
+
 // existing routes
 app.use('/ChildrenRoute', childrenRouter);
 app.use('/VoluntaryRoute', VoluntaryWork);
@@ -561,6 +719,7 @@ app.use('/api/', UploadPayroll);
 app.use('/api/earnings', earningsRoutes);
 app.use('/api/deductions', deductionsRoutes);
 app.use('/api/leave-salary-shortfall', leaveSalaryShortfallRoutes);
+app.use('/api/leave-borrow', leaveBorrowRoutes);
 app.use('/api/attendance-result', attendanceResultRoutes);
 app.use('/api/attendance-computation-view-state', attendanceComputationViewStateRoutes);
 
@@ -638,7 +797,30 @@ db.query(ensureAttendanceComputationViewStateSQL, (err) => {
 const ensureAttendanceRecordRemarksColumns = [
   `ALTER TABLE attendancerecord ADD COLUMN remarks TEXT NULL COMMENT 'Manual adjustment remarks for this day'`,
   `ALTER TABLE attendancerecord ADD COLUMN autofill_remarks TEXT NULL COMMENT 'Auto-filled adjustment remarks'`,
+  // Fill Leave (Attendance Modification): JSON with the leave type, the HR-approved
+  // leave_request it created, the deduction, and the row as it was before the fill
+  // (restored on Void). See routes/leave.js "Attendance Fill Leave".
+  `ALTER TABLE attendancerecord ADD COLUMN leave_fill LONGTEXT NULL COMMENT 'Fill Leave: leave type, deduction and pre-fill snapshot (JSON)'`,
+  `ALTER TABLE attendancerecord ADD COLUMN leave_fill_void_reason TEXT NULL COMMENT 'Fill Leave: reason the last leave fill on this day was voided'`,
 ];
+// Late leave earning carried into later periods (services/lateEarningCarry.js).
+db.query(
+  `ALTER TABLE leave_earnings ADD COLUMN late_carry TEXT NULL COMMENT 'Late earning: later leave_assignment ids it was carried into (JSON)'`,
+  (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') console.error('leave_earnings.late_carry ensure:', err.message);
+  },
+);
+// Earnings void: who voided it and why (routes/earningsRoutes.js guardEarningVoid).
+['leave_earnings', 'sc_earnings', 'cto_earnings'].forEach((table) => {
+  [
+    `ALTER TABLE ${table} ADD COLUMN void_reason TEXT NULL COMMENT 'Reason given when the approved earning was voided'`,
+    `ALTER TABLE ${table} ADD COLUMN voided_by VARCHAR(100) NULL COMMENT 'Who voided the earning'`,
+  ].forEach((sql) => {
+    db.query(sql, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table} void columns ensure:`, err.message);
+    });
+  });
+});
 ensureAttendanceRecordRemarksColumns.forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME') {

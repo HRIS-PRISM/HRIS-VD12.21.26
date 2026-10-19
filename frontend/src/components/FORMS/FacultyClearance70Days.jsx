@@ -59,7 +59,6 @@ const FacultyClearance70Days = () => {
         `Faculty-Clearance-70Days-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Faculty Clearance 70 Days' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');
@@ -461,7 +460,7 @@ const FacultyClearance70Days = () => {
 
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={handleCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >

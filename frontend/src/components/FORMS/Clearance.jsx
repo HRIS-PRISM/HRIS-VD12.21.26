@@ -347,7 +347,6 @@ const Clearance = () => {
         `Clearance-Form-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Clearance Form' },
       );
-      showSnackbar('PDF downloaded successfully (2 pages)', 'success');
     } catch (err) {
       console.error('PDF error:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');
@@ -446,7 +445,7 @@ const Clearance = () => {
 
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={handleCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >

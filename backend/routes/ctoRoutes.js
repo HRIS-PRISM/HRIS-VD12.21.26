@@ -22,6 +22,7 @@ const {
   isCtoPeriodKeyClosed,
 } = require('../utils/ctoBalanceUtils');
 const { getPromiseConnection } = require('../services/leaveCreditUsageService');
+const { findPayrollLockedMonths } = require('../services/leaveRequestRules');
 const { commuteCtoPeriod } = require('./commutation');
 const { notifyEarningsChanged } = require('../socket/socketService');
 
@@ -123,6 +124,8 @@ const logCtoBalanceChange = async ({
   balBeforeRem,
   balAfterRem,
   details = {},
+  extraChanges = [],
+  reason = null,
 }) => {
   const actorEmp = getActorEmpNum(req);
   const emp = String(targetEmp || "").trim();
@@ -144,7 +147,10 @@ const logCtoBalanceChange = async ({
   const balPart = hasBal
     ? ` Balance updated: ${b0.toFixed(3)} hrs → ${b1.toFixed(3)} hrs (${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(3)} hrs).`
     : "";
-  const msg = `${actorDisplay} ${action} Compensatory Time Off for ${targetDisplay} (record #${recordId}) for period ${fmtPeriod(period_year, period_month)}.${balPart}`;
+  const extraPart = extraChanges.length
+    ? ` ${extraChanges.map((c) => `${c.label}: ${c.new}`).join("; ")}.`
+    : "";
+  const msg = `${actorDisplay} ${action} Compensatory Time Off for ${targetDisplay} (record #${recordId}) for period ${fmtPeriod(period_year, period_month)}.${reason ? ` Reason: ${reason}.` : ''}${balPart}${extraPart}`;
   await insertTransactionLog(emp, msg);
   await auditCto({
     req,
@@ -154,6 +160,15 @@ const logCtoBalanceChange = async ({
     details: {
       ...details,
       transaction_message: msg,
+      ...(reason ? { reason } : {}),
+      period: fmtPeriod(period_year, period_month),
+      operation: "update",
+      changes: [
+        ...(hasBal
+          ? [{ field: "remaining", label: "CTO remaining (hrs)", old: b0.toFixed(3), new: b1.toFixed(3) }]
+          : []),
+        ...extraChanges,
+      ],
       ...(hasBal
         ? {
             balance_before_remaining: b0,
@@ -703,6 +718,14 @@ router.put('/cto/:id', authenticateToken, requireAdmin, (req, res) => {
 router.delete('/cto/:id/void-period', authenticateToken, requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: 'Invalid id' });
+  // A void must say why: it is kept in the audit log and the transaction history
+  const voidReason = String(req.body?.reason ?? req.query?.reason ?? '').trim().slice(0, 500);
+  if (voidReason.length < 5) {
+    return res.status(400).json({
+      code: 'REASON_REQUIRED',
+      error: 'A reason is required to void a CTO period (at least 5 characters).',
+    });
+  }
 
   try {
     const seedRows = await queryAsync(db, 'SELECT * FROM cto_credit WHERE id = ? LIMIT 1', [id]);
@@ -742,72 +765,130 @@ router.delete('/cto/:id/void-period', authenticateToken, requireAdmin, async (re
       ? parseInt(rec.period_month, 10)
       : null;
 
-    getCtoCreditRunningTotals(emp, async (errBefore, curBefore) => {
-      const balBefore = errBefore ? 0 : toNum(curBefore?.remaining);
+    // Payroll already used this period's balance (the browser checks too, but can be stale)
+    const lockedMonths = await findPayrollLockedMonths(
+      emp,
+      pm != null
+        ? [`${py}-${String(pm).padStart(2, '0')}-01`]
+        : Array.from({ length: 12 }, (_, i) => `${py}-${String(i + 1).padStart(2, '0')}-01`),
+    );
+    if (lockedMonths.length) {
+      return res.status(409).json({
+        code: 'PAYROLL_LOCKED',
+        payroll_locked_months: lockedMonths,
+        error: `Cannot void: ${lockedMonths.join(', ')} is already in Payroll Processing. Remove it there first.`,
+      });
+    }
 
-      const voidCto = () =>
-        new Promise((resolve, reject) => {
-          let sql = `UPDATE cto_credit SET voided_at = NOW()
-                     WHERE employeeNumber = ? AND voided_at IS NULL
-                       AND period_year = ?`;
-          const params = [emp, py];
-          if (pm != null) {
-            sql += ' AND period_month = ?';
-            params.push(pm);
-          } else {
-            sql += ' AND period_month IS NULL';
-          }
-          db.query(sql, params, (err, r) => (err ? reject(err) : resolve(r)));
-        });
+    // A failed balance read is recorded as unknown (null), never as a fabricated 0
+    const readRemaining = () =>
+      new Promise((resolve) =>
+        getCtoCreditRunningTotals(emp, (err, cur) => resolve(err ? null : toNum(cur?.remaining))),
+      );
+    const balBefore = await readRemaining();
 
-      const voidEarnings = () =>
-        new Promise((resolve, reject) => {
-          let sql = `UPDATE cto_earnings SET voided_at = NOW(), voided = 1, is_applied = 0
-                     WHERE employee_number = ? AND voided_at IS NULL
-                       AND period_year = ?`;
-          const params = [emp, py];
-          if (pm != null) {
-            sql += ' AND period_month = ?';
-            params.push(pm);
-          } else {
-            sql += ' AND period_month IS NULL';
-          }
-          db.query(sql, params, (err, r) => (err ? reject(err) : resolve(r)));
-        });
-
-      try {
-        await voidCto();
-        await voidEarnings();
-
-        getCtoCreditRunningTotals(emp, async (errAfter, curAfter) => {
-          const balAfter = errAfter ? 0 : toNum(curAfter?.remaining);
-          try {
-            await logCtoBalanceChange({
-              req,
-              targetEmp: emp,
-              recordId: voidId,
-              action: 'voided current period',
-              period_year: py,
-              period_month: pm,
-              balBeforeRem: balBefore,
-              balAfterRem: balAfter,
-              details: { voided_cto_credit_id: voidId },
-            });
-            emitCtoChanged('deleted', {
-              employeeNumber: emp,
-              period_year: py,
-              period_month: pm,
-              cto_credit_id: voidId,
-            });
-            res.json({ message: 'Period voided', id: voidId, employeeNumber: emp, balance_after: balAfter });
-          } catch (e) {
-            console.error('[cto] void-period audit:', e.message);
-            res.status(500).json({ error: 'Voided but failed to write audit log' });
-          }
-        });
-      } catch (e) {
-        res.status(500).json({ error: e.message || 'Failed to void period' });
+    // Ledger + earnings are voided together so the audit entry never describes a half-done void
+    const periodWhere = pm != null ? 'AND period_month = ?' : 'AND period_month IS NULL';
+    const periodParams = pm != null ? [py, pm] : [py];
+    const conn = await getPromiseConnection();
+    let ledgerRows = 0;
+    let earningRows = 0;
+    try {
+      await conn.beginTransaction();
+      const [ctoRes] = await conn.execute(
+        `UPDATE cto_credit SET voided_at = NOW()
+         WHERE employeeNumber = ? AND voided_at IS NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, ...periodParams],
+      );
+      ledgerRows = ctoRes.affectedRows || 0;
+      if (ledgerRows === 0) {
+        // Voided by another request in the meantime — nothing to do or log
+        await conn.rollback();
+        return res.status(409).json({ error: 'Period was already voided' });
       }
+      // Ids first: the attendance coverage pointing at them is removed with them
+      const [earnIdRows] = await conn.execute(
+        `SELECT id FROM cto_earnings
+         WHERE employee_number = ? AND voided_at IS NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, ...periodParams],
+      );
+      const [ledgerIdRows] = await conn.execute(
+        `SELECT id FROM cto_credit
+         WHERE employeeNumber = ? AND voided_at IS NOT NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, ...periodParams],
+      );
+      const [earnRes] = await conn.execute(
+        `UPDATE cto_earnings SET voided_at = NOW(), voided = 1, is_applied = 0
+         WHERE employee_number = ? AND voided_at IS NULL
+           AND period_year = ? ${periodWhere}`,
+        [emp, ...periodParams],
+      );
+      earningRows = earnRes.affectedRows || 0;
+      // Absences / tardiness these covered no longer show as "covered by CTO"
+      const earnIds = earnIdRows.map((r) => r.id);
+      if (earnIds.length) {
+        await conn.query(
+          `DELETE FROM attendance_result WHERE cto_earning_id IN (?) OR source_key IN (?)`,
+          [earnIds, earnIds.map((i) => `CTO_EARNING:${i}`)],
+        );
+      }
+      const ledgerIds = ledgerIdRows.map((r) => r.id);
+      if (ledgerIds.length) {
+        await conn.query(
+          `DELETE FROM attendance_result WHERE source_key IN (?)`,
+          [ledgerIds.map((i) => `CTO_SERVICE_CREDIT:${i}`)],
+        );
+      }
+      await conn.commit();
+    } catch (e) {
+      try { await conn.rollback(); } catch {}
+      return res.status(500).json({ error: e.message || 'Failed to void period' });
+    } finally {
+      conn.release();
+    }
+
+    const balAfter = await readRemaining();
+    try {
+      await logCtoBalanceChange({
+        req,
+        targetEmp: emp,
+        recordId: voidId,
+        action: 'voided current period', // exact string: countCtoUndoClicksUsedAsync resets on it
+        reason: voidReason,
+        period_year: py,
+        period_month: pm,
+        balBeforeRem: balBefore,
+        balAfterRem: balAfter,
+        details: {
+          voided_cto_credit_id: voidId,
+          ledger_rows_voided: ledgerRows,
+          earnings_voided: earningRows,
+        },
+        extraChanges: [
+          { field: 'ledger', label: 'CTO ledger rows voided', old: null, new: String(ledgerRows) },
+          { field: 'earnings', label: 'CTO earnings voided', old: null, new: String(earningRows) },
+        ],
+      });
+    } catch (e) {
+      // The void is committed; report success and keep the logging failure in the server log
+      console.error('[cto] void-period audit:', e.message);
+    }
+    emitCtoChanged('deleted', {
+      employeeNumber: emp,
+      period_year: py,
+      period_month: pm,
+      cto_credit_id: voidId,
+    });
+    res.json({
+      message: 'Period voided',
+      id: voidId,
+      employeeNumber: emp,
+      ledger_rows_voided: ledgerRows,
+      earnings_voided: earningRows,
+      balance_after: balAfter,
     });
   } catch (e) {
     res.status(500).json({ error: e.message || 'Failed to void period' });

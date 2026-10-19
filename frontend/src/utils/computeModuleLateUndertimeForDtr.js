@@ -29,11 +29,16 @@ import {
 import {
   fetchAttendanceCalendarMaps,
   fetchEmployeeBranch,
-  pickApplicableHoliday,
+  pickWholeDayHoliday,
+  clampRowsForPartialHoliday,
   pickApplicableSuspension,
 } from '../components/ATTENDANCE/attendanceLeaveIntegration';
 import { resolveAttendanceModuleFromEmployment } from './earningsEmpCatRules';
 import { formatOfficialAttendanceSeconds } from './officialAttendanceFromDailyRows';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from './compressedWeekAdjustment';
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('token');
@@ -108,7 +113,7 @@ const clampPartialSuspensionEndTimes = (
   });
 
 /**
- * Holiday (Active only, already filtered server-side) and whole-day
+ * Whole-day holiday (Active only, already filtered server-side) and whole-day
  * suspension: zero late/undertime for the day regardless of punches.
  * Never touches raw attendancerecord / overall_attendance_record.
 */
@@ -122,7 +127,7 @@ const applyHolidayAndWholeDaySuspensionOverrides = (
   (rows || []).map((row) => {
     const d = dateOnly(row.date);
     if (!d) return row;
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, lateTotal: ZERO, undertimeTotal: ZERO };
     }
     const susp = pickApplicableSuspension(
@@ -471,7 +476,7 @@ export async function computeAndApplyModuleLateUndertime({
     employeeNumber: personID,
   });
 
-  const [attendanceRes, maps, stored] = await Promise.all([
+  const [attendanceRes, maps, stored, cwsContext] = await Promise.all([
     axios.get(`${API_BASE_URL}/attendance/api/attendance`, {
       params: { personId: personID, startDate, endDate },
       ...getAuthHeaders(),
@@ -484,6 +489,13 @@ export async function computeAndApplyModuleLateUndertime({
       personId: personID,
     }),
     fetchDailyLateUndertime(personID, startDate, endDate),
+    fetchCompressedWeekContext({
+      apiBaseUrl: API_BASE_URL,
+      getAuthHeaders,
+      employeeNumber: personID,
+      startDate,
+      endDate,
+    }),
   ]);
 
   const { holidayByDate, suspensionByDate } =
@@ -497,10 +509,17 @@ export async function computeAndApplyModuleLateUndertime({
   }
 
   const employeeScope = scopeForModuleType(mod);
-  const rawRows = clampPartialSuspensionEndTimes(
-    rawRowsFetched,
-    suspensionByDate,
-    employeeScope,
+  // Compressed week runs after the partial-suspension clamp; both only ever
+  // shorten officialTimeOUT, so the earlier end wins.
+  const rawRows = applyCompressedWeekEndTimes(
+    clampPartialSuspensionEndTimes(
+      clampRowsForPartialHoliday(rawRowsFetched, holidayByDate, employeeBranch),
+      suspensionByDate,
+      employeeScope,
+      employeeBranch,
+    ),
+    cwsContext,
+    mod,
     employeeBranch,
   );
   const processedData = applyHolidayAndWholeDaySuspensionOverrides(

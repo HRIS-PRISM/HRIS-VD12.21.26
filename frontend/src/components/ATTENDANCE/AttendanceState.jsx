@@ -51,7 +51,8 @@ import {
   AttendanceFilterSectionLabel,
   AttendanceFilterDateControls,
   AttendanceFilterSummaryBox,
-  filterPanelBoxSx,
+  filterPanelScrollSx,
+  AttendanceFilterFooter,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
@@ -69,7 +70,6 @@ import SuccessfulOverlay from "../SuccessfulOverlay";
 import {
   buildAuditPeriodLabel,
   logAttendanceStateView,
-  logAttendanceStateChange,
 } from "../../utils/moduleEmployeeSearchAudit";
 import { getUserInfo } from "../../utils/auth";
 import {
@@ -1322,16 +1322,17 @@ const AllAttendanceRecord = () => {
   );
 
   const auditStateView = useCallback(
-    (recordsCount) => {
+    (recordsCount, viewType = "screen", period = {}) => {
       const targetId = String(personID || "").trim();
       if (!targetId || !startDate || !endDate) return;
       logAttendanceStateView({
         targetEmployeeNumber: targetId,
         targetUsername: getStateTargetUsername(),
-        periodStart: startDate,
-        periodEnd: endDate,
-        monthLabel: getStateMonthLabel(),
+        periodStart: period.start || startDate,
+        periodEnd: period.end || endDate,
+        monthLabel: period.start ? null : getStateMonthLabel(),
         recordsCount,
+        viewType,
       });
     },
     [personID, startDate, endDate, getStateTargetUsername, getStateMonthLabel],
@@ -1491,7 +1492,8 @@ const AllAttendanceRecord = () => {
     setError("");
     setHasSearched(true);
     const count = await fetchRecords(true, { force: true });
-    if (count > 0) {
+    // null = failed / cancelled; 0 records is still a view of that period
+    if (count != null) {
       auditStateView(count);
     }
   };
@@ -1554,17 +1556,7 @@ const AllAttendanceRecord = () => {
         message: `Status updated to ${getAttendanceLabel(nextState)}. DTR will reflect the corrected punch.`,
       });
 
-      logAttendanceStateChange({
-        targetEmployeeNumber: String(record.PersonID || personID || "").trim(),
-        targetUsername: getStateTargetUsername(),
-        periodStart: startDate,
-        periodEnd: endDate,
-        monthLabel: getStateMonthLabel(),
-        punchDate: record.Date,
-        punchTime: record.Time,
-        previousState,
-        newState: nextState,
-      });
+      // Audited by PATCH /attendance-record-state itself (punch time + before → after)
 
       setDetailsRecord((prev) =>
         prev?._rowKey === rowKey ? { ...prev, AttendanceState: nextState } : prev,
@@ -1757,11 +1749,12 @@ const AllAttendanceRecord = () => {
         ],
         rows,
       });
+      auditStateView(rows.length, "excel", { start: reportFrom, end: reportTo });
     } catch (err) {
       console.error("Attendance state Excel export failed:", err);
       setError("Failed to generate Excel export.");
     }
-  }, [attendanceReportData, personID, sortOrder]);
+  }, [attendanceReportData, personID, sortOrder, auditStateView]);
 
   const handlePrint = useCallback(() => {
     if (!attendanceReportData.rows.length || reportAction) return;
@@ -1770,6 +1763,10 @@ const AllAttendanceRecord = () => {
     window.setTimeout(() => {
       try {
         printAttendanceStatesTable(attendanceReportData);
+        auditStateView(attendanceReportData.rows.length, "print", {
+          start: attendanceReportData.startDate,
+          end: attendanceReportData.endDate,
+        });
       } catch (err) {
         console.error("Attendance state print failed:", err);
         setError("Failed to open the Attendance States print preview.");
@@ -1777,7 +1774,7 @@ const AllAttendanceRecord = () => {
         setReportAction("");
       }
     }, 0);
-  }, [attendanceReportData, reportAction]);
+  }, [attendanceReportData, reportAction, auditStateView]);
 
   const openReportDialog = useCallback((action) => {
     if (!records.length || reportAction) return;
@@ -1927,7 +1924,8 @@ const AllAttendanceRecord = () => {
 
   // ─── Left panel ────────────────────────────────────────────────────────
   const renderLeftPanel = () => (
-    <Box sx={filterPanelBoxSx}>
+    <>
+    <Box sx={filterPanelScrollSx}>
       <AttendanceEmployeeSearchSection selected={Boolean(displayEmployee)}>
         <AttendanceEmployeeSearchField
           searchApi="remittance"
@@ -1973,27 +1971,6 @@ const AllAttendanceRecord = () => {
         onQuickDate={handleQuickDateSelect}
       />
 
-      <AccentButton
-          variant="contained"
-          fullWidth
-          onClick={handleSearch}
-          startIcon={<Search sx={{ fontSize: "14px !important" }} />}
-          sx={{
-            borderRadius: "6px",
-            textTransform: "none",
-            fontWeight: 600,
-            fontSize: "0.74rem",
-            py: 0.6,
-            mb: 0.75,
-            bgcolor: T.accent,
-            color: "#fff",
-            boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-            "&:hover": { bgcolor: T.accentDark },
-          }}
-        >
-          Fetch Records
-        </AccentButton>
-
         <AttendanceFilterSummaryBox
           title="Record Summary"
           primary={
@@ -2037,6 +2014,29 @@ const AllAttendanceRecord = () => {
           )}
         </Box>
     </Box>
+
+      <AttendanceFilterFooter>
+        <AccentButton
+          variant="contained"
+          fullWidth
+          onClick={handleSearch}
+          startIcon={<Search sx={{ fontSize: "14px !important" }} />}
+          sx={{
+            borderRadius: "6px",
+            textTransform: "none",
+            fontWeight: 600,
+            fontSize: "0.74rem",
+            py: 0.6,
+            bgcolor: T.accent,
+            color: "#fff",
+            boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
+            "&:hover": { bgcolor: T.accentDark },
+          }}
+        >
+          Fetch Records
+        </AccentButton>
+      </AttendanceFilterFooter>
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────

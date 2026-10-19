@@ -3,6 +3,92 @@ const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+const {
+  LOCK_COLUMNS_SQL,
+  LAST_PROCESSED_COLUMNS_SQL,
+  getRemittanceLock,
+  getPayrollImpact,
+  lockMessage,
+} = require('../utils/remittanceLock');
+
+/** Deduction columns as saved (blank → 0), for the audit before/after. */
+const REMITTANCE_FIELDS = [
+  'liquidatingCash', 'gsisSalaryLoan', 'gsisPolicyLoan', 'gfal', 'gsisArrears',
+  'cpl', 'mpl', 'mplLite', 'emergencyLoan', 'nbc594', 'increment', 'sss',
+  'pagibig', 'pagibigFundCont', 'pagibig2', 'multiPurpLoan',
+  'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'gsl', 'rel', 'gbk',
+];
+const remittanceAuditRow = (body) => ({
+  employeeNumber: body.employeeNumber,
+  ...Object.fromEntries(REMITTANCE_FIELDS.map((f) => [f, body[f] || 0])),
+});
+
+/** Names as people read them on the Remittances page. */
+const REMITTANCE_LABELS = {
+  employeeNumber: 'Employee number',
+  liquidatingCash: 'Liquidating cash',
+  gsisSalaryLoan: 'GSIS salary loan',
+  gsisPolicyLoan: 'GSIS policy loan',
+  gfal: 'GFAL',
+  gsisArrears: 'GSIS arrears',
+  cpl: 'CPL',
+  mpl: 'MPL',
+  mplLite: 'MPL Lite',
+  emergencyLoan: 'Emergency loan',
+  nbc594: 'NBC 594',
+  increment: 'Increment',
+  sss: 'SSS',
+  pagibig: 'Pag-IBIG',
+  pagibigFundCont: 'Pag-IBIG fund contribution',
+  pagibig2: 'Pag-IBIG 2',
+  multiPurpLoan: 'Multi-purpose loan',
+  landbankSalaryLoan: 'Landbank salary loan',
+  earistCreditCoop: 'EARIST credit coop',
+  feu: 'FEU',
+  gsl: 'GSL',
+  rel: 'REL',
+  gbk: 'GBK',
+};
+
+/** 'a' · 'a and b' · 'a, b and c' */
+const joinNames = (items) =>
+  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+/**
+ * Remittance audit with only the deductions that really changed (blank and 0
+ * are the same) and a sentence naming them:
+ *   "Updated the GSIS policy loan in the remittance of Aquino, John Bryan R."
+ */
+const remittanceAudit = (operation, before, after, employeeName) => {
+  const audit = auditDiff(operation, before, after, { labels: REMITTANCE_LABELS });
+  const names = audit.changes
+    .filter((c) => c.field !== 'employeeNumber')
+    .map((c) => (/^[A-Z]{2,}/.test(c.label) ? c.label : c.label.toLowerCase()));
+  const whose = employeeName ? ` of ${employeeName}` : '';
+  if (operation === 'create') {
+    audit.description = `Added the remittance deductions${whose}${names.length ? ` (${joinNames(names)})` : ''}`;
+  } else if (operation === 'delete') {
+    audit.description = `Deleted the remittance deductions${whose}`;
+  } else {
+    audit.description = names.length
+      ? `Updated the ${joinNames(names)} in the remittance${whose}`
+      : `Saved the remittance${whose} (no change)`;
+  }
+  return audit;
+};
+
+/** "Last, First Middle" for the audit sentence; null when not found. */
+const fetchEmployeeDisplayName = (employeeNumber) =>
+  new Promise((resolve) => {
+    if (!employeeNumber) return resolve(null);
+    db.query(
+      `SELECT CONCAT_WS(', ', lastName, CONCAT_WS(' ', firstName, middleName, nameExtension)) AS n
+         FROM person_table WHERE agencyEmployeeNum = ? LIMIT 1`,
+      [employeeNumber],
+      (err, rows) => resolve(err ? null : String(rows?.[0]?.n || '').trim() || null),
+    );
+  });
 
 const getFullNameSQL = () => {
   return `CONCAT_WS(' ',
@@ -67,6 +153,9 @@ router.get(
   requireAdmin,
   (req, res) => {
     const { q } = req.query;
+    // ?sort=surname lists by last name and adds "Surname, First, Middle"
+    // (same contract as /employees/search).
+    const bySurname = String(req.query.sort || '').toLowerCase() === 'surname';
     const loggedInEmployeeNumber = req.user.employeeNumber;
 
     // First, determine the logged-in user's role
@@ -126,9 +215,14 @@ router.get(
        * ==========================================
        */
       let sql = `
-        SELECT 
+        SELECT
           u.employeeNumber,
-          ${getFullNameSQL()}
+          ${getFullNameSQL()}${bySurname ? `,
+          CONCAT_WS(', ',
+            NULLIF(TRIM(p.lastName), ''),
+            NULLIF(CONCAT_WS(' ', NULLIF(TRIM(p.firstName), ''), NULLIF(TRIM(p.nameExtension), '')), ''),
+            NULLIF(TRIM(p.middleName), '')
+          ) AS surnameFirst` : ''}
         FROM users u
         LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
         LEFT JOIN department_assignment da ON da.employeeNumber = u.employeeNumber
@@ -177,7 +271,10 @@ router.get(
         );
       }
 
-      sql += `
+      sql += bySurname
+        // blank surnames last, so the list starts at "A" surnames
+        ? ` ORDER BY (p.lastName IS NULL OR TRIM(p.lastName) = '') ASC, TRIM(p.lastName) ASC, p.firstName ASC LIMIT 50`
+        : `
         ORDER BY p.firstName ASC, p.lastName ASC
         LIMIT 50
       `;
@@ -267,7 +364,9 @@ router.get('/employee-remittance', authenticateToken, requireAdmin, (req, res) =
            r.liquidatingCash, r.gsisSalaryLoan, r.gsisPolicyLoan, r.gfal, r.gsisArrears,
            r.cpl, r.mpl, r.mplLite, r.emergencyLoan, r.nbc594, r.increment, r.sss,
            r.pagibig, r.pagibigFundCont, r.pagibig2, r.multiPurpLoan,
-           r.landbankSalaryLoan, r.earistCreditCoop, r.feu, r.created_at, r.rel, r.gsl, r.gbk
+           r.landbankSalaryLoan, r.earistCreditCoop, r.feu, r.created_at, r.rel, r.gsl, r.gbk,
+           ${LOCK_COLUMNS_SQL},
+           ${LAST_PROCESSED_COLUMNS_SQL}
     FROM remittance_table r
     LEFT JOIN users u ON r.employeeNumber = u.employeeNumber
     LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
@@ -436,7 +535,9 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
         }
 
         try {
-          logAudit(req.user, 'Insert', 'remittance_table', result.insertId, employeeNumber);
+          fetchEmployeeDisplayName(employeeNumber).then((nm) =>
+            logAudit(req.user, 'Created remittance', 'remittance_table', result.insertId, employeeNumber,
+              remittanceAudit('create', null, remittanceAuditRow(req.body), nm)));
         } catch (e) {
           console.error('Audit log error:', e);
         }
@@ -456,8 +557,20 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
   });
 });
 
-router.put('/employee-remittance/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('remittance_table', id);
+  try {
+    const lock =
+      (await getRemittanceLock(before?.employeeNumber)) ||
+      (await getRemittanceLock(req.body?.employeeNumber));
+    if (lock) {
+      return res.status(423).json({ message: lockMessage(lock), lockedUntil: lock.endDate });
+    }
+  } catch (e) {
+    console.error('Error checking remittance lock:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
   const {
     employeeNumber,
     liquidatingCash,
@@ -591,7 +704,9 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, (req, re
         }
 
         try {
-          logAudit(req.user, 'Update', 'remittance_table', id, employeeNumber);
+          fetchEmployeeDisplayName(employeeNumber).then((nm) =>
+            logAudit(req.user, 'Updated remittance', 'remittance_table', id, employeeNumber,
+              remittanceAudit('update', before, remittanceAuditRow(req.body), nm)));
         } catch (e) {
           console.error('Audit log error:', e);
         }
@@ -602,14 +717,33 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, (req, re
           employeeNumber,
         });
 
-        return res.status(200).json({ message: 'Data updated successfully' });
+        // Tell the page which payroll periods this edit reaches, so users know
+        // processed payroll kept its original amounts.
+        getPayrollImpact(employeeNumber)
+          .catch((e) => {
+            console.error('Error reading payroll impact:', e);
+            return null;
+          })
+          .then((impact) =>
+            res.status(200).json({ message: 'Data updated successfully', impact }),
+          );
       });
     });
   });
 });
 
-router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('remittance_table', id);
+  try {
+    const lock = await getRemittanceLock(before?.employeeNumber);
+    if (lock) {
+      return res.status(423).json({ message: lockMessage(lock), lockedUntil: lock.endDate });
+    }
+  } catch (e) {
+    console.error('Error checking remittance lock:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
   const sql = 'DELETE FROM remittance_table WHERE id = ?';
 
   db.query(sql, [id], (err, result) => {
@@ -628,7 +762,9 @@ router.delete('/employee-remittance/:id', authenticateToken, requireAdmin, (req,
     }
 
     try {
-      logAudit(req.user, 'Delete', 'remittance_table', id, null);
+      fetchEmployeeDisplayName(before?.employeeNumber).then((nm) =>
+        logAudit(req.user, 'Deleted remittance', 'remittance_table', id, before?.employeeNumber || null,
+          remittanceAudit('delete', before, null, nm)));
     } catch (e) {
       console.error('Audit log error:', e);
     }

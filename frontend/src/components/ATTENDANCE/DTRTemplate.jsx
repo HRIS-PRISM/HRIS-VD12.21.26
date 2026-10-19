@@ -579,11 +579,29 @@ export default function DTRTemplate({
         textColor: '#000',
         borderColor: '#2e7d32',
       };
-    const hol = holidays.find(
+    const matchingHolidays = holidays.filter(
       (h) =>
         isDateInRange(date, h.date_start || h.date, h.date_end || h.date) &&
         matchesCalendarBranch(h),
     );
+    const isPartialHol = (h) =>
+      (h.holiday_type || 'whole_day') === 'partial_day' && h.effective_time;
+    // A whole-day holiday wins over a partial one on the same date.
+    const hol =
+      matchingHolidays.find((h) => !isPartialHol(h)) || matchingHolidays[0];
+    if (hol && isPartialHol(hol))
+      return {
+        type: 'holiday',
+        holidayType: 'partial_day',
+        // Shares the partial-suspension row handling (punches kept, cutoff
+        // label in the day column, not excluded from totals).
+        suspensionType: 'partial_day',
+        effectiveTime: hol.effective_time,
+        label: `HOLIDAY FROM ${formatSuspensionEffectiveTime(hol.effective_time)}`,
+        bgColor: 'rgba(237,108,2,0.25)',
+        textColor: '#000',
+        borderColor: '#ed6c02',
+      };
     if (hol)
       return {
         type: 'holiday',
@@ -596,7 +614,6 @@ export default function DTRTemplate({
   };
 
   const needsWideDayCol =
-    isDtrIndicatorEnabled(indicatorVisibility, 'suspension') &&
     (() => {
       for (let i = 0; i < daysInSelectedMonth; i++) {
         const day = String(i + 1).padStart(2, '0');
@@ -608,8 +625,8 @@ export default function DTRTemplate({
         );
         const ind = getDateIndicator(ymd);
         if (
-          ind?.type === 'suspension' &&
-          ind?.suspensionType === 'partial_day'
+          ind?.suspensionType === 'partial_day' &&
+          isDtrIndicatorEnabled(indicatorVisibility, ind.type)
         ) {
           return true;
         }
@@ -1090,6 +1107,10 @@ export default function DTRTemplate({
     );
   };
 
+  /**
+   * One AM/PM time cell. `colIndex` is 0–3 across the four time cells and
+   * `rowHasPunch` tells whether any of them has a punch.
+   */
   const renderDtrAmPmWatermarkCell = (
     rawVal,
     displayText,
@@ -1097,18 +1118,21 @@ export default function DTRTemplate({
     indicator,
     colKey,
     styleObj,
+    colIndex = 0,
+    rowHasPunch = false,
   ) => {
-    const calendarWm =
+    const calendarWm = Boolean(
       indicator?.label &&
-      (indicator.type === 'leave' ||
-        indicator.type === 'holiday' ||
-        (indicator.type === 'suspension' &&
-          indicator.suspensionType !== 'partial_day'));
-    const hasPunch = !dtrRawEmpty(rawVal);
-    // Indicator is a note behind the punch; only fill empty cells with the label.
-    const showWm = Boolean(
-      (calendarWm && indicator?.label) || (indicator?.label && !hasPunch),
+        (indicator.type === 'leave' ||
+          ((indicator.type === 'holiday' || indicator.type === 'suspension') &&
+            indicator.suspensionType !== 'partial_day')),
     );
+    const hasPunch = !dtrRawEmpty(rawVal);
+    // A full-day leave / holiday / suspension note is one label across the four
+    // time cells (drawn from the first, 4 cells wide) — not repeated per cell.
+    const showRowWm = calendarWm && colIndex === 0;
+    // Other indicators only fill an empty cell.
+    const showCellWm = !calendarWm && Boolean(indicator?.label && !hasPunch);
     return (
       <td
         key={colKey}
@@ -1117,12 +1141,12 @@ export default function DTRTemplate({
           backgroundColor: rowTint,
           position: 'relative',
           verticalAlign: 'middle',
-          overflow: styleObj?.overflow ?? 'visible',
+          overflow: showRowWm ? 'visible' : styleObj?.overflow ?? 'visible',
           WebkitPrintColorAdjust: 'exact',
           printColorAdjust: 'exact',
         }}
       >
-        {showWm && (
+        {(showRowWm || showCellWm) && (
           <div
             className="dtr-cell-watermark"
             aria-hidden
@@ -1130,15 +1154,16 @@ export default function DTRTemplate({
               position: 'absolute',
               left: 0,
               top: 0,
-              right: 0,
               bottom: 0,
+              ...(showRowWm ? { width: '400%' } : { right: 0 }),
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               pointerEvents: 'none',
-              zIndex: 0,
+              // Above the next cells' backgrounds, below every punch time.
+              zIndex: showRowWm ? 1 : 0,
               // Keep the note readable under punches without covering them.
-              opacity: hasPunch ? 0.45 : 1,
+              opacity: (showRowWm ? rowHasPunch : hasPunch) ? 0.45 : 1,
             }}
           >
             <span style={dtrWmSpanStyle}>{indicator.label}</span>
@@ -1148,7 +1173,7 @@ export default function DTRTemplate({
           className="dtr-actual-time"
           style={{
             position: 'relative',
-            zIndex: 1,
+            zIndex: 2,
             visibility: 'visible',
           }}
         >
@@ -1229,8 +1254,10 @@ export default function DTRTemplate({
         : expectedYmd;
       const dateIndicator = outsideRange ? null : getDateIndicator(fullDate);
 
+      // Partial-day suspension OR partial-day holiday ("from 1:00 PM").
       const isPartialSuspensionRow =
-        dateIndicator?.type === 'suspension' &&
+        (dateIndicator?.type === 'suspension' ||
+          dateIndicator?.type === 'holiday') &&
         dateIndicator?.suspensionType === 'partial_day';
 
       const isNotScheduledDay = (() => {
@@ -1313,7 +1340,7 @@ export default function DTRTemplate({
       })();
       const showPartialSuspension =
         isPartialSuspensionRow &&
-        isDtrIndicatorEnabled(indicatorVisibility, 'suspension');
+        isDtrIndicatorEnabled(indicatorVisibility, dateIndicator.type);
       const indicator = showPartialSuspension
         ? null
         : resolveDtrRowIndicator(displayDateIndicator, {
@@ -1328,7 +1355,10 @@ export default function DTRTemplate({
           Boolean(fullDate && suggestedHalfDayDatesSet.has(fullDate)),
       });
       if (showPartialSuspension) {
-        rowTint = 'rgba(211,47,47,0.06)';
+        rowTint =
+          dateIndicator.type === 'holiday'
+            ? 'rgba(237,108,2,0.07)'
+            : 'rgba(211,47,47,0.06)';
       }
       const isNonWorkingDayRow =
         isDtrIndicatorEnabled(indicatorVisibility, 'nonWorkingDay') &&
@@ -1498,6 +1528,8 @@ export default function DTRTemplate({
         const partialSuspLabel = showPartialSuspension
           ? dateIndicator.label
           : null;
+        const rowHasAnyPunch =
+          !dtrRawEmpty(record?.specialTimeIN) || !dtrRawEmpty(record?.specialTimeOUT);
         return (
           <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
             {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel)}
@@ -1508,6 +1540,8 @@ export default function DTRTemplate({
               cellIndicator,
               `${rowKeyPrefix}-${i}-0`,
               styleObj,
+              0,
+              rowHasAnyPunch,
             )}
             {renderDtrAmPmWatermarkCell(
               null,
@@ -1516,6 +1550,8 @@ export default function DTRTemplate({
               cellIndicator,
               `${rowKeyPrefix}-${i}-1`,
               styleObj,
+              1,
+              rowHasAnyPunch,
             )}
             {renderDtrAmPmWatermarkCell(
               null,
@@ -1524,6 +1560,8 @@ export default function DTRTemplate({
               cellIndicator,
               `${rowKeyPrefix}-${i}-2`,
               styleObj,
+              2,
+              rowHasAnyPunch,
             )}
             {renderDtrAmPmWatermarkCell(
               record?.specialTimeOUT,
@@ -1532,6 +1570,8 @@ export default function DTRTemplate({
               cellIndicator,
               `${rowKeyPrefix}-${i}-3`,
               styleObj,
+              3,
+              rowHasAnyPunch,
             )}
             <td
               style={{
@@ -1559,8 +1599,14 @@ export default function DTRTemplate({
 
       const cellIndicator = showPartialSuspension ? null : indicator;
       const partialSuspLabel = showPartialSuspension
-        ? `SUSP ${formatSuspensionEffectiveTime(dateIndicator.effectiveTime)}`
+        ? `${dateIndicator.type === 'holiday' ? 'HOL' : 'SUSP'} ${formatSuspensionEffectiveTime(dateIndicator.effectiveTime)}`
         : null;
+      const rowHasAnyPunch = [
+        record?.timeIN,
+        record?.breaktimeIN,
+        record?.breaktimeOUT,
+        record?.timeOUT,
+      ].some((v) => !dtrRawEmpty(v));
       const savedComputed = outsideRange ? undefined : computedLateByDate[fullDate];
       // Missing-break 1:00 follows the shared setting (Non-Teaching only).
       // HR-reviewed half days keep the reviewed values untouched.
@@ -1578,8 +1624,9 @@ export default function DTRTemplate({
           : savedComputed;
       const isExcludedDay =
         rowIsAbsent ||
-        dateIndicator?.type === 'holiday' ||
-        (dateIndicator?.type === 'suspension' && !isPartialSuspensionRow) ||
+        ((dateIndicator?.type === 'holiday' ||
+          dateIndicator?.type === 'suspension') &&
+          !isPartialSuspensionRow) ||
         dateIndicator?.type === 'leave';
       const hasIncompletePunch = Boolean(
         record &&
@@ -1611,6 +1658,18 @@ export default function DTRTemplate({
       }
       const lateCellValue = showDeductionValues ? lateDisplay : '';
       const undertimeCellValue = showDeductionValues ? undertimeDisplay : '';
+      // A full-day leave / holiday / suspension note is written once, in the
+      // Late / U-time cells (blank on those days) — not behind every punch.
+      const rowNote =
+        cellIndicator?.label &&
+        (cellIndicator.type === 'leave' ||
+          ((cellIndicator.type === 'holiday' || cellIndicator.type === 'suspension') &&
+            cellIndicator.suspensionType !== 'partial_day')) &&
+        !lateCellValue &&
+        !undertimeCellValue
+          ? cellIndicator.label
+          : null;
+      const timeCellIndicator = rowNote ? null : cellIndicator;
       return (
         <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
           {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel)}
@@ -1618,54 +1677,81 @@ export default function DTRTemplate({
             record?.timeIN,
             formatTime(record?.timeIN || ''),
             rowTint,
-            cellIndicator,
+            timeCellIndicator,
             `${rowKeyPrefix}-${i}-0`,
             styleObj,
+            0,
+            rowHasAnyPunch,
           )}
           {renderDtrAmPmWatermarkCell(
             record?.breaktimeIN,
             formatTime(record?.breaktimeIN || ''),
             rowTint,
-            cellIndicator,
+            timeCellIndicator,
             `${rowKeyPrefix}-${i}-1`,
             styleObj,
+            1,
+            rowHasAnyPunch,
           )}
           {renderDtrAmPmWatermarkCell(
             record?.breaktimeOUT,
             formatTime(record?.breaktimeOUT || ''),
             rowTint,
-            cellIndicator,
+            timeCellIndicator,
             `${rowKeyPrefix}-${i}-2`,
             styleObj,
+            2,
+            rowHasAnyPunch,
           )}
           {renderDtrAmPmWatermarkCell(
             record?.timeOUT,
             formatTime(record?.timeOUT || ''),
             rowTint,
-            cellIndicator,
+            timeCellIndicator,
             `${rowKeyPrefix}-${i}-3`,
             styleObj,
+            3,
+            rowHasAnyPunch,
           )}
-          <td
-            style={{
-              ...styleObj,
-              backgroundColor: rowTint,
-              WebkitPrintColorAdjust: 'exact',
-              printColorAdjust: 'exact',
-            }}
-          >
-            <span className="dtr-computed-late">{lateCellValue}</span>
-          </td>
-          <td
-            style={{
-              ...styleObj,
-              backgroundColor: rowTint,
-              WebkitPrintColorAdjust: 'exact',
-              printColorAdjust: 'exact',
-            }}
-          >
-            <span className="dtr-computed-undertime">{undertimeCellValue}</span>
-          </td>
+          {rowNote ? (
+            <td
+              colSpan={2}
+              style={{
+                ...styleObj,
+                backgroundColor: rowTint,
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
+            >
+              {/* ~17 characters fit at the normal size; longer labels shrink to stay on one line. */}
+              <span style={{ ...dtrWmSpanStyle, fontSize: `${Math.min(8.5, (8.5 * 17) / rowNote.length)}px` }}>
+                {rowNote}
+              </span>
+            </td>
+          ) : (
+            <>
+              <td
+                style={{
+                  ...styleObj,
+                  backgroundColor: rowTint,
+                  WebkitPrintColorAdjust: 'exact',
+                  printColorAdjust: 'exact',
+                }}
+              >
+                <span className="dtr-computed-late">{lateCellValue}</span>
+              </td>
+              <td
+                style={{
+                  ...styleObj,
+                  backgroundColor: rowTint,
+                  WebkitPrintColorAdjust: 'exact',
+                  printColorAdjust: 'exact',
+                }}
+              >
+                <span className="dtr-computed-undertime">{undertimeCellValue}</span>
+              </td>
+            </>
+          )}
         </tr>
       );
     });

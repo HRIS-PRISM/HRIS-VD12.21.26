@@ -1,3 +1,4 @@
+import { logDownloadAudit, fileFormatOf } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import { getUserInfo } from '../../utils/auth';
 import React, { useEffect, useState, useMemo } from 'react';
@@ -31,6 +32,10 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
+import usePinnedColumns, {
+  PINNED_PAYROLL_COLUMNS,
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
 import {
   CloudUpload,
   DeleteForever,
@@ -54,6 +59,7 @@ import {
   Settings as SettingsIcon,
 } from '@mui/icons-material';
 import Appendix33LayoutDialog from './Appendix33LayoutDialog';
+import EmployeeIssueListDialog from './EmployeeIssueListDialog';
 import {
   Grid,
   Card,
@@ -208,9 +214,35 @@ const getStickyActionsBodySx = (index) => ({
   borderLeft: `2px solid ${T.accentBorder}`,
 });
 
+/** Status column: same chip as Payroll Processing / Payroll JO (Released once paid out). */
+const STATUS_COL_WIDTH = 112;
+const STATUS_CHIP_COLORS = {
+  Processed: { main: '#4caf50', text: '#2e7d32' },
+  Released: { main: '#2563eb', text: '#1d4ed8' },
+};
+const PayrollStatusChip = ({ status }) => {
+  const c = STATUS_CHIP_COLORS[status] || STATUS_CHIP_COLORS.Processed;
+  return (
+    <Chip
+      label={status}
+      size="small"
+      sx={{
+        fontWeight: 700,
+        fontSize: '0.65rem',
+        fontFamily: T.font,
+        bgcolor: alpha(c.main, 0.12),
+        color: c.text,
+        border: `1px solid ${alpha(c.main, 0.3)}`,
+      }}
+    />
+  );
+};
+
 const PayrollProcessed = () => {
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess('payroll-processed');
+
+  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
 
   const [finalizedData, setFinalizedData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -218,6 +250,8 @@ const PayrollProcessed = () => {
   const [openConfirm, setOpenConfirm] = useState(false);
   const [selectedRow, setSelectedRow] = useState(null);
   const [confidentialPasswordInput, setConfidentialPasswordInput] = useState('');
+  // Shown under the password field — a toast would sit behind the dialog's backdrop
+  const [confidentialPasswordError, setConfidentialPasswordError] = useState('');
   const [openConfidentialPassword, setOpenConfidentialPassword] = useState(false);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
@@ -233,6 +267,7 @@ const PayrollProcessed = () => {
   const [openReleaseConfirm, setOpenReleaseConfirm] = useState(false);
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [releasedIdSet, setReleasedIdSet] = useState(new Set());
+  const rowStatus = (row) => (releasedIdSet.has(getRecordKey(row)) ? 'Released' : 'Processed');
   const [selectedMonth, setSelectedMonth] = useState('');
   const [selectedYear, setSelectedYear] = useState('');
   const [summaryData, setSummaryData] = useState({
@@ -258,6 +293,7 @@ const PayrollProcessed = () => {
   // '' = all | `dept:CODE` | `emp:TYPE_NAME`
   const [exportInclude, setExportInclude] = useState('');
   const [exportScopes, setExportScopes] = useState({ departments: [], employmentTypes: [] });
+  const [skippedListOpen, setSkippedListOpen] = useState(false);
   const [exportAvailability, setExportAvailability] = useState({
     loading: false,
     count: null,
@@ -447,8 +483,11 @@ const PayrollProcessed = () => {
   const fetchFinalizedPayroll = async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
-      const allData = Array.isArray(res.data) ? res.data : [];
-      
+      // Job Order records have their own page (PayrollProcessedJO).
+      const allData = (Array.isArray(res.data) ? res.data : []).filter(
+        (record) => Number(record.isJobOrder) !== 1,
+      );
+
       // Filter by employment category if selected
       let filteredByEmpCat = allData;
       if (selectedEmpCat) {
@@ -530,6 +569,7 @@ const PayrollProcessed = () => {
           available: Boolean(res.data?.available) && count > 0,
           // employees with payroll but no Budget Department — left out of the export
           skippedNoBudget: Number(res.data?.skippedNoBudget || 0),
+          skippedEmployees: Array.isArray(res.data?.skippedEmployees) ? res.data.skippedEmployees : [],
           error: res.data?.error || '',
         });
       } catch (err) {
@@ -704,10 +744,7 @@ const PayrollProcessed = () => {
     } catch (error) {
       console.error('Error deleting payroll data:', error);
       setOverlayLoading(false);
-      const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
-      const regularData = (Array.isArray(res.data) ? res.data : []).filter((item) => REGULAR_CATEGORIES.includes(item.employmentCategory));
-      setFinalizedData(regularData);
-      setFilteredFinalizedData(regularData);
+      fetchFinalizedPayroll();
       alert('Failed to delete record. Please try again.');
     }
   };
@@ -736,14 +773,23 @@ const PayrollProcessed = () => {
 
   const handleConfidentialPasswordSubmit = async () => {
     if (!confidentialPasswordInput) {
-      setSnackbarMessage('Please enter the confidential password.');
-      setSnackbarOpen(true);
+      setConfidentialPasswordError('Please enter the confidential password.');
       return;
     }
+    setConfidentialPasswordError('');
+    // Whose payroll the password is for — the Target of the authorization audit entry
+    const targetRows = selectedRow?.isBulk
+      ? selectedRow.ids.map((id) => filteredFinalizedData.find((item) => item.id === id)).filter(Boolean)
+      : selectedRow ? [selectedRow] : [];
     try {
       const response = await axios.post(
         `${API_BASE_URL}/api/confidential-password/verify`,
-        { password: confidentialPasswordInput },
+        {
+          password: confidentialPasswordInput,
+          purpose: 'delete processed payroll',
+          targetEmployeeNumbers: targetRows.map((r) => r.employeeNumber),
+          targetName: targetRows.length === 1 ? targetRows[0].name || null : null,
+        },
         getAuthHeaders(),
       );
       if (response.data.verified) {
@@ -790,14 +836,12 @@ const PayrollProcessed = () => {
           alert('Failed to delete record(s). Please try again.');
         } finally { setSelectedRow(null); }
       } else {
-        setSnackbarMessage('Password verification failed. Please try again.');
-        setSnackbarOpen(true);
+        setConfidentialPasswordError('Incorrect password. Please try again.');
         setConfidentialPasswordInput('');
       }
     } catch (error) {
       console.error('Error verifying confidential password:', error);
-      setSnackbarMessage(error.response?.data?.error || 'Failed to verify password. Please try again.');
-      setSnackbarOpen(true);
+      setConfidentialPasswordError(error.response?.data?.error || 'Failed to verify password. Please try again.');
       setConfidentialPasswordInput('');
     }
   };
@@ -805,6 +849,7 @@ const PayrollProcessed = () => {
   const handleConfidentialPasswordCancel = () => {
     setOpenConfidentialPassword(false);
     setConfidentialPasswordInput('');
+    setConfidentialPasswordError('');
     setSelectedRow(null);
   };
 
@@ -891,7 +936,7 @@ const PayrollProcessed = () => {
     excelDataArray.push(Array(headers.length).fill(''));
     excelDataArray.push(headers);
     filteredFinalizedData.forEach((row, index) => {
-      excelDataArray.push([index + 1, row.department || '', row.employeeNumber || '', row.startDate || '', row.endDate || '', row.name || '', row.position || '', toNumber(row.rateNbc594), toNumber(row.nbcDiffl597), toNumber(row.increment), toNumber(row.grossSalary), toNumber(row.abs), row.h || 0, row.m || 0, toNumber(row.netSalary), toNumber(row.withholdingTax), toNumber(row.totalGsisDeds), toNumber(row.totalPagibigDeds), toNumber(row.PhilHealthContribution), toNumber(row.totalOtherDeds), toNumber(row.totalDeductions), toNumber(row.pay1st), toNumber(row.pay2nd), toNumber(row.rtIns), toNumber(row.ec), row.status || '']);
+      excelDataArray.push([index + 1, row.department || '', row.employeeNumber || '', row.startDate || '', row.endDate || '', row.name || '', row.position || '', toNumber(row.rateNbc594), toNumber(row.nbcDiffl597), toNumber(row.increment), toNumber(row.grossSalary), toNumber(row.abs), row.h || 0, row.m || 0, toNumber(row.netSalary), toNumber(row.withholdingTax), toNumber(row.totalGsisDeds), toNumber(row.totalPagibigDeds), toNumber(row.PhilHealthContribution), toNumber(row.totalOtherDeds), toNumber(row.totalDeductions), toNumber(row.pay1st), toNumber(row.pay2nd), toNumber(row.rtIns), toNumber(row.ec), rowStatus(row)]);
     });
     const worksheet = XLSX.utils.aoa_to_sheet(excelDataArray);
     const workbook = XLSX.utils.book_new();
@@ -899,6 +944,7 @@ const PayrollProcessed = () => {
     worksheet['!merges'].push({ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } });
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Processed Payroll');
     XLSX.writeFile(workbook, `PayrollProcessed_${monthName}_${year}.xlsx`);
+    logDownloadAudit({ module: 'Payroll Processed', item: `Processed Payroll (${monthName} ${year})`, format: 'Excel' });
   };
 
   // Errors come back as a Blob because the request asks for one, so they have to be
@@ -990,6 +1036,7 @@ const PayrollProcessed = () => {
       link.download = filename;
       document.body.appendChild(link);
       link.click();
+      logDownloadAudit({ module: 'Payroll Processed', item: 'Appendix 33 Payroll', format: fileFormatOf(filename), fileName: filename });
       link.remove();
       window.URL.revokeObjectURL(url);
 
@@ -1016,12 +1063,15 @@ const PayrollProcessed = () => {
       setOverlayLoading(false);
       const message = await readExportError(err);
       if (err?.response?.status === 404) {
-        setExportAvailability({
+        // keep the left-out list from the availability check so it can still be opened
+        setExportAvailability((prev) => ({
           loading: false,
           count: 0,
           available: false,
           error: message,
-        });
+          skippedNoBudget: prev.skippedNoBudget,
+          skippedEmployees: prev.skippedEmployees,
+        }));
         return;
       }
       setOpenExportAppendix33(false);
@@ -1132,6 +1182,7 @@ const PayrollProcessed = () => {
                 <TableCell align="center" colSpan={3} sx={{ border: `1px solid ${T.divider}`, py: 0.9, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font }}>
                   Late / Absences
                 </TableCell>
+                <TableCell rowSpan={2} align="center" sx={{ border: `1px solid ${T.divider}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font }}>Status</TableCell>
                 <TableCell rowSpan={2} align="center" sx={stickyActionsHeaderSx}>Actions</TableCell>
               </TableRow>
               <TableRow sx={{ bgcolor: '#fff' }}>
@@ -1163,7 +1214,10 @@ const PayrollProcessed = () => {
                     <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', textAlign: 'center' }}>{row.h}</ExcelTableCell>
                     <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', textAlign: 'center' }}>{row.m}</ExcelTableCell>
                     <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', textAlign: 'center', fontWeight: 700 }}>{row.abs}</ExcelTableCell>
-                    <ExcelTableCell sx={getStickyActionsBodySx(index)}>
+                    <ExcelTableCell sx={{ borderBottom: 'none', textAlign: 'center' }}>
+                    <PayrollStatusChip status={rowStatus(row)} />
+                  </ExcelTableCell>
+                  <ExcelTableCell sx={getStickyActionsBodySx(index)}>
                       <ActionButtons row={row} />
                     </ExcelTableCell>
                   </TableRow>
@@ -1200,6 +1254,7 @@ const PayrollProcessed = () => {
                 <TableCell align="center" colSpan={4} sx={{ border: `1px solid ${T.divider}`, py: 0.9, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.1em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font }}>
                   Government Share
                 </TableCell>
+                <TableCell rowSpan={2} align="center" sx={{ border: `1px solid ${T.divider}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font }}>Status</TableCell>
                 <TableCell rowSpan={2} align="center" sx={stickyActionsHeaderSx}>Actions</TableCell>
               </TableRow>
               <TableRow sx={{ bgcolor: '#fff' }}>
@@ -1233,6 +1288,9 @@ const PayrollProcessed = () => {
                   <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{fmt(row.ec)}</ExcelTableCell>
                   <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{fmt(row.PhilHealthContribution)}</ExcelTableCell>
                   <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{fmt(row.pagibigFundCont)}</ExcelTableCell>
+                  <ExcelTableCell sx={{ borderBottom: 'none', textAlign: 'center' }}>
+                    <PayrollStatusChip status={rowStatus(row)} />
+                  </ExcelTableCell>
                   <ExcelTableCell sx={getStickyActionsBodySx(index)}>
                     <ActionButtons row={row} />
                   </ExcelTableCell>
@@ -1265,6 +1323,7 @@ const PayrollProcessed = () => {
                   OTHER DEDUCTIONS
                 </TableCell>
                 <TableCell rowSpan={2} sx={{ border: `1px solid ${T.divider}`, py: 1.1, px: 1, fontSize: '0.72rem', fontWeight: 800, color: '#334155', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font }}>Total Deductions</TableCell>
+                <TableCell rowSpan={2} align="center" sx={{ border: `1px solid ${T.divider}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font }}>Status</TableCell>
                 <TableCell rowSpan={2} align="center" sx={stickyActionsHeaderSx}>Actions</TableCell>
               </TableRow>
               <TableRow sx={{ bgcolor: '#fff' }}>
@@ -1325,6 +1384,9 @@ const PayrollProcessed = () => {
                   <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 700 }}>{fmt(row.totalOtherDeds)}</ExcelTableCell>
 
                   <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 800 }}>{fmt(row.totalDeductions)}</ExcelTableCell>
+                  <ExcelTableCell sx={{ borderBottom: 'none', textAlign: 'center' }}>
+                    <PayrollStatusChip status={rowStatus(row)} />
+                  </ExcelTableCell>
                   <ExcelTableCell sx={getStickyActionsBodySx(index)}>
                     <ActionButtons row={row} />
                   </ExcelTableCell>
@@ -1340,14 +1402,15 @@ const PayrollProcessed = () => {
     return (
       <Box sx={{ display: 'flex', width: '100%', position: 'relative' }}>
         <Box sx={{ overflowX: 'auto', flex: 1, minWidth: 0, '&::-webkit-scrollbar': { height: 8 }, '&::-webkit-scrollbar-track': { background: T.accentFaint, borderRadius: 4 }, '&::-webkit-scrollbar-thumb': { background: alpha(T.accent, 0.35), borderRadius: 4, '&:hover': { background: alpha(T.accent, 0.55) } } }}>
-          <TableContainer component={Paper} elevation={0} sx={{ overflowX: 'auto', width: 'max-content', minWidth: '100%', borderRadius: 0 }}>
+          {/* overflow visible: the Box above is the scroll container the pinned columns stick to */}
+          <TableContainer component={Paper} elevation={0} sx={{ overflow: 'visible', width: 'max-content', minWidth: '100%', borderRadius: 0 }}>
             <Table sx={{ minWidth: 'max-content', tableLayout: 'auto', borderCollapse: 'separate', borderSpacing: 0 }}>
               <TableHead>
                 <TableRow sx={{ bgcolor: alpha(T.accent, 0.03) }}>
-                  <TableCell padding="checkbox" sx={{ borderBottom: `2px solid ${T.accentBorder}`, bgcolor: alpha(T.accent, 0.03), py: 1.5, px: 2, height: 80 }}>
+                  <TableCell padding="checkbox" ref={pin.headerRef('checkbox')} sx={{ borderBottom: `2px solid ${T.accentBorder}`, bgcolor: alpha(T.accent, 0.03), py: 1.5, px: 2, height: 80, ...pin.headerSx('checkbox') }}>
                     <Checkbox
                       size="small"
-                      sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent }, '&.MuiCheckbox-indeterminate': { color: T.accent }, p: 0 }}
+                      sx={{ color: '#fff', '&.Mui-checked': { color: '#fff' }, '&.MuiCheckbox-indeterminate': { color: '#fff' }, p: 0 }}
                       indeterminate={(() => {
                         const currentPageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
                         const selectableIds = currentPageRows.filter((row) => !releasedIdSet.has(getRecordKey(row))).map((row) => row.id);
@@ -1391,23 +1454,27 @@ const PayrollProcessed = () => {
                     ['GBK', 'gbk', "Bicycle Loan"],
                     ['GSL', 'gsl', "Solar Loan"],
                     ['Date Submitted', null, null],
-                  ].map(([label, key, fullName], i) => (
-                    <TableCell key={`th-${i}`} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 2, fontSize: '0.62rem', fontWeight: 700, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font, height: 80 }}>
-                      {key && fullName ? <HeaderTooltip fieldKey={key} fullName={fullName}>{label}</HeaderTooltip> : label}
-                    </TableCell>
-                  ))}
+                  ].map(([label, key, fullName], i) => {
+                    const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
+                    return (
+                      <TableCell key={`th-${i}`} ref={pinKey ? pin.headerRef(pinKey) : undefined} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 2, fontSize: '0.62rem', fontWeight: 700, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font, height: 80, ...(pinKey && pin.headerSx(pinKey)) }}>
+                        {key && fullName ? <HeaderTooltip fieldKey={key} fullName={fullName}>{label}</HeaderTooltip> : label}
+                      </TableCell>
+                    );
+                  })}
                 </TableRow>
               </TableHead>
               <TableBody>
                 {computedRows.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row, index) => {
                   const key = getRecordKey(row);
                   const isRowReleased = releasedIdSet.has(key);
+                  const pinnedCellSx = (k) => pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
                   return (
                     <TableRow
                       key={row.id}
                       sx={{ height: FROZEN_ROW_HEIGHT, bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd, '&:hover': { bgcolor: `${T.rowHover} !important` }, transition: 'background-color 0.12s', borderBottom: `1px solid ${T.divider}` }}
                     >
-                      <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2 }}>
+                      <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}>
                         <Checkbox
                           size="small"
                           checked={selectedRows.includes(row.id)}
@@ -1422,11 +1489,11 @@ const PayrollProcessed = () => {
                         />
                       </TableCell>
                       <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', color: T.muted }}>{page * rowsPerPage + index + 1}</ExcelTableCell>
-                      <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{row.department}</ExcelTableCell>
-                      <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: 'monospace', fontWeight: 600 }}>{row.employeeNumber}</ExcelTableCell>
+                      <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', ...pinnedCellSx('department') }}>{row.department}</ExcelTableCell>
+                      <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: 'monospace', fontWeight: 600, ...pinnedCellSx('employeeNumber') }}>{row.employeeNumber}</ExcelTableCell>
                       <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{row.startDate}</ExcelTableCell>
                       <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{row.endDate}</ExcelTableCell>
-                      <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 600, color: T.text }}>{row.name}</ExcelTableCell>
+                      <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 600, color: T.text, ...pinnedCellSx('name') }}>{row.name}</ExcelTableCell>
                       <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{row.position}</ExcelTableCell>
                       <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{row.rateNbc594 ? Number(row.rateNbc594).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}</ExcelTableCell>
                       <ExcelTableCell sx={{ borderBottom: 'none', fontSize: '0.78rem' }}>{row.nbcDiffl597 ? Number(row.nbcDiffl597).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}</ExcelTableCell>
@@ -1458,10 +1525,13 @@ const PayrollProcessed = () => {
           </TableContainer>
         </Box>
         {/* Sticky Actions Column */}
-        <Box sx={{ width: `${STICKY_ACTIONS_WIDTH}px`, minWidth: `${STICKY_ACTIONS_WIDTH}px`, flexShrink: 0, position: 'sticky', right: 0, zIndex: 60, borderLeft: `2px solid ${T.accentBorder}`, boxShadow: `-2px 0 10px ${alpha(T.accent, 0.12)}`, bgcolor: alpha(T.accent, 0.02) }}>
+        <Box sx={{ width: `${STICKY_ACTIONS_WIDTH + STATUS_COL_WIDTH}px`, minWidth: `${STICKY_ACTIONS_WIDTH + STATUS_COL_WIDTH}px`, flexShrink: 0, position: 'sticky', right: 0, zIndex: 60, borderLeft: `2px solid ${T.accentBorder}`, boxShadow: `-2px 0 10px ${alpha(T.accent, 0.12)}`, bgcolor: alpha(T.accent, 0.02) }}>
           <Table sx={{ tableLayout: 'fixed', width: '100%' }}>
             <TableHead>
               <TableRow>
+                <TableCell sx={{ width: STATUS_COL_WIDTH, borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 1, fontSize: '0.62rem', fontWeight: 700, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font, height: 80, textAlign: 'center' }}>
+                  Status
+                </TableCell>
                 <TableCell sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 1, fontSize: '0.62rem', fontWeight: 700, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font, height: 80, textAlign: 'center' }}>
                   Actions
                 </TableCell>
@@ -1470,6 +1540,9 @@ const PayrollProcessed = () => {
             <TableBody>
               {computedRows.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row, idx) => (
                 <TableRow key={`actions-${row.id}`} sx={{ height: FROZEN_ROW_HEIGHT, bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd, borderBottom: `1px solid ${T.divider}` }}>
+                  <TableCell sx={{ borderBottom: 'none', p: 0, textAlign: 'center' }}>
+                    <PayrollStatusChip status={rowStatus(row)} />
+                  </TableCell>
                   <TableCell sx={{ borderBottom: 'none', p: 0, textAlign: 'center' }}>
                     <ActionButtons row={row} />
                   </TableCell>
@@ -1840,16 +1913,20 @@ const PayrollProcessed = () => {
         <AccentButton variant="outlined" onClick={() => (window.location.href = '/payroll-released')} size="large" startIcon={<BusinessCenterIcon sx={{ fontSize: '16px !important' }} />} sx={{ borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}>
           View Released Payroll
         </AccentButton>
-        <AccentButton
-          variant="contained"
-          startIcon={<PublishIcon sx={{ fontSize: '16px !important' }} />}
-          onClick={initiateRelease}
-          disabled={selectedRows.length === 0}
-          size="large"
-          sx={{ bgcolor: T.accent, color: '#fff', boxShadow: `0 2px 10px ${alpha(T.accent, 0.3)}`, '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: alpha(T.accent, 0.3), color: alpha('#fff', 0.5) } }}
-        >
-          Release Selected ({selectedRows.length})
-        </AccentButton>
+        <Tooltip title="Releasing publishes the payslips across the system. Employees are notified and can view them on their Payslip page." arrow>
+          <span>
+            <AccentButton
+              variant="contained"
+              startIcon={<PublishIcon sx={{ fontSize: '16px !important' }} />}
+              onClick={initiateRelease}
+              disabled={selectedRows.length === 0}
+              size="large"
+              sx={{ bgcolor: T.accent, color: '#fff', boxShadow: `0 2px 10px ${alpha(T.accent, 0.3)}`, '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: alpha(T.accent, 0.3), color: alpha('#fff', 0.5) } }}
+            >
+              Release Selected ({selectedRows.length})
+            </AccentButton>
+          </span>
+        </Tooltip>
       </Box>
 
       {/* ── Delete Confirm Modal ── */}
@@ -1957,7 +2034,7 @@ const PayrollProcessed = () => {
           </Box>
           <Box sx={{ p: 3 }}>
             <Typography sx={{ mb: 2.5, color: T.muted, fontSize: '0.875rem', fontFamily: T.font }}>Please enter the authorized password to proceed with the deletion.</Typography>
-            <FieldInput autoFocus fullWidth label="Enter Confidential Password" type="password" size="small" value={confidentialPasswordInput} onChange={(e) => setConfidentialPasswordInput(e.target.value)} onKeyPress={(e) => { if (e.key === 'Enter') handleConfidentialPasswordSubmit(); }} sx={{ mb: 2.5 }} />
+            <FieldInput autoFocus fullWidth label="Enter Confidential Password" type="password" size="small" value={confidentialPasswordInput} onChange={(e) => { setConfidentialPasswordInput(e.target.value); setConfidentialPasswordError(''); }} onKeyPress={(e) => { if (e.key === 'Enter') handleConfidentialPasswordSubmit(); }} error={!!confidentialPasswordError} helperText={confidentialPasswordError || ' '} sx={{ mb: 1.5 }} />
             <Box display="flex" justifyContent="flex-end" gap={1.25}>
               <AccentButton variant="outlined" onClick={handleConfidentialPasswordCancel} sx={{ fontSize: '0.8rem', borderColor: T.accentBorder, color: T.muted, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent } }}>Cancel</AccentButton>
               <AccentButton variant="contained" onClick={handleConfidentialPasswordSubmit} startIcon={<Lock sx={{ fontSize: '14px !important' }} />} sx={{ fontSize: '0.8rem', bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark } }}>Verify</AccentButton>
@@ -1982,7 +2059,7 @@ const PayrollProcessed = () => {
           <Box sx={{ p: 3 }}>
             <Alert severity="info" sx={{ mb: 2.5, borderRadius: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, '& .MuiAlert-icon': { color: T.accent } }}>
               <Typography sx={{ fontWeight: 600, fontSize: '0.875rem', mb: 0.25, fontFamily: T.font }}>Release {selectedRows.length} Payroll Record{selectedRows.length > 1 ? 's' : ''}</Typography>
-              <Typography sx={{ fontSize: '0.78rem', color: T.muted, fontFamily: T.font }}>Records will be moved to <strong>Payroll Released</strong> and will no longer be editable.</Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: T.muted, fontFamily: T.font }}>Records will be moved to <strong>Payroll Released</strong> and will no longer be editable. Their payslips will be released across the system, and each employee will be notified.</Typography>
             </Alert>
             {releaseLoading && <Box sx={{ mt: 2, mb: 2.5, height: '4px', width: '100%', borderRadius: '2px', background: `linear-gradient(90deg, ${T.accent}, ${T.accentMid}, ${T.accent})`, backgroundSize: '200% 100%', animation: 'pulseLine 1.5s linear infinite' }} />}
             <Box display="flex" justifyContent="flex-end" gap={1.25}>
@@ -1994,6 +2071,22 @@ const PayrollProcessed = () => {
           </Box>
         </Box>
       </Modal>
+
+      {/* ── Employees left out of the download (no Budget Department) ── */}
+      <EmployeeIssueListDialog
+        open={skippedListOpen}
+        onClose={() => setSkippedListOpen(false)}
+        title={`${exportAvailability.skippedEmployees?.length || 0} employee${exportAvailability.skippedEmployees?.length === 1 ? '' : 's'} without a Budget Department`}
+        subtitle={`${monthOptions.find((m) => m.value === exportMonth)?.label || ''} ${exportYear} · ${exportIncludeLabel(exportInclude)} — left out of the payroll download until a Budget Department is set.`}
+        rows={exportAvailability.skippedEmployees || []}
+        columns={[
+          { key: 'name', label: 'Name' },
+          { key: 'employeeNumber', label: 'Employee No.' },
+          { key: 'department', label: 'Department' },
+          { key: 'employmentType', label: 'Employment Category' },
+        ]}
+        action={{ label: 'Open Department Assignment', route: '/department-assignment' }}
+      />
 
       {/* ── Appendix 33 Download Modal ── */}
       <Modal open={openExportAppendix33} onClose={() => setOpenExportAppendix33(false)}>
@@ -2083,6 +2176,11 @@ const PayrollProcessed = () => {
                 <Typography sx={{ fontSize: '0.76rem', color: T.muted, fontFamily: T.font }}>
                   {exportAvailability.error || `No finalized payroll found for ${monthOptions.find((m) => m.value === exportMonth)?.label || 'this month'} ${exportYear} in ${exportIncludeLabel(exportInclude)}. Choose a different period or include option.`}
                 </Typography>
+                {exportAvailability.skippedEmployees?.length > 0 && (
+                  <Button size="small" startIcon={<Visibility sx={{ fontSize: '15px !important' }} />} onClick={() => setSkippedListOpen(true)} sx={{ mt: 0.75, ml: -0.75, textTransform: 'none', fontSize: '0.76rem', fontWeight: 600, color: T.accent, fontFamily: T.font }}>
+                    View employees
+                  </Button>
+                )}
               </Alert>
             )}
             {!exportAvailability.loading && exportAvailability.count > 0 && (
@@ -2101,6 +2199,11 @@ const PayrollProcessed = () => {
                   {exportAvailability.skippedNoBudget} employee{exportAvailability.skippedNoBudget === 1 ? '' : 's'} will be left out — no Budget Department set yet.
                   Set it in Department Assignment to include them.
                 </Typography>
+                {exportAvailability.skippedEmployees?.length > 0 && (
+                  <Button size="small" startIcon={<Visibility sx={{ fontSize: '15px !important' }} />} onClick={() => setSkippedListOpen(true)} sx={{ mt: 0.75, ml: -0.75, textTransform: 'none', fontSize: '0.76rem', fontWeight: 600, color: T.accent, fontFamily: T.font }}>
+                    View employees
+                  </Button>
+                )}
               </Alert>
             )}
             {!exportAvailability.loading && exportAvailability.count == null && exportAvailability.error && (
@@ -2142,7 +2245,7 @@ const PayrollProcessed = () => {
       <LoadingOverlay open={overlayLoading || releaseLoading} message={releaseLoading ? 'Releasing...' : 'Processing...'} />
       <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
 
-      <Snackbar open={snackbarOpen} autoHideDuration={5000} onClose={() => setSnackbarOpen(false)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+      <Snackbar open={snackbarOpen} autoHideDuration={4000} onClose={() => setSnackbarOpen(false)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
         <Alert
           onClose={() => setSnackbarOpen(false)}
           severity={snackbarSeverity}

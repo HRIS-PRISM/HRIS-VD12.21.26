@@ -1024,7 +1024,7 @@ const DepartmentAssignment = () => {
     try {
       const r = await axios.get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders());
       setData(Array.isArray(r.data) ? r.data : []);
-    } catch { showSnackbar('Failed to fetch department assignments.', 'error'); }
+    } catch (err) { console.error(err); }
     fetchAssignmentStatus();
   };
 
@@ -1239,12 +1239,13 @@ const DepartmentAssignment = () => {
 
   /**
    * One row per employee — assigned or not — with their department code and
-   * budget target. When an employee has several assignment rows, the most
-   * complete one wins.
+   * budget target. When an employee has several assignment rows, the newest one
+   * wins: that is the row payroll and the assign form read, so editing any other
+   * row would look like the change never saved.
    */
   const employeeStatusList = useMemo(() => {
     const byNum = new Map();
-    const score = (e) => (e.code ? 2 : 0) + (e.budgetCode ? 1 : 0) + (e.assignmentId ? 0.5 : 0);
+    const score = (e) => (e.assignmentId ? Number(e.assignmentId) : -1);
     const add = (row) => {
       const num = String(row?.employeeNumber ?? '').trim();
       if (!num) return;
@@ -1616,7 +1617,6 @@ const DepartmentAssignment = () => {
     exitSelectMode();
     setSingleEmployee({ employeeNumber: e.employeeNumber, name: e.name });
     setSingleEmpNum(e.employeeNumber);
-    showSnackbar(`${e.name || `#${e.employeeNumber}`} is loaded in the assign form.`, 'info');
   };
 
   const filteredDepartmentData = visibleData.filter((d) => {
@@ -2682,7 +2682,7 @@ const DepartmentAssignment = () => {
             onClose={() => setSuccessOpen(false)}
           />
 
-          <Snackbar open={snackbar.open} autoHideDuration={3000} onClose={() => setSnackbar({ ...snackbar, open: false })} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+          <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar({ ...snackbar, open: false })} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
             <Alert onClose={() => setSnackbar({ ...snackbar, open: false })} severity={snackbar.severity} sx={{ width: '100%', borderRadius: 2, boxShadow: T.pop }}>{snackbar.message}</Alert>
           </Snackbar>
         </Box>

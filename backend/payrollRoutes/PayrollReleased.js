@@ -1,8 +1,60 @@
 const db = require("../db");
 const express = require('express');
 const router = express.Router();
-const { notifyPayrollChanged } = require('../socket/socketService');
+const { notifyPayrollChanged, notifyMultipleUsers } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, isAdminRole } = require('../middleware/auth');
+const { insertNotificationsBulk } = require('../utils/bulkNotifications');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
+/** DATE column (JS Date at local midnight) or string → "YYYY-MM-DD" for audit text. */
+function auditYmd(v) {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  }
+  return v ? String(v).slice(0, 10) : null;
+}
+
+// "2026-10-01" + "2026-10-15" -> "October 1–15, 2026"
+function formatPayPeriod(startDate, endDate) {
+  const parse = (v) => {
+    const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? { y: +m[1], mo: +m[2] - 1, d: +m[3] } : null;
+  };
+  const s = parse(startDate);
+  const e = parse(endDate);
+  if (!s) return 'this pay period';
+  if (!e) return `${MONTHS[s.mo]} ${s.d}, ${s.y}`;
+  if (s.y === e.y && s.mo === e.mo) return `${MONTHS[s.mo]} ${s.d}–${e.d}, ${s.y}`;
+  if (s.y === e.y) return `${MONTHS[s.mo]} ${s.d} – ${MONTHS[e.mo]} ${e.d}, ${s.y}`;
+  return `${MONTHS[s.mo]} ${s.d}, ${s.y} – ${MONTHS[e.mo]} ${e.d}, ${e.y}`;
+}
+
+// One payslip notification per released employee, grouped by pay period so
+// each group shares a description. Failures are logged, never block the release.
+function notifyPayslipsReleased(records) {
+  const byPeriod = new Map();
+  for (const r of records) {
+    const key = `${r.startDate}|${r.endDate}`;
+    if (!byPeriod.has(key)) byPeriod.set(key, { startDate: r.startDate, endDate: r.endDate, employees: [] });
+    byPeriod.get(key).employees.push(r.employeeNumber);
+  }
+  for (const { startDate, endDate, employees } of byPeriod.values()) {
+    const description = `Your payslip for ${formatPayPeriod(startDate, endDate)} has been released. Click to view your payslip.`;
+    insertNotificationsBulk(employees, { description, type: 'payslip', link: '/payslip' })
+      .then(({ employeeNumbers }) => {
+        if (employeeNumbers.length > 0) {
+          notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
+            notification_type: 'payslip',
+            description,
+          });
+        }
+      })
+      .catch((e) => console.error('Payslip release notifications failed:', e.message));
+  }
+}
 
 
 
@@ -42,9 +94,24 @@ router.get('/released-payroll-detailed', authenticateToken, (req, res) => {
   const query = `
     SELECT
       pr.*,
-      COALESCE(ec.employmentCategory, -1) AS employmentCategory
+      COALESCE(ec.employmentCategory, -1) AS employmentCategory,
+      -- Job Order rows come from a payroll_processing row with rendered hours (rh);
+      -- the payslip shows them the JO layout instead of the remittance breakdown.
+      CASE WHEN pr.rh > 0 OR EXISTS (
+        SELECT 1 FROM payroll_processing p
+        WHERE p.employeeNumber = pr.employeeNumber
+          AND p.startDate = pr.startDate
+          AND p.endDate = pr.endDate
+          AND p.rh IS NOT NULL AND p.rh != ''
+      ) THEN 1 ELSE 0 END AS isJobOrder,
+      -- Name parts for the payslip's "SURNAME, FIRSTNAME M." display.
+      pt.lastName AS personLastName,
+      pt.firstName AS personFirstName,
+      pt.middleName AS personMiddleName,
+      pt.nameExtension AS personNameExtension
     FROM payroll_released pr
     LEFT JOIN employment_category ec ON CAST(pr.employeeNumber AS CHAR) = CAST(ec.employeeNumber AS CHAR)
+    LEFT JOIN person_table pt ON pt.agencyEmployeeNum = pr.employeeNumber
     ${employeeClause}
     ORDER BY pr.dateReleased DESC
   `;
@@ -64,7 +131,8 @@ router.get('/released-payroll-detailed', authenticateToken, (req, res) => {
       const fallbackQuery = `
         SELECT
           pr.*,
-          -1 AS employmentCategory
+          -1 AS employmentCategory,
+          CASE WHEN pr.rh > 0 THEN 1 ELSE 0 END AS isJobOrder
         FROM payroll_released pr
         ${employeeClause}
         ORDER BY pr.dateReleased DESC
@@ -233,6 +301,7 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           record.increment,
           record.gsisSalaryLoan,
           record.gsisPolicyLoan,
+          record.gfal,
           record.gsisArrears,
           record.cpl,
           record.mpl,
@@ -247,6 +316,9 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           record.landbankSalaryLoan,
           record.earistCreditCoop,
           record.feu,
+          record.rel,
+          record.gsl,
+          record.gbk,
           record.PhilHealthContribution,
           record.department,
           record.rh,
@@ -261,9 +333,9 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           abs, h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
           totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
           pay1stCompute, pay2ndCompute, rtIns, ec, increment, gsisSalaryLoan,
-          gsisPolicyLoan, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
+          gsisPolicyLoan, gfal, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
           pagibigFundCont, pagibig2, multiPurpLoan, position, liquidatingCash,
-          landbankSalaryLoan, earistCreditCoop, feu, PhilHealthContribution, department, rh, sss, releasedBy
+          landbankSalaryLoan, earistCreditCoop, feu, rel, gsl, gbk, PhilHealthContribution, department, rh, sss, releasedBy
         ) VALUES ?
       `;
 
@@ -281,10 +353,20 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
             });
             logAudit(
               req.user,
-              'CREATE_FAILED',
+              'Created released payroll',
               'payroll_released',
               null,
-              recordsToRelease.map(r => r.employeeNumber).join(', ')
+              recordsToRelease.length === 1 ? recordsToRelease[0].employeeNumber : null,
+              {
+                operation: 'create',
+                outcome: 'failed',
+                error_message: 'Database error — nothing was released',
+                description:
+                  `Tried to release the payroll of ${recordsToRelease.length} ` +
+                  `employee${recordsToRelease.length === 1 ? '' : 's'}, but it failed — nothing was released`,
+                employee_numbers: recordsToRelease.map((r) => r.employeeNumber),
+                changes: [],
+              },
             );
             return res.status(500).json({ 
               error: 'Internal server error',
@@ -293,14 +375,25 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           }
 
 
-          // Log successful insertion — one audit entry per released employee
+          // One entry per released employee. Releasing moves the finished payroll
+          // to Released / payslips — no amount changes, so no changes list.
           for (const record of recordsToRelease) {
+            const who = String(record.name || '').trim() || `#${record.employeeNumber}`;
             logAudit(
               req.user,
-              'CREATE',
+              'Created released payroll',
               'payroll_released',
               record.id,
-              record.employeeNumber
+              record.employeeNumber,
+              {
+                operation: 'create',
+                description:
+                  `Released ${who}'s payroll for ${formatPayPeriod(auditYmd(record.startDate), auditYmd(record.endDate))} ` +
+                  '— payslip sent to the employee',
+                period_start: auditYmd(record.startDate),
+                period_end: auditYmd(record.endDate),
+                changes: [],
+              },
             );
           }
 
@@ -309,6 +402,8 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
             releasedCount: result.affectedRows,
             payrollIds,
           });
+
+          notifyPayslipsReleased(recordsToRelease);
 
 
           // IMPORTANT: Don't delete from payroll_processed - just copy to payroll_released
@@ -357,8 +452,9 @@ router.get('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) 
 
 
 // DELETE released payroll record (if needed for admin purposes)
-router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/released-payroll/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_released', id);
   const query = 'DELETE FROM payroll_released WHERE id = ?';
 
 
@@ -377,7 +473,8 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, re
 
 
     // Audit log: deleting released payroll record
-    logAudit(req.user, 'delete', 'payroll_released', id);
+    logAudit(req.user, 'delete', 'payroll_released', id, before?.employeeNumber || null,
+      auditDiff('delete', before, null));
 
     notifyPayrollChanged('deleted', { module: 'payroll-released', id });
 
@@ -387,14 +484,47 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, re
 });
 
 
-// POST - Log payslip print (download)
+// POST - Log a payslip opened on screen (General Payslip: picking a month).
+// Employees can only log their own payslip; worded here from the verified token.
+router.post('/log-view', authenticateToken, (req, res) => {
+  const { employeeNumber, periodLabel, periodStart, periodEnd, monthsShown } = req.body || {};
+  const actor = String(req.user?.employeeNumber || '').trim();
+  const target = isAdminRole(req.user?.role) ? String(employeeNumber || actor).trim() : actor;
+  if (!actor || !target) {
+    return res.status(400).json({ error: 'Missing employeeNumber' });
+  }
+  const isOwn = target === actor;
+  const clip = (v, n) => (v == null || v === '' ? null : String(v).slice(0, n));
+  try {
+    logAudit(req.user, isOwn ? 'Viewed own Payslip' : `Viewed Payslip of #${target}`, 'Payslip', null, target, {
+      audit_event: 'view',
+      access: 'On screen',
+      own_record: isOwn,
+      month_label: clip(periodLabel, 40),
+      period_start: clip(periodStart, 10),
+      period_end: clip(periodEnd, 10),
+      months_shown: clip(monthsShown, 120),
+    });
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Audit log error:', e);
+    res.status(500).json({ error: 'Failed to log audit' });
+  }
+});
+
+// POST - Log payslip download (the page saves the payslip as a PDF)
 router.post('/log-print', authenticateToken, (req, res) => {
   const { employeeNumber } = req.body;
   if (!employeeNumber) {
     return res.status(400).json({ error: 'Missing employeeNumber' });
   }
   try {
-    logAudit(req.user, 'Print Payslip', 'payslip_print', null, employeeNumber);
+    logAudit(req.user, 'Downloaded Payslip', 'Payslip', null, employeeNumber, {
+      audit_event: 'output',
+      output_kind: 'download',
+      item: 'Payslip',
+      file_format: 'PDF',
+    });
     res.json({ success: true });
   } catch (e) {
     console.error('Audit log error:', e);

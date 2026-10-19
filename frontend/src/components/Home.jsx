@@ -1,3 +1,4 @@
+import { isStillShowing } from "../utils/carouselVisibility";
 import React, {
   useState,
   useEffect,
@@ -9,13 +10,17 @@ import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { useSocket } from "../contexts/SocketContext";
 import API_BASE_URL from "../apiConfig";
-import { getAuthHeaders } from "../utils/auth";
+import { RichTextView } from "./shared/RichTextEditor";
+import { richTextToPlain } from "../utils/richText";
+import { EVENT_TYPE_COLORS, withAlpha } from "../constants/eventTypeColors";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import CampaignOutlinedIcon from "@mui/icons-material/CampaignOutlined";
+import { getAuthHeaders, recordServerLogout } from "../utils/auth";
 import {
   employeeNumbersMatch,
   extractNotificationList,
   findById,
   inferNotificationType,
-  latestByDate,
   normalizeNotification,
   parseNotificationTargetId,
   resolveEmployeeNumber,
@@ -32,6 +37,9 @@ import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos";
 import NotificationsIcon from "@mui/icons-material/Notifications";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
+import WorkOutlineIcon from "@mui/icons-material/WorkOutline";
+import ApartmentOutlinedIcon from "@mui/icons-material/ApartmentOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import AutorenewIcon from "@mui/icons-material/Autorenew";
 import {
@@ -50,6 +58,8 @@ import {
 import AttendanceCalendar from "./AttendanceCalendar";
 // ─── Import the DTR notice panel (absences / missing time-out / missing break) ──
 import DtrNoticePanel from "./DtrNoticePanel";
+import useIsJobOrder from "../hooks/useIsJobOrder";
+import TimeLogsCard from "./TimeLogsCard";
 // ─── Employee essentials widgets (action center, today, leave, SC, tickets…) ──
 import EmployeeHomeWidgets, { EmployeeTodayCard } from "./EmployeeHomeWidgets";
 import earistBg from "../assets/EaristBG.PNG";
@@ -208,12 +218,8 @@ const useCarousel = (items, autoPlay = true, interval = 5000) => {
 };
 
 // ─── Shared expiry helpers ────────────────────────────────────────────────────
-const isNotExpired = (date_end) => {
-  if (!date_end) return true;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const e = new Date(date_end); e.setHours(0, 0, 0, 0);
-  return today <= e;
-};
+// Slideshow items stay up for a week after their end date.
+const isNotExpired = (date_end) => isStillShowing(date_end);
 
 // ─── Ticket Status Badge ──────────────────────────────────────────────────────
 const TICKET_STATUS_STYLE = {
@@ -352,10 +358,30 @@ const Home = () => {
   const _pendingTicketId = useRef(null);
 
   const [pageLoading, setPageLoading] = useState(true);
-  const [currentDate, setCurrentDate] = useState(new Date());
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
   const [employeeNumber, setEmployeeNumber] = useState("");
+  // Job Orders have no leave benefits: hide the leave cards / leave line for them.
+  const isJobOrder = useIsJobOrder(employeeNumber);
+  // Greeting details: employment category + department (each left out if not set).
+  const [employmentCategory, setEmploymentCategory] = useState("");
+  const [department, setDepartment] = useState(null); // { code, name }
+  useEffect(() => {
+    if (!employeeNumber) return;
+    const emp = encodeURIComponent(employeeNumber);
+    axios
+      // quiet=1: a dashboard header is not someone viewing the record (no audit entry)
+      .get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${emp}?quiet=1`, getAuthHeaders())
+      .then((res) => {
+        const label = res.data?.categoryLabel || "";
+        setEmploymentCategory(label && label !== "Unassigned" ? label.replace(" | ", " · ") : "");
+      })
+      .catch(() => setEmploymentCategory(""));
+    axios
+      .get(`${API_BASE_URL}/api/department-assignment/employee/${emp}`, getAuthHeaders())
+      .then((res) => setDepartment(res.data?.code ? res.data : null))
+      .catch(() => setDepartment(null));
+  }, [employeeNumber]);
   const [announcements, setAnnouncements] = useState([]);
   const [suspensions, setSuspensions] = useState([]);
   const [announcementsLoading, setAnnouncementsLoading] = useState(true);
@@ -492,11 +518,6 @@ const Home = () => {
   };
 
   useEffect(() => {
-    const interval = setInterval(() => setCurrentDate(new Date()), 1000);
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
     const fetchNotesAndEvents = async () => {
       if (!employeeNumber) return;
       try {
@@ -597,7 +618,7 @@ const Home = () => {
           const detailsMap = {};
           announcementNotifs.forEach((notif) => {
             const targetId = parseNotificationTargetId(notif, "announcement");
-            const announcement = findById(announcementList, targetId) || latestByDate(announcementList, ["date_start", "date", "id"]);
+            const announcement = targetId ? findById(announcementList, targetId) : null;
             if (announcement) detailsMap[notif.id] = announcement;
           });
           setAnnouncementDetails(detailsMap);
@@ -652,10 +673,9 @@ const Home = () => {
   }, [socket, connected, fetchHolidays, fetchSuspensions, fetchAnnouncements]);
 
   const openDetailFromNotification = (item) => {
-    if (!item) {
-      setNotifModalOpen(false);
-      return;
-    }
+    // Older notifications have no record link: nothing specific to open, so
+    // stay in the list (never fall back to the latest record).
+    if (!item) return;
     setNotifModalOpen(false);
     // Defer so the notifications Modal can unmount before the detail Modal opens
     // (avoids MUI dual-modal focus/aria-hidden leaving a blank screen).
@@ -722,7 +742,7 @@ const Home = () => {
         if (!match) {
           const annRes = await axios.get(`${API_BASE_URL}/api/announcements`, getAuthHeaders());
           const list = Array.isArray(annRes.data) ? annRes.data : [];
-          match = findById(list, targetId) || latestByDate(list, ["date_start", "date", "id"]);
+          match = targetId ? findById(list, targetId) : null;
         }
         openDetailFromNotification(match);
       } catch {
@@ -730,17 +750,11 @@ const Home = () => {
       }
     } else if (type === "holiday") {
       const targetId = parseNotificationTargetId(notification, "holiday");
-      const match =
-        mapHolidayToDetail(findById(rawHolidays, targetId)) ||
-        getCarouselItemForNotif(notification) ||
-        mapHolidayToDetail(latestByDate(rawHolidays, ["date_start", "date", "id"]));
+      const match = targetId ? mapHolidayToDetail(findById(rawHolidays, targetId)) : null;
       openDetailFromNotification(match);
     } else if (type === "suspension") {
       const targetId = parseNotificationTargetId(notification, "suspension");
-      const match =
-        mapSuspensionToDetail(findById(suspensions, targetId)) ||
-        getCarouselItemForNotif(notification) ||
-        mapSuspensionToDetail(latestByDate(suspensions, ["date_start", "date", "id"]));
+      const match = targetId ? mapSuspensionToDetail(findById(suspensions, targetId)) : null;
       openDetailFromNotification(match);
     } else if (type === "leave") {
       setNotifModalOpen(false);
@@ -906,6 +920,44 @@ const Home = () => {
   };
   const getNotesForDate = (dateStr) => notes.filter((n) => n.date === dateStr);
   const getEventsForDate = (dateStr) => events.filter((e) => e.date === dateStr);
+
+  // Job Orders — the big attendance calendar shows dots for own notes / events
+  // and announcement start days; clicking a day opens the day popup.
+  const calendarMarkersFor = (iso) => ({
+    notes: getNotesForDate(iso).length,
+    events: getEventsForDate(iso).length,
+    announcement: (announcements || []).some((a) => String(a.date_start || a.date || "").slice(0, 10) === iso),
+  });
+
+  // Job Orders — "Up Next" card (in place of the small calendar): next HRMS items
+  // and own notes / events, soonest first.
+  const upNextItems = (() => {
+    const t = new Date();
+    const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+    const ymd10 = (v) => String(v || "").slice(0, 10);
+    const openDay = (d) => { setSelectedDate(d); setViewNotesDialog(true); };
+    const items = [
+      ...(rawHolidays || [])
+        .filter((h) => (h.status || "").toLowerCase() === "active" && ymd10(h.date_end || h.date_start || h.date) >= today)
+        .map((h) => ({ key: `h-${h.id}`, date: [ymd10(h.date_start || h.date), today].sort()[1], type: "holiday", label: "Holiday", title: h.title || h.description || "", open: () => handleOpenModal(mapHolidayToDetail(h)) })),
+      ...(suspensions || [])
+        .filter((x) => ymd10(x.date_end || x.date_start || x.date) >= today)
+        .map((x) => ({ key: `s-${x.id}`, date: [ymd10(x.date_start || x.date), today].sort()[1], type: "suspension", label: "Suspension", title: x.title || "", open: () => handleOpenModal(mapSuspensionToDetail(x)) })),
+      ...(announcements || [])
+        .filter((a) => ymd10(a.date_start || a.date) >= today)
+        .map((a) => ({ key: `a-${a.id}`, date: ymd10(a.date_start || a.date), type: "announcement", label: "Announcement", title: a.title || "", open: () => handleOpenModal(a) })),
+      ...(notes || [])
+        .filter((n) => ymd10(n.date) >= today)
+        .map((n) => ({ key: `n-${n.id}`, date: ymd10(n.date), type: "note", label: "My note", title: n.content || "", open: () => openDay(ymd10(n.date)) })),
+      ...(events || [])
+        .filter((e) => ymd10(e.date) >= today)
+        .map((e) => ({ key: `e-${e.id}`, date: ymd10(e.date), type: "event", label: "My event", title: e.title || "", open: () => openDay(ymd10(e.date)) })),
+    ];
+    return items.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title)).slice(0, 8).map((it) => {
+      const days = Math.round((new Date(`${it.date}T00:00:00`) - new Date(`${today}T00:00:00`)) / 86400000);
+      return { ...it, when: days <= 0 ? "Today" : days === 1 ? "Tomorrow" : `in ${days}d` };
+    });
+  })();
   const getRecentActivity = () => {
     const all = [
       ...notes.map((note) => ({ id: note.id, type: "note", title: "Note", content: note.content, date: note.date, createdAt: note.createdAt || new Date().toISOString() })),
@@ -918,9 +970,37 @@ const Home = () => {
   const handleMenuClose = () => setAnchorEl(null);
   const handleOpenModal = (announcement) => { setSelectedAnnouncement(announcement); setOpenModal(true); };
   const handleCloseModal = () => { setOpenModal(false); setSelectedAnnouncement(null); };
-  const handleLogout = () => { localStorage.removeItem("token"); navigate("/login"); };
+  // Previous / next inside the detail modal, following the carousel order.
+  const modalIndex = selectedAnnouncement
+    ? carouselItems.findIndex((c) => String(c.id) === String(selectedAnnouncement.id))
+    : -1;
+  const canStepModal = openModal && modalIndex >= 0 && carouselItems.length > 1;
+  const stepModal = (dir) => {
+    if (!canStepModal) return;
+    setSelectedAnnouncement(carouselItems[(modalIndex + dir + carouselItems.length) % carouselItems.length]);
+  };
+  useEffect(() => {
+    if (!canStepModal) return undefined;
+    const onKey = (e) => {
+      if (e.key === "ArrowLeft") stepModal(-1);
+      else if (e.key === "ArrowRight") stepModal(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const handleLogout = () => { recordServerLogout("manual"); localStorage.removeItem("token"); navigate("/login"); };
 
-  const derivedUnreadCount = notifications.filter((n) => n.read_status === 0).length;
+  // Announcement / suspension / holiday notifications only show while their record
+  // still exists (the same records as the Announcement page schedule). Older ones
+  // with no record link, or for deleted records, are hidden.
+  const liveNotifications = useMemo(() => (notifications || []).filter((n) => {
+    const type = inferNotificationType(n);
+    if (type === "announcement") return !!findById(announcements, parseNotificationTargetId(n, "announcement"));
+    if (type === "holiday") return !!findById(rawHolidays, parseNotificationTargetId(n, "holiday"));
+    if (type === "suspension") return !!findById(suspensions, parseNotificationTargetId(n, "suspension"));
+    return true;
+  }), [notifications, announcements, rawHolidays, suspensions]);
+  const derivedUnreadCount = liveNotifications.filter((n) => n.read_status === 0).length;
   const totalLeave = leaveCredits.reduce((s, g) => s + g.currRemaining + g.prevRemaining, 0);
 
   const getCarouselItemForNotif = useCallback((notif) => {
@@ -931,28 +1011,27 @@ const Home = () => {
       }
       if (type === "holiday") {
         const id = parseNotificationTargetId(notif, "holiday");
-        return mapHolidayToDetail(findById(rawHolidays, id)) || scheduledHolidaysForCarousel[0] || mapHolidayToDetail(latestByDate(rawHolidays));
+        return id ? mapHolidayToDetail(findById(rawHolidays, id)) || null : null;
       }
       if (type === "suspension") {
         const id = parseNotificationTargetId(notif, "suspension");
-        return mapSuspensionToDetail(findById(suspensions, id)) || suspensionsForCarousel[0] || mapSuspensionToDetail(latestByDate(suspensions));
+        return id ? mapSuspensionToDetail(findById(suspensions, id)) || null : null;
       }
     } catch {
       return null;
     }
     return null;
-  }, [announcementDetails, announcements, rawHolidays, suspensions, scheduledHolidaysForCarousel, suspensionsForCarousel]);
+  }, [announcementDetails, announcements, rawHolidays, suspensions]);
 
   const filteredNotifications = useMemo(() => {
-    if (!Array.isArray(notifications)) return [];
-    return notifications.filter((n) => {
+    return liveNotifications.filter((n) => {
       const type = inferNotificationType(n);
       if (notifFilter === "all") return true;
       if (notifFilter === "unread") return n.read_status === 0;
       if (notifFilter === "contact") return type === "contact" || type === "ticket";
       return type === notifFilter;
     });
-  }, [notifications, notifFilter]);
+  }, [liveNotifications, notifFilter]);
 
   const getNotificationDayLabel = useCallback((createdAt) => {
     if (!createdAt) return "Earlier";
@@ -1059,10 +1138,29 @@ const Home = () => {
                   <Typography sx={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff", lineHeight: 1.2 }}>
                     Hello, <span style={{ color: "#fff" }}>{fullName || username}</span>
                   </Typography>
-                  {/* <Typography sx={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.82)", fontWeight: 500, display: "flex", alignItems: "center", gap: 0.5, mt: 0.25, flexWrap: "wrap" }}>
-                    <AccessTimeIcon sx={{ fontSize: 13 }} />
-                    {currentDate.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
-                  </Typography> */}
+                  {/* Who is signed in: employee number • employment category • department */}
+                  <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.25, mt: 0.35, fontSize: "0.74rem", fontWeight: 500, color: "rgba(255,255,255,0.85)" }}>
+                    {[
+                      employeeNumber && { key: "emp", icon: <BadgeOutlinedIcon sx={{ fontSize: 13 }} />, text: employeeNumber, strong: true },
+                      employmentCategory && { key: "cat", icon: <WorkOutlineIcon sx={{ fontSize: 13 }} />, text: employmentCategory },
+                      // No department assigned -> simply left out
+                      department && { key: "dept", icon: <ApartmentOutlinedIcon sx={{ fontSize: 13 }} />, text: department.name, title: department.code },
+                    ]
+                      .filter(Boolean)
+                      .map((item, i) => (
+                        <React.Fragment key={item.key}>
+                          {i > 0 && <Box component="span" sx={{ opacity: 0.45 }}>•</Box>}
+                          <Box
+                            component="span"
+                            title={item.title || item.text}
+                            sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, minWidth: 0, maxWidth: 320, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: item.strong ? "#ffe0aa" : "inherit", fontWeight: item.strong ? 700 : 500 }}
+                          >
+                            {item.icon}
+                            {item.text}
+                          </Box>
+                        </React.Fragment>
+                      ))}
+                  </Box>
                 </Box>
               </Box>
 
@@ -1234,10 +1332,19 @@ const Home = () => {
   display: "flex",
   overflow: "visible",
 }}>
-  <AttendanceCalendar
-    employeeNumber={employeeNumber}
-    holidays={rawHolidays}
-  />
+  {isJobOrder ? (
+    // Job Orders: recent punches (time, status, branch — like the State page) here;
+    // My Attendance moves to the wide bottom row as a calendar.
+    // Wrapper makes it fill the column (the parent is a row flexbox).
+    <Box sx={{ flex: 1, minWidth: 0, width: "100%", display: "flex", flexDirection: "column" }}>
+      <TimeLogsCard employeeNumber={employeeNumber} />
+    </Box>
+  ) : (
+    <AttendanceCalendar
+      employeeNumber={employeeNumber}
+      holidays={rawHolidays}
+    />
+  )}
 </Box>
 
             </Grid>
@@ -1327,11 +1434,58 @@ const Home = () => {
                     <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex" }}>
                       <EmployeeTodayCard
                         employeeNumber={employeeNumber}
-                        leaveCredits={leaveCredits}
+                        leaveCredits={isJobOrder ? [] : leaveCredits}
                       />
                     </Box>
 
-                    {/* Mini Calendar */}
+                    {isJobOrder ? (
+                    // Job Orders: the big attendance calendar below covers dates, so this
+                    // slot lists what is coming up instead of showing a second calendar.
+                    <SectionCard sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                      <PanelHeader icon={Event} title="Up Next" />
+                      <Box sx={{
+                        flex: 1, minHeight: 0, overflowY: "auto", px: 1.25, py: 1,
+                        display: "flex", flexDirection: "column", gap: 0.6,
+                        "&::-webkit-scrollbar": { width: 3 },
+                        "&::-webkit-scrollbar-thumb": { bgcolor: alpha(T.accent, 0.3), borderRadius: 2 },
+                      }}>
+                        {upNextItems.length === 0 ? (
+                          <Box sx={{ position: "relative", overflow: "hidden", flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 1 }}>
+                            <Event sx={{ fontSize: 40, color: "rgba(0,0,0,0.14)" }} />
+                            <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontWeight: 600 }}>Nothing coming up.</Typography>
+                            <Event sx={{ position: "absolute", right: -8, bottom: -12, fontSize: 96, color: "rgba(109,35,35,0.04)", pointerEvents: "none" }} />
+                          </Box>
+                        ) : upNextItems.map((item) => {
+                          const color = item.type === "note" ? "#ff9800" : item.type === "event" ? "#4caf50" : EVENT_TYPE_COLORS[item.type];
+                          const d = new Date(`${item.date}T00:00:00`);
+                          return (
+                            <Box key={item.key} onClick={item.open}
+                              sx={{
+                                display: "flex", alignItems: "center", gap: 1, py: 0.5, pr: 1, pl: 0.5,
+                                borderRadius: "8px", borderLeft: `3px solid ${color}`, bgcolor: withAlpha(color, 0.06),
+                                cursor: "pointer", transition: "background-color 0.15s",
+                                "&:hover": { bgcolor: withAlpha(color, 0.12) },
+                              }}>
+                              <Box sx={{ width: 32, flexShrink: 0, textAlign: "center" }}>
+                                <Typography sx={{ fontSize: "0.52rem", fontWeight: 700, textTransform: "uppercase", color: T.muted, lineHeight: 1.2 }}>
+                                  {d.toLocaleDateString("en-US", { month: "short" })}
+                                </Typography>
+                                <Typography sx={{ fontSize: "0.92rem", fontWeight: 800, color: T.text, lineHeight: 1.1 }}>{d.getDate()}</Typography>
+                              </Box>
+                              <Box sx={{ minWidth: 0, flex: 1 }}>
+                                <Typography noWrap sx={{ fontSize: "0.74rem", fontWeight: 700, color: T.text }}>{item.title || "(No title)"}</Typography>
+                                <Typography noWrap sx={{ fontSize: "0.62rem", color, fontWeight: 600 }}>{item.label}</Typography>
+                              </Box>
+                              <Box component="span" sx={{ flexShrink: 0, px: 0.75, py: 0.1, borderRadius: 999, fontSize: "0.6rem", fontWeight: 800, color: item.when === "Today" ? "#fff" : T.muted, bgcolor: item.when === "Today" ? T.accent : "rgba(0,0,0,0.05)" }}>
+                                {item.when}
+                              </Box>
+                            </Box>
+                          );
+                        })}
+                      </Box>
+                    </SectionCard>
+                    ) : (
+                    // Mini Calendar (everyone except Job Orders)
                     <SectionCard sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
                       <PanelHeader
                         icon={CalendarMonth}
@@ -1398,18 +1552,32 @@ const Home = () => {
                         </Box>
                       </Box>
                     </SectionCard>
+                    )}
                 </Box>
 
                 {/* Bottom: DTR + Leave Requests + Leave Balances */}
                 <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "row", gap: 2, overflow: "visible" }}>
 
                   <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "visible" }}>
-                    <DtrNoticePanel
-                      employeeNumber={employeeNumber}
-                      holidays={rawHolidays}
-                    />
+                    {isJobOrder ? (
+                      <AttendanceCalendar
+                        variant="calendar"
+                        hideLeave
+                        employeeNumber={employeeNumber}
+                        holidays={rawHolidays}
+                        markersFor={calendarMarkersFor}
+                        onDayClick={(iso) => { setSelectedDate(iso); setViewNotesDialog(true); }}
+                      />
+                    ) : (
+                      <DtrNoticePanel
+                        employeeNumber={employeeNumber}
+                        holidays={rawHolidays}
+                        canFileLeave={!isJobOrder}
+                      />
+                    )}
                   </Box>
 
+                  {!isJobOrder && (
                   <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "visible" }}>
                     <EmployeeHomeWidgets
                       embedded
@@ -1423,7 +1591,9 @@ const Home = () => {
                       suspensions={suspensions}
                     />
                   </Box>
+                  )}
 
+                  {!isJobOrder && (
                   <SectionCard sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", position: "relative" }}>
                     <PanelHeader icon={PieChartOutlineIcon} title="Leave Balances" />
                     <Box sx={{
@@ -1446,6 +1616,7 @@ const Home = () => {
                         <Box sx={{
                           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
                           height: "100%", textAlign: "center", px: 2, position: "relative", zIndex: 1,
+                          overflow: "hidden", // keep the watermark inside (no scrollbar on an empty card)
                         }}>
                           <SpaIcon sx={{ fontSize: 48, color: "rgba(0,0,0,0.14)", mb: 1 }} />
                           <Typography sx={{ color: T.muted, fontSize: "0.72rem", fontWeight: 600 }}>No leave credits assigned.</Typography>
@@ -1488,6 +1659,7 @@ const Home = () => {
                       )}
                     </Box>
                   </SectionCard>
+                  )}
                 </Box>
               </Box>
             </Grid>
@@ -1501,7 +1673,7 @@ const Home = () => {
                   const isHoliday = selectedAnnouncement.id?.toString().startsWith("holiday-");
                   const isSuspension = selectedAnnouncement.id?.toString().startsWith("suspension-");
                   const type = isHoliday ? "HOLIDAY" : isSuspension ? "SUSPENSION" : "ANNOUNCEMENT";
-                  const accentColor = isHoliday ? "#FB8C00" : isSuspension ? "#B71C1C" : "#1976D2";
+                  const accentColor = isHoliday ? EVENT_TYPE_COLORS.holiday : isSuspension ? EVENT_TYPE_COLORS.suspension : EVENT_TYPE_COLORS.announcement;
                   const fmtDate = (raw) => { if (!raw) return null; const d = new Date(raw); if (isNaN(d)) return null; return d.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" }); };
                   const dateStart = fmtDate(selectedAnnouncement.date_start || selectedAnnouncement.date);
                   const dateEnd = fmtDate(selectedAnnouncement.date_end);
@@ -1518,6 +1690,24 @@ const Home = () => {
                           <Box sx={{ width: "100%", height: "100%", background: `linear-gradient(135deg, ${accentColor}dd 0%, #050505 100%)` }} />
                         )}
                         <Box sx={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.94) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.04) 100%)" }} />
+                        {canStepModal && (
+                          <>
+                            <IconButton
+                              aria-label="Previous"
+                              onClick={() => stepModal(-1)}
+                              sx={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", zIndex: 2, width: 36, height: 36, bgcolor: "rgba(255,255,255,0.9)", color: accentColor, boxShadow: "0 2px 10px rgba(0,0,0,0.3)", transition: "all 0.15s", "&:hover": { bgcolor: "#fff", transform: "translateY(-50%) scale(1.06)" } }}
+                            >
+                              <ArrowBackIosNewIcon sx={{ fontSize: 14 }} />
+                            </IconButton>
+                            <IconButton
+                              aria-label="Next"
+                              onClick={() => stepModal(1)}
+                              sx={{ position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)", zIndex: 2, width: 36, height: 36, bgcolor: "rgba(255,255,255,0.9)", color: accentColor, boxShadow: "0 2px 10px rgba(0,0,0,0.3)", transition: "all 0.15s", "&:hover": { bgcolor: "#fff", transform: "translateY(-50%) scale(1.06)" } }}
+                            >
+                              <ArrowForwardIosIcon sx={{ fontSize: 14 }} />
+                            </IconButton>
+                          </>
+                        )}
                         <Box sx={{ position: "absolute", top: 0, left: 0, right: 0, px: 2.5, pt: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                           <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, bgcolor: `${accentColor}55`, border: "0.5px solid rgba(255,255,255,0.2)", backdropFilter: "blur(10px)", borderRadius: "20px", px: 1.4, py: 0.5 }}>
                             <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: accentColor }} />
@@ -1537,17 +1727,22 @@ const Home = () => {
                         {dateChip && <Chip icon={<Event sx={{ fontSize: "12px !important", color: `${accentColor} !important` }} />} label={dateChip} size="small" sx={{ fontSize: "0.68rem", height: 22, fontWeight: 600, bgcolor: `${accentColor}0F`, border: `1px solid ${accentColor}28`, color: accentColor }} />}
                       </Box>
                       <Box sx={{ flex: 1, overflowY: "auto", px: 3, py: 2.25, "&::-webkit-scrollbar": { width: 3 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                        <Typography sx={{ fontSize: "0.9rem", color: T.text, lineHeight: 1.9, whiteSpace: "pre-line" }}>{selectedAnnouncement.about || "No additional details provided."}</Typography>
+                        <RichTextView value={selectedAnnouncement.about} fallback="No additional details provided." sx={{ fontSize: "0.9rem", color: T.text, lineHeight: 1.9 }} />
                       </Box>
                       <Box sx={{ px: 3, py: 1.5, borderTop: `1px solid ${T.divider}`, display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0, bgcolor: T.accentFaint, gap: 2 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
-                          {[["#FB8C00", "Holiday"], ["#B71C1C", "Suspension"], ["#1976D2", "Announcement"]].map(([color, label]) => (
+                          {[[EVENT_TYPE_COLORS.holiday, "Holiday"], [EVENT_TYPE_COLORS.suspension, "Suspension"], [EVENT_TYPE_COLORS.announcement, "Announcement"]].map(([color, label]) => (
                             <Box key={label} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                               <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color }} />
                               <Typography sx={{ fontSize: "0.68rem", color: T.muted }}>{label}</Typography>
                             </Box>
                           ))}
                         </Box>
+                        {canStepModal && (
+                          <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.muted, whiteSpace: "nowrap" }}>
+                            {modalIndex + 1} / {carouselItems.length}
+                          </Typography>
+                        )}
                         <Button onClick={handleCloseModal} size="small" sx={{ textTransform: "none", fontWeight: 700, fontSize: "0.78rem", color: "#fff", bgcolor: accentColor, borderRadius: "8px", px: 2.5, py: 0.65, "&:hover": { bgcolor: "transparent", color: accentColor, border: `1px solid ${accentColor}` } }}>Dismiss</Button>
                       </Box>
                     </>
@@ -1582,7 +1777,7 @@ const Home = () => {
                   Mark all as read
                 </Button>
                 <Box sx={{ flex: 1, minHeight: 280, overflowY: "auto", bgcolor: "#fff", "&::-webkit-scrollbar": { width: 3 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                  {Array.isArray(notifications) && notifications.length > 0 ? (
+                  {liveNotifications.length > 0 ? (
                     filteredNotifications.length > 0 ? (
                       filteredNotifications.slice(0, 50).map((notif, idx, arr) => {
                         const notifType = inferNotificationType(notif);
@@ -1592,9 +1787,9 @@ const Home = () => {
                           payslip:      { label: "Payroll",       accent: "#2e7d32", iconBg: "#e8f5e9" },
                           contact:      { label: "Ticket",        accent: "#c17f24", iconBg: "#fff8e1" },
                           ticket:       { label: "Ticket",        accent: "#c17f24", iconBg: "#fff8e1" },
-                          holiday:      { label: "Holiday",       accent: "#1565c0", iconBg: "#e3f2fd" },
-                          suspension:   { label: "Suspension",    accent: "#c62828", iconBg: "#ffebee" },
-                          announcement: { label: "Announcement",  accent: T.accent,  iconBg: T.accentFaint },
+                          holiday:      { label: "Holiday",       accent: EVENT_TYPE_COLORS.holiday,      iconBg: withAlpha(EVENT_TYPE_COLORS.holiday, 0.1) },
+                          suspension:   { label: "Suspension",    accent: EVENT_TYPE_COLORS.suspension,   iconBg: withAlpha(EVENT_TYPE_COLORS.suspension, 0.1) },
+                          announcement: { label: "Announcement",  accent: EVENT_TYPE_COLORS.announcement, iconBg: withAlpha(EVENT_TYPE_COLORS.announcement, 0.08) },
                           leave:        { label: "Leave",         accent: "#2e7d32", iconBg: "#e8f5e9" },
                         };
                         const cfg = TYPE_CONFIG[notifType] || { label: "Notification", accent: T.accent, iconBg: T.accentFaint };
@@ -1630,7 +1825,7 @@ const Home = () => {
                         const carouselItem = isImageType ? getCarouselItemForNotif(notif) : null;
                         const itemImage = carouselItem?.image ? `${API_BASE_URL}${carouselItem.image}` : null;
                         const itemTitle = carouselItem?.title || notif.title || "";
-                        const itemAbout = carouselItem?.about || "";
+                        const itemAbout = richTextToPlain(carouselItem?.about || "");
                         const ticketEntry = isContact ? (contactTicketStatuses || {})[notif.id] : null;
                         const ticketSubject = ticketEntry?.subject || "";
                         const ticketEmpName = ticketEntry?.employee_name || "";
@@ -1757,35 +1952,83 @@ const Home = () => {
               <IconButton size="small" onClick={() => setViewNotesDialog(false)} sx={{ color: "rgba(255,255,255,0.85)", p: 0.5, "&:hover": { bgcolor: "rgba(255,255,255,0.15)" }, borderRadius: "6px" }}><CloseIcon sx={{ fontSize: 15 }} /></IconButton>
             </Box>
             <DialogContent sx={{ pt: 2 }}>
-              <Typography sx={{ fontWeight: 700, color: T.accent, mb: 1, fontSize: "0.8rem", display: "flex", alignItems: "center", gap: 0.5 }}><Note sx={{ fontSize: 15 }} /> Notes</Typography>
-              {getNotesForDate(selectedDate).length > 0 ? getNotesForDate(selectedDate).map((note) => (
-                <Box key={note.id} sx={{ mb: 1.5, p: 1.5, bgcolor: T.accentFaint, borderRadius: "8px", border: `1px solid ${T.accentBorder}` }}>
-                  <Typography sx={{ fontSize: "0.82rem", color: T.text }}>{note.content}</Typography>
-                  <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.75 }}>
-                    <IconButton size="small" onClick={() => handleDeleteNote(note.id)} sx={{ color: T.faint, p: 0.25, borderRadius: "4px", "&:hover": { bgcolor: "#FCEBEB", color: T.accent } }}><Delete sx={{ fontSize: 13 }} /></IconButton>
-                  </Box>
-                </Box>
-              )) : <Typography sx={{ color: T.faint, mb: 2, fontSize: "0.75rem" }}>No notes for this date</Typography>}
-              <Typography sx={{ fontWeight: 700, color: T.accent, mb: 1, mt: 2, fontSize: "0.8rem", display: "flex", alignItems: "center", gap: 0.5 }}><Event sx={{ fontSize: 15 }} /> Events</Typography>
-              {getEventsForDate(selectedDate).length > 0 ? getEventsForDate(selectedDate).map((event) => (
-                <Box key={event.id} sx={{ mb: 1.5, p: 1.5, bgcolor: "rgba(76,175,80,0.06)", borderRadius: "8px", border: "1px solid rgba(76,175,80,0.2)" }}>
-                  <Typography sx={{ fontWeight: 600, fontSize: "0.82rem", color: T.text }}>{event.title}</Typography>
-                  <Typography sx={{ fontSize: "0.75rem", color: T.muted }}>{event.description}</Typography>
-                  <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.75 }}>
-                    <IconButton size="small" onClick={() => handleDeleteEvent(event.id)} sx={{ color: T.faint, p: 0.25, borderRadius: "4px", "&:hover": { bgcolor: "#FCEBEB", color: T.accent } }}><Delete sx={{ fontSize: 13 }} /></IconButton>
-                  </Box>
-                </Box>
-              )) : <Typography sx={{ color: T.faint, mb: 2, fontSize: "0.75rem" }}>No events for this date</Typography>}
-              <Typography sx={{ fontWeight: 700, color: T.accent, mb: 1, mt: 2, fontSize: "0.8rem", display: "flex", alignItems: "center", gap: 0.5 }}><Flag sx={{ fontSize: 15 }} /> Announcements</Typography>
               {(() => {
-                const dateAnnouncements = announcements.filter((a) => normalizeDate(a.date) === selectedDate);
-                return dateAnnouncements.length > 0 ? dateAnnouncements.map((announcement) => (
-                  <Box key={announcement.id} onClick={() => { setViewNotesDialog(false); handleOpenModal(announcement); }}
-                    sx={{ mb: 1.5, p: 1.5, bgcolor: "#e3f2fd", borderRadius: "8px", border: "1px solid #bbdefb", cursor: "pointer", transition: "all 0.15s", "&:hover": { bgcolor: "#bbdefb", transform: "translateY(-1px)" } }}>
-                    <Typography sx={{ fontWeight: 600, fontSize: "0.82rem" }}>{announcement.title}</Typography>
-                    <Typography sx={{ fontSize: "0.72rem", mt: 0.25 }}>{announcement.about && announcement.about.length > 100 ? `${announcement.about.substring(0, 100)}...` : announcement.about}</Typography>
+                // Two clearly separate sources: official items from HR, and the
+                // employee's own private notes/events.
+                const day = selectedDate || "";
+                const covers = (start, end) => {
+                  const s0 = String(start || "").slice(0, 10);
+                  const e0 = String(end || start || "").slice(0, 10) || s0;
+                  return !!s0 && s0 <= day && day <= e0;
+                };
+                const fromHr = [
+                  ...(rawHolidays || [])
+                    .filter((h) => (h.status || "").toLowerCase() === "active" && covers(h.date_start || h.date, h.date_end || h.date))
+                    .map((h) => ({ key: `h-${h.id}`, type: "holiday", label: "Holiday", title: h.title || h.description || "", about: h.about, open: () => mapHolidayToDetail(h) })),
+                  ...(suspensions || [])
+                    .filter((x) => covers(x.date_start || x.date, x.date_end || x.date))
+                    .map((x) => ({ key: `s-${x.id}`, type: "suspension", label: "Suspension", title: x.title || "", about: x.about, open: () => mapSuspensionToDetail(x) })),
+                  ...(announcements || [])
+                    .filter((a) => covers(a.date_start || a.date, a.date_end || a.date))
+                    .map((a) => ({ key: `a-${a.id}`, type: "announcement", label: "Announcement", title: a.title || "", about: a.about, open: () => a })),
+                ];
+                const dayNotes = getNotesForDate(selectedDate);
+                const dayEvents = getEventsForDate(selectedDate);
+                const sourceHeader = (icon, title, tag, tagColor) => (
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1.25 }}>
+                    {icon}
+                    <Typography sx={{ fontWeight: 800, color: T.text, fontSize: "0.86rem" }}>{title}</Typography>
+                    <Box component="span" sx={{ px: 0.9, py: 0.15, borderRadius: 999, fontSize: "0.62rem", fontWeight: 700, color: tagColor, bgcolor: withAlpha(tagColor, 0.1) }}>{tag}</Box>
                   </Box>
-                )) : <Typography sx={{ color: T.faint, fontSize: "0.75rem" }}>No announcements for this date</Typography>;
+                );
+                const subLabel = (icon, text) => (
+                  <Typography sx={{ fontWeight: 700, color: T.muted, mb: 0.75, fontSize: "0.72rem", display: "flex", alignItems: "center", gap: 0.5, textTransform: "uppercase", letterSpacing: "0.06em" }}>{icon} {text}</Typography>
+                );
+                return (
+                  <>
+                    {/* ── HRMS ── */}
+                    <Box sx={{ mb: 2.5 }}>
+                      {sourceHeader(<CampaignOutlinedIcon sx={{ fontSize: 18, color: T.accent }} />, "HRMS", "Official", T.accent)}
+                      {fromHr.length > 0 ? fromHr.map((item) => {
+                        const color = EVENT_TYPE_COLORS[item.type];
+                        return (
+                          <Box key={item.key} onClick={() => { setViewNotesDialog(false); handleOpenModal(item.open()); }}
+                            sx={{ mb: 1, p: 1.25, borderRadius: "8px", borderLeft: `3px solid ${color}`, bgcolor: withAlpha(color, 0.06), cursor: "pointer", transition: "all 0.15s", "&:hover": { bgcolor: withAlpha(color, 0.12), transform: "translateY(-1px)" } }}>
+                            <Typography sx={{ fontSize: "0.62rem", fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color }}>{item.label}</Typography>
+                            <Typography sx={{ fontWeight: 700, fontSize: "0.84rem", color: T.text }}>{item.title}</Typography>
+                            {item.about && (
+                              <Typography sx={{ fontSize: "0.72rem", color: T.muted, mt: 0.25 }}>{(() => { const t = richTextToPlain(item.about); return t.length > 100 ? `${t.substring(0, 100)}...` : t; })()}</Typography>
+                            )}
+                          </Box>
+                        );
+                      }) : <Typography sx={{ color: T.faint, fontSize: "0.75rem" }}>Nothing from HRMS on this date</Typography>}
+                    </Box>
+
+                    {/* ── Personal: only this employee can see these ── */}
+                    <Box sx={{ pt: 2, borderTop: `1px dashed ${T.divider}` }}>
+                      {sourceHeader(<LockOutlinedIcon sx={{ fontSize: 17, color: "#2e7d32" }} />, "Your calendar", "Only you can see these", "#2e7d32")}
+                      {subLabel(<Note sx={{ fontSize: 14 }} />, "Notes")}
+                      {dayNotes.length > 0 ? dayNotes.map((note) => (
+                        <Box key={note.id} sx={{ mb: 1.25, p: 1.5, bgcolor: T.accentFaint, borderRadius: "8px", border: `1px solid ${T.accentBorder}` }}>
+                          <Typography sx={{ fontSize: "0.82rem", color: T.text }}>{note.content}</Typography>
+                          <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.75 }}>
+                            <IconButton size="small" onClick={() => handleDeleteNote(note.id)} sx={{ color: T.faint, p: 0.25, borderRadius: "4px", "&:hover": { bgcolor: "#FCEBEB", color: T.accent } }}><Delete sx={{ fontSize: 13 }} /></IconButton>
+                          </Box>
+                        </Box>
+                      )) : <Typography sx={{ color: T.faint, mb: 1.75, fontSize: "0.75rem" }}>No notes for this date</Typography>}
+                      {subLabel(<Event sx={{ fontSize: 14 }} />, "Events")}
+                      {dayEvents.length > 0 ? dayEvents.map((event) => (
+                        <Box key={event.id} sx={{ mb: 1.25, p: 1.5, bgcolor: "rgba(76,175,80,0.06)", borderRadius: "8px", border: "1px solid rgba(76,175,80,0.2)" }}>
+                          <Typography sx={{ fontWeight: 600, fontSize: "0.82rem", color: T.text }}>{event.title}</Typography>
+                          <Typography sx={{ fontSize: "0.75rem", color: T.muted }}>{event.description}</Typography>
+                          <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.75 }}>
+                            <IconButton size="small" onClick={() => handleDeleteEvent(event.id)} sx={{ color: T.faint, p: 0.25, borderRadius: "4px", "&:hover": { bgcolor: "#FCEBEB", color: T.accent } }}><Delete sx={{ fontSize: 13 }} /></IconButton>
+                          </Box>
+                        </Box>
+                      )) : <Typography sx={{ color: T.faint, fontSize: "0.75rem" }}>No events for this date</Typography>}
+                    </Box>
+                  </>
+                );
               })()}
             </DialogContent>
             <Box sx={{ px: 2.5, py: 1.5, borderTop: `1px solid ${T.divider}`, display: "flex", justifyContent: "flex-end", gap: 1 }}>

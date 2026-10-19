@@ -1,6 +1,7 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import { logAttendanceModuleAction } from '../../utils/moduleEmployeeSearchAudit';
 import {
   Box,
   Typography,
@@ -24,10 +25,14 @@ import {
   Drawer,
   Checkbox,
   Tooltip,
+  Collapse,
   TextField,
   InputAdornment,
   Grid,
   Button,
+  Tabs,
+  Tab,
+  Pagination,
 } from '@mui/material';
 import {
   Summarize,
@@ -52,10 +57,21 @@ import {
   Search,
   Business as BusinessIcon,
   CategoryOutlined as CategoryIcon,
+  KeyboardArrowDown,
 } from '@mui/icons-material';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAttendanceWorkflow from '../../hooks/useAttendanceWorkflow';
 import AttendanceWorkflowNav from './AttendanceWorkflowNav';
+import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
+import AttendanceDateTile from './AttendanceDateTile';
+import { OVERALL_TIME_FIELD_KEYS } from './overallAttendanceMerge';
+
+/**
+ * True for rows written by "Save to Summary" (they carry the totals, even "00:00:00").
+ * Rows created only by a module search's daily late/undertime upsert have all totals NULL.
+ */
+const isSavedSummaryRow = (row) =>
+  OVERALL_TIME_FIELD_KEYS.some((key) => row?.[key] != null && String(row[key]).trim() !== '');
 import {
   ATTENDANCE_COMPACT_PAGE_SX,
   AttendanceFilterHeader,
@@ -74,6 +90,7 @@ import {
 import {
   classifyRecordsForPayroll,
   employmentCategoryLabel as payrollCategoryLabel,
+  isJobOrderEmploymentCategory,
   recordEmployeeNumber,
 } from '../../utils/regularPayrollFromAttendance';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
@@ -91,6 +108,8 @@ import { resolveAttendanceModuleFromEmployment } from '../../utils/earningsEmpCa
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
 // ─── Theme tokens ─────────────────────────────────────────────────────────────
+// Base values match the other Attendance modules (AttendanceState, AttendanceDevice,
+// AttendanceModification, attendanceFilterLayout's FILTER_T).
 const T = {
   accent:       '#6d2323',
   accentDark:   '#5a1d1d',
@@ -104,47 +123,56 @@ const T = {
   muted:        '#6b6b6b',
   faint:        '#a0a0a0',
   surface:      '#ffffff',
-  page:         '#f7f3f2',
+  page:         '#faf7f5',
   divider:      'rgba(0,0,0,0.08)',
-  // Status tokens shared with AttendanceRosterSidebar and the table pills.
-  tardiness:    { bg: 'rgba(153,27,27,0.08)',  color: '#991b1b', border: 'rgba(153,27,27,0.25)' },
-  rendered:     { bg: 'rgba(21,128,61,0.09)',  color: '#166534', border: 'rgba(21,128,61,0.4)'  },
-  absent:       { bg: 'rgba(106,27,154,0.10)', color: '#6a1b9a', border: 'rgba(106,27,154,0.30)' },
-  halfDay:      { bg: 'rgba(139,94,0,0.09)',   color: '#8B5E00', border: 'rgba(139,94,0,0.3)'    },
-  holiday:      { bg: 'rgba(245,124,0,0.10)',  color: '#f57c00', border: 'rgba(245,124,0,0.3)'   },
-  leave:        { bg: 'rgba(46,125,50,0.10)',  color: '#2e7d32', border: 'rgba(46,125,50,0.3)'    },
-  suspended:    { bg: 'rgba(211,47,47,0.10)',  color: '#d32f2f', border: 'rgba(211,47,47,0.3)'    },
+  tardiness:    { bg: 'rgba(230,81,0,0.08)',   color: '#e65100', border: 'rgba(230,81,0,0.28)'   },
+  rendered:     { bg: 'rgba(21,128,61,0.08)',  color: '#166534', border: 'rgba(21,128,61,0.35)'  },
+  absent:       { bg: 'rgba(183,28,28,0.08)',  color: '#b71c1c', border: 'rgba(183,28,28,0.28)'  },
+  halfDay:      { bg: 'rgba(106,27,154,0.08)', color: '#6a1b9a', border: 'rgba(106,27,154,0.28)' },
+  holiday:      { bg: 'rgba(245,124,0,0.09)',  color: '#f57c00', border: 'rgba(245,124,0,0.28)'   },
+  leave:        { bg: 'rgba(46,125,50,0.09)',  color: '#2e7d32', border: 'rgba(46,125,50,0.28)'   },
+  suspended:    { bg: 'rgba(211,47,47,0.09)',  color: '#d32f2f', border: 'rgba(211,47,47,0.28)'   },
 };
 
-// ─── Layout constants ─────────────────────────────────────────────────────────
-// Mirrors AttendanceDevice.jsx so the two attendance pages read as one system:
-// 12px cards, a light hairline, and the same soft shadow.
+// Card radius / shadow / border / header gradient shared with the other Attendance modules.
 const R = { card: '12px', panel: '10px', control: '8px', pill: 999 };
 const SHADOW_CARD = '0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)';
+const SHADOW_CARD_HOVER = '0 2px 8px rgba(109,35,35,0.08), 0 14px 36px -8px rgba(0,0,0,0.10)';
+const SHADOW_DIALOG = '0 24px 64px -16px rgba(40,10,10,0.32), 0 4px 12px rgba(0,0,0,0.06)';
 const HAIRLINE = '0.5px solid rgba(0,0,0,0.09)';
-const NAME_COL_W = 250;
+const NAME_COL_W = 280;
 const ACTIONS_COL_W = 170;
-// Light panel header tint, shared by the filter panel and the page header.
+const PERIOD_COL_W = 150;
+const DATE_LIST_KEYS = new Set(['_absentTotalDays', '_halfTotalDays']);
 const PANEL_HEADER_BG = 'linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)';
-// Compact text/date field — same size as the shared filter selects.
+
 const compactFieldSx = {
   '& .MuiOutlinedInput-root': {
-    borderRadius: '6px', fontSize: '0.74rem', bgcolor: '#fff',
-    '& fieldset': { borderColor: T.accentBorder },
-    '&:hover fieldset': { borderColor: T.accent },
-    '&.Mui-focused fieldset': { borderColor: T.accent, borderWidth: '1.5px' },
+    borderRadius: '8px', fontSize: '0.78rem', bgcolor: '#fff',
+    transition: 'border-color 0.18s ease, box-shadow 0.18s ease',
+    '& fieldset': { borderColor: T.accentBorder, transition: 'border-color 0.18s ease' },
+    '&:hover fieldset': { borderColor: 'rgba(109,35,35,0.28)' },
+    '&.Mui-focused fieldset': { borderColor: T.accent, borderWidth: '1.5px', boxShadow: '0 0 0 3px rgba(109,35,35,0.10)' },
   },
-  '& .MuiOutlinedInput-input': { py: '6px', px: 1 },
+  '& .MuiOutlinedInput-input': { py: '7px', px: 1.25 },
 };
-// Outlined accent button — same as the Excel/Print buttons on Attendance State.
-const outlinedBtnSx = {
-  textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', borderRadius: '6px',
-  color: T.accent, borderColor: alpha(T.accent, 0.35), bgcolor: '#fff', boxShadow: 'none',
-  '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
+
+const containedBtnSx = {
+  textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', borderRadius: '8px',
+  bgcolor: T.accent, color: '#fff',
+  px: 1.75, py: 0.55,
+  background: `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
+  boxShadow: `0 1px 2px rgba(109,35,35,0.20), 0 6px 14px -4px ${alpha(T.accent, 0.42)}`,
+  transition: 'box-shadow 0.18s ease, background 0.18s ease',
+  '&:hover': {
+    bgcolor: T.accentDark,
+    background: `linear-gradient(180deg, ${T.accentDark} 0%, #4a1717 100%)`,
+    boxShadow: `0 2px 4px rgba(109,35,35,0.24), 0 10px 22px -4px ${alpha(T.accent, 0.55)}`,
+  },
+  '&.Mui-disabled': { bgcolor: alpha(T.accent, 0.35), color: '#fff', background: alpha(T.accent, 0.35) },
 };
 const MONTH_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
-// ─── Page-level CSS (animations + keyboard focus) ─────────────────────────────
 const pageCss = `
 @keyframes shimmer {
   0%   { background-position: -800px 0; }
@@ -160,13 +188,12 @@ const pageCss = `
 }
 .oa-input:focus {
   border-color: ${T.accent} !important;
-  box-shadow: 0 0 0 3px rgba(109,35,35,0.18);
+  box-shadow: 0 0 0 3px rgba(109,35,35,0.12);
 }
 @media (prefers-reduced-motion: reduce) {
   .oa-anim { animation: none !important; }
 }`;
 
-// ─── Small helpers ────────────────────────────────────────────────────────────
 const getInitials = (name) => {
   const parts = String(name || '')
     .replace(/[^A-Za-z\s,.-]/g, ' ')
@@ -184,9 +211,6 @@ const monthRange = (year, monthIndex) => ({
   end:   new Date(Date.UTC(year, monthIndex + 1, 0)).toISOString().substring(0, 10),
 });
 
-// ─── Employment category helpers ─────────────────────────────────────────────
-// `resolveAttendanceModuleFromEmployment` is the single source of truth for the
-// module mapping — reused here rather than reimplemented.
 const MODULE_LABELS = {
   DESIGNATED_40HRS: 'Faculty · 40 hrs (Designated)',
   FACULTY_30HRS:    'Faculty · 30 hrs',
@@ -195,29 +219,24 @@ const MODULE_LABELS = {
 const UNCLASSIFIED_LABEL = 'Other / Unclassified';
 const MODULE_ORDER = ['DESIGNATED_40HRS', 'FACULTY_30HRS', 'NON_TEACHING'];
 
-/** Picker value namespace so a module bucket and a category never collide. */
 const CAT_TOKEN = {
   module:   (k) => `M:${k}`,
   unclass:  'U',
   category: (label) => `C:${label}`,
 };
 
-/** Human label for a resolved module key, including the unclassified bucket. */
 const moduleLabel = (key) => (key && MODULE_LABELS[key]) || UNCLASSIFIED_LABEL;
 
-// ─── Shimmer bone ─────────────────────────────────────────────────────────────
-// Single light variant — the page no longer has dark surfaces to sit on.
 const Bone = ({ w = '100%', h = 14, r = 6, sx = {} }) => (
   <Box className="oa-anim" sx={{
     width: w, height: h, borderRadius: r,
-    background: 'linear-gradient(90deg,rgba(109,35,35,0.07) 25%,rgba(109,35,35,0.14) 50%,rgba(109,35,35,0.07) 75%)',
+    background: 'linear-gradient(90deg,rgba(109,35,35,0.06) 25%,rgba(109,35,35,0.12) 50%,rgba(109,35,35,0.06) 75%)',
     backgroundSize: '800px 100%',
     animation: 'shimmer 1.6s infinite linear',
     flexShrink: 0, ...sx,
   }} />
 );
 
-// ─── Wireframe skeleton (mirrors the real layout: header · filter · records) ──
 const OverallAttendanceWireframe = () => (
   <>
     <style>{pageCss}</style>
@@ -278,18 +297,126 @@ const OverallAttendanceWireframe = () => (
   </>
 );
 
-// ─── Styled primitives ────────────────────────────────────────────────────────
-const SectionCard = styled(Card)({
-  borderRadius: 12,
-  boxShadow: '0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)',
-  border: '0.5px solid rgba(0,0,0,0.09)',
+const SectionCard = styled(Card)(() => ({
+  borderRadius: R.card,
+  boxShadow: SHADOW_CARD,
+  border: HAIRLINE,
   overflow: 'hidden',
   background: '#fff',
-});
+  transition: 'box-shadow 0.22s ease, transform 0.22s ease',
+}));
 
+// ─── Days Absent / Half Days cell ─────────────────────────────────────────────
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+const parseDateList = (raw) =>
+  [...new Set(String(raw || '').split(/[,;]/).map((s) => s.trim().slice(0, 10)))]
+    .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s))
+    .sort();
 
+/** "89:00" / "89:00:00" → "89h", "4:30:00" → "4h 30m". */
+const formatHoursShort = (raw) => {
+  const m = String(raw || '').trim().match(/^(\d+):(\d{1,2})(?::\d{1,2})?$/);
+  if (!m) return String(raw || '').trim();
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!h && !min) return '0h';
+  return min ? `${h}h ${min}m` : `${h}h`;
+};
 
+const fullDateLabel = (ymd) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+/** Sorted YYYY-MM-DD list → [{ key, label: 'January 2026', dates: [{ ymd }] }]. */
+const groupDatesByMonth = (dates) => {
+  const groups = [];
+  dates.forEach((ymd) => {
+    const [y, m] = ymd.split('-').map(Number);
+    const key = `${y}-${m}`;
+    let g = groups[groups.length - 1];
+    if (!g || g.key !== key) { g = { key, label: `${MONTH_FULL[m - 1]} ${y}`, dates: [] }; groups.push(g); }
+    g.dates.push({ ymd });
+  });
+  return groups;
+};
+
+/** "2026-01-01" → "Jan 1, 2026"; anything else is shown as-is. */
+const shortDateLabel = (raw) => {
+  const s = String(raw || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return String(raw || '').trim();
+  const [y, m, d] = s.split('-').map(Number);
+  return `${MONTH_ABBR[m - 1]} ${d}, ${y}`;
+};
+
+/** Count pill + hours on top; "View details" underneath slides the date list open on click. */
+const DayListCell = ({ days, time, dates, pill }) => {
+  const [open, setOpen] = useState(false);
+  const list = parseDateList(dates);
+  const count = Number(days);
+  const n = Number.isFinite(count) && count > 0 ? count : list.length;
+  if (!n && !list.length) return <Box component="span" sx={{ color: T.faint, fontWeight: 500 }}>—</Box>;
+  const hours = time != null && String(time).trim() !== '' ? formatHoursShort(time) : '';
+
+  return (
+    <Box sx={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 0.4, maxWidth: 230 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+        <Box component="span" sx={{
+          px: 1, py: 0.25, borderRadius: '6px',
+          bgcolor: pill.bg, color: pill.color, border: `1px solid ${pill.border}`,
+          fontSize: '0.74rem', fontWeight: 800, whiteSpace: 'nowrap',
+        }}>
+          {n} {n === 1 ? 'day' : 'days'}
+        </Box>
+        {hours && (
+          <Typography component="span" sx={{ fontSize: '0.72rem', fontWeight: 700, color: T.muted, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            {hours}
+          </Typography>
+        )}
+      </Box>
+      {list.length > 0 && (
+        <Box
+          component="button"
+          type="button"
+          aria-expanded={open}
+          onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+          sx={{
+            display: 'inline-flex', alignItems: 'center', gap: 0.15,
+            border: 0, bgcolor: open ? T.accentFaint : 'transparent', fontFamily: 'inherit',
+            fontSize: '0.68rem', fontWeight: 700, color: open ? T.accent : T.muted,
+            cursor: 'pointer', borderRadius: '4px', px: 0.5, py: 0.1,
+            '&:hover, &:focus-visible': { color: T.accent, bgcolor: T.accentFaint, outline: 'none' },
+          }}
+        >
+          {open ? 'Hide details' : 'View details'}
+          <KeyboardArrowDown sx={{ fontSize: 14, transition: 'transform 0.2s ease', transform: open ? 'rotate(180deg)' : 'none' }} />
+        </Box>
+      )}
+      {list.length > 0 && (
+        <Collapse in={open} timeout={220} unmountOnExit sx={{ alignSelf: 'stretch' }}>
+          <Box sx={{ mt: 0.5, p: 0.75, borderRadius: '10px', bgcolor: pill.bg, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            {groupDatesByMonth(list).map(({ key, label, dates: monthDates }) => (
+              <Box key={key}>
+                <Typography sx={{
+                  fontSize: '0.58rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase',
+                  color: pill.color, opacity: 0.75, mb: 0.5, textAlign: 'left', pl: 0.25,
+                }}>
+                  {label}
+                </Typography>
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 38px)', gap: '4px', justifyContent: 'start' }}>
+                  {monthDates.map(({ ymd }) => (
+                    <AttendanceDateTile key={ymd} date={ymd} compact title={fullDateLabel(ymd)} />
+                  ))}
+                </Box>
+              </Box>
+            ))}
+          </Box>
+        </Collapse>
+      )}
+    </Box>
+  );
+};
 
 const RowBtn = ({ icon, label, onClick, color, hoverBg, disabled = false }) => (
   <button
@@ -298,42 +425,41 @@ const RowBtn = ({ icon, label, onClick, color, hoverBg, disabled = false }) => (
     disabled={disabled}
     style={{
       background: 'transparent',
-      border: `1px solid ${color}40`,
+      border: `1px solid ${color}33`,
       borderRadius: '8px',
-      padding: '6px 12px',
+      padding: '7px 13px',
       cursor: disabled ? 'default' : 'pointer',
       color,
       display: 'flex', alignItems: 'center', gap: '5px',
-      fontSize: '0.74rem', fontWeight: 700,
+      fontSize: '0.76rem', fontWeight: 600,
       fontFamily: 'inherit',
-      transition: 'background-color 0.15s, border-color 0.15s',
+      transition: 'background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease',
       whiteSpace: 'nowrap',
       opacity: disabled ? 0.5 : 1,
     }}
-    onMouseEnter={e => { if (!disabled) { e.currentTarget.style.backgroundColor = hoverBg; e.currentTarget.style.borderColor = color; }}}
-    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.borderColor = `${color}40`; }}
+    onMouseEnter={e => { if (!disabled) { e.currentTarget.style.backgroundColor = hoverBg; e.currentTarget.style.borderColor = color; e.currentTarget.style.boxShadow = `0 2px 8px ${color}1a`; }}}
+    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.borderColor = `${color}33`; e.currentTarget.style.boxShadow = 'none'; }}
   >
     {icon}{label}
   </button>
 );
 
-// Row action button with its icon and a visible word (Edit / Delete / Save / Cancel).
 const IconAction = ({ icon, label, onClick, color, hoverBg }) => (
   <button
     className="oa-btn"
     aria-label={label}
     onClick={onClick}
     style={{
-      height: 28, padding: '0 10px', borderRadius: '6px',
+      height: 30, padding: '0 11px', borderRadius: '8px',
       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
       background: 'transparent', color,
-      border: `1px solid ${color}40`,
+      border: `1px solid ${color}33`,
       cursor: 'pointer', fontFamily: 'inherit',
-      fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap',
-      transition: 'background-color 0.15s, border-color 0.15s',
+      fontSize: '0.73rem', fontWeight: 600, whiteSpace: 'nowrap',
+      transition: 'background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease',
     }}
-    onMouseEnter={e => { e.currentTarget.style.backgroundColor = hoverBg; e.currentTarget.style.borderColor = color; }}
-    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.borderColor = `${color}40`; }}
+    onMouseEnter={e => { e.currentTarget.style.backgroundColor = hoverBg; e.currentTarget.style.borderColor = color; e.currentTarget.style.boxShadow = `0 2px 8px ${color}1a`; }}
+    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.borderColor = `${color}33`; e.currentTarget.style.boxShadow = 'none'; }}
   >
     {icon}{label}
   </button>
@@ -345,34 +471,28 @@ const PrimaryBtn = ({ icon, label, onClick, disabled = false }) => (
     onClick={onClick}
     disabled={disabled}
     style={{
-      background: T.accent,
+      background: `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
       color: '#fff',
       border: 'none',
       borderRadius: '8px',
-      padding: '10px 20px',
+      padding: '10px 22px',
       fontWeight: 700,
       fontSize: '0.8rem',
       fontFamily: 'inherit',
       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px',
       cursor: disabled ? 'not-allowed' : 'pointer',
-      opacity: disabled ? 0.5 : 1,
-      boxShadow: disabled ? 'none' : `0 8px 16px -10px ${alpha(T.accent, 0.8)}`,
-      transition: 'background 0.15s',
+      opacity: disabled ? 0.55 : 1,
+      boxShadow: disabled ? 'none' : `0 1px 2px rgba(109,35,35,0.20), 0 6px 16px -6px ${alpha(T.accent, 0.55)}`,
+      transition: 'box-shadow 0.18s ease, transform 0.18s ease, background 0.18s ease',
       whiteSpace: 'nowrap',
     }}
-    onMouseEnter={e => { if (!disabled) e.currentTarget.style.background = T.accentDark; }}
-    onMouseLeave={e => { e.currentTarget.style.background = T.accent; }}
+    onMouseEnter={e => { if (!disabled) { e.currentTarget.style.background = `linear-gradient(180deg, ${T.accentDark} 0%, #4a1717 100%)`; e.currentTarget.style.boxShadow = `0 2px 4px rgba(109,35,35,0.24), 0 10px 22px -6px ${alpha(T.accent, 0.65)}`; } }}
+    onMouseLeave={e => { e.currentTarget.style.background = `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`; e.currentTarget.style.boxShadow = disabled ? 'none' : `0 1px 2px rgba(109,35,35,0.20), 0 6px 16px -6px ${alpha(T.accent, 0.55)}`; }}
   >
     {icon}{label}
   </button>
 );
 
-
-
-
-// One figure in the summary strip: number first, label under it.
-// Trailing head-count shown on each employment-category option. Right-aligned
-// so a long category name truncates instead of pushing the number off-row.
 const CategoryCount = ({ count }) => (
   <Box
     component="span"
@@ -380,8 +500,8 @@ const CategoryCount = ({ count }) => (
       flexShrink: 0,
       minWidth: 22,
       textAlign: 'center',
-      px: 0.6,
-      py: 0.1,
+      px: 0.7,
+      py: 0.15,
       borderRadius: 999,
       fontSize: '0.68rem',
       fontWeight: 800,
@@ -395,12 +515,10 @@ const CategoryCount = ({ count }) => (
   </Box>
 );
 
-
-// ─── Shared dialog header ─────────────────────────────────────────────────────
 const DialogHeader = ({ icon, accentColor, title, chipLabel, onClose }) => (
   <Box sx={{
     position: 'relative',
-    px: 3, py: 2.25,
+    px: 3, py: 2.5,
     bgcolor: '#fff',
     borderBottom: `1px solid ${T.divider}`,
     borderLeft: `5px solid ${accentColor}`,
@@ -409,18 +527,18 @@ const DialogHeader = ({ icon, accentColor, title, chipLabel, onClose }) => (
       size="small"
       onClick={onClose}
       aria-label="Close dialog"
-      sx={{ position: 'absolute', top: 12, right: 12, color: T.muted, '&:hover': { bgcolor: T.accentFaint } }}
+      sx={{ position: 'absolute', top: 14, right: 14, color: T.muted, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}
     >
       <CloseIcon fontSize="small" />
     </IconButton>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, pr: 4 }}>
-      <Avatar variant="rounded" sx={{ bgcolor: T.accentFaint, width: 44, height: 44, borderRadius: R.panel, border: `1px solid ${T.accentBorder}` }}>
+      <Avatar variant="rounded" sx={{ bgcolor: T.accentFaint, width: 46, height: 46, borderRadius: R.panel, border: `1px solid ${T.accentBorder}` }}>
         {icon}
       </Avatar>
       <Box sx={{ minWidth: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.3, flexWrap: 'wrap' }}>
-          <Typography sx={{ fontWeight: 800, fontSize: '1.02rem', color: T.text, lineHeight: 1.25 }}>{title}</Typography>
-          <Chip label={chipLabel} size="small" sx={{ bgcolor: alpha(accentColor, 0.1), color: accentColor, fontWeight: 700, fontSize: '0.66rem', height: 20, borderRadius: '6px' }} />
+          <Typography sx={{ fontWeight: 800, fontSize: '1.05rem', color: T.text, lineHeight: 1.25, letterSpacing: '-0.01em' }}>{title}</Typography>
+          <Chip label={chipLabel} size="small" sx={{ bgcolor: alpha(accentColor, 0.10), color: accentColor, fontWeight: 700, fontSize: '0.66rem', height: 20, borderRadius: '6px' }} />
         </Box>
         <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 500 }}>
           {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
@@ -430,10 +548,9 @@ const DialogHeader = ({ icon, accentColor, title, chipLabel, onClose }) => (
   </Box>
 );
 
-const dialogPaperSx = { borderRadius: '14px', overflow: 'hidden', border: HAIRLINE, bgcolor: '#fff', boxShadow: '0 30px 70px -20px rgba(40,10,10,0.45)' };
+const dialogPaperSx = { borderRadius: '16px', overflow: 'hidden', border: HAIRLINE, bgcolor: '#fff', boxShadow: SHADOW_DIALOG };
 
-// ─── Styled Modal ─────────────────────────────────────────────────────────────
-const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, showCancel = false }) => {
+const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, showCancel = false, confirmLabel }) => {
   const typeConfig = {
     success: { icon: <CheckCircleIcon sx={{ fontSize: 26, color: '#2e7d32' }} />, avatarBg: 'rgba(46,125,50,0.12)', label: 'Success', labelColor: '#2e7d32' },
     warning: { icon: <WarningIcon sx={{ fontSize: 26, color: '#92400e' }} />,      avatarBg: 'rgba(146,64,14,0.12)',  label: 'Warning', labelColor: '#92400e' },
@@ -446,7 +563,7 @@ const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, 
   const isNote = (l) => /^(contact|please|this action|note:|important)/i.test(l);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: dialogPaperSx }}>
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: dialogPaperSx }} BackdropProps={{ sx: { bgcolor: 'rgba(40,10,10,0.42)', backdropFilter: 'blur(2px)' } }}>
       <DialogHeader
         icon={cfg.icon}
         accentColor={cfg.labelColor}
@@ -488,19 +605,16 @@ const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, 
         {showCancel && (
           <RowBtn icon={null} label="Cancel" color={T.muted} hoverBg="rgba(0,0,0,0.05)" onClick={onClose} />
         )}
-        <PrimaryBtn label={showCancel ? 'Confirm' : 'OK'} onClick={onConfirm || onClose} />
+        <PrimaryBtn label={confirmLabel || (showCancel ? 'Confirm' : 'OK')} onClick={onConfirm || onClose} />
       </Box>
     </Dialog>
   );
 };
 
-// ─── Payroll Confirmation Dialog ──────────────────────────────────────────────
 const PayrollConfirmDialog = ({
   open, onClose, onConfirm, title, subtitle, recordCount, recordLabel, isSubmitting,
-  /** Records that will NOT be submitted (other payroll type / no category). */
   excludedCount = 0,
   excludedNote = '',
-  /** Categories still being checked — counts are not final yet. */
   checking = false,
 }) => {
   const nothingToSubmit = !checking && recordCount === 0;
@@ -508,7 +622,7 @@ const PayrollConfirmDialog = ({
   useEffect(() => { if (!open) setChecked(false); }, [open]);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: dialogPaperSx }}>
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: dialogPaperSx }} BackdropProps={{ sx: { bgcolor: 'rgba(40,10,10,0.42)', backdropFilter: 'blur(2px)' } }}>
       <DialogHeader
         icon={<Assignment sx={{ fontSize: 22, color: T.accent }} />}
         accentColor={T.accent}
@@ -521,8 +635,8 @@ const PayrollConfirmDialog = ({
           {subtitle || 'The following records are pending submission. Verify all entries are accurate before proceeding.'}
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2, px: 1.75, py: 1.25, borderRadius: R.panel, bgcolor: T.page, border: `1px solid ${T.accentBorder}` }}>
-          <Box sx={{ width: 34, height: 34, borderRadius: R.control, flexShrink: 0, bgcolor: alpha(T.accent, 0.1), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Assignment sx={{ fontSize: 17, color: T.accent }} />
+          <Box sx={{ width: 36, height: 36, borderRadius: R.control, flexShrink: 0, bgcolor: alpha(T.accent, 0.1), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Assignment sx={{ fontSize: 18, color: T.accent }} />
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography sx={{ fontSize: '0.72rem', fontWeight: 600, color: T.muted, lineHeight: 1.3 }}>Records for submission</Typography>
@@ -549,10 +663,11 @@ const PayrollConfirmDialog = ({
           onClick={() => setChecked(p => !p)}
           sx={{
             p: 2, borderRadius: R.panel, cursor: 'pointer',
-            border: `2px solid ${checked ? T.accent : T.accentBorder}`,
+            border: `1.5px solid ${checked ? T.accent : T.accentBorder}`,
             bgcolor: checked ? T.accentFaint : '#fff',
             display: 'flex', alignItems: 'flex-start', gap: 1,
             transition: 'all 0.18s ease',
+            '&:hover': { borderColor: checked ? T.accent : 'rgba(109,35,35,0.28)' },
           }}
         >
           <Checkbox
@@ -579,16 +694,17 @@ const PayrollConfirmDialog = ({
           disabled={!checked || isSubmitting || checking || nothingToSubmit}
           onClick={() => { onClose(); onConfirm(); }}
           style={{
-            background: !checked || isSubmitting || checking || nothingToSubmit ? alpha(T.accent, 0.3) : T.accent,
+            background: !checked || isSubmitting || checking || nothingToSubmit ? alpha(T.accent, 0.3) : `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
             color: '#fff', border: 'none', borderRadius: '8px',
             padding: '9px 24px', fontWeight: 700, fontSize: '0.8rem',
             fontFamily: 'inherit',
             cursor: !checked || isSubmitting || checking || nothingToSubmit ? 'not-allowed' : 'pointer',
-            transition: 'background 0.15s',
+            transition: 'box-shadow 0.18s ease, background 0.18s ease',
             display: 'flex', alignItems: 'center', gap: '6px',
+            boxShadow: !checked || isSubmitting || checking || nothingToSubmit ? 'none' : `0 1px 2px rgba(109,35,35,0.20), 0 6px 16px -6px ${alpha(T.accent, 0.55)}`,
           }}
-          onMouseEnter={e => { if (checked && !isSubmitting && !checking && !nothingToSubmit) e.currentTarget.style.background = T.accentDark; }}
-          onMouseLeave={e => { if (checked && !isSubmitting && !checking && !nothingToSubmit) e.currentTarget.style.background = T.accent; }}
+          onMouseEnter={e => { if (checked && !isSubmitting && !checking && !nothingToSubmit) { e.currentTarget.style.background = `linear-gradient(180deg, ${T.accentDark} 0%, #4a1717 100%)`; e.currentTarget.style.boxShadow = `0 2px 4px rgba(109,35,35,0.24), 0 10px 22px -6px ${alpha(T.accent, 0.65)}`; } }}
+          onMouseLeave={e => { if (checked && !isSubmitting && !checking && !nothingToSubmit) { e.currentTarget.style.background = `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`; e.currentTarget.style.boxShadow = `0 1px 2px rgba(109,35,35,0.20), 0 6px 16px -6px ${alpha(T.accent, 0.55)}`; } }}
         >
           {isSubmitting ? <><CircularProgress size={12} sx={{ color: '#fff' }} /> Submitting…</> : 'Submit'}
         </button>
@@ -597,11 +713,137 @@ const PayrollConfirmDialog = ({
   );
 };
 
-// ─── Column group definitions ─────────────────────────────────────────────────
-// ORDER MATTERS for UX: Core → Overall → Absence are placed first so the most
-// important columns are immediately visible without horizontal scrolling.
-// The detail groups (Morning, Afternoon, etc.) are hidden by default and
-// sit to the right — users turn them on from the column chips when needed.
+const EDIT_REMARKS_MAX = 1000;
+const REMARK_PRESETS = ['DTR correction', 'Approved leave', 'Encoding error', 'Schedule change'];
+
+// Asked on every manual Save — the reason is stored on the record and in the audit log.
+const EditRemarksDialog = ({ open, onClose, onConfirm, record, saving = false }) => {
+  const [text, setText] = useState('');
+  useEffect(() => { if (open) setText(''); }, [open]);
+  const trimmed = text.trim();
+  const canSave = Boolean(trimmed) && !saving;
+  const close = saving ? undefined : onClose;
+
+  const name = record?._fullName || (record?.personID ? `#${record.personID}` : 'this employee');
+  const period = record?.startDate && record?.endDate
+    ? `${shortDateLabel(record.startDate)} – ${shortDateLabel(record.endDate)}`
+    : '';
+
+  const addPreset = (p) => setText((cur) => {
+    const base = cur.trim();
+    if (!base) return p;
+    if (base.toLowerCase().includes(p.toLowerCase())) return cur;
+    return `${base} · ${p}`.slice(0, EDIT_REMARKS_MAX);
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      fullWidth
+      PaperProps={{ sx: { ...dialogPaperSx, maxWidth: 460 } }}
+      BackdropProps={{ sx: { bgcolor: 'rgba(40,10,10,0.42)', backdropFilter: 'blur(2px)' } }}
+    >
+      {/* Header */}
+      <Box sx={{ px: 2.5, pt: 2.25, pb: 1.75, display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
+        <Box sx={{ width: 36, height: 36, borderRadius: R.control, flexShrink: 0, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <EditIcon sx={{ fontSize: 18, color: T.accent }} />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: '0.98rem', fontWeight: 800, color: T.text, lineHeight: 1.3 }}>
+            Add a remark
+          </Typography>
+          <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 500 }}>
+            Required before saving changes to this summary
+          </Typography>
+        </Box>
+        <IconButton size="small" onClick={close} disabled={saving} aria-label="Close" sx={{ mt: -0.5, mr: -0.75, color: T.muted, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}>
+          <CloseIcon sx={{ fontSize: 18 }} />
+        </IconButton>
+      </Box>
+
+      <Box sx={{ px: 2.5, pb: 2 }}>
+        {/* Record being edited */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1.1, mb: 2, borderRadius: R.panel, bgcolor: T.page, border: `1px solid ${T.divider}` }}>
+          <Avatar sx={{ width: 30, height: 30, fontSize: '0.68rem', fontWeight: 800, bgcolor: '#fff', color: T.accent, border: `1px solid ${T.accentBorder}` }}>
+            {getInitials(name)}
+          </Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography noWrap sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.text, lineHeight: 1.3 }}>{name}</Typography>
+            <Typography noWrap sx={{ fontSize: '0.7rem', color: T.muted, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+              {[record?.personID ? `#${record.personID}` : null, period || null].filter(Boolean).join(' · ')}
+            </Typography>
+          </Box>
+        </Box>
+
+        {/* Quick picks */}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mb: 1.25 }}>
+          {REMARK_PRESETS.map((p) => (
+            <Chip
+              key={p}
+              label={p}
+              size="small"
+              onClick={() => addPreset(p)}
+              disabled={saving}
+              sx={{
+                height: 24, fontSize: '0.7rem', fontWeight: 600, borderRadius: '7px',
+                color: T.accent, bgcolor: '#fff', border: `1px solid ${T.accentBorder}`,
+                '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
+              }}
+            />
+          ))}
+        </Box>
+
+        <TextField
+          autoFocus
+          fullWidth
+          multiline
+          minRows={3}
+          maxRows={8}
+          value={text}
+          disabled={saving}
+          onChange={(e) => setText(e.target.value.slice(0, EDIT_REMARKS_MAX))}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSave) onConfirm(trimmed); }}
+          placeholder="Why are you changing this summary?"
+          inputProps={{ 'aria-label': 'Remarks' }}
+          sx={{
+            '& .MuiOutlinedInput-root': {
+              borderRadius: R.control, fontSize: '0.84rem', bgcolor: '#fff', alignItems: 'flex-start',
+              '& fieldset': { borderColor: T.accentBorder },
+              '&:hover fieldset': { borderColor: 'rgba(109,35,35,0.28)' },
+              '&.Mui-focused fieldset': { borderColor: T.accent, borderWidth: '1.5px', boxShadow: '0 0 0 3px rgba(109,35,35,0.08)' },
+            },
+          }}
+        />
+        <Typography sx={{ fontSize: '0.66rem', color: T.faint, textAlign: 'right', mt: 0.5, fontVariantNumeric: 'tabular-nums' }}>
+          {text.length}/{EDIT_REMARKS_MAX}
+        </Typography>
+      </Box>
+
+      <Box sx={{ px: 2.5, py: 1.5, display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1, borderTop: `1px solid ${T.divider}`, bgcolor: T.page }}>
+        <Button
+          size="small"
+          onClick={close}
+          disabled={saving}
+          sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', color: T.muted, borderRadius: '8px', px: 1.5, '&:hover': { bgcolor: 'rgba(0,0,0,0.05)' } }}
+        >
+          Cancel
+        </Button>
+        <Button
+          variant="contained"
+          size="small"
+          disabled={!canSave}
+          onClick={() => onConfirm(trimmed)}
+          startIcon={saving ? <CircularProgress size={13} sx={{ color: '#fff' }} /> : <SaveIcon sx={{ fontSize: '15px !important' }} />}
+          sx={containedBtnSx}
+        >
+          {saving ? 'Saving…' : 'Save changes'}
+        </Button>
+      </Box>
+    </Dialog>
+  );
+};
+
 const COLUMN_GROUPS = [
   {
     key: 'core',
@@ -609,14 +851,10 @@ const COLUMN_GROUPS = [
     alwaysVisible: true,
     headerBg: T.accentDark,
     columns: [
-      { label: 'Employee',      key: '_fullName' },
-      { label: 'Department',   key: 'code' },
-      { label: 'Employee No.', key: 'personID' },
-      { label: 'Start Date',   key: 'startDate' },
-      { label: 'End Date',     key: 'endDate' },
+      { label: 'Employee', key: '_fullName' },
+      { label: 'Date',     key: '_period' },
     ],
   },
-  // ── Key summary columns — always visible, no scrolling needed ──────────────
   {
     key: 'overall',
     label: 'Totals',
@@ -636,7 +874,6 @@ const COLUMN_GROUPS = [
       { label: 'Days Absent',    key: '_absentTotalDays', group: 'absent' },
     ],
   },
-  // ── Detail groups — hidden by default, toggle on demand ────────────────────
   {
     key: 'morning',
     label: 'Morning',
@@ -682,9 +919,18 @@ const COLUMN_GROUPS = [
       { label: 'Overtime Tardiness', key: 'totalRenderedOvertimeTardiness', group: 'tardiness' },
     ],
   },
+  {
+    // Always last, right before Actions
+    key: 'remarks',
+    label: 'Remarks',
+    alwaysVisible: true,
+    headerBg: T.accentDark,
+    columns: [
+      { label: 'Remarks', key: '_remarks' },
+    ],
+  },
 ];
 
-// ─── Main Component ────────────────────────────────────────────────────────────
 const OverallAttendance = () => {
   const { settings } = useSystemSettings();
   const saveButtonStyles = useCRUDButtonStyles('save');
@@ -696,7 +942,6 @@ const OverallAttendance = () => {
 
   const [showJOConfirm, setShowJOConfirm] = useState(false);
 
-  // Access control
   const { hasAccess, loading: accessLoading, error: accessError } = usePageAccess('attendance-summary');
 
   useEffect(() => {
@@ -705,15 +950,15 @@ const OverallAttendance = () => {
     }
   }, [hasAccess, accessLoading, accessError]);
 
-  // State
   const [employeeNumber, setEmployeeNumber] = useState('');
+  // Text shown in the employee search box, and the employee picked from it (if any).
+  const [employeeFieldText, setEmployeeFieldText] = useState('');
+  const [pickedEmployee, setPickedEmployee] = useState(null);
   const [startDate, setStartDate]           = useState('');
   const [endDate, setEndDate]               = useState('');
   const [attendanceData, setAttendanceData] = useState([]);
   const [editRecord, setEditRecord]         = useState(null);
   const [isSubmittingJO, setIsSubmittingJO] = useState(false);
-  // Loaded records split by payroll type (Job Order / Regular / no category) — known
-  // before either payroll button is used, so each button only sends its own employees.
   const [payrollEligibility, setPayrollEligibility] = useState({
     loading: false, jobOrder: [], regular: [], missingCategory: [], categoryByEmployee: new Map(),
   });
@@ -726,40 +971,21 @@ const OverallAttendance = () => {
   const [successAction, setSuccessAction]         = useState('send');
   const resultsRef = useRef(null);
 
-  // ── Results-level search (client-side over the fetched period) ────────────
-  // Lets one bulk fetch cover a whole month, then narrow by name / number
-  // without another round trip.
   const [resultQuery, setResultQuery] = useState('');
+  // 'employees' = everyone except Job Order; 'jobOrder' = Job Order only
+  const [summaryTab, setSummaryTab] = useState('employees');
+  // Record ids checked for payroll; empty = send every loaded record
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(50);
 
-  // ── Department scope (server-side query dimension) ───────────────────────
-  // Blank = every department. When set, the bulk endpoint only returns records
-  // for that department, so "show me everyone in this department" is one click
-  // instead of searching employee by employee.
   const [department, setDepartment] = useState('');
 
-  // ── Employment category scope ───────────────────────────────────────────
-  // Holds a CAT_TOKEN: a whole module bucket ("M:…"), the unclassified bucket
-  // ("U"), or one specific employment category ("C:<categoryLabel>").
-  // Blank = everyone. Applied client-side because the module bucket is derived
-  // by resolveAttendanceModuleFromEmployment — duplicating that mapping in SQL
-  // would create a second source of truth to keep in sync.
   const [employmentCategory, setEmploymentCategory] = useState('');
-  // The label is stored alongside the token on purpose. Deriving it from the
-  // current option list meant that whenever the selected option disappeared
-  // (roster month changed, department narrowed, records refetched) the lookup
-  // returned '' and the picker rendered the raw internal token — "C:Academic |
-  // 40 Hours" — while the scope readout silently dropped the category even
-  // though the table was still filtered by it.
   const [employmentCategoryLabel, setEmploymentCategoryLabel] = useState('');
 
-  // employeeNumber → { categoryLabel, module }. Fetched once (categories don't
-  // vary by period) and shared by the roster and the results table.
   const [catByEmp, setCatByEmp] = useState({});
 
-  // ── Employee roster (slide-over drawer) ───────────────────────────────
-  // Same roster as the computation modules, minus the per-module employment
-  // filter: Attendance Summary covers every module at once, so the list shows
-  // everyone the user can see and flags who has no saved summary for the month.
   const nowForRoster = new Date();
   const [rosterOpen, setRosterOpen] = useState(false);
   const [rosterYear, setRosterYear] = useState(nowForRoster.getFullYear());
@@ -769,12 +995,10 @@ const OverallAttendance = () => {
   const [rosterError, setRosterError] = useState('');
   const [rosterQuery, setRosterQuery] = useState('');
   const [rosterFilter, setRosterFilter] = useState('all');
-  // 'Active' (default) shows only active employees; 'all' lists everyone, active first.
   const [rosterStatus, setRosterStatus] = useState('Active');
   const [rosterDepartment, setRosterDepartment] = useState('');
   const rosterReqRef = useRef(0);
 
-  // ── Column group visibility ───────────────────────────────────────────────
   const [collapsedGroups, setCollapsedGroups] = useState(
     new Set(['morning', 'afternoon', 'honorarium', 'serviceCredit', 'overtime'])
   );
@@ -786,15 +1010,14 @@ const OverallAttendance = () => {
       return next;
     });
 
-  // Month picker state
   const currentYear = new Date().getFullYear();
   const [selectedMonth, setSelectedMonth] = useState(null);
   const [selectedYear, setSelectedYear]   = useState(currentYear);
   const yearOptions = Array.from({ length: 11 }, (_, i) => currentYear - 5 + i);
 
-  const [modal, setModal] = useState({ open: false, title: '', message: '', type: 'info', onConfirm: null, showCancel: false });
-  const showModal = (title, message, type = 'info', onConfirm = null, showCancel = false) =>
-    setModal({ open: true, title, message, type, onConfirm, showCancel });
+  const [modal, setModal] = useState({ open: false, title: '', message: '', type: 'info', onConfirm: null, showCancel: false, confirmLabel: '' });
+  const showModal = (title, message, type = 'info', onConfirm = null, showCancel = false, confirmLabel = '') =>
+    setModal({ open: true, title, message, type, onConfirm, showCancel, confirmLabel });
   const closeModal = () => setModal(p => ({ ...p, open: false }));
 
   useEffect(() => { if (!accessLoading) setPageLoading(false); }, [accessLoading]);
@@ -804,12 +1027,6 @@ const OverallAttendance = () => {
     return { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } };
   };
 
-  // ── Roster fetch ───────────────────────────────────────────────────────
-  // Two parallel calls: the roster itself (month-coverage, already scoped to
-  // admins + the supervisor's own departments) and person_table to backfill
-  // names that the coverage LEFT JOIN leaves empty. A third batched call then
-  // marks who already has a saved summary for the month, so "Not yet" is a
-  // real answer to "whose records am I still missing?".
   const fetchRoster = useCallback(async () => {
     const reqId = ++rosterReqRef.current;
     setRosterLoading(true);
@@ -834,9 +1051,6 @@ const OverallAttendance = () => {
         ? coverageRes.data.employees
         : [];
 
-      // employeeNumber → name. month-coverage builds fullName from a LEFT JOIN
-      // on person_table, so it comes back blank whenever that join misses; this
-      // is the same table the DTR hub reads, so it covers those cases.
       const nameByEmp = {};
       const personList = Array.isArray(personRes.data)
         ? personRes.data
@@ -850,7 +1064,6 @@ const OverallAttendance = () => {
         if (name) nameByEmp[num] = name;
       });
 
-      // Who already has a summary row for this exact month?
       let savedSet = new Set();
       if (employees.length > 0) {
         try {
@@ -865,9 +1078,14 @@ const OverallAttendance = () => {
           );
           if (reqId !== rosterReqRef.current) return;
           const meta = savedRes.data?.metaByEmployee || {};
-          savedSet = new Set(Object.keys(meta).map((k) => String(k).trim()));
+          // Only rows saved with "Save to Summary" count — searching a module alone
+          // writes a daily late/undertime row with no totals (summarySaved: false).
+          savedSet = new Set(
+            Object.entries(meta)
+              .filter(([, m]) => m?.summarySaved !== false)
+              .map(([k]) => String(k).trim()),
+          );
         } catch {
-          // Status is a nicety — a failure here must not blank the roster.
           if (reqId !== rosterReqRef.current) return;
         }
       }
@@ -877,8 +1095,6 @@ const OverallAttendance = () => {
           const key = String(e.employeeNumber).trim();
           return {
             employeeNumber: e.employeeNumber,
-            // Prefer the coverage name, fall back to person_table. Last resort
-            // is the number, so a row is never blank.
             fullName:
               String(e.fullName || '').trim() ||
               nameByEmp[key] ||
@@ -905,10 +1121,6 @@ const OverallAttendance = () => {
     fetchRoster();
   }, [fetchRoster, accessLoading, hasAccess]);
 
-  // ── Employment category lookup (once) ─────────────────────────────────
-  // Categories are per-employee master data, not period data, so this never
-  // needs to refetch. Failure is non-fatal: the picker simply offers only the
-  // module buckets it can still derive.
   useEffect(() => {
     if (accessLoading || hasAccess !== true) return;
     let cancelled = false;
@@ -924,6 +1136,7 @@ const OverallAttendance = () => {
           const label = String(c?.categoryLabel || '').trim();
           map[num] = {
             categoryLabel: label && label !== 'Unassigned' ? label : '',
+            isJobOrder: isJobOrderEmploymentCategory(c),
             module: resolveAttendanceModuleFromEmployment({
               parentGroup: c?.parentGroup,
               typeName: c?.typeName,
@@ -941,9 +1154,6 @@ const OverallAttendance = () => {
     return () => { cancelled = true; };
   }, [accessLoading, hasAccess]);
 
-  // Month nav keeps year+month together — stepping back from January has to
-  // roll into the previous year, which a pair of independent setters would get
-  // wrong. Derive both from one Date instead.
   const shiftRosterMonth = useCallback((delta) => {
     const next = new Date(rosterYear, rosterMonth - 1 + delta, 1);
     setRosterYear(next.getFullYear());
@@ -955,25 +1165,11 @@ const OverallAttendance = () => {
     [rosterRows],
   );
 
-  // employeeNumber → employment category metadata, tolerant of a missing entry.
   const categoryFor = useCallback(
     (empNum) => catByEmp[String(empNum ?? '').trim()] || null,
     [catByEmp],
   );
 
-  // Picker options, grouped by attendance module with the individual
-  // employment categories nested underneath.
-  //
-  // Two fixes over the previous version:
-  //  1. The pool is the roster UNION the records actually loaded, mirroring how
-  //     departmentOptions already works. Reading the roster alone left the
-  //     picker permanently disabled whenever month-coverage returned nothing,
-  //     even with plenty of records on screen.
-  //  2. Counts honour the selected department, so the numbers predict what a
-  //     fetch will actually return instead of describing the whole workforce.
-  // Employees with no resolvable module (and no category row at all) land in
-  // the "Other / Unclassified" bucket, so the counts still reconcile with the
-  // number of employees behind them.
   const categoryGroups = useMemo(() => {
     const pool = new Map();
     const add = (num, departmentLabel) => {
@@ -1021,7 +1217,6 @@ const OverallAttendance = () => {
     });
   }, [catByEmp, rosterRows, attendanceData, department]);
 
-  /** Does one loaded record fall inside the selected category scope? */
   const matchesEmploymentCategory = useCallback((row) => {
     if (!employmentCategory) return true;
     const c = categoryFor(row.personID || row.employeeNumber);
@@ -1036,7 +1231,6 @@ const OverallAttendance = () => {
     return true;
   }, [employmentCategory, categoryFor]);
 
-  /** Human label for a category token, or '' when it is no longer an option. */
   const findCategoryLabel = useCallback((token) => {
     if (!token) return '';
     for (const g of categoryGroups) {
@@ -1047,21 +1241,12 @@ const OverallAttendance = () => {
     return '';
   }, [categoryGroups]);
 
-  /**
-   * Set the category scope, capturing the label at pick time. The stored label
-   * is what the field and the scope readout render, so neither can fall back to
-   * the raw internal token.
-   */
   const handleCategoryChange = useCallback((token) => {
     setEmploymentCategory(token);
     setEmploymentCategoryLabel(findCategoryLabel(token));
     setResultQuery('');
   }, [findCategoryLabel]);
 
-  // A category picked under one scope can vanish when the scope changes (e.g.
-  // "Faculty · 30 hrs" has no one in the newly selected department). Left in
-  // place it would filter the table down to nothing with no obvious way back,
-  // so drop the selection once it is no longer a valid option.
   useEffect(() => {
     if (!employmentCategory) return;
     if (categoryGroups.length === 0) return;
@@ -1071,7 +1256,6 @@ const OverallAttendance = () => {
     setResultQuery('');
   }, [categoryGroups, employmentCategory, findCategoryLabel]);
 
-  // Employees in the chosen status scope; with "Everyone", active employees come first.
   const scopedRosterRows = useMemo(() => {
     if (rosterStatus === 'Active') return rosterRows.filter((r) => r.status === 'Active');
     const rank = (r) => (r.status === 'Active' ? 0 : r.status === 'Inactive' ? 2 : 1);
@@ -1101,13 +1285,14 @@ const OverallAttendance = () => {
     allCount: rosterRows.length,
   }), [scopedRosterRows, rosterRows]);
 
-  /** Load a roster employee into the module, switching the period to that month. */
   const selectRosterEmployee = useCallback((row) => {
     const num = String(row.employeeNumber || '').trim();
     if (!num) return;
     const year = rosterYear;
     const month = rosterMonth;
     setEmployeeNumber(num);
+    setEmployeeFieldText(num);
+    setPickedEmployee(null);
     setStartDate(`${year}-${pad2(month)}-01`);
     setEndDate(`${year}-${pad2(month)}-${pad2(new Date(year, month, 0).getDate())}`);
     setSelectedYear(year);
@@ -1115,7 +1300,6 @@ const OverallAttendance = () => {
     setResultQuery('');
   }, [rosterYear, rosterMonth]);
 
-  // Restore inputs from workflow / Earnings navigation only (not logged-in user localStorage).
   useEffect(() => {
     const st = location.state;
     const inWorkflow =
@@ -1128,19 +1312,17 @@ const OverallAttendance = () => {
     if (!en) return;
 
     setEmployeeNumber(en);
+    setEmployeeFieldText(en);
+    setPickedEmployee(null);
     if (st.startDate) setStartDate(String(st.startDate).slice(0, 10));
     if (st.endDate) setEndDate(String(st.endDate).slice(0, 10));
     if (st.selectedYear != null) setSelectedYear(Number(st.selectedYear));
     if (st.selectedMonth != null) {
       const m = Number(st.selectedMonth);
-      // Earnings uses 1–12; Attendance Summary month picker uses 0–11
       setSelectedMonth(m >= 1 && m <= 12 ? m - 1 : m);
     }
   }, [location.key]);
 
-  // ── Month picker ──────────────────────────────────────────────────────────
-  // `year` defaults to the selected year; the stepper passes an explicit year so
-  // stepping across December/January lands in the right one.
   const handleMonthClick = (monthIndex, year = selectedYear) => {
     const start = new Date(Date.UTC(year, monthIndex, 1));
     const end   = new Date(Date.UTC(year, monthIndex + 1, 0));
@@ -1149,13 +1331,6 @@ const OverallAttendance = () => {
     setSelectedMonth(monthIndex);
   };
 
-  // ── Fetch ─────────────────────────────────────────────────────────────────
-  /**
-   * Normalizes one `overall_attendance_record` row into the shape the table
-   * renders: absent/half-day bucket strings (time + day count + date list) and a
-   * resolved Late Total. Shared by the single-employee and bulk endpoints so
-   * both views render identically.
-   */
   const mapSummaryRow = (r) => {
     const aDays  = r?.absentDays;
     const hDays  = r?.halfDays;
@@ -1186,22 +1361,17 @@ const OverallAttendance = () => {
     if (r?.lateTotalTime != null && String(r.lateTotalTime).trim() !== '') {
       lateTotalResolved = String(r.lateTotalTime).trim();
     } else {
-      // Do not fall back to overall tardiness (that includes absent + half day)
       lateTotalResolved = '';
     }
 
     const personID = String(r?.personID ?? r?.employeeNumber ?? '').trim();
     const name = rosterDisplayName(r);
-    // Prefer the human-readable department name so the picker, the toolbar and
-    // the roster all speak the same language; fall back to the code.
     const deptLabel = String(r?.departmentName ?? '').trim() || String(r?.code ?? '').trim();
 
     return {
       ...r,
       personID,
       employeeNumber: r?.employeeNumber ?? personID,
-      // Composed client-side so the table can show a real name. Falls back to
-      // the number so a row is never blank.
       _fullName: name || (personID ? `#${personID}` : ''),
       _department: deptLabel,
       _absentTotalDays: absentDisplay ?? null,
@@ -1210,15 +1380,14 @@ const OverallAttendance = () => {
     };
   };
 
-  const fetchAttendanceData = async () => {
+  // `audit: true` only for the Search / Reload buttons — refreshes after a save,
+  // delete or live update are not something the user viewed on purpose.
+  const fetchAttendanceData = async ({ audit = false } = {}) => {
     if (fetchInFlightRef.current) return;
     if (!startDate || !endDate) return;
     fetchInFlightRef.current = true;
     setLoading(true);
     try {
-      // Employee number is optional: blank means "every employee whose summary
-      // overlaps this period", which is the bulk endpoint. With a number we
-      // keep the original single-employee request for exact parity.
       const person = String(employeeNumber || '').trim();
       const dept = String(department || '').trim();
       const response = await axios.get(
@@ -1228,7 +1397,6 @@ const OverallAttendance = () => {
         {
           params: {
             personID: person || undefined,
-            // Department only applies to the bulk (all-employees) view.
             department: !person && dept ? dept : undefined,
             startDate,
             endDate,
@@ -1239,9 +1407,23 @@ const OverallAttendance = () => {
       if (response.status === 200) {
         const overallRows = response.data.data;
 
-        setAttendanceData(
-          (Array.isArray(overallRows) ? overallRows : []).map(mapSummaryRow),
-        );
+        // Searching a computation module writes a daily late/undertime row (for the
+        // DTR) with no totals. Only rows saved with "Save to Summary" belong here.
+        const savedRows = (Array.isArray(overallRows) ? overallRows : []).filter(isSavedSummaryRow);
+        setAttendanceData(savedRows.map(mapSummaryRow));
+        if (audit) {
+          logAttendanceModuleAction({
+            module: 'Attendance Summary',
+            auditButton: 'Viewed attendance summaries',
+            auditEvent: 'summary_view',
+            targetEmployeeNumber: person || '#all-users',
+            targetEmployeeName: person ? null : dept ? `Department: ${dept}` : 'All employees',
+            periodStart: startDate,
+            periodEnd: endDate,
+            recordsCount: savedRows.length,
+            changesSummary: !person && dept ? dept : null,
+          });
+        }
         setTimeout(() => {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 150);
@@ -1263,6 +1445,8 @@ const OverallAttendance = () => {
   const handleWorkflowHydrate = useCallback((payload) => {
     const en = String(payload.employeeNumber || '').trim();
     setEmployeeNumber(en);
+    setEmployeeFieldText(en);
+    setPickedEmployee(null);
     setStartDate(payload.startDate);
     setEndDate(payload.endDate);
     if (payload.selectedYear != null) setSelectedYear(payload.selectedYear);
@@ -1293,9 +1477,6 @@ const OverallAttendance = () => {
     debounceMs: 500,
   });
 
-  // ── Results filtering (client-side over the fetched period) ─────────────
-  // The bulk endpoint already narrowed the set by department, so the only
-  // remaining client-side filter is the free-text search.
   const resultDepartments = useMemo(
     () =>
       [
@@ -1309,9 +1490,12 @@ const OverallAttendance = () => {
     [attendanceData],
   );
 
-  const filteredAttendanceData = useMemo(() => {
-    // Department is already applied server-side; the category scope and the
-    // free-text search are applied here.
+  const isJobOrderRecord = useCallback(
+    (r) => Boolean(categoryFor(r.personID || r.employeeNumber)?.isJobOrder),
+    [categoryFor],
+  );
+
+  const matchedAttendanceData = useMemo(() => {
     const scoped = employmentCategory
       ? attendanceData.filter(matchesEmploymentCategory)
       : attendanceData;
@@ -1330,10 +1514,32 @@ const OverallAttendance = () => {
     );
   }, [attendanceData, resultQuery, employmentCategory, matchesEmploymentCategory, categoryFor]);
 
-  // Options for the department picker: what the roster can see (always scoped
-  // to the user's own departments) unioned with whatever the loaded records
-  // show, so the picker still works if the roster is empty or on a different
-  // month than the selected period.
+  const tabCounts = useMemo(() => {
+    const jobOrder = matchedAttendanceData.filter(isJobOrderRecord).length;
+    return { jobOrder, employees: matchedAttendanceData.length - jobOrder };
+  }, [matchedAttendanceData, isJobOrderRecord]);
+
+  const inSummaryTab = useCallback(
+    (r) => (summaryTab === 'jobOrder') === isJobOrderRecord(r),
+    [summaryTab, isJobOrderRecord],
+  );
+
+  const tabAttendanceData = useMemo(
+    () => attendanceData.filter(inSummaryTab),
+    [attendanceData, inSummaryTab],
+  );
+
+  const filteredAttendanceData = useMemo(
+    () => matchedAttendanceData.filter(inSummaryTab),
+    [matchedAttendanceData, inSummaryTab],
+  );
+
+  // Never leave the user on an empty tab when the other one has rows.
+  useEffect(() => {
+    const other = summaryTab === 'jobOrder' ? 'employees' : 'jobOrder';
+    if (tabCounts[summaryTab] === 0 && tabCounts[other] > 0) setSummaryTab(other);
+  }, [tabCounts, summaryTab]);
+
   const departmentOptions = useMemo(() => {
     const set = new Set();
     rosterDepartments.forEach(d => { if (d) set.add(String(d)); });
@@ -1341,9 +1547,6 @@ const OverallAttendance = () => {
     return [...set].sort((a, b) => a.localeCompare(b));
   }, [rosterDepartments, resultDepartments]);
 
-  // Headline numbers for the summary strip. Employees are distinct people (one
-  // employee can have more than one summary row per period); the other three
-  // count records that actually carry late time, absences, or half days.
   const resultStats = useMemo(() => ({
     records: attendanceData.length,
     employees: new Set(
@@ -1352,14 +1555,56 @@ const OverallAttendance = () => {
         .filter(Boolean),
     ).size,
     departments: resultDepartments.length,
-    late: attendanceData.filter((r) => hasNonZeroTime(r._lateTotal)).length,
-    absent: attendanceData.filter((r) => Number(r.absentDays) > 0).length,
-    halfDay: attendanceData.filter((r) => Number(r.halfDays) > 0).length,
-  }), [attendanceData, resultDepartments]);
+    late: tabAttendanceData.filter((r) => hasNonZeroTime(r._lateTotal)).length,
+    absent: tabAttendanceData.filter((r) => Number(r.absentDays) > 0).length,
+    halfDay: tabAttendanceData.filter((r) => Number(r.halfDays) > 0).length,
+  }), [attendanceData, tabAttendanceData, resultDepartments]);
 
-  // ── Payroll eligibility (Job Order vs Regular) ─────────────────────────────
-  // Classified as soon as records load, so the buttons and the confirm dialog show
-  // the real counts before anything is clicked.
+  // A new fetch replaces the rows, so old checks no longer apply.
+  useEffect(() => { setSelectedIds(new Set()); }, [attendanceData]);
+
+  const toggleSelected = useCallback((id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // Only one page of rows is rendered at a time.
+  const tablePageCount = Math.max(1, Math.ceil(filteredAttendanceData.length / tablePageSize));
+  const safeTablePage = Math.min(tablePage, tablePageCount);
+  const tablePageStart = (safeTablePage - 1) * tablePageSize;
+  const pagedAttendanceData = useMemo(
+    () => filteredAttendanceData.slice(tablePageStart, tablePageStart + tablePageSize),
+    [filteredAttendanceData, tablePageStart, tablePageSize],
+  );
+  useEffect(() => {
+    setTablePage(1);
+  }, [summaryTab, resultQuery, employmentCategory, startDate, endDate, tablePageSize]);
+
+  const visibleSelectedCount = useMemo(
+    () => pagedAttendanceData.filter((r) => selectedIds.has(r.id)).length,
+    [pagedAttendanceData, selectedIds],
+  );
+
+  const toggleSelectAllVisible = useCallback(() => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allOn = pagedAttendanceData.length > 0 && pagedAttendanceData.every((r) => next.has(r.id));
+      pagedAttendanceData.forEach((r) => (allOn ? next.delete(r.id) : next.add(r.id)));
+      return next;
+    });
+  }, [pagedAttendanceData]);
+
+  // Each tab sends its own records: the checked ones in that tab, or the whole tab.
+  const tabSelectedRecords = useMemo(
+    () => tabAttendanceData.filter((r) => selectedIds.has(r.id)),
+    [tabAttendanceData, selectedIds],
+  );
+  const payrollRecords = tabSelectedRecords.length ? tabSelectedRecords : tabAttendanceData;
+  const isJOTab = summaryTab === 'jobOrder';
+
   const eligibilityRunRef = useRef(0);
   useEffect(() => {
     const runId = ++eligibilityRunRef.current;
@@ -1378,35 +1623,85 @@ const OverallAttendance = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attendanceData]);
 
-  /** "• Employee 2013…: reason" lines for the excluded employees of one payroll type. */
+  // Same split, narrowed to what the active tab would send.
+  const selectedEligibility = useMemo(() => {
+    const sending = new Set(payrollRecords);
+    const keep = (r) => sending.has(r);
+    return {
+      ...payrollEligibility,
+      jobOrder: payrollEligibility.jobOrder.filter(keep),
+      regular: payrollEligibility.regular.filter(keep),
+      missingCategory: payrollEligibility.missingCategory.filter(keep),
+    };
+  }, [payrollEligibility, payrollRecords]);
+
   const describeExcluded = (records, reasonFor) =>
     records.map((r) => `• Employee ${recordEmployeeNumber(r)}: ${reasonFor(r)}`).join('\n');
   const categoryOf = (record, categoryByEmployee) =>
     payrollCategoryLabel(categoryByEmployee.get(recordEmployeeNumber(record)));
 
-  // ── CRUD ──────────────────────────────────────────────────────────────────
-  const updateRecord = async () => {
+  // Save asks for remarks first; the PUT only runs once a reason is given.
+  const [remarksOpen, setRemarksOpen] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const requestSaveRecord = () => {
     if (!editRecord || !editRecord.totalRenderedTimeMorning) return;
+    setRemarksOpen(true);
+  };
+
+  const updateRecord = async (editRemarks) => {
+    if (!editRecord || !editRecord.totalRenderedTimeMorning || savingEdit) return;
+    setSavingEdit(true);
     try {
       await axios.put(
         `${API_BASE_URL}/attendance/api/overall_attendance_record/${editRecord.id}`,
-        editRecord,
+        { ...editRecord, editRemarks },
         getAuthHeaders(),
       );
-      // Refresh the table in place — a full page reload lost the filters and scroll.
+      setRemarksOpen(false);
+      setEditRecord(null);
       fetchAttendanceData();
       showModal('Update Successful', 'Record updated successfully.', 'success', () => {
         closeModal();
       });
     } catch (error) {
       console.error('Error updating record:', error);
+      // Keep the edit open so the changes are not lost.
+      setRemarksOpen(false);
       showModal('Update Failed', 'Unable to update record.', 'error');
+    } finally {
+      setSavingEdit(false);
     }
-    setEditRecord(null);
   };
 
-  const deleteRecord = async (id, personID) => {
-    showModal('Confirm Deletion', `Delete attendance record for Employee ${personID}?`, 'warning', async () => {
+  // Summary rows feed the Abstract, so both Edit and Delete warn before acting.
+  const recordLabel = (record) => {
+    const who = record?._fullName || `Employee ${record?.personID ?? ''}`;
+    const period = record?.startDate && record?.endDate
+      ? ` (${String(record.startDate).slice(0, 10)} to ${String(record.endDate).slice(0, 10)})`
+      : '';
+    return `${who}${period}`;
+  };
+
+  const requestEditRecord = (record) => {
+    showModal(
+      'Edit attendance summary?',
+      `You are about to edit the attendance summary of ${recordLabel(record)}.\n`
+        + 'Important: any change you save here will also be reflected in the Abstract.',
+      'warning',
+      () => { closeModal(); setEditRecord(record); },
+      true,
+      'Continue to edit',
+    );
+  };
+
+  const deleteRecord = async (id, personID, record = null) => {
+    showModal(
+      'Delete attendance summary?',
+      `You are about to delete the attendance summary of ${recordLabel(record || { personID })}.\n`
+        + 'Important: this will also be reflected in the Abstract, and it cannot be undone.',
+      'warning',
+      async () => {
       try {
         await axios.delete(
           `${API_BASE_URL}/attendance/api/overall_attendance_record/${id}/${personID}`,
@@ -1422,7 +1717,10 @@ const OverallAttendance = () => {
         else if (status === 401 || status === 403) showModal('Session Expired', 'Please log in again.', 'error');
         else                                       showModal('Deletion Failed', `${message}`, 'error');
       }
-    }, true);
+      },
+      true,
+      'Delete',
+    );
   };
 
   const withLateTotal = (r) => ({
@@ -1436,12 +1734,9 @@ const OverallAttendance = () => {
           : '',
   });
 
-  // ── Regular payroll → Earnings Management ─────────────────────────────────
-  // Job Order employees are paid through Job Order payroll, so they can never be
-  // routed here. Checked fresh on click (not only from the cached classification).
   const [checkingRegular, setCheckingRegular] = useState(false);
   const goToEarningsForRegularPayroll = async () => {
-    if (!attendanceData || attendanceData.length === 0) {
+    if (!payrollRecords || payrollRecords.length === 0) {
       showModal('No Data', 'No attendance records available.', 'warning');
       return;
     }
@@ -1449,7 +1744,7 @@ const OverallAttendance = () => {
     setCheckingRegular(true);
     let classified;
     try {
-      classified = await classifyRecordsForPayroll(attendanceData, getAuthHeaders);
+      classified = await classifyRecordsForPayroll(payrollRecords, getAuthHeaders);
     } catch (e) {
       console.error('Employment category check failed:', e);
       showModal('Check Failed', 'Could not verify the employees’ employment categories. Please try again.', 'error');
@@ -1460,21 +1755,51 @@ const OverallAttendance = () => {
     const { jobOrder, regular, missingCategory, categoryByEmployee } = classified;
 
     const excludedText = [
-      describeExcluded(jobOrder, (r) => `Job Order (${categoryOf(r, categoryByEmployee)}) — use Submit Payroll JO`),
+      describeExcluded(jobOrder, (r) => `Job Order (${categoryOf(r, categoryByEmployee)}) — use Job Order Payroll`),
       describeExcluded(missingCategory, () => 'No employment category — set it in Employment Category first'),
     ].filter(Boolean).join('\n');
 
-    const go = (records) => navigate('/earnings-management', {
-      state: {
-        fromAttendanceSummaryRegular: true,
-        payrollAttendanceRecords: records.map(withLateTotal),
-      },
-    });
+    const go = (records) => {
+      // Audit the hand-off: nothing is saved here (payroll is submitted later in
+      // Earnings Management, which logs that itself), so it is a VIEW — the records
+      // are opened in Deductions & Earnings Management.
+      try {
+        const ids = [...new Set(records.map((r) => String(r.personID ?? r.employeeNumber ?? '').trim()).filter(Boolean))];
+        const first = records[0] || {};
+        const periodStart = String(first.startDate || '').slice(0, 10) || null;
+        const periodEnd = String(first.endDate || '').slice(0, 10) || null;
+        if (ids.length) {
+          logAttendanceModuleAction({
+            module: 'Attendance Summary',
+            auditButton: 'Viewed attendance summaries in Deductions & Earnings Management',
+            auditEvent: 'summary_forward_earnings',
+            targetEmployeeNumber: ids.length === 1 ? ids[0] : '#selected',
+            targetEmployeeName: ids.length === 1 ? null : `${ids.length} employees`,
+            periodStart,
+            periodEnd,
+            recordsCount: records.length,
+            changesSummary: `Employees: ${ids.join(', ')}`,
+            saveRemarks:
+              jobOrder.length + missingCategory.length > 0
+                ? `${jobOrder.length + missingCategory.length} excluded (Job Order or no employment category)`
+                : null,
+          });
+        }
+      } catch (e) {
+        console.error('Audit log failed', e);
+      }
+      navigate('/earnings-management', {
+        state: {
+          fromAttendanceSummaryRegular: true,
+          payrollAttendanceRecords: records.map(withLateTotal),
+        },
+      });
+    };
 
     if (regular.length === 0) {
       showModal(
         'Not Allowed — Regular Payroll',
-        `These employees cannot go through Regular payroll (Earnings Management):\n\n${excludedText}\n\nJob Order employees are paid through Job Order payroll.`,
+        `These employees cannot go through Deductions & Earnings Management:\n\n${excludedText}\n\nJob Order employees are paid through Job Order payroll.`,
         'warning',
       );
       return;
@@ -1482,7 +1807,7 @@ const OverallAttendance = () => {
     if (jobOrder.length > 0 || missingCategory.length > 0) {
       showModal(
         'Some Employees Excluded',
-        `${regular.length} Regular record(s) will continue to Earnings Management.\n${jobOrder.length + missingCategory.length} excluded:\n\n${excludedText}\n\nContinue with the Regular records only?`,
+        `${regular.length} Regular record(s) will continue to Deductions & Earnings Management.\n${jobOrder.length + missingCategory.length} excluded:\n\n${excludedText}\n\nContinue with the Regular records only?`,
         'warning',
         () => { closeModal(); go(regular); },
         true,
@@ -1492,8 +1817,6 @@ const OverallAttendance = () => {
     go(regular);
   };
 
-  // ── Payroll JO ────────────────────────────────────────────────────────────
-  /** "21:54" / "21:54:30" → { h, m, s } (whole numbers, never negative). */
   const parseHms = (value) => {
     const parts = String(value ?? '').trim().split(':');
     const n = (i) => Math.max(0, parseInt(parts[i], 10) || 0);
@@ -1502,7 +1825,7 @@ const OverallAttendance = () => {
 
   const submitPayrollJO = async () => {
     if (isSubmittingJO) return;
-    if (!attendanceData || attendanceData.length === 0) {
+    if (!payrollRecords || payrollRecords.length === 0) {
       showModal('No Data', 'No attendance records available.', 'warning'); return;
     }
     setIsSubmittingJO(true);
@@ -1510,10 +1833,10 @@ const OverallAttendance = () => {
     setProcessingMessage('Checking employment categories...');
     try {
       const { jobOrder, regular, missingCategory, categoryByEmployee } =
-        await classifyRecordsForPayroll(attendanceData, getAuthHeaders);
+        await classifyRecordsForPayroll(payrollRecords, getAuthHeaders);
 
       const excludedText = [
-        describeExcluded(regular, (r) => `Not a Job Order category (${categoryOf(r, categoryByEmployee)}) — use Regular · Earnings Management`),
+        describeExcluded(regular, (r) => `Not a Job Order category (${categoryOf(r, categoryByEmployee)}) — use Deductions & Earnings Management`),
         describeExcluded(missingCategory, () => 'No employment category — set it in Employment Category first'),
       ].filter(Boolean).join('\n');
 
@@ -1545,15 +1868,11 @@ const OverallAttendance = () => {
     }
   };
 
-  /** Submits Job Order records. Holds the "Submitting…" lock itself, so it is safe to
-   *  call from the partial-confirm modal as well as directly. */
   const continuePayrollJOSubmission = async (filteredRecords) => {
     setIsSubmittingJO(true);
     setProcessingOverlay(true);
     setProcessingMessage('Checking for existing payroll entries...');
     try {
-      // Same test the server applies: ANY payroll row (Job Order or Regular) for the
-      // employee + period blocks a new one. Checked in parallel.
       const checks = await Promise.all(filteredRecords.map(async (record) => {
         const empNum = recordEmployeeNumber(record);
         const { startDate, endDate } = record;
@@ -1580,14 +1899,12 @@ const OverallAttendance = () => {
         return;
       }
 
-      setProcessingMessage('Submitting JO payroll...');
+      setProcessingMessage('Submitting Job Order payroll...');
       let successCount = 0;
       const failedRecords = [];
       for (const record of filteredRecords) {
         const empNum = recordEmployeeNumber(record);
         try {
-          // Rendered time goes as hours + minutes + seconds, so 21:54 is not cut to 21 h
-          // and under an hour (0:45) is still accepted.
           const rendered = parseHms(record.overallRenderedOfficialTime);
           const tardiness = parseHms(withLateTotal(record).overallRenderedOfficialTimeTardiness);
           const payload = {
@@ -1597,6 +1914,8 @@ const OverallAttendance = () => {
             h: tardiness.h, m: tardiness.m, s: tardiness.s,
             rh: rendered.h, rm: rendered.m, rs: rendered.s,
             department: record.code,
+            // Audit reads "Sent to Job Order Payroll" instead of a plain add
+            source: 'attendance-summary',
           };
           await axios.post(`${API_BASE_URL}/PayrollJORoutes/payroll-jo`, payload, getAuthHeaders());
           successCount++;
@@ -1638,7 +1957,6 @@ const OverallAttendance = () => {
     showModal('Submission Error', errorMessage, 'error');
   };
 
-  // ── Access guards / wireframe ─────────────────────────────────────────────
   if (pageLoading || accessLoading) return <OverallAttendanceWireframe />;
   if (!accessLoading && hasAccess !== true)
     return (
@@ -1650,47 +1968,43 @@ const OverallAttendance = () => {
       />
     );
 
-  // ── Cell color / header helpers ───────────────────────────────────────────
   const getCellColor = (group) => {
     if (group === 'rendered')    return '#166534';
-    if (group === 'tardiness')   return '#991b1b';
-    if (group === 'halfday')     return '#8B5E00';
-    if (group === 'absent')      return '#6a1b9a';
+    if (group === 'tardiness')   return T.tardiness.color;
+    if (group === 'halfday')     return T.halfDay.color;
+    if (group === 'absent')      return T.absent.color;
     if (group === 'overall')     return '#166534';
-    if (group === 'overallTard') return '#991b1b';
+    if (group === 'overallTard') return T.tardiness.color;
     return T.text;
   };
 
-  // Soft pill behind each time value (status tokens, slightly stronger for the
-  // two "overall" columns so they read as the headline numbers).
   const getPillStyle = (group) => {
     if (group === 'rendered')    return { bg: T.rendered.bg,   color: T.rendered.color,   border: alpha(T.rendered.color, 0.18) };
     if (group === 'tardiness')   return { bg: T.tardiness.bg,  color: T.tardiness.color,  border: alpha(T.tardiness.color, 0.18) };
     if (group === 'halfday')     return { bg: T.halfDay.bg,    color: T.halfDay.color,    border: alpha(T.halfDay.color, 0.2) };
     if (group === 'absent')      return { bg: T.absent.bg,     color: T.absent.color,     border: alpha(T.absent.color, 0.2) };
-    if (group === 'overall')     return { bg: 'rgba(21,128,61,0.15)', color: '#166534', border: 'rgba(21,128,61,0.35)' };
-    if (group === 'overallTard') return { bg: 'rgba(153,27,27,0.14)', color: '#991b1b', border: 'rgba(153,27,27,0.32)' };
+    if (group === 'overall')     return { bg: 'rgba(21,128,61,0.13)', color: '#166534', border: 'rgba(21,128,61,0.32)' };
+    if (group === 'overallTard') return { bg: 'rgba(230,81,0,0.12)', color: T.tardiness.color, border: 'rgba(230,81,0,0.32)' };
     return null;
   };
 
   const getColHeaderBg = (group) => {
     if (group === 'rendered')    return '#166534';
-    if (group === 'tardiness')   return '#991b1b';
-    if (group === 'halfday')     return '#8B5E00';
-    if (group === 'absent')      return '#6a1b9a';
+    if (group === 'tardiness')   return T.tardiness.color;
+    if (group === 'halfday')     return T.halfDay.color;
+    if (group === 'absent')      return T.absent.color;
     if (group === 'overall')     return '#0f4a26';
-    if (group === 'overallTard') return '#6b0f0f';
+    if (group === 'overallTard') return '#9a3412';
     return T.accentDark;
   };
 
-  // Flat list of the columns currently shown (core + any group toggled on).
   const visibleColumns = COLUMN_GROUPS.flatMap((grp) =>
     !grp.alwaysVisible && collapsedGroups.has(grp.key)
       ? []
       : grp.columns.map((c) => ({ ...c, grp })),
   );
   const tableMinWidth = visibleColumns.reduce(
-    (sum, c) => sum + (c.key === '_fullName' ? NAME_COL_W : 140),
+    (sum, c) => sum + (c.key === '_fullName' ? NAME_COL_W : c.key === '_period' ? PERIOD_COL_W : c.key === '_remarks' ? 200 : 110),
     ACTIONS_COL_W,
   );
 
@@ -1703,28 +2017,15 @@ const OverallAttendance = () => {
     ? `${MONTH_FULL[selectedMonth]} ${selectedYear}`
     : (startDate && endDate ? 'Custom range' : 'Select a period');
 
-  // One-line description of the group the fetch will return, so the two scope
-  // pickers and the optional employee number always read as one coherent query.
-  const scopeParts = [
-    department ? department : null,
-    employmentCategoryLabel ? employmentCategoryLabel : null,
-  ].filter(Boolean);
-  const scopeSentence = scopeParts.length
-    ? `Showing every employee in ${scopeParts.join(' · ')} for this date range`
-    : 'Showing every employee with a record in this date range';
-
-  // ──────────────────────────────────────────────────────────────────────────
-  // RENDER — control rail (left) + workspace (right)
-  // ──────────────────────────────────────────────────────────────────────────
   return (
     <Fade in timeout={150}>
       <Box>
         <style>{pageCss}</style>
 
         <Box sx={ATTENDANCE_COMPACT_PAGE_SX}>
-          {/* ── Page Header ── */}
           <SectionCard sx={{ mb: 2, overflow: 'hidden' }}>
             <Box
+              // Same page header as AttendanceState / AttendanceDevice / AttendanceModification
               sx={{
                 px: 4, py: 3,
                 background: PANEL_HEADER_BG,
@@ -1736,7 +2037,7 @@ const OverallAttendance = () => {
               <Box sx={{ position: 'absolute', top: -50, right: -50, width: 200, height: 200, borderRadius: '50%', background: 'radial-gradient(circle,rgba(109,35,35,0.10) 0%,transparent 70%)' }} />
               <Box sx={{ position: 'absolute', bottom: -30, left: '30%', width: 150, height: 150, borderRadius: '50%', background: 'radial-gradient(circle,rgba(109,35,35,0.07) 0%,transparent 70%)' }} />
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, position: 'relative', zIndex: 1 }}>
-                <SummarizeOutlined sx={{ fontSize: 32, color: T.accent }} />
+                <SummarizeOutlined sx={{ fontSize: 32, color: T.accent, flexShrink: 0 }} />
                 <Box>
                   <Typography sx={{ fontSize: '1.25rem', fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.3 }}>
                     Overall Attendance Report
@@ -1755,7 +2056,7 @@ const OverallAttendance = () => {
                   onNext={goNext}
                 />
                 {attendanceData.length > 0 && (
-                  <Box sx={{ px: 2.5, py: 0.75, borderRadius: 6, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${alpha(T.accent, 0.2)}` }}>
+                  <Box sx={{ px: 2.5, py: 0.75, borderRadius: 8, bgcolor: alpha(T.accent, 0.08), border: `1px solid ${alpha(T.accent, 0.18)}` }}>
                     <Typography sx={{ fontSize: '0.8rem', color: T.accent, fontWeight: 700 }}>
                       {attendanceData.length} records
                     </Typography>
@@ -1768,11 +2069,17 @@ const OverallAttendance = () => {
                     startIcon={<GroupsIcon sx={{ fontSize: '16px !important' }} />}
                     onClick={() => setRosterOpen(true)}
                     sx={{
-                      textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', borderRadius: '6px',
-                      px: 1.75, py: 0.7,
+                      textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', borderRadius: '8px',
+                      px: 1.85, py: 0.75,
                       bgcolor: T.accent, color: '#fff',
-                      boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-                      '&:hover': { bgcolor: T.accentDark },
+                      background: `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
+                      boxShadow: `0 1px 2px rgba(109,35,35,0.20), 0 6px 14px -4px ${alpha(T.accent, 0.40)}`,
+                      transition: 'box-shadow 0.18s ease, background 0.18s ease',
+                      '&:hover': {
+                        bgcolor: T.accentDark,
+                        background: `linear-gradient(180deg, ${T.accentDark} 0%, #4a1717 100%)`,
+                        boxShadow: `0 2px 4px rgba(109,35,35,0.24), 0 10px 20px -4px ${alpha(T.accent, 0.55)}`,
+                      },
                     }}
                   >
                     Employee Checklist
@@ -1790,9 +2097,15 @@ const OverallAttendance = () => {
                 <Tooltip title="Reload records">
                   <span>
                     <IconButton
-                      onClick={fetchAttendanceData}
+                      onClick={() => fetchAttendanceData({ audit: true })}
                       disabled={!startDate || !endDate || loading}
-                      sx={{ bgcolor: alpha(T.accent, 0.08), color: T.accent, width: 36, height: 36, '&:hover': { bgcolor: alpha(T.accent, 0.15) } }}
+                      sx={{
+                        bgcolor: alpha(T.accent, 0.06), color: T.accent, width: 38, height: 38,
+                        border: `1px solid ${T.accentBorder}`,
+                        transition: 'background-color 0.18s ease, box-shadow 0.18s ease',
+                        '&:hover': { bgcolor: alpha(T.accent, 0.12), boxShadow: '0 2px 8px rgba(109,35,35,0.14)' },
+                        '&.Mui-disabled': { bgcolor: alpha(T.accent, 0.04), color: alpha(T.accent, 0.4) },
+                      }}
                     >
                       <Refresh sx={{ fontSize: 18 }} />
                     </IconButton>
@@ -1802,10 +2115,8 @@ const OverallAttendance = () => {
             </Box>
           </SectionCard>
 
-          {/* ── Two-column layout ── */}
           <Grid container spacing={2}>
 
-            {/* LEFT: Filter */}
             <Grid item xs={12} lg={3}>
               <SectionCard sx={filterSidebarCardSx}>
                 <AttendanceFilterHeader />
@@ -1826,7 +2137,7 @@ const OverallAttendance = () => {
                   />
 
                   <AttendanceFilterSectionLabel icon={CalendarToday}>Date range</AttendanceFilterSectionLabel>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', mb: 1.25 }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', mb: 1.25 }}>
                     <TextField
                       size="small" type="date" value={startDate}
                       onChange={(e) => setStartDate(e.target.value)}
@@ -1838,6 +2149,55 @@ const OverallAttendance = () => {
                       onChange={(e) => setEndDate(e.target.value)}
                       inputProps={{ 'aria-label': 'End date' }}
                       sx={compactFieldSx}
+                    />
+                  </Box>
+
+                  {/* Optional — leave blank to include every employee in the period */}
+                  <Box sx={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    mt: 1.75, mb: 1, pt: 1.25, borderTop: `1px dashed ${T.accentBorder}`,
+                  }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: T.accent }}>
+                        Optional filters
+                      </Typography>
+                      <Tooltip title="Leave blank to include everyone. Picking an employee ignores department and category.">
+                        <InfoIcon sx={{ fontSize: 12, color: alpha(T.accent, 0.45), cursor: 'help' }} />
+                      </Tooltip>
+                    </Box>
+                    {(trimmedEmployee || employeeFieldText || department || employmentCategory) && (
+                      <Box
+                        onClick={() => {
+                          setPickedEmployee(null); setEmployeeFieldText(''); setEmployeeNumber('');
+                          setDepartment(''); handleCategoryChange('');
+                        }}
+                        sx={{ fontSize: '0.62rem', color: T.accent, cursor: 'pointer', fontWeight: 700, '&:hover': { textDecoration: 'underline' } }}
+                      >
+                        Clear
+                      </Box>
+                    )}
+                  </Box>
+
+                  <AttendanceFilterSectionLabel icon={Person}>Employee</AttendanceFilterSectionLabel>
+                  {/* Same employee picker as the other Attendance modules. Typing a
+                      number by hand still filters, as the old text box did. */}
+                  <Box sx={{ mb: 1.25 }}>
+                    <AttendanceEmployeeSearchField
+                      value={employeeFieldText}
+                      selectedEmployee={pickedEmployee}
+                      onSelectEmployee={(emp, num) => {
+                        const typed = String(num || '').trim();
+                        if (emp) {
+                          setPickedEmployee(emp);
+                          setEmployeeFieldText(typed);
+                          setEmployeeNumber(typed);
+                          return;
+                        }
+                        setPickedEmployee(null);
+                        setEmployeeFieldText(num || '');
+                        setEmployeeNumber(/^\d[\w-]*$/.test(typed) ? typed : '');
+                      }}
+                      onClear={() => { setPickedEmployee(null); setEmployeeFieldText(''); setEmployeeNumber(''); }}
                     />
                   </Box>
 
@@ -1904,30 +2264,19 @@ const OverallAttendance = () => {
                       </React.Fragment>
                     ))}
                   </Select>
+                </Box>
 
-                  <AttendanceFilterSectionLabel icon={Person}>Employee number (optional)</AttendanceFilterSectionLabel>
-                  <TextField
-                    size="small"
-                    fullWidth
-                    value={employeeNumber}
-                    onChange={e => setEmployeeNumber(e.target.value)}
-                    placeholder="Leave blank for everyone"
-                    sx={{ ...compactFieldSx, mb: 0.75 }}
-                  />
-                  <Typography sx={{ fontSize: '0.64rem', color: T.muted, mb: 1.25, lineHeight: 1.45 }}>
-                    {trimmedEmployee
-                      ? `Only employee ${trimmedEmployee} will be shown — department and category are ignored.`
-                      : `${scopeSentence}.`}
-                  </Typography>
-
+                {/* Pinned footer — the fetch applies to the period and any optional filters above */}
+                <Box sx={{ px: 2, pt: 1.25, pb: 1.5, borderTop: `1px solid ${T.divider}`, bgcolor: '#fff', flexShrink: 0 }}>
                   <Button
                     variant="contained"
                     fullWidth
-                    onClick={fetchAttendanceData}
+                    onClick={() => fetchAttendanceData({ audit: true })}
                     disabled={!canFetch}
                     startIcon={loading
                       ? <CircularProgress size={13} sx={{ color: '#fff' }} />
                       : <Search sx={{ fontSize: '14px !important' }} />}
+                    // Same "Fetch Records" button as AttendanceDevice / AttendanceState
                     sx={{
                       borderRadius: '6px',
                       textTransform: 'none',
@@ -1962,68 +2311,88 @@ const OverallAttendance = () => {
               </SectionCard>
             </Grid>
 
-            {/* RIGHT: Records */}
             <Grid item xs={12} lg={9}>
               <SectionCard ref={resultsRef} sx={{ ...attendanceMainPanelHeightSx, display: 'flex', flexDirection: 'column', position: 'relative' }}>
 
-                {/* Toolbar */}
-                <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, flexShrink: 0 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-                      <Assignment sx={{ fontSize: 15, color: T.accent }} />
-                      <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: T.text }}>
-                        Attendance Summaries
-                      </Typography>
-                      {startDate && endDate && (
-                        <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600 }} noWrap>
-                          {periodTitle} · {startDate} → {endDate}
-                        </Typography>
-                      )}
-                    </Box>
-                    {attendanceData.length > 0 && (
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600 }}>
-                          {filteredAttendanceData.length === attendanceData.length
-                            ? `${attendanceData.length} ${attendanceData.length === 1 ? 'record' : 'records'}`
-                            : `${filteredAttendanceData.length} of ${attendanceData.length} records`}
-                        </Typography>
-                        <TextField
-                          size="small"
-                          placeholder="Search name, number, or department"
-                          value={resultQuery}
-                          onChange={e => setResultQuery(e.target.value)}
-                          sx={{ width: 260, ...compactFieldSx }}
-                          InputProps={{
-                            startAdornment: (
-                              <InputAdornment position="start">
-                                <Search sx={{ fontSize: 15, color: T.faint }} />
-                              </InputAdornment>
-                            ),
-                            endAdornment: resultQuery ? (
-                              <InputAdornment position="end">
-                                <IconButton size="small" onClick={() => setResultQuery('')} aria-label="Clear search" sx={{ p: 0.25 }}>
-                                  <CloseIcon sx={{ fontSize: 14 }} />
-                                </IconButton>
-                              </InputAdornment>
-                            ) : null,
-                          }}
-                        />
-                      </Box>
-                    )}
-                  </Box>
-                </Box>
-
-                {/* Column groups + quick stats */}
                 {attendanceData.length > 0 && !loading && (
                   <Box sx={{
-                    px: 3, py: 1,
+                    pl: 2, pr: 3,
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap',
+                    borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, flexShrink: 0,
+                  }}>
+                  <Tabs
+                    value={summaryTab}
+                    onChange={(_, v) => setSummaryTab(v)}
+                    sx={{
+                      minHeight: 44,
+                      '& .MuiTabs-indicator': { bgcolor: T.accent, height: 2.5, borderRadius: '2px 2px 0 0' },
+                    }}
+                  >
+                    {[
+                      { value: 'employees', label: 'Regular Employees', count: tabCounts.employees },
+                      { value: 'jobOrder', label: 'Job Order', count: tabCounts.jobOrder },
+                    ].map((t) => (
+                      <Tab
+                        key={t.value}
+                        value={t.value}
+                        disabled={t.count === 0}
+                        disableRipple
+                        label={
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                            {t.label}
+                            <CategoryCount count={t.count} />
+                          </Box>
+                        }
+                        sx={{
+                          minHeight: 44, py: 0, px: 1.5, minWidth: 0,
+                          textTransform: 'none', fontSize: '0.78rem', fontWeight: 700, color: T.muted,
+                          '&.Mui-selected': { color: T.accent },
+                          '&:hover': { color: T.accent },
+                        }}
+                      />
+                    ))}
+                  </Tabs>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.75 }}>
+                      <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600 }} noWrap>
+                        {filteredAttendanceData.length === tabAttendanceData.length
+                          ? `${tabAttendanceData.length} ${tabAttendanceData.length === 1 ? 'record' : 'records'}`
+                          : `${filteredAttendanceData.length} of ${tabAttendanceData.length} records`}
+                      </Typography>
+                      <TextField
+                        size="small"
+                        placeholder="Search name, number, or department"
+                        value={resultQuery}
+                        onChange={e => setResultQuery(e.target.value)}
+                        sx={{ width: 260, ...compactFieldSx }}
+                        InputProps={{
+                          startAdornment: (
+                            <InputAdornment position="start">
+                              <Search sx={{ fontSize: 15, color: T.faint }} />
+                            </InputAdornment>
+                          ),
+                          endAdornment: resultQuery ? (
+                            <InputAdornment position="end">
+                              <IconButton size="small" onClick={() => setResultQuery('')} aria-label="Clear search" sx={{ p: 0.25, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}>
+                                <CloseIcon sx={{ fontSize: 14 }} />
+                              </IconButton>
+                            </InputAdornment>
+                          ) : null,
+                        }}
+                      />
+                    </Box>
+                  </Box>
+                )}
+
+                {attendanceData.length > 0 && !loading && (
+                  <Box sx={{
+                    px: 3, py: 1.25,
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap',
                     borderBottom: `1px solid ${T.divider}`, flexShrink: 0,
                   }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mr: 0.5 }}>
                         <ViewColumn sx={{ fontSize: 13, color: alpha(T.accent, 0.55) }} />
-                        <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: alpha(T.accent, 0.55) }}>
+                        <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: alpha(T.accent, 0.6) }}>
                           Show columns
                         </Typography>
                       </Box>
@@ -2037,11 +2406,12 @@ const OverallAttendance = () => {
                             onClick={() => toggleGroup(grp.key)}
                             sx={{
                               display: 'flex', alignItems: 'center', gap: 0.4,
-                              px: 1, py: 0.4, borderRadius: '6px', cursor: 'pointer',
+                              px: 1.1, py: 0.45, borderRadius: '7px', cursor: 'pointer',
                               border: `1px solid ${on ? T.accent : T.accentBorder}`,
                               bgcolor: on ? T.accent : '#fff',
-                              transition: 'all 0.14s ease',
-                              '&:hover': on ? { bgcolor: T.accentDark } : { bgcolor: T.accentFaint, borderColor: T.accent },
+                              transition: 'all 0.16s ease',
+                              boxShadow: on ? `0 2px 6px ${alpha(T.accent, 0.20)}` : 'none',
+                              '&:hover': on ? { bgcolor: T.accentDark, boxShadow: `0 3px 10px ${alpha(T.accent, 0.30)}` } : { bgcolor: T.accentFaint, borderColor: T.accent },
                             }}
                           >
                             {on && <CheckIcon sx={{ fontSize: 12, color: '#fff' }} />}
@@ -2053,15 +2423,18 @@ const OverallAttendance = () => {
                       })}
                     </Box>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                      {/* Legend — swatches match the cell colors; counts are for the active tab */}
                       {[
-                        { label: 'late', value: resultStats.late, color: T.tardiness.color },
-                        { label: 'absent', value: resultStats.absent, color: T.absent.color },
-                        { label: 'half day', value: resultStats.halfDay, color: T.halfDay.color },
+                        { label: 'rendered time', tone: T.rendered },
+                        { label: 'late', value: resultStats.late, tone: T.tardiness },
+                        { label: 'absent', value: resultStats.absent, tone: T.absent },
+                        { label: 'half day', value: resultStats.halfDay, tone: T.halfDay },
                       ].map(s => (
-                        <Box key={s.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                          <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: s.color }} />
+                        <Box key={s.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                          <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: s.tone.bg, border: `1px solid ${s.tone.border}` }} />
                           <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600 }}>
-                            <Box component="span" sx={{ color: T.text, fontWeight: 800 }}>{s.value}</Box> {s.label}
+                            {s.value != null && <Box component="span" sx={{ color: T.text, fontWeight: 800 }}>{s.value} </Box>}
+                            {s.label}
                           </Typography>
                         </Box>
                       ))}
@@ -2069,33 +2442,32 @@ const OverallAttendance = () => {
                   </Box>
                 )}
 
-                {/* Records area */}
                 <Box sx={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'hidden' }}>
                   {loading ? (
                     <Box sx={{ py: 10, textAlign: 'center' }}>
-                      <CircularProgress size={32} sx={{ color: T.accent, mb: 2 }} />
+                      <CircularProgress size={36} sx={{ color: T.accent, mb: 2 }} />
                       <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted }}>
                         Loading attendance summaries…
                       </Typography>
                     </Box>
                   ) : attendanceData.length === 0 ? (
                     <Box sx={{ py: 10, textAlign: 'center' }}>
-                      <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
-                        <Summarize sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
+                      <Box sx={{ width: 76, height: 76, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2, border: `1px solid ${T.accentBorder}` }}>
+                        <Summarize sx={{ fontSize: 32, color: alpha(T.accent, 0.35) }} />
                       </Box>
-                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted, mb: 0.5 }}>
+                      <Typography sx={{ fontSize: '0.92rem', fontWeight: 700, color: T.text, mb: 0.5 }}>
                         Select a Period
                       </Typography>
-                      <Typography sx={{ fontSize: '0.78rem', color: T.faint }}>
+                      <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>
                         Choose a month from the left panel, then click Fetch Records.
                       </Typography>
                     </Box>
                   ) : filteredAttendanceData.length === 0 ? (
                     <Box sx={{ py: 10, textAlign: 'center' }}>
-                      <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
-                        <InfoIcon sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
+                      <Box sx={{ width: 76, height: 76, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2, border: `1px solid ${T.accentBorder}` }}>
+                        <InfoIcon sx={{ fontSize: 32, color: alpha(T.accent, 0.35) }} />
                       </Box>
-                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted, mb: 0.5 }}>
+                      <Typography sx={{ fontSize: '0.92rem', fontWeight: 700, color: T.text, mb: 0.5 }}>
                         No matching records
                       </Typography>
                       <Typography
@@ -2109,9 +2481,9 @@ const OverallAttendance = () => {
                     <Box sx={{
                       flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'auto',
                       scrollbarWidth: 'thin',
-                      '&::-webkit-scrollbar': { height: 6, width: 6 },
+                      '&::-webkit-scrollbar': { height: 7, width: 7 },
                       '&::-webkit-scrollbar-track': { background: T.accentFaint },
-                      '&::-webkit-scrollbar-thumb': { background: T.accentMid, borderRadius: 4 },
+                      '&::-webkit-scrollbar-thumb': { background: alpha(T.accentMid, 0.55), borderRadius: 4, '&:hover': { background: T.accentMid } },
                     }}>
                       <Table sx={{ minWidth: tableMinWidth, borderCollapse: 'separate', borderSpacing: 0 }}>
                         <TableHead>
@@ -2124,33 +2496,59 @@ const OverallAttendance = () => {
                                   key={key}
                                   sx={{
                                     position: 'sticky', top: 0,
-                                    ...(isNameCol ? { left: 0, zIndex: 4, boxShadow: '10px 0 12px -12px rgba(0,0,0,0.5)' } : { zIndex: 2 }),
-                                    minWidth: isNameCol ? NAME_COL_W : 140,
+                                    ...(isNameCol ? { left: 0, zIndex: 4, boxShadow: '10px 0 14px -10px rgba(0,0,0,0.35)' } : { zIndex: 2 }),
+                                    minWidth: isNameCol ? NAME_COL_W : key === '_period' ? PERIOD_COL_W : DATE_LIST_KEYS.has(key) || key === '_remarks' ? 200 : 96,
+                                    width: '1%',
                                     textAlign: isNameCol ? 'left' : 'center',
                                     bgcolor: T.accent,
-                                    borderBottom: `3px solid ${tone === T.accentDark ? T.accentDark : tone}`,
-                                    px: isNameCol ? 2 : 1.75, py: 1.1,
+                                    background: `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
+                                    borderBottom: `2px solid ${tone === T.accentDark ? T.accentDark : tone}`,
+                                    px: isNameCol ? 2 : 1.25, py: 1.2,
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  {!grp.alwaysVisible && (
-                                    <Typography sx={{ fontSize: '0.54rem', fontWeight: 700, color: '#fff', opacity: 0.7, lineHeight: 1.2, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
-                                      {grp.label}
-                                    </Typography>
-                                  )}
-                                  <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#fff', lineHeight: 1.3, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
-                                    {label}
-                                  </Typography>
+                                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: isNameCol ? 'flex-start' : 'center', gap: 0.75 }}>
+                                    {isNameCol && (
+                                      <Tooltip title={visibleSelectedCount === pagedAttendanceData.length ? 'Unselect this page' : 'Select all on this page'}>
+                                        <Checkbox
+                                          size="small"
+                                          checked={pagedAttendanceData.length > 0 && visibleSelectedCount === pagedAttendanceData.length}
+                                          indeterminate={visibleSelectedCount > 0 && visibleSelectedCount < pagedAttendanceData.length}
+                                          onChange={toggleSelectAllVisible}
+                                          inputProps={{ 'aria-label': 'Select all records on this page' }}
+                                          sx={{ p: 0.25, ml: -0.5, color: 'rgba(255,255,255,0.75)', '&.Mui-checked, &.MuiCheckbox-indeterminate': { color: '#fff' } }}
+                                        />
+                                      </Tooltip>
+                                    )}
+                                    <Box>
+                                      {!grp.alwaysVisible && (
+                                        <Typography sx={{ fontSize: '0.54rem', fontWeight: 700, color: '#fff', opacity: 0.75, lineHeight: 1.2, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+                                          {grp.label}
+                                        </Typography>
+                                      )}
+                                      <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#fff', lineHeight: 1.3, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+                                        {label}
+                                      </Typography>
+                                    </Box>
+                                  </Box>
                                 </TableCell>
                               );
                             })}
+                            {/* Filler — takes the leftover width so data columns stay compact */}
+                            <TableCell aria-hidden sx={{
+                              position: 'sticky', top: 0, zIndex: 2, p: 0,
+                              bgcolor: T.accent,
+                              background: `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
+                              borderBottom: `2px solid ${T.accentDark}`,
+                            }} />
                             <TableCell sx={{
                               position: 'sticky', top: 0, right: 0, zIndex: 4,
                               minWidth: ACTIONS_COL_W, textAlign: 'center',
                               bgcolor: T.accent,
-                              borderBottom: `3px solid ${T.accentDark}`,
-                              px: 1.5, py: 1.1,
-                              boxShadow: '-10px 0 12px -12px rgba(0,0,0,0.5)',
+                              background: `linear-gradient(180deg, ${T.accent} 0%, ${T.accentDark} 100%)`,
+                              borderBottom: `2px solid ${T.accentDark}`,
+                              px: 1.5, py: 1.2,
+                              boxShadow: '-10px 0 14px -10px rgba(0,0,0,0.35)',
                             }}>
                               <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#fff', lineHeight: 1.3, letterSpacing: '0.07em', textTransform: 'uppercase' }}>Actions</Typography>
                             </TableCell>
@@ -2158,14 +2556,18 @@ const OverallAttendance = () => {
                         </TableHead>
 
                         <TableBody>
-                          {filteredAttendanceData.map((record, index) => {
+                          {pagedAttendanceData.map((record, index) => {
                             const isEditing = Boolean(editRecord && editRecord.id === record.id);
+                            const isSelected = selectedIds.has(record.id);
                             return (
                               <TableRow
-                                key={index}
+                                key={record.id ?? index}
                                 sx={{
+                                  transition: 'background-color 0.14s ease',
+                                  '&:nth-of-type(odd) td:not(.actions-col):not(.name-col)': { bgcolor: T.rowOdd },
                                   '&:hover td:not(.actions-col):not(.name-col)': { bgcolor: T.rowHover },
-                                  '&:hover td.name-col': { bgcolor: '#f8f0f0' },
+                                  '&:hover td.name-col': { bgcolor: '#fbf3f3' },
+                                  '&:hover td.actions-col': { bgcolor: '#fbf3f3' },
                                 }}
                               >
                                 {visibleColumns.map(({ key, group }) => {
@@ -2176,47 +2578,129 @@ const OverallAttendance = () => {
                                   const canEditCell = isEditing && key !== 'code' && !String(key).startsWith('_');
                                   const pill = group ? getPillStyle(group) : null;
 
+                                  const editInput = (field, width = '110px') => (
+                                    <input
+                                      className="oa-input"
+                                      value={editRecord[field] ?? ''}
+                                      onChange={e => setEditRecord({ ...editRecord, [field]: e.target.value })}
+                                      onClick={e => e.stopPropagation()}
+                                      style={{
+                                        width, padding: '6px 9px', borderRadius: '7px',
+                                        border: `1px solid ${T.accentBorder}`, fontSize: '0.8rem',
+                                        fontFamily: 'monospace', outline: 'none',
+                                        background: '#fff', color: T.text,
+                                        transition: 'border-color 0.18s ease, box-shadow 0.18s ease',
+                                      }}
+                                    />
+                                  );
+
                                   let content;
                                   if (canEditCell) {
-                                    content = (
-                                      <input
-                                        className="oa-input"
-                                        value={editRecord[key] ?? ''}
-                                        onChange={e => setEditRecord({ ...editRecord, [key]: e.target.value })}
-                                        style={{
-                                          width: '110px', padding: '5px 8px', borderRadius: '7px',
-                                          border: `1px solid ${T.accentBorder}`, fontSize: '0.8rem',
-                                          fontFamily: 'monospace', outline: 'none',
-                                          background: '#fff', color: T.text,
-                                        }}
-                                      />
-                                    );
+                                    content = editInput(key);
                                   } else if (isNameCol) {
+                                    const empNo = String(record.personID ?? '').trim();
+                                    const dept = String(record.code ?? '').trim();
+                                    const deptFull = String(record.departmentName ?? '').trim();
                                     content = (
                                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                                        <Checkbox
+                                          size="small"
+                                          checked={isSelected}
+                                          onChange={() => toggleSelected(record.id)}
+                                          inputProps={{ 'aria-label': `Select ${displayVal || empNo || 'record'}` }}
+                                          sx={{ p: 0.25, ml: -0.5, mr: -0.5, color: alpha(T.accent, 0.4), '&.Mui-checked': { color: T.accent } }}
+                                        />
                                         <Avatar sx={{
-                                          width: 32, height: 32, fontSize: '0.7rem', fontWeight: 800,
+                                          width: 34, height: 34, fontSize: '0.72rem', fontWeight: 800,
                                           bgcolor: T.accentFaint, color: T.accent,
                                           border: `1px solid ${T.accentBorder}`,
+                                          boxShadow: 'inset 0 0 0 2px #fff',
+                                          flexShrink: 0,
                                         }}>
                                           {getInitials(displayVal)}
                                         </Avatar>
-                                        <Typography noWrap sx={{ fontSize: '0.84rem', fontWeight: 700, color: T.text, maxWidth: NAME_COL_W - 72 }}>
-                                          {filled ? displayVal : '—'}
-                                        </Typography>
+                                        <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.3 }}>
+                                          <Typography noWrap sx={{ fontSize: '0.85rem', fontWeight: 700, color: T.text, maxWidth: NAME_COL_W - 106, lineHeight: 1.25 }}>
+                                            {filled ? displayVal : '—'}
+                                          </Typography>
+                                          {isEditing ? editInput('personID', '120px') : (
+                                            <Typography noWrap sx={{ fontSize: '0.72rem', fontWeight: 600, color: T.muted, fontVariantNumeric: 'tabular-nums', lineHeight: 1.2 }}>
+                                              {empNo ? `#${empNo}` : '—'}
+                                            </Typography>
+                                          )}
+                                          {dept && (
+                                            <Tooltip title={deptFull && deptFull !== dept ? deptFull : ''} placement="top" arrow>
+                                              <Box component="span" sx={{
+                                                alignSelf: 'flex-start', maxWidth: NAME_COL_W - 106,
+                                                px: 0.9, py: 0.1, borderRadius: R.pill,
+                                                fontSize: '0.64rem', fontWeight: 700, lineHeight: 1.5,
+                                                color: T.accent, bgcolor: T.accentFaint,
+                                                border: `1px solid ${T.accentBorder}`,
+                                                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                                              }}>
+                                                {dept}
+                                              </Box>
+                                            </Tooltip>
+                                          )}
+                                        </Box>
                                       </Box>
                                     );
-                                  } else if (key === 'code') {
-                                    content = filled ? (
-                                      <Box component="span" sx={{
-                                        display: 'inline-block', px: 1.2, py: 0.3,
-                                        borderRadius: R.pill, fontSize: '0.72rem', fontWeight: 700,
-                                        color: T.accent, bgcolor: T.accentFaint,
-                                        border: `1px solid ${T.accentBorder}`,
-                                      }}>
-                                        {displayVal}
+                                  } else if (key === '_period') {
+                                    // From / To stacked so the column stays narrow
+                                    const periodLine = (label, value) => (
+                                      <Box sx={{ display: 'grid', gridTemplateColumns: '34px auto', alignItems: 'center', columnGap: 0.5 }}>
+                                        <Box component="span" sx={{ fontSize: '0.6rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: T.faint }}>
+                                          {label}
+                                        </Box>
+                                        {value}
+                                      </Box>
+                                    );
+                                    content = isEditing ? (
+                                      <Box sx={{ display: 'inline-flex', flexDirection: 'column', gap: 0.5 }}>
+                                        {periodLine('From', editInput('startDate'))}
+                                        {periodLine('To', editInput('endDate'))}
+                                      </Box>
+                                    ) : (record.startDate || record.endDate) ? (
+                                      <Box sx={{ display: 'inline-flex', flexDirection: 'column', gap: 0.25, fontSize: '0.78rem', fontWeight: 600, color: T.text, whiteSpace: 'nowrap', textAlign: 'left' }}>
+                                        {periodLine('From', shortDateLabel(record.startDate) || '—')}
+                                        {periodLine('To', shortDateLabel(record.endDate) || '—')}
                                       </Box>
                                     ) : <Box component="span" sx={{ color: T.faint }}>—</Box>;
+                                  } else if (key === '_remarks') {
+                                    const remark = String(record.edit_remarks ?? '').trim();
+                                    const editedMeta = [
+                                      record.edited_at ? shortDateLabel(record.edited_at) : null,
+                                      record.edited_by ? `#${record.edited_by}` : null,
+                                    ].filter(Boolean).join(' · ');
+                                    content = remark ? (
+                                      <Tooltip
+                                        arrow
+                                        placement="top"
+                                        enterDelay={300}
+                                        title={<Box sx={{ maxWidth: 280, whiteSpace: 'pre-wrap' }}>{remark}</Box>}
+                                      >
+                                        <Box sx={{ textAlign: 'left', cursor: 'default' }}>
+                                          <Typography sx={{
+                                            fontSize: '0.76rem', fontWeight: 600, color: T.text, lineHeight: 1.35,
+                                            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                                            wordBreak: 'break-word',
+                                          }}>
+                                            {remark}
+                                          </Typography>
+                                          {editedMeta && (
+                                            <Typography noWrap sx={{ fontSize: '0.66rem', color: T.faint, fontWeight: 600, mt: 0.25 }}>
+                                              Edited {editedMeta}
+                                            </Typography>
+                                          )}
+                                        </Box>
+                                      </Tooltip>
+                                    ) : <Box component="span" sx={{ color: T.faint, fontWeight: 500 }}>—</Box>;
+                                  } else if (isDateListCol && pill) {
+                                    content = key === '_absentTotalDays' ? (
+                                      <DayListCell days={record.absentDays} time={record.absentTime} dates={record.absentDates} pill={pill} />
+                                    ) : (
+                                      <DayListCell days={record.halfDays} time={record.halfDayShortfallTime} dates={record.halfDayDates} pill={pill} />
+                                    );
                                   } else if (pill) {
                                     if (!filled) {
                                       content = <Box component="span" sx={{ color: T.faint, fontWeight: 500 }}>—</Box>;
@@ -2224,7 +2708,7 @@ const OverallAttendance = () => {
                                       const inner = (
                                         <Box component="span" sx={{
                                           display: 'inline-block',
-                                          px: 1.1, py: 0.4,
+                                          px: 1.2, py: 0.4,
                                           borderRadius: isDateListCol ? '9px' : '8px',
                                           bgcolor: pill.bg, color: pill.color,
                                           border: `1px solid ${pill.border}`,
@@ -2254,19 +2738,21 @@ const OverallAttendance = () => {
                                         fontSize: '0.8rem',
                                         fontVariantNumeric: 'tabular-nums',
                                         borderBottom: `1px solid ${T.divider}`,
-                                        px: isNameCol ? 2 : 1.75, py: 1.15,
+                                        px: isNameCol ? 2 : 1.25, py: 1.2,
+                                        width: '1%',
+                                        minWidth: isDateListCol || key === '_remarks' ? 200 : undefined,
                                         textAlign: isNameCol ? 'left' : 'center',
-                                        whiteSpace: isDateListCol ? 'normal' : 'nowrap',
-                                        maxWidth: isDateListCol ? 300 : undefined,
+                                        whiteSpace: isDateListCol || key === '_remarks' ? 'normal' : 'nowrap',
+                                        maxWidth: isDateListCol ? 300 : key === '_remarks' ? 260 : undefined,
                                         fontWeight: 500,
                                         color: key === 'personID' ? T.muted : getCellColor(group),
                                         bgcolor: isEditing && !isNameCol ? T.accentFaint : undefined,
-                                        transition: 'background-color 0.12s',
+                                        transition: 'background-color 0.14s ease',
                                         ...(isNameCol ? {
                                           position: 'sticky', left: 0, zIndex: 1,
                                           minWidth: NAME_COL_W,
-                                          bgcolor: isEditing ? '#f8f0f0' : '#fff',
-                                          boxShadow: '10px 0 12px -12px rgba(0,0,0,0.25)',
+                                          bgcolor: isEditing || isSelected ? '#fbf3f3' : '#fff',
+                                          boxShadow: '10px 0 14px -10px rgba(0,0,0,0.18)',
                                         } : {}),
                                       }}
                                     >
@@ -2275,7 +2761,8 @@ const OverallAttendance = () => {
                                   );
                                 })}
 
-                                {/* Actions cell — sticky right, always opaque */}
+                                <TableCell aria-hidden sx={{ p: 0, borderBottom: `1px solid ${T.divider}` }} />
+
                                 <TableCell
                                   className="actions-col"
                                   sx={{
@@ -2285,9 +2772,9 @@ const OverallAttendance = () => {
                                     minWidth: ACTIONS_COL_W,
                                     borderBottom: `1px solid ${T.divider}`,
                                     px: 1.5,
-                                    py: 0.9,
-                                    bgcolor: isEditing ? '#f8f0f0' : '#fff',
-                                    boxShadow: '-10px 0 12px -12px rgba(0,0,0,0.3)',
+                                    py: 1,
+                                    bgcolor: isEditing ? '#fbf3f3' : '#fff',
+                                    boxShadow: '-10px 0 14px -10px rgba(0,0,0,0.20)',
                                   }}
                                 >
                                   <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center', justifyContent: 'center' }}>
@@ -2298,7 +2785,7 @@ const OverallAttendance = () => {
                                           label="Save"
                                           color="#166534"
                                           hoverBg="rgba(21,128,61,0.08)"
-                                          onClick={updateRecord}
+                                          onClick={requestSaveRecord}
                                         />
                                         <IconAction
                                           icon={<CancelIcon sx={{ fontSize: 13 }} />}
@@ -2315,15 +2802,17 @@ const OverallAttendance = () => {
                                           label="Edit"
                                           color={T.accent}
                                           hoverBg={T.accentFaint}
-                                          onClick={() => setEditRecord(record)}
+                                          onClick={() => requestEditRecord(record)}
                                         />
+                                        {/* Delete hidden for now — only Edit is offered.
                                         <IconAction
                                           icon={<DeleteIcon sx={{ fontSize: 13 }} />}
                                           label="Delete"
                                           color="#991b1b"
                                           hoverBg="rgba(153,27,27,0.07)"
-                                          onClick={() => deleteRecord(record.id, record.personID)}
+                                          onClick={() => deleteRecord(record.id, record.personID, record)}
                                         />
+                                        */}
                                       </>
                                     )}
                                   </Box>
@@ -2339,80 +2828,114 @@ const OverallAttendance = () => {
 
                 {attendanceData.length > 0 && !loading && (
                   <>
-                    {/* Legend */}
-                    <Box sx={{ px: 3, py: 0.9, borderTop: `1px solid ${T.divider}`, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
-                      {[
-                        { bg: T.rendered.bg, border: T.rendered.border, label: 'Rendered time' },
-                        { bg: T.tardiness.bg, border: T.tardiness.border, label: 'Tardiness' },
-                        { bg: T.halfDay.bg, border: T.halfDay.border, label: 'Half day' },
-                        { bg: T.absent.bg, border: T.absent.border, label: 'Absences' },
-                      ].map((item) => (
-                        <Box key={item.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                          <Box sx={{ width: 9, height: 9, borderRadius: '3px', bgcolor: item.bg, border: `1px solid ${item.border}` }} />
-                          <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>{item.label}</Typography>
-                        </Box>
-                      ))}
-                    </Box>
-
-                    {/* Send to payroll */}
                     <Box sx={{
-                      px: 3, py: 1.25,
+                      px: 3, py: 1.5,
                       borderTop: `1px solid ${T.divider}`, bgcolor: T.accentFaint, flexShrink: 0,
                       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap',
                     }}>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, lineHeight: 1.3 }}>
-                          Send to payroll
-                        </Typography>
+                        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
+                          <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, color: T.text, lineHeight: 1.3 }}>
+                            {tabSelectedRecords.length
+                              ? `Send ${tabSelectedRecords.length} selected ${isJOTab ? 'Job Order' : 'Regular'} to payroll`
+                              : `Send all ${isJOTab ? 'Job Order' : 'Regular employees'} to payroll`}
+                          </Typography>
+                          {tabSelectedRecords.length > 0 && (
+                            <Box
+                              onClick={() => setSelectedIds(new Set())}
+                              sx={{ fontSize: '0.68rem', color: T.accent, cursor: 'pointer', fontWeight: 700, '&:hover': { textDecoration: 'underline' } }}
+                            >
+                              Clear selection
+                            </Box>
+                          )}
+                        </Box>
                         <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600 }}>
-                          {payrollEligibility.loading
+                          {selectedEligibility.loading
                             ? 'Checking employment categories…'
-                            : `${payrollEligibility.jobOrder.length} Job Order · ${payrollEligibility.regular.length} Regular${payrollEligibility.missingCategory.length ? ` · ${payrollEligibility.missingCategory.length} no category` : ''}`}
+                            : isJOTab
+                              ? `${selectedEligibility.jobOrder.length} Job Order ${selectedEligibility.jobOrder.length === 1 ? 'record' : 'records'}`
+                              : `${selectedEligibility.regular.length} Regular ${selectedEligibility.regular.length === 1 ? 'record' : 'records'}${selectedEligibility.missingCategory.length ? ` · ${selectedEligibility.missingCategory.length} no category (skipped)` : ''}`}
                         </Typography>
                       </Box>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                        <Tooltip title="Job Order staff go straight to Job Order payroll">
-                          <span>
-                            <Button
-                              variant="outlined"
-                              size="small"
-                              onClick={() => setShowJOConfirm(true)}
-                              disabled={isSubmittingJO}
-                              startIcon={isSubmittingJO
-                                ? <CircularProgress size={13} sx={{ color: T.accent }} />
-                                : <Assignment sx={{ fontSize: '14px !important' }} />}
-                              sx={outlinedBtnSx}
-                            >
-                              {isSubmittingJO ? 'Submitting…' : 'Submit Payroll JO'}
-                            </Button>
-                          </span>
-                        </Tooltip>
-                        <Tooltip
-                          title={
-                            !payrollEligibility.loading && payrollEligibility.regular.length === 0
-                              ? 'Not available: none of the loaded employees has a Regular employment category. Job Order employees are paid through Submit Payroll JO.'
-                              : 'Regular staff go to Earnings Management first (leave deductions, SC/CTO), then to payroll. Job Order employees are never sent here.'
-                          }
-                        >
-                          <span>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {/* Pager — same controls as AttendanceState, sitting beside the send action */}
+                        {filteredAttendanceData.length > 0 && (
+                          <>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                {tablePageStart + 1}–{tablePageStart + pagedAttendanceData.length} of {filteredAttendanceData.length.toLocaleString()}
+                              </Typography>
+                              <Select
+                                size="small"
+                                value={tablePageSize}
+                                onChange={(e) => setTablePageSize(Number(e.target.value))}
+                                inputProps={{ 'aria-label': 'Rows per page' }}
+                                sx={{
+                                  fontSize: '0.72rem',
+                                  bgcolor: '#fff',
+                                  borderRadius: '6px',
+                                  '& .MuiSelect-select': { py: '3px', pl: 1 },
+                                  '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder },
+                                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: T.accent },
+                                }}
+                              >
+                                {[25, 50, 100].map((n) => (
+                                  <MenuItem key={n} value={n} sx={{ fontSize: '0.76rem' }}>{n} / page</MenuItem>
+                                ))}
+                              </Select>
+                              <Pagination
+                                count={tablePageCount}
+                                page={safeTablePage}
+                                onChange={(_, p) => setTablePage(p)}
+                                size="small"
+                                siblingCount={1}
+                                sx={{
+                                  '& .MuiPaginationItem-root': { fontSize: '0.74rem', fontWeight: 600, color: T.muted },
+                                  '& .MuiPaginationItem-root.Mui-selected': { bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark } },
+                                }}
+                              />
+                            </Box>
+                            <Box sx={{ width: '1px', alignSelf: 'stretch', bgcolor: T.accentBorder }} />
+                          </>
+                        )}
+                        {isJOTab ? (
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}>
+                              Send to:
+                            </Typography>
                             <Button
                               variant="contained"
                               size="small"
-                              onClick={goToEarningsForRegularPayroll}
-                              disabled={checkingRegular || (!payrollEligibility.loading && payrollEligibility.regular.length === 0)}
-                              endIcon={<ChevronRightIcon sx={{ fontSize: '16px !important' }} />}
-                              sx={{
-                                textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', borderRadius: '6px',
-                                bgcolor: T.accent, color: '#fff',
-                                boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-                                '&:hover': { bgcolor: T.accentDark },
-                                '&.Mui-disabled': { bgcolor: alpha(T.accent, 0.35), color: '#fff' },
-                              }}
+                              onClick={() => setShowJOConfirm(true)}
+                              disabled={isSubmittingJO || (!selectedEligibility.loading && selectedEligibility.jobOrder.length === 0)}
+                              startIcon={isSubmittingJO ? <CircularProgress size={13} sx={{ color: '#fff' }} /> : null}
+                              endIcon={isSubmittingJO ? null : <ChevronRightIcon sx={{ fontSize: '16px !important' }} />}
+                              sx={containedBtnSx}
                             >
-                              {checkingRegular ? 'Checking categories…' : 'Regular · Earnings Management'}
+                              {isSubmittingJO ? 'Submitting…' : 'Job Order Payroll'}
                             </Button>
-                          </span>
-                        </Tooltip>
+                          </Box>
+                        ) : (
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}>
+                              Send to:
+                            </Typography>
+                            <Tooltip title="Leave deductions and SC/CTO are applied there first, then it goes to payroll.">
+                              <span>
+                                <Button
+                                  variant="contained"
+                                  size="small"
+                                  onClick={goToEarningsForRegularPayroll}
+                                  disabled={checkingRegular || (!selectedEligibility.loading && selectedEligibility.regular.length === 0)}
+                                  endIcon={<ChevronRightIcon sx={{ fontSize: '16px !important' }} />}
+                                  sx={containedBtnSx}
+                                >
+                                  {checkingRegular ? 'Checking categories…' : 'Deductions & Earnings Management'}
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          </Box>
+                        )}
                       </Box>
                     </Box>
                   </>
@@ -2422,12 +2945,10 @@ const OverallAttendance = () => {
           </Grid>
         </Box>
 
-        {/* ═════════════ Employee roster drawer ═════════════ */}
         <Drawer
           anchor="right"
           open={rosterOpen}
           onClose={() => setRosterOpen(false)}
-          // Sit between the app bar (62px) and footer (48px), same as the DTR hub drawer.
           sx={{ zIndex: 1200 }}
           PaperProps={{
             sx: {
@@ -2436,11 +2957,12 @@ const OverallAttendance = () => {
               height: { xs: '100%', sm: 'auto' },
               maxHeight: { xs: '100dvh', sm: 'calc(100dvh - 110px)' },
               width: { xs: '100%', sm: 400 },
-              borderRadius: { xs: 0, sm: '14px 0 0 14px' },
+              borderRadius: { xs: 0, sm: '16px 0 0 16px' },
               bgcolor: T.page,
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
+              boxShadow: '-12px 0 36px -8px rgba(0,0,0,0.18)',
             },
           }}
         >
@@ -2452,11 +2974,11 @@ const OverallAttendance = () => {
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5,
           }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-              <Box sx={{ width: 38, height: 38, borderRadius: R.panel, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <GroupsIcon sx={{ fontSize: 21, color: T.accent }} />
+              <Box sx={{ width: 40, height: 40, borderRadius: R.panel, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <GroupsIcon sx={{ fontSize: 22, color: T.accent }} />
               </Box>
               <Box>
-                <Typography sx={{ fontSize: '0.98rem', fontWeight: 800, lineHeight: 1.2, color: T.text }}>Employee Checklist</Typography>
+                <Typography sx={{ fontSize: '1rem', fontWeight: 800, lineHeight: 1.2, color: T.text, letterSpacing: '-0.005em' }}>Employee Checklist</Typography>
                 <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 500 }}>
                   See whose summary is saved · click a name to load it
                 </Typography>
@@ -2466,7 +2988,7 @@ const OverallAttendance = () => {
               size="small"
               onClick={() => setRosterOpen(false)}
               aria-label="Close employee list"
-              sx={{ color: T.muted, '&:hover': { bgcolor: T.accentFaint } }}
+              sx={{ color: T.muted, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}
             >
               <CloseIcon fontSize="small" />
             </IconButton>
@@ -2475,7 +2997,7 @@ const OverallAttendance = () => {
             <AttendanceFilterToggleRow
               options={[
                 { val: 'Active', label: `Active employees (${rosterSummary.activeCount})` },
-                { val: 'all', label: `Everyone (${rosterSummary.allCount})` },
+                { val: 'all', label: `All (${rosterSummary.allCount})` },
               ]}
               value={rosterStatus}
               onChange={setRosterStatus}
@@ -2505,25 +3027,31 @@ const OverallAttendance = () => {
           </Box>
         </Drawer>
 
-        {/* ── JO Confirm Dialog ── */}
+        <EditRemarksDialog
+          open={remarksOpen}
+          onClose={() => setRemarksOpen(false)}
+          onConfirm={updateRecord}
+          record={editRecord}
+          saving={savingEdit}
+        />
+
         <PayrollConfirmDialog
           open={showJOConfirm}
           onClose={() => setShowJOConfirm(false)}
           onConfirm={submitPayrollJO}
           title="Job Order Payroll Submission"
           subtitle="The following records are pending submission to Job Order Payroll. Verify all entries are accurate before proceeding."
-          recordCount={payrollEligibility.jobOrder.length}
+          recordCount={selectedEligibility.jobOrder.length}
           recordLabel="Job Order Payroll"
           isSubmitting={isSubmittingJO}
-          checking={payrollEligibility.loading}
-          excludedCount={payrollEligibility.regular.length + payrollEligibility.missingCategory.length}
+          checking={selectedEligibility.loading}
+          excludedCount={selectedEligibility.regular.length + selectedEligibility.missingCategory.length}
           excludedNote={[
-            payrollEligibility.regular.length ? `${payrollEligibility.regular.length} not a Job Order category (use Regular · Earnings Management)` : '',
-            payrollEligibility.missingCategory.length ? `${payrollEligibility.missingCategory.length} with no employment category` : '',
+            selectedEligibility.regular.length ? `${selectedEligibility.regular.length} not a Job Order category (use Deductions & Earnings Management)` : '',
+            selectedEligibility.missingCategory.length ? `${selectedEligibility.missingCategory.length} with no employment category` : '',
           ].filter(Boolean).join('; ')}
         />
 
-        {/* ── Styled Modal ── */}
         <StyledModal
           open={modal.open}
           onClose={closeModal}
@@ -2532,9 +3060,9 @@ const OverallAttendance = () => {
           type={modal.type}
           onConfirm={modal.onConfirm}
           showCancel={modal.showCancel}
+          confirmLabel={modal.confirmLabel}
         />
 
-        {/* ── Overlays ── */}
         <LoadingOverlay open={processingOverlay} message={processingMessage || 'Processing...'} />
         <SuccessfulOverlay
           open={successOverlay}
@@ -2546,5 +3074,6 @@ const OverallAttendance = () => {
     </Fade>
   );
 };
+
 
 export default OverallAttendance;

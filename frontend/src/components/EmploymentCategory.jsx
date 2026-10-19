@@ -1491,7 +1491,6 @@ const DeductionPolicyTab = ({ typeConfigs, showSnackbar }) => {
       } catch {
         if (alive) {
           setLeaveTypes([]);
-          showSnackbar("Could not load leave types.", "error");
         }
       } finally {
         if (alive) setLoadingTypes(false);
@@ -1524,10 +1523,6 @@ const DeductionPolicyTab = ({ typeConfigs, showSnackbar }) => {
         TARDINESS: new Set((by.TARDINESS || []).map(Number)),
       });
     } catch (err) {
-      showSnackbar(
-        err.response?.data?.error || err.response?.data?.message || "Failed to load deduction policy.",
-        "error",
-      );
       setChecked({
         ABSENCE: new Set(),
         HALF_DAY: new Set(),
@@ -1827,9 +1822,7 @@ const EmploymentCategoryManagement = () => {
     try {
       const r = await axios.get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category`, getAuthHeaders());
       setEmploymentCategories(r.data);
-    } catch {
-      showSnackbar("Failed to fetch employment categories.", "error");
-    } finally {
+    } catch (err) { console.error(err); } finally {
       setLoading(false);
     }
   };
@@ -1838,9 +1831,7 @@ const EmploymentCategoryManagement = () => {
     try {
       const r = await axios.get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-type-config`, getAuthHeaders());
       setTypeConfigs(r.data.flat || []);
-    } catch {
-      showSnackbar("Failed to fetch employment type configurations.", "error");
-    }
+    } catch (err) { console.error(err); }
   };
 
   const handleRefreshAll = async () => {
@@ -2787,7 +2778,7 @@ const EmploymentCategoryManagement = () => {
 
           <Snackbar
             open={snackbar.open}
-            autoHideDuration={3000}
+            autoHideDuration={4000}
             onClose={() => setSnackbar(s => ({ ...s, open: false }))}
             anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
           >

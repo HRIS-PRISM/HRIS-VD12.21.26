@@ -84,6 +84,22 @@ const voidableLeaveCodes = (sourceRows) =>
       .map((r) => String(r.leave_used || "").trim().toUpperCase())
       .filter((c) => c && !NOT_LEAVE_CODES.includes(c)),
   )].sort();
+/** Salary deductions on the row that can be voided on their own (no credits behind them). */
+const voidableSalaryIds = (sourceRows) =>
+  [...new Set(
+    (sourceRows || [])
+      .filter((r) => !isAttendanceRowVoided(r))
+      .map((r) => /^MANUAL_LSS:(d+)$/.exec(String(r.source_key || "")))
+      .filter(Boolean)
+      .map((m) => parseInt(m[1], 10)),
+  )];
+/** SC / CTO charged by the row's active entries — voided through their own rollback. */
+const voidableScCtoCodes = (sourceRows) =>
+  ["SC", "CTO"].filter((code) =>
+    (sourceRows || []).some(
+      (r) => !isAttendanceRowVoided(r) && String(r.leave_used || "").trim().toUpperCase() === code,
+    ),
+  );
 import usePayrollRealtimeRefresh from "../../../hooks/usePayrollRealtimeRefresh";
 import { downloadAbstractFormExcel } from "../../../utils/abstractTemplateExport";
 import { excelExporterName } from "../../../utils/styledExcelExport";
@@ -170,6 +186,52 @@ function abstractStatusMeta(row, isManual) {
   if (s === "UNPAID") return { label: "Salary deduction", color: "#b3261e" };
   if (s === "MULTIPLE") return { label: "Mixed coverage", color: "#9a6700" };
   return { label: String(row.resultStatus || "—").replace(/_/g, " "), color: "#6b6b6b" };
+}
+
+/**
+ * Per balance (VL, SL, SC, CTO, …) used by a row's active entries: the events' original hours, how
+ * many the balance covered, and what was left unpaid. Events no balance touched go under code null
+ * ("Not covered"), so the originals add up to the row's total. Covered balances first, largest first.
+ */
+function leaveHoursByCode(sourceRows) {
+  const byCode = new Map();
+  for (const r of sourceRows || []) {
+    if (isAttendanceRowVoided(r)) continue;
+    const raw = String(r.leave_used || "").trim().toUpperCase();
+    const isBalance = raw && (raw === "SC" || raw === "CTO" || !NOT_LEAVE_CODES.includes(raw));
+    const code = isBalance || toNum(r.leave_hours_used) > 0 ? raw || null : null;
+    const g = byCode.get(code) || { code, orig: 0, h: 0, unpaid: 0 };
+    g.orig += toNum(r.original_hours);
+    g.h += toNum(r.leave_hours_used);
+    g.unpaid += toNum(r.unpaid_hours);
+    byCode.set(code, g);
+  }
+  return [...byCode.values()].sort(
+    (a, b) => (a.code === null) - (b.code === null) || b.h - a.h || String(a.code).localeCompare(String(b.code)),
+  );
+}
+
+const LEAVE_CARD_NAMES = { VL: "Vacation Leave", SL: "Sick Leave", SC: "Service Credit", CTO: "Compensatory Time Off" };
+
+/**
+ * Plain-language line for a source event, built from its data instead of the stored system remark
+ * (which carries policy names and reference numbers), e.g. "Absence covered by Service Credit".
+ */
+function friendlyEventNote(ar) {
+  const type = String(ar.source_type || "").trim().toUpperCase();
+  const halfDay = type === "HALF_DAY" || /half[- ]?day/i.test(String(ar.remarks || ""));
+  const what = type === "TARDINESS" || type === "UNDERTIME" ? "Late / undertime hours" : halfDay ? "Half-day absence" : "Absence";
+  const code = String(ar.leave_used || "").trim().toUpperCase();
+  const isBalance = code && (code === "SC" || code === "CTO" || !NOT_LEAVE_CODES.includes(code));
+  const balance = LEAVE_CARD_NAMES[code] || code;
+  const covered = toNum(ar.leave_hours_used);
+  const unpaid = toNum(ar.unpaid_hours);
+  const d = (h) => `${(h / WH).toFixed(3)} day${h === WH ? "" : "s"}`;
+  if (isAttendanceRowVoided(ar)) return `${what} — cancelled, not counted`;
+  if (covered > 0 && unpaid > 0) return `${what} — ${d(covered)} covered by ${balance}, ${d(unpaid)} deducted from salary`;
+  if (covered > 0 && isBalance) return `${what} covered by ${balance}`;
+  if (unpaid > 0) return `${what} — not covered by leave, deducted from salary`;
+  return what;
 }
 
 /** ABSENT → Absent, TARDINESS → Tardiness, HALF_DAY → Half day. */
@@ -946,11 +1008,6 @@ export function Abstract({
         preparedBy,
       });
       setExportDialogOpen(false);
-      setSnackbar({
-        open: true,
-        severity: "success",
-        message: `Abstract Excel downloaded (${picked.length} employee${picked.length === 1 ? "" : "s"}).`,
-      });
     } catch (err) {
       console.error("Abstract Excel export failed:", err);
       setSnackbar({ open: true, severity: "error", message: "Failed to generate Excel export." });
@@ -1225,19 +1282,30 @@ export function Abstract({
               const initials = String(merged.name || "?").replace(/[^A-Za-z ,]/g, "").split(/[ ,]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
 
               const voidCodes = voidableLeaveCodes(sourceRows);
+              const voidScCtoCodes = voidableScCtoCodes(sourceRows);
+              const voidSalaryIds = voidableSalaryIds(sourceRows);
+              const hasCreditVoid = voidCodes.length > 0 || voidScCtoCodes.length > 0;
               const voidReason = isManual
                 ? "Manually staged row — nothing to void."
-                : payrollDone || employeeYearInPayroll(payrollExistingPeriodKeys, merged.employeeNumber, merged.periodYear)
-                  ? "A month of this year is already in Payroll Processing, so it cannot be voided. Remove it there first."
-                  : voidCodes.length === 0
-                    ? "No active leave deductions to void (SC/CTO are voided from their own records)."
-                    : "";
+                : !hasCreditVoid && voidSalaryIds.length === 0
+                  ? "No active leave, SC, CTO or salary deductions to void."
+                  : hasCreditVoid && (payrollDone || employeeYearInPayroll(payrollExistingPeriodKeys, merged.employeeNumber, merged.periodYear))
+                    ? "A month of this year is already in Payroll Processing, so it cannot be voided. Remove it there first."
+                    : !hasCreditVoid && payrollDone
+                      ? "This month is already in Payroll Processing, so the salary deduction cannot be voided. Remove it there first."
+                      : "";
 
-              const metrics = [
-                { label: "Original", h: origH, color: T.text },
-                { label: "Leave-covered", h: leaveH, color: "#1e6b22" },
-                { label: "Unpaid", h: unpaidH, color: unpaidH > 0 ? "#b3261e" : T.text },
-              ];
+              // Original (total) · one card per balance used (its original vs covered) · Status
+              const metrics = [{ key: "orig", label: "Original · total", h: origH, color: T.text }];
+              const typeCards = leaveHoursByCode(sourceRows);
+              const statusCard = merged.allVoided
+                ? { text: "Voided", color: "#9e9e9e" }
+                : unpaidH > 0
+                  ? { text: leaveH > 0 ? "Partially unpaid" : "Unpaid", color: "#b3261e" }
+                  : { text: "Fully paid", color: "#1e6b22" };
+              const leaveChips = merged.leaveCode && merged.leaveCode !== "—"
+                ? String(merged.leaveCode).split(",").map((c) => c.trim()).filter(Boolean)
+                : [];
               const evHead = { fontFamily: T.poppins, fontSize: "0.6rem", fontWeight: 700, color: `${T.faint} !important`, bgcolor: "transparent !important", letterSpacing: "0.07em", textTransform: "uppercase", py: 0.75, borderBottom: `1px solid ${T.divider}` };
               const evCell = { fontFamily: T.poppins, fontSize: "0.78rem", color: T.text, py: 0.9, borderBottom: `1px solid ${T.divider}` };
 
@@ -1305,17 +1373,26 @@ export function Abstract({
 
                     {/* Status pills */}
                     <Box sx={{ display: { xs: "none", md: "flex" }, alignItems: "center", gap: 0.75, flexShrink: 0 }}>
-                      {merged.leaveCode && merged.leaveCode !== "—" && (
-                        <Box sx={{ px: 1, py: 0.25, borderRadius: "6px", bgcolor: "rgba(0,0,0,0.05)", fontSize: "0.68rem", fontWeight: 800, color: T.text, fontFamily: T.poppins, letterSpacing: "0.03em" }}>
-                          {merged.leaveCode}
+                      {leaveChips.map((c) => (
+                        <Box key={c} sx={{ px: 1, py: 0.25, borderRadius: "6px", bgcolor: "rgba(0,0,0,0.05)", fontSize: "0.68rem", fontWeight: 800, color: T.text, fontFamily: T.poppins, letterSpacing: "0.03em" }}>
+                          {c}
                         </Box>
-                      )}
+                      ))}
                       <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: alpha(status.color, 0.09), border: `1px solid ${alpha(status.color, 0.25)}` }}>
                         <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: status.color }} />
                         <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: status.color, fontFamily: T.poppins, whiteSpace: "nowrap" }}>
                           {status.label}
                         </Typography>
                       </Box>
+                      {toNum(merged.borrowedHours) > 0 && (
+                        <Tooltip title="Covered by borrowed credits. Not charged to payroll; repaid from the employee's next earnings or converted to leave without pay.">
+                          <Box sx={{ display: "inline-flex", alignItems: "center", px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: "#fbefd8", border: "1px solid #efd39b" }}>
+                            <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#a8680f", fontFamily: T.poppins, whiteSpace: "nowrap" }}>
+                              Borrowed {toNum(merged.borrowedHours).toFixed(3)} h
+                            </Typography>
+                          </Box>
+                        </Tooltip>
+                      )}
                     </Box>
 
                     <Box sx={{ textAlign: "right", minWidth: 78, flexShrink: 0 }}>
@@ -1327,7 +1404,7 @@ export function Abstract({
                       </Typography>
                     </Box>
 
-                    <Tooltip title={voidReason || "Void — roll back this employee's deductions and earnings for the leave (same as Leave Assignment → Void)."}>
+                    <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and borrowed credits for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
                       <span onClick={(e) => e.stopPropagation()}>
                         <IconButton
                           size="small"
@@ -1339,7 +1416,9 @@ export function Abstract({
                               name: merged.name,
                               year: merged.periodYear,
                               leaveCodes: voidCodes,
-                              hasScCto: sourceRows.some((r) => !isAttendanceRowVoided(r) && ["SC", "CTO"].includes(String(r.leave_used || "").toUpperCase())),
+                              scCtoCodes: voidScCtoCodes,
+                              salaryIds: voidSalaryIds,
+                              salaryMonth: merged.periodMonth,
                             })
                           }
                           sx={{ color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.08)" }, "&.Mui-disabled": { color: "rgba(0,0,0,0.18)" } }}
@@ -1361,10 +1440,10 @@ export function Abstract({
                         {merged.leaveCode && <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.text, fontFamily: T.poppins }}>· {merged.leaveCode}</Typography>}
                       </Box>
 
-                      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, mb: sourceRows.length ? 1.75 : 0 }}>
+                      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 1, mb: sourceRows.length ? 1.75 : 0 }}>
                         {metrics.map((m) => (
-                          <Box key={m.label} sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${T.divider}`, bgcolor: "#fff" }}>
-                            <Typography sx={{ fontSize: "0.6rem", fontWeight: 700, color: T.faint, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                          <Box key={m.key} sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${m.covered ? T.coveredBorder : T.divider}`, bgcolor: m.covered ? T.coveredBg : "#fff", minWidth: 0 }}>
+                            <Typography noWrap title={m.sub} sx={{ fontSize: "0.6rem", fontWeight: 700, color: m.covered ? T.coveredText : T.faint, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
                               {m.label}
                             </Typography>
                             <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: m.color, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }}>
@@ -1375,6 +1454,45 @@ export function Abstract({
                             </Typography>
                           </Box>
                         ))}
+                        {typeCards.map((g) => {
+                          const covered = g.code !== null;
+                          const tone = covered ? "#1e6b22" : "#b3261e";
+                          const cols = covered ? [{ label: "Original", h: g.orig, color: T.text }, { label: "Covered", h: g.h, color: tone }] : [{ label: "Original", h: g.orig, color: tone }];
+                          return (
+                            <Box key={g.code ?? "none"} sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${alpha(tone, 0.22)}`, bgcolor: alpha(tone, 0.04), minWidth: 0 }}>
+                              <Typography noWrap sx={{ fontSize: "0.6rem", fontWeight: 700, color: tone, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                                {covered ? `${g.code}${LEAVE_CARD_NAMES[g.code] ? ` · ${LEAVE_CARD_NAMES[g.code]}` : ""}` : "Not covered by leave"}
+                              </Typography>
+                              <Box sx={{ display: "flex", gap: 1.5 }}>
+                                {cols.map((c) => (
+                                  <Box key={c.label} sx={{ minWidth: 0 }}>
+                                    <Typography sx={{ fontSize: "0.58rem", fontWeight: 600, color: T.faint, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.05em", mt: 0.25 }}>{c.label}</Typography>
+                                    <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: c.color, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
+                                      {(c.h / WH).toFixed(3)}<Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 600, color: T.faint, ml: 0.35 }}>days</Box>
+                                    </Typography>
+                                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>{c.h.toFixed(3)} hrs</Typography>
+                                  </Box>
+                                ))}
+                              </Box>
+                              {g.unpaid > 0 && (
+                                <Typography sx={{ fontSize: "0.66rem", color: "#b3261e", fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", mt: 0.25 }}>
+                                  {(g.unpaid / WH).toFixed(3)} days · {g.unpaid.toFixed(3)} hrs unpaid
+                                </Typography>
+                              )}
+                            </Box>
+                          );
+                        })}
+                        <Box sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${alpha(statusCard.color, 0.28)}`, bgcolor: alpha(statusCard.color, 0.05), minWidth: 0 }}>
+                          <Typography sx={{ fontSize: "0.6rem", fontWeight: 700, color: T.faint, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                            Status
+                          </Typography>
+                          <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: statusCard.color, fontFamily: T.poppins, lineHeight: 1.3 }}>
+                            {statusCard.text}
+                          </Typography>
+                          <Typography sx={{ fontSize: "0.68rem", color: unpaidH > 0 ? "#b3261e" : T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
+                            {unpaidH > 0 ? `${(unpaidH / WH).toFixed(3)} days · ${unpaidH.toFixed(3)} hrs unpaid` : "No unpaid hours"}
+                          </Typography>
+                        </Box>
                       </Box>
 
                       {sourceRows.length > 0 ? (
@@ -1386,20 +1504,26 @@ export function Abstract({
                             <TableHead>
                               <TableRow>
                                 <TableCell sx={{ ...evHead, width: "26%" }}>Type</TableCell>
-                                <TableCell sx={{ ...evHead, width: "16%" }}>Leave</TableCell>
-                                <TableCell sx={{ ...evHead, width: "22%" }}>Date</TableCell>
+                                <TableCell sx={{ ...evHead, width: "24%" }}>Covered by</TableCell>
+                                <TableCell sx={{ ...evHead, width: "16%" }}>Date</TableCell>
                                 <TableCell sx={{ ...evHead, textAlign: "right" }}>Days</TableCell>
                               </TableRow>
                             </TableHead>
                             <TableBody>
                               {sourceRows.map((ar, i) => {
                                 const voided = isAttendanceRowVoided(ar);
-                                const rmk = ar.remarks != null && String(ar.remarks).trim() !== "" ? String(ar.remarks) : "";
+                                const note = friendlyEventNote(ar);
+                                const usedCode = String(ar.leave_used || "").trim().toUpperCase();
+                                const usedLabel = !usedCode || usedCode === "—"
+                                  ? "—"
+                                  : usedCode === "SC" || usedCode === "CTO" || !NOT_LEAVE_CODES.includes(usedCode)
+                                    ? LEAVE_CARD_NAMES[usedCode] || usedCode
+                                    : "Salary";
                                 const cellColor = voided ? T.faint : T.text;
                                 return (
                                   <TableRow key={`${rowKey}-ev-${ar.id ?? i}-${i}`} sx={{ "&:last-child td": { borderBottom: "none" }, "&:hover": { bgcolor: "rgba(0,0,0,0.015)" } }}>
                                     <TableCell sx={{ ...evCell, color: cellColor, fontWeight: 600 }}>{prettySourceType(ar.source_type)}</TableCell>
-                                    <TableCell sx={{ ...evCell, color: cellColor }}>{ar.leave_used ?? "—"}</TableCell>
+                                    <TableCell sx={{ ...evCell, color: cellColor }}>{usedLabel}</TableCell>
                                     <TableCell sx={{ ...evCell, color: cellColor, fontVariantNumeric: "tabular-nums" }}>{ar.result_date ? String(ar.result_date).slice(0, 10) : "—"}</TableCell>
                                     <TableCell sx={{ ...evCell, textAlign: "right", fontVariantNumeric: "tabular-nums", verticalAlign: "top" }}>
                                       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0.75 }}>
@@ -1412,13 +1536,9 @@ export function Abstract({
                                           {displayDaysRawAttendanceRow(ar).replace(/d$/, "")}
                                         </Box>
                                       </Box>
-                                      {rmk && (
-                                        <Tooltip title={rmk} placement="top-end">
-                                          <Typography sx={{ fontSize: "0.66rem", color: T.faint, fontFamily: T.poppins, mt: 0.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                            {rmk}
-                                          </Typography>
-                                        </Tooltip>
-                                      )}
+                                      <Typography sx={{ fontSize: "0.66rem", color: T.faint, fontFamily: T.poppins, mt: 0.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                        {note}
+                                      </Typography>
                                     </TableCell>
                                   </TableRow>
                                 );
@@ -1692,7 +1812,7 @@ export function Abstract({
 
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       >

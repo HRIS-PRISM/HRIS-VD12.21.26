@@ -65,6 +65,7 @@
     formatDtrPdfFileName,
   } from '../../utils/dtrFormatHelpers';
   import { fetchEmployeeBranch } from './attendanceLeaveIntegration';
+  import { logOwnRecordAction, OWN_RECORD_PAGES } from '../../utils/moduleEmployeeSearchAudit';
 
   // ─── HELPERS ─────────────────────────────────────────────────────────────────
 
@@ -250,6 +251,8 @@
     const isRestoringRef = useRef(false);
     const formatTimeRef = useRef(null);
     const fetchRequestSeqRef = useRef(0);
+    // Audit once per period viewed — not on socket-driven reloads of the same period
+    const lastAuditedPeriodRef = useRef('');
 
     // ── Loading state ────────────────────────────────────────────────────────
     const [monthLoading, setMonthLoading] = useState(false);
@@ -440,6 +443,18 @@
         if (requestSeq !== fetchRequestSeqRef.current) return;
         const data = Array.isArray(response.data) ? response.data : [];
         const regularRecords = data.filter((r) => r.timeIN || r.timeOUT);
+        const periodKey = `${personID}|${startDate}|${endDate}`;
+        if (lastAuditedPeriodRef.current !== periodKey) {
+          lastAuditedPeriodRef.current = periodKey;
+          logOwnRecordAction({
+            page: OWN_RECORD_PAGES.DTR_REGULAR,
+            action: 'view',
+            personID,
+            periodStart: startDate,
+            periodEnd: endDate,
+            recordsCount: regularRecords.length,
+          });
+        }
         if (data.length > 0) {
           stopObserver();
           setRecords(regularRecords);
@@ -607,7 +622,7 @@
     const fetchApprovedLeaves = async (empID) => {
       try {
         const response = await axios.get(
-          `${API_BASE_URL}/leaveRoute/leave_request`,
+          `${API_BASE_URL}/leaveRoute/leave_request/${encodeURIComponent(empID)}`,
           getAuthHeaders(),
         );
         const hrApproved = response.data.filter(
@@ -820,6 +835,14 @@
       await printDtrHtml(dtrRef.current, {
         title: resolveSinglePdfName().replace(/\.pdf$/i, ''),
       });
+      logOwnRecordAction({
+        page: OWN_RECORD_PAGES.DTR_REGULAR,
+        action: 'print',
+        personID,
+        periodStart: startDate,
+        periodEnd: endDate,
+        recordsCount: records.length,
+      });
     };
 
     const downloadPDF = async () => {
@@ -829,6 +852,15 @@
       setPdfDownloadLoading(true);
       try {
         await downloadDtrHtml(dtrRef.current, resolveSinglePdfName());
+        logOwnRecordAction({
+          page: OWN_RECORD_PAGES.DTR_REGULAR,
+          action: 'download',
+          format: 'pdf',
+          personID,
+          periodStart: startDate,
+          periodEnd: endDate,
+          recordsCount: records.length,
+        });
       } catch (error) {
         console.error('Error downloading DTR PDF:', error);
         setSnackbar({
@@ -921,7 +953,7 @@
         />
         <Snackbar
           open={snackbar.open}
-          autoHideDuration={5000}
+          autoHideDuration={4000}
           onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         >
@@ -1138,12 +1170,6 @@
                             setStartDate('');
                             setEndDate('');
                             setOfficialTimes({});
-                            setSnackbar({
-                              open: true,
-                              message:
-                                'Year changed — please click a month to load records.',
-                              severity: 'info',
-                            });
                           }}
                           yearOptions={yearOptions}
                           selectedMonth={selectedMonth}

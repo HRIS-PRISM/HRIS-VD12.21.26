@@ -4,6 +4,7 @@ const router = express.Router();
 const { validateFormula } = require('../services/PayrollCalculator');
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSuperAdmin } = require('../middleware/auth');
+const { auditDiff } = require('../utils/auditChanges');
 
 /**
  * GET /api/payroll-formulas
@@ -166,7 +167,9 @@ router.post('/api/payroll-formulas', authenticateToken, requireSuperAdmin, (req,
                 req.user,
                 `Created payroll formula: ${formula_key}`,
                 'payroll_formulas',
-                result.insertId
+                result.insertId,
+                null,
+                auditDiff('create', null, results2[0]),
               );
 
               notifyPayrollChanged('created', {
@@ -197,9 +200,9 @@ router.put('/api/payroll-formulas/:key', authenticateToken, requireSuperAdmin, (
     is_active,
   } = req.body;
 
-  // Check if formula exists
+  // Check if formula exists (full row doubles as the audit "before")
   db.query(
-    'SELECT id FROM payroll_formulas WHERE formula_key = ?',
+    'SELECT * FROM payroll_formulas WHERE formula_key = ?',
     [key],
     (err, results) => {
       if (err) {
@@ -282,6 +285,18 @@ router.put('/api/payroll-formulas/:key', authenticateToken, requireSuperAdmin, (
               }
 
               const formula = results3[0];
+              try {
+                logAudit(
+                  req.user,
+                  `Updated payroll formula: ${key}`,
+                  'payroll_formulas',
+                  formula.id,
+                  null,
+                  auditDiff('update', results[0], formula),
+                );
+              } catch (e) {
+                console.error('Audit log error:', e);
+              }
               formula.dependencies = formula.dependencies
                 ? JSON.parse(formula.dependencies)
                 : [];
@@ -333,7 +348,11 @@ router.delete('/api/payroll-formulas/:key', authenticateToken, requireSuperAdmin
               req.user,
               `Deleted payroll formula: ${key}`,
               'payroll_formulas',
-              results2[0].id
+              results2[0].id,
+              null,
+              auditDiff('update', { is_active: 1 }, { is_active: 0 }, {
+                labels: { is_active: 'Active' },
+              }),
             );
           }
         }

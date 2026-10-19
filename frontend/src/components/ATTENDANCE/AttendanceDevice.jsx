@@ -1,6 +1,7 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
+import { pushAuditSource } from '../../utils/axiosSetup';
 import { useSocket } from '../../contexts/SocketContext';
 import LoadingOverlay from '../LoadingOverlay';
 import SuccessfulOverlay from '../SuccessfulOverlay';
@@ -105,6 +106,8 @@ import {
   ATTENDANCE_COMPACT_PAGE_SX,
   attendanceMainPanelHeightSx,
   useAttendanceCompactPage,
+  filterPanelScrollSx,
+  AttendanceFilterFooter,
 } from './attendanceFilterLayout';
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
 import AttendancePunchStatusSidebar from './AttendancePunchStatusSidebar';
@@ -1343,6 +1346,9 @@ const ViewAttendanceRecord = () => {
 
   useAttendanceCompactPage();
 
+  // Changes made from this page (e.g. the punch status sidebar) are audited as coming from here
+  useEffect(() => pushAuditSource('Attendance Device'), []);
+
   const { hasAccess, loading: accessLoading } =
     usePageAccess('view-attendance');
 
@@ -1518,7 +1524,6 @@ const ViewAttendanceRecord = () => {
       console.error('Error fetching departments/assignments:', err);
       setDepartments([]);
       setDepartmentAssignmentsMap({});
-      showSnackbar('Failed to load departments for filtering', 'warning');
       return {};
     } finally {
       setLoadingDepartments(false);
@@ -1710,19 +1715,12 @@ const ViewAttendanceRecord = () => {
         const saved = sync?.saved ?? 0;
         const updated = sync?.updated ?? 0;
         const failed = sync?.failed ?? 0;
-        if (sync?.enabled && (saved > 0 || updated > 0)) {
-          showSnackbar(
-            `Loaded ${matchedRecs.length} records — saved ${saved}, updated ${updated} in database`,
-            'success',
-          );
-        } else if (sync?.enabled && failed > 0) {
+        if (sync?.enabled && saved === 0 && updated === 0 && failed > 0) {
           const errHint = sync?.errors?.[0]?.error || 'database write failed';
           showSnackbar(
             `Loaded ${matchedRecs.length} device records but failed to save (${failed}): ${errHint}`,
             'error',
           );
-        } else {
-          showSnackbar(`Loaded ${matchedRecs.length} records`, 'success');
         }
       } else {
         setPersonName('');
@@ -1731,7 +1729,6 @@ const ViewAttendanceRecord = () => {
     } catch (err) {
       console.error('Error fetching attendance records:', err);
       setError('Failed to fetch attendance records. Please try again.');
-      showSnackbar('Failed to fetch attendance records', 'error');
     } finally {
       if (showLoading) {
         setLoading(false);
@@ -1921,9 +1918,34 @@ const ViewAttendanceRecord = () => {
 
       // 2. Record counts for the period — only for those employees.
       setLoadPhase(`Counting device records for ${scoped.length} employee${scoped.length === 1 ? '' : 's'}…`);
+      // Load click (syncDevice) is a person viewing the list → one audit entry;
+      // the automatic realtime refresh is not logged.
+      const filterLabel = (value, unassigned = 'Unassigned') =>
+        value === '__UNASSIGNED__' ? unassigned : value || null;
       const summaryRes = await axios.post(
         `${API_BASE_URL}/attendance/api/device-attendance-summary`,
-        { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
+        {
+          startDate,
+          endDate,
+          personIds: scoped.map((u) => u.employeeNumber),
+          ...(syncDevice
+            ? {
+                auditView: true,
+                monthLabel:
+                  selectedMonth != null ? `${monthsShort[selectedMonth]} ${selectedYear}` : null,
+                auditFilters: {
+                  department: filterLabel(scope.dept),
+                  employmentCategory: filterLabel(scope.cat),
+                  status:
+                    scope.status === 'Active'
+                      ? 'Active'
+                      : scope.status === '__NOT_ACTIVE__'
+                        ? 'Not active'
+                        : null,
+                },
+              }
+            : {}),
+        },
         getAuthHeaders(),
       );
       if (!isCurrent()) return;
@@ -1939,19 +1961,8 @@ const ViewAttendanceRecord = () => {
         .map((u) => toRow(u, countByPerson.get(u.employeeNumber) ?? 0));
       setAllUsersDTR(sortEmployeesByLastName(active));
       if (syncDevice) setCurrentPage(1); // not on the automatic realtime refresh
-      if (scope.status === 'Active') {
-        const withRecs = active.filter((u) => u.hasRecords).length;
-        showSnackbar(
-          `Loaded ${active.length} active employees (${withRecs} with device records in this period)`,
-          'success',
-        );
-      }
     } catch (err) {
       console.error('Error fetching all users DTR:', err);
-      showSnackbar(
-        'Error fetching users: ' + (err.response?.data?.error || err.message),
-        'error',
-      );
       if (isCurrent()) { setLoadingAllUsers(false); setLoadPhase(''); }
       return;
     }
@@ -1974,14 +1985,10 @@ const ViewAttendanceRecord = () => {
           const others = nonActive
             .filter((u) => deviceNames.has(u.employeeNumber))
             .map((u) => toRow(u, countByPerson.get(u.employeeNumber) ?? 0, deviceNames.get(u.employeeNumber)));
-          let total = 0;
           setAllUsersDTR((prev) => {
             const have = new Set(prev.map((p) => String(p.employeeNumber)));
-            const next = sortEmployeesByLastName([...prev, ...others.filter((o) => !have.has(o.employeeNumber))]);
-            total = next.length;
-            return next;
+            return sortEmployeesByLastName([...prev, ...others.filter((o) => !have.has(o.employeeNumber))]);
           });
-          showSnackbar(`Loaded ${total || others.length} employees for the selected filters`, 'success');
         })
         .catch((err) => console.error('Error loading non-active device users:', err))
         .finally(() => { if (isCurrent()) setLoadingOtherUsers(false); });
@@ -1994,13 +2001,14 @@ const ViewAttendanceRecord = () => {
     if (syncDevice && scoped.length) {
       axios.post(
         `${API_BASE_URL}/attendance/api/bulk-auto-save`,
-        { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
+        {
+          startDate,
+          endDate,
+          personIds: scoped.map((u) => u.employeeNumber),
+          monthLabel: selectedMonth != null ? `${monthsShort[selectedMonth]} ${selectedYear}` : null,
+        },
         getAuthHeaders(),
       )
-        .then((bulkRes) => {
-          const bulkMsg = bulkRes.data?.message;
-          if (bulkMsg && isCurrent()) showSnackbar(bulkMsg, 'success');
-        })
         .catch((err) => {
           console.error('Error syncing device records:', err);
           if (isCurrent()) showSnackbar('Device records could not be synced: ' + (err.response?.data?.error || err.message), 'warning');
@@ -2030,10 +2038,6 @@ const ViewAttendanceRecord = () => {
       setDeviceAttendancePage(1);
     } catch (err) {
       console.error('Error fetching device attendance list:', err);
-      showSnackbar(
-        err.response?.data?.error || 'Failed to load device attendance list',
-        'error',
-      );
     } finally {
       setLoadingDeviceAttendance(false);
       setLoadPhase('');
@@ -2238,7 +2242,6 @@ const goToComputationModule = async (selectedComputationType) => {
     await proceedToComputationModule(selectedComputationType, auditButtonLabel);
   } catch (err) {
     console.error('Error checking computation view state:', err);
-    showSnackbar('Failed to check saved computation type', 'error');
   }
 };
 
@@ -2588,17 +2591,8 @@ const goToComputationModule = async (selectedComputationType) => {
 
   // ─── Left panel content — compact, no scroll ──────────────────────────
   const renderLeftPanel = () => (
-    <Box
-      sx={{
-        px: 2,
-        py: 1,
-        flexGrow: 1,
-        overflow: 'hidden', // NO scroll
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 0,
-      }}
-    >
+    <>
+    <Box sx={filterPanelScrollSx}>
       {/* View Mode toggle */}
       <FormSectionLabel icon={People}>View Mode</FormSectionLabel>
       <Box sx={{ display: 'flex', gap: '4px', mb: 1.25 }}>
@@ -2686,7 +2680,6 @@ const goToComputationModule = async (selectedComputationType) => {
           setHasSearchedSingle(false);
           setRecords([]);
           if (viewMode === 'single') setPersonName('');
-          showSnackbar('Year changed — select a month to load records.', 'info');
         }}
         yearOptions={yearOptions}
         selectedMonth={selectedMonth}
@@ -2817,27 +2810,6 @@ const goToComputationModule = async (selectedComputationType) => {
       {/* ── Single mode extras ── */}
       {viewMode === 'single' && (
         <Box>
-          <Button
-            variant="contained"
-            fullWidth
-            onClick={handleSingleSearch}
-            startIcon={<Search sx={{ fontSize: '14px !important' }} />}
-            sx={{
-              borderRadius: '6px',
-              textTransform: 'none',
-              fontWeight: 600,
-              fontSize: '0.74rem',
-              py: 0.6,
-              mb: 0.75,
-              bgcolor: T.accent,
-              color: '#fff',
-              boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-              '&:hover': { bgcolor: T.accentDark },
-            }}
-          >
-            Fetch Records
-          </Button>
-
           {/* Record summary — compact */}
           <Box sx={{ px: 1.25, py: 1, borderRadius: 1.5, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
             <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: alpha(T.accent, 0.65), mb: 0.3, lineHeight: 1 }}>
@@ -2861,6 +2833,31 @@ const goToComputationModule = async (selectedComputationType) => {
         </Box>
       )}
     </Box>
+
+      {viewMode === 'single' && (
+        <AttendanceFilterFooter>
+          <Button
+            variant="contained"
+            fullWidth
+            onClick={handleSingleSearch}
+            startIcon={<Search sx={{ fontSize: '14px !important' }} />}
+            sx={{
+              borderRadius: '6px',
+              textTransform: 'none',
+              fontWeight: 600,
+              fontSize: '0.74rem',
+              py: 0.6,
+              bgcolor: T.accent,
+              color: '#fff',
+              boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
+              '&:hover': { bgcolor: T.accentDark },
+            }}
+          >
+            Fetch Records
+          </Button>
+        </AttendanceFilterFooter>
+      )}
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────
@@ -2872,7 +2869,7 @@ const goToComputationModule = async (selectedComputationType) => {
         {/* Snackbar */}
         <Snackbar
           open={snackbar.open}
-          autoHideDuration={5000}
+          autoHideDuration={4000}
           onClose={handleCloseSnackbar}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         >

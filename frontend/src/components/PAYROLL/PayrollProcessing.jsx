@@ -1,5 +1,9 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import usePinnedColumns, {
+  PINNED_PAYROLL_COLUMNS,
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
 import axios from 'axios';
 import {
   Table,
@@ -85,6 +89,7 @@ import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PendingIcon from '@mui/icons-material/Pending';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import EmployeeIssueListDialog from './EmployeeIssueListDialog';
 
 const isRowProcessed = (row) => row.status === 'Processed' || row.status === 1;
 
@@ -288,14 +293,18 @@ const PayrollProcess = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [openModal, setOpenModal] = useState(false);
   const [editRow, setEditRow] = useState(null);
+  /** editRow as it was when the Edit dialog opened (for the audit: which fields the user changed). */
+  const editRowOriginalRef = useRef(null);
   const [editModalContext, setEditModalContext] = useState('FULL_VIEW');
   const [isPayrollProcessed, setIsPayrollProcessed] = useState(false);
   const [finalizedPayroll, setFinalizedPayroll] = useState([]);
   const [duplicateEmployeeNumbers, setDuplicateEmployeeNumbers] = useState([]);
+  const [duplicateListOpen, setDuplicateListOpen] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmChecked, setConfirmChecked] = useState(false);
   const [selectedRows, setSelectedRows] = useState([]);
+  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
   const [searchTimeout, setSearchTimeout] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -946,7 +955,12 @@ const PayrollProcess = () => {
         alert('No payroll records selected for submission.');
         return;
       }
-      for (const item of updatedData) {
+      // Processed rows are locked; re-saving them would write their snapshot
+      // deductions back into the employee's remittance record.
+      const unprocessedUpdates = updatedData.filter(
+        (_, i) => !isRowProcessed(filteredData[i]),
+      );
+      for (const item of unprocessedUpdates) {
         await axios.put(
           `${API_BASE_URL}/PayrollRoute/payroll-with-remittance/${item.employeeNumber}/${item.startDate}/${item.endDate}`,
           item,
@@ -1004,6 +1018,8 @@ const PayrollProcess = () => {
   };
   const handleEdit = (rowId, contextView = activePayrollView) => {
     const row = computedRows.find((item) => item.id === rowId);
+    // Row as opened — on save, the fields that differ from it are what the user edited
+    editRowOriginalRef.current = row ? { ...row } : null;
     setEditRow(row);
     setEditModalContext(contextView || 'FULL_VIEW');
     setOpenModal(true);
@@ -1068,9 +1084,23 @@ const PayrollProcess = () => {
         pay2ndCompute: parseFloat(c.pay2ndCompute) || 0,
         rtIns: parseFloat(c.rtIns) || 0,
       };
+      // Fields the user actually changed in the dialog; everything else the
+      // server sees change was recalculated (totals, net pay, …)
+      const original = editRowOriginalRef.current || {};
+      const sameValue = (a, b) => {
+        const na = Number(stripNumericFormatting(a));
+        const nb = Number(stripNumericFormatting(b));
+        if (a !== '' && b !== '' && a != null && b != null && Number.isFinite(na) && Number.isFinite(nb)) {
+          return Math.abs(na - nb) < 0.005;
+        }
+        return String(a ?? '').trim() === String(b ?? '').trim();
+      };
+      const auditEditedFields = Object.keys(editRow || {}).filter(
+        (k) => !k.startsWith('_') && !sameValue(editRow[k], original[k]),
+      );
       await axios.put(
         `${API_BASE_URL}/PayrollRoute/payroll-with-remittance/${editRow.employeeNumber}/${editRow.startDate}/${editRow.endDate}`,
-        updatedRow,
+        { ...updatedRow, auditEditedFields },
         getAuthHeaders(),
       );
       setOpenModal(false);
@@ -1315,6 +1345,10 @@ const PayrollProcess = () => {
     try {
       for (let i = 0; i < filteredData.length; i++) {
         const item = filteredData[i];
+        if (isRowProcessed(item)) {
+          setBulkSaveProgress({ current: i + 1, total: filteredData.length });
+          continue;
+        }
         try {
           const n = {
             ...item,
@@ -2460,18 +2494,39 @@ const PayrollProcess = () => {
       {duplicateEmployeeNumbers.length > 0 && (
         <Alert
           severity="warning"
-          sx={{ mb: 2, borderRadius: 2, fontFamily: T.font }}
+          sx={{ mb: 2, borderRadius: 2, fontFamily: T.font, alignItems: 'center' }}
           icon={<Warning />}
+          action={
+            <Button
+              size="small"
+              startIcon={<Visibility sx={{ fontSize: '15px !important' }} />}
+              onClick={() => setDuplicateListOpen(true)}
+              sx={{ textTransform: 'none', fontWeight: 600, fontFamily: T.font, color: T.accent }}
+            >
+              View list
+            </Button>
+          }
         >
-          Duplicate record(s) found:{' '}
-          {duplicateEmployeeNumbers
-            .map((key) => {
-              const [name, empNum, startDate, endDate] = key.split('|');
-              return `${name} (${empNum}) [${startDate} – ${endDate}]`;
-            })
-            .join(', ')}
+          {duplicateEmployeeNumbers.length} duplicate payroll record
+          {duplicateEmployeeNumbers.length === 1 ? '' : 's'} found (same employee and
+          period). They are marked with a red stripe in the table below.
         </Alert>
       )}
+      <EmployeeIssueListDialog
+        open={duplicateListOpen}
+        onClose={() => setDuplicateListOpen(false)}
+        title={`${duplicateEmployeeNumbers.length} duplicate payroll record${duplicateEmployeeNumbers.length === 1 ? '' : 's'}`}
+        subtitle="The same employee appears more than once for the same period. Keep one record and remove the extras."
+        rows={duplicateEmployeeNumbers.map((key) => {
+          const [name, employeeNumber, startDate, endDate] = key.split('|');
+          return { name, employeeNumber, period: `${startDate} – ${endDate}` };
+        })}
+        columns={[
+          { key: 'name', label: 'Name' },
+          { key: 'employeeNumber', label: 'Employee No.' },
+          { key: 'period', label: 'Period' },
+        ]}
+      />
       {error && (
         <Alert
           severity="error"
@@ -3752,7 +3807,9 @@ const PayrollProcess = () => {
                   component={Paper}
                   elevation={0}
                   sx={{
-                    overflowX: 'auto',
+                    // Visible so the outer Box is the scroll container the
+                    // sticky checkbox column pins against.
+                    overflow: 'visible',
                     width: 'max-content',
                     minWidth: '100%',
                     borderRadius: 0,
@@ -3771,12 +3828,14 @@ const PayrollProcess = () => {
                         {/* FIX: Added px: 2 to checkbox header cell */}
                         <TableCell
                           padding="checkbox"
+                          ref={pin.headerRef('checkbox')}
                           sx={{
                             borderBottom: `2px solid ${T.accentBorder}`,
                             bgcolor: alpha(T.accent, 0.03),
                             py: 1.5,
                             px: 2,
                             height: 80,
+                            ...pin.headerSx('checkbox'),
                           }}
                         >
                           <Checkbox
@@ -3935,9 +3994,12 @@ const PayrollProcess = () => {
                             'pagibigFundCont',
                             'Pag-IBIG Fund Contribution',
                           ],
-                        ].map(([label, key, fullName], i) => (
+                        ].map(([label, key, fullName], i) => {
+                          const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
+                          return (
                           <TableCell
                             key={`th-${i}-${label}`}
+                            ref={pinKey ? pin.headerRef(pinKey) : undefined}
                             sx={{
                               borderBottom: `2px solid ${T.accentBorder}`,
                               py: 1.5,
@@ -3951,6 +4013,7 @@ const PayrollProcess = () => {
                               bgcolor: alpha(T.accent, 0.03),
                               fontFamily: T.font,
                               height: 80,
+                              ...(pinKey && pin.headerSx(pinKey)),
                             }}
                           >
                             {key && fullName ? (
@@ -3961,7 +4024,8 @@ const PayrollProcess = () => {
                               label
                             )}
                           </TableCell>
-                        ))}
+                          );
+                        })}
                         <TableCell
                           sx={{
                             borderBottom: `2px solid ${T.accentBorder}`,
@@ -4074,6 +4138,8 @@ const PayrollProcess = () => {
                           const isDuplicate = duplicateEmployeeNumbers.includes(
                               `${row.name}|${row.employeeNumber}|${row.startDate}|${row.endDate}`,
                           );
+                          const rowTint = index % 2 === 0 ? T.rowEven : T.rowOdd;
+                          const pinnedCellSx = (k) => pin.bodySx(k, rowTint, T.rowHover);
                           return (
                             <TableRow
                               key={
@@ -4096,7 +4162,12 @@ const PayrollProcess = () => {
                               {/* FIX: Added px: 2 to checkbox body cell */}
                               <TableCell
                                 padding="checkbox"
-                                sx={{ borderBottom: 'none', py: 1.5, px: 2 }}
+                                sx={{
+                                  borderBottom: 'none',
+                                  py: 1.5,
+                                  px: 2,
+                                  ...pinnedCellSx('checkbox'),
+                                }}
                               >
                                 <Checkbox
                                   size="small"
@@ -4133,6 +4204,7 @@ const PayrollProcess = () => {
                                 sx={{
                                   borderBottom: 'none',
                                   fontSize: '0.78rem',
+                                  ...pinnedCellSx('department'),
                                 }}
                               >
                                 {row.department}
@@ -4143,6 +4215,7 @@ const PayrollProcess = () => {
                                   fontSize: '0.78rem',
                                   fontFamily: 'monospace',
                                   fontWeight: 600,
+                                  ...pinnedCellSx('employeeNumber'),
                                 }}
                               >
                                 {row.employeeNumber}
@@ -4169,6 +4242,7 @@ const PayrollProcess = () => {
                                   fontSize: '0.82rem',
                                   fontWeight: 600,
                                   color: T.text,
+                                  ...pinnedCellSx('name'),
                                 }}
                               >
                                 {row.name}
@@ -6367,6 +6441,7 @@ const PayrollProcess = () => {
               </Typography>
             </Alert>
             <Box
+              onClick={() => setConfirmChecked((p) => !p)}
               sx={{
                 p: 2.5,
                 bgcolor: T.accentFaint,
@@ -6377,11 +6452,14 @@ const PayrollProcess = () => {
                 alignItems: 'flex-start',
                 gap: 2,
                 transition: 'all 0.2s ease',
+                cursor: 'pointer',
+                userSelect: 'none',
               }}
             >
               <Checkbox
                 checked={confirmChecked}
                 onChange={(e) => setConfirmChecked(e.target.checked)}
+                onClick={(e) => e.stopPropagation()}
                 sx={{
                   color: T.accentBorder,
                   '&.Mui-checked': { color: T.accent },

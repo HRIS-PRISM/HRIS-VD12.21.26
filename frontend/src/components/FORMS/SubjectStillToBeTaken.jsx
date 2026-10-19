@@ -56,7 +56,6 @@ const SubjectStillToBeTaken = () => {
         `Subject-Still-To-Be-Taken-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'Subject Still To Be Taken' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (error) {
       console.error('Error generating PDF:', error);
       showSnackbar('Error generating PDF', 'error');
@@ -241,7 +240,7 @@ const SubjectStillToBeTaken = () => {
 
       <LoadingOverlay open={isGenerating} message="Generating Document..." />
 
-      <Snackbar open={snackbar.open} autoHideDuration={6000} onClose={handleCloseSnackbar}
+      <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={handleCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert onClose={handleCloseSnackbar} severity={snackbar.severity} sx={{ width: '100%' }}>
           {snackbar.message}

@@ -1668,7 +1668,7 @@ const Profile = () => {
         {/* Notification Snackbar */}
         <Snackbar
           open={notificationOpen}
-          autoHideDuration={5000}
+          autoHideDuration={4000}
           onClose={handleNotificationClose}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         >

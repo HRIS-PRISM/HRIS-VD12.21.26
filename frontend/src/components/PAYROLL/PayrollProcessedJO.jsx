@@ -16,6 +16,10 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
+import usePinnedColumns, {
+  PINNED_PAYROLL_COLUMNS,
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
 import SearchIcon from '@mui/icons-material/Search';
 import {
   CloudUpload, DeleteForever, Delete as DeleteIcon,
@@ -143,7 +147,8 @@ const ExcelTableCell = ({ children, ...props }) => (
 // ─────────────────────────────────────────────────────────────────────────────
 const PayrollProcessed = () => {
   const { settings } = useSystemSettings();
-  const { hasAccess, loading: accessLoading } = usePageAccess('payroll-processed');
+  const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo'); // same access as Job Order Payroll
+  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
 
   const [finalizedData, setFinalizedData] = useState([]);
   const [filteredFinalizedData, setFilteredFinalizedData] = useState([]);
@@ -164,6 +169,8 @@ const PayrollProcessed = () => {
   const [openConfirm, setOpenConfirm] = useState(false);
   const [selectedRow, setSelectedRow] = useState(null);
   const [confidentialPasswordInput, setConfidentialPasswordInput] = useState('');
+  // Shown under the password field — a toast would sit behind the dialog's backdrop
+  const [confidentialPasswordError, setConfidentialPasswordError] = useState('');
   const [openConfidentialPassword, setOpenConfidentialPassword] = useState(false);
   const [openReleaseConfirm, setOpenReleaseConfirm] = useState(false);
   const [releaseLoading, setReleaseLoading] = useState(false);
@@ -243,7 +250,7 @@ const PayrollProcessed = () => {
   const fetchFinalizedPayroll = async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
-      const joData = res.data.filter((item) => item.employmentCategory === 0);
+      const joData = res.data.filter((item) => Number(item.isJobOrder) === 1);
       setFinalizedData(joData);
       setFilteredFinalizedData(joData);
       const totalNet = joData.reduce((sum, item) => sum + parseFloat(item.netSalary || 0), 0);
@@ -307,9 +314,19 @@ const PayrollProcessed = () => {
   const handleConfirm = () => { setOpenConfirm(false); setOpenConfidentialPassword(true); };
 
   const handleConfidentialPasswordSubmit = async () => {
-    if (!confidentialPasswordInput) { setSnackbarMessage('Please enter the confidential password.'); setSnackbarOpen(true); return; }
+    if (!confidentialPasswordInput) { setConfidentialPasswordError('Please enter the confidential password.'); return; }
+    setConfidentialPasswordError('');
+    // Whose payroll the password is for — the Target of the authorization audit entry
+    const targetRows = selectedRow?.isBulk
+      ? selectedRow.ids.map((id) => filteredFinalizedData.find((item) => item.id === id)).filter(Boolean)
+      : selectedRow ? [selectedRow] : [];
     try {
-      const response = await axios.post(`${API_BASE_URL}/api/confidential-password/verify`, { password: confidentialPasswordInput }, getAuthHeaders());
+      const response = await axios.post(`${API_BASE_URL}/api/confidential-password/verify`, {
+        password: confidentialPasswordInput,
+        purpose: 'delete processed Job Order payroll',
+        targetEmployeeNumbers: targetRows.map((r) => r.employeeNumber),
+        targetName: targetRows.length === 1 ? targetRows[0].name || null : null,
+      }, getAuthHeaders());
       if (response.data.verified) {
         setOpenConfidentialPassword(false); setConfidentialPasswordInput(''); setOverlayLoading(true);
         try {
@@ -338,8 +355,8 @@ const PayrollProcessed = () => {
         } catch (err) {
           console.error('Error deleting:', err); setOverlayLoading(false); fetchFinalizedPayroll(); alert('Failed to delete record(s).');
         } finally { setSelectedRow(null); }
-      } else { setSnackbarMessage('Password verification failed.'); setSnackbarOpen(true); setConfidentialPasswordInput(''); }
-    } catch (err) { setSnackbarMessage(err.response?.data?.error || 'Failed to verify password.'); setSnackbarOpen(true); setConfidentialPasswordInput(''); }
+      } else { setConfidentialPasswordError('Incorrect password. Please try again.'); setConfidentialPasswordInput(''); }
+    } catch (err) { setConfidentialPasswordError(err.response?.data?.error || 'Failed to verify password.'); setConfidentialPasswordInput(''); }
   };
 
   const handleReleasePayroll = async () => {
@@ -387,7 +404,7 @@ const PayrollProcessed = () => {
     return (
       <AccessDenied
         title="Access Denied"
-        message="You do not have permission to access Payroll Processed. Contact your administrator to request access."
+        message="You do not have permission to access Payroll Processed Job Order. Contact your administrator to request access."
         returnPath="/admin-home"
         returnButtonText="Return to Home"
       />
@@ -619,10 +636,10 @@ const PayrollProcessed = () => {
               <TableHead>
                 <TableRow sx={{ bgcolor: '#fff' }}>
                   {/* Checkbox */}
-                  <TableCell padding="checkbox" sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 2, bgcolor: alpha(T.accent, 0.03) }}>
+                  <TableCell padding="checkbox" ref={pin.headerRef('checkbox')} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 2, bgcolor: alpha(T.accent, 0.03), ...pin.headerSx('checkbox') }}>
                     <Checkbox
                       size="small"
-                      sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent }, p: 0 }}
+                      sx={{ color: '#fff', '&.Mui-checked': { color: '#fff' }, '&.MuiCheckbox-indeterminate': { color: '#fff' }, p: 0 }}
                       indeterminate={(() => {
                         const pageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
                         const selectable = pageRows.filter((r) => !releasedIdSet.has(getRecordKey(r)));
@@ -644,11 +661,14 @@ const PayrollProcessed = () => {
                       }}
                     />
                   </TableCell>
-                  {['No.', 'Department', 'Employee #', 'Start Date', 'End Date', 'Name', 'Position', 'Gross Salary', 'Rendered Days & Hours', 'ABS', 'H', 'M', 'SSS', 'PAGIBIG', 'Net Salary', 'Date Submitted'].map((label) => (
-                    <TableCell key={label} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font }}>
-                      {label}
-                    </TableCell>
-                  ))}
+                  {['No.', 'Department', 'Employee #', 'Start Date', 'End Date', 'Name', 'Position', 'Gross Salary', 'Rendered Days & Hours', 'ABS', 'H', 'M', 'SSS', 'PAGIBIG', 'PhilHealth', 'Net Salary', 'Date Submitted'].map((label) => {
+                    const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
+                    return (
+                      <TableCell key={label} ref={pinKey ? pin.headerRef(pinKey) : undefined} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font, ...(pinKey && pin.headerSx(pinKey)) }}>
+                        {label}
+                      </TableCell>
+                    );
+                  })}
                   {/* Sticky status */}
                   <TableCell align="center" sx={{ borderBottom: `2px solid ${T.accentBorder}`, borderLeft: `2px solid ${T.accentBorder}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font, position: 'sticky', right: STICKY_ACTIONS_WIDTH, zIndex: 52, width: 110, minWidth: 110 }}>
                     Status
@@ -660,7 +680,7 @@ const PayrollProcessed = () => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={20} align="center" sx={{ py: 6 }}>
+                    <TableCell colSpan={21} align="center" sx={{ py: 6 }}>
                       <CircularProgress sx={{ color: T.accent }} />
                     </TableCell>
                   </TableRow>
@@ -670,6 +690,7 @@ const PayrollProcessed = () => {
                     .map((row, index) => {
                       const isReleased = releasedIdSet.has(getRecordKey(row));
                       const isSelected = selectedRows.includes(row.id);
+                      const pinnedCellSx = (k) => pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
                       return (
                         <TableRow
                           key={row.id}
@@ -681,7 +702,7 @@ const PayrollProcessed = () => {
                             borderBottom: `1px solid ${T.divider}`,
                           }}
                         >
-                          <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2 }}>
+                          <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}>
                             <Checkbox
                               size="small"
                               checked={isSelected}
@@ -696,11 +717,11 @@ const PayrollProcessed = () => {
                             />
                           </TableCell>
                           <ExcelTableCell sx={{ color: T.muted }}>{page * rowsPerPage + index + 1}</ExcelTableCell>
-                          <ExcelTableCell>{row.department || '—'}</ExcelTableCell>
-                          <ExcelTableCell sx={{ fontFamily: 'monospace', fontWeight: 600 }}>{row.employeeNumber || '—'}</ExcelTableCell>
+                          <ExcelTableCell sx={pinnedCellSx('department')}>{row.department || '—'}</ExcelTableCell>
+                          <ExcelTableCell sx={{ fontFamily: 'monospace', fontWeight: 600, ...pinnedCellSx('employeeNumber') }}>{row.employeeNumber || '—'}</ExcelTableCell>
                           <ExcelTableCell>{row.startDate || '—'}</ExcelTableCell>
                           <ExcelTableCell>{row.endDate || '—'}</ExcelTableCell>
-                          <ExcelTableCell sx={{ fontWeight: 600 }}>{row.name || '—'}</ExcelTableCell>
+                          <ExcelTableCell sx={{ fontWeight: 600, ...pinnedCellSx('name') }}>{row.name || '—'}</ExcelTableCell>
                           <ExcelTableCell>{row.position || '—'}</ExcelTableCell>
                           <ExcelTableCell sx={{ fontWeight: 700, color: T.accent }}>
                             {row.grossSalary ? Number(row.grossSalary).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
@@ -720,6 +741,7 @@ const PayrollProcessed = () => {
                           <ExcelTableCell sx={{ textAlign: 'center' }}>{row.m || 0}</ExcelTableCell>
                           <ExcelTableCell>{row.sss ? Number(row.sss).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}</ExcelTableCell>
                           <ExcelTableCell>{Number(row.pagibig || row.pagibigFundCont || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</ExcelTableCell>
+                          <ExcelTableCell>{Number(row.PhilHealthContribution || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</ExcelTableCell>
                           <ExcelTableCell sx={{ fontWeight: 800, color: '#2e7d32' }}>
                             {row.netSalary ? Number(row.netSalary).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
                           </ExcelTableCell>
@@ -906,12 +928,13 @@ const PayrollProcessed = () => {
             <FieldInput
               autoFocus fullWidth size="small" label="Confidential Password" type="password"
               value={confidentialPasswordInput}
-              onChange={(e) => setConfidentialPasswordInput(e.target.value)}
+              onChange={(e) => { setConfidentialPasswordInput(e.target.value); setConfidentialPasswordError(''); }}
               onKeyPress={(e) => { if (e.key === 'Enter') handleConfidentialPasswordSubmit(); }}
+              error={!!confidentialPasswordError} helperText={confidentialPasswordError || ' '}
             />
           </Box>
           <Box sx={{ px: 3, py: 2.5, borderTop: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: 'flex', justifyContent: 'flex-end', gap: 1.25 }}>
-            <AccentButton variant="outlined" onClick={() => { setOpenConfidentialPassword(false); setConfidentialPasswordInput(''); setSelectedRow(null); }}
+            <AccentButton variant="outlined" onClick={() => { setOpenConfidentialPassword(false); setConfidentialPasswordInput(''); setConfidentialPasswordError(''); setSelectedRow(null); }}
               sx={{ fontSize: '0.8rem', borderColor: T.accentBorder, color: T.muted, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent } }}>
               Cancel
             </AccentButton>

@@ -4,6 +4,7 @@
  * for employees within the supervisor's assigned department(s).
  */
 
+import { pushAuditSource } from '../../utils/axiosSetup';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import axios from 'axios';
@@ -36,6 +37,7 @@ import SuccessfulOverlay from '../SuccessfulOverlay';
 import usePageAccess from '../../hooks/usePageAccess';
 import { normalizeRole } from '../../utils/pageAccessUtils';
 import { getUserInfo } from '../../utils/auth';
+import { logAttendanceModuleAction } from '../../utils/moduleEmployeeSearchAudit';
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('token');
@@ -571,6 +573,8 @@ const TxLogsPanel = ({ open, onClose, logs, loading, error, auditPage, setAuditP
 // ─────────────────────────────────────────────────────────────────────────────
 const SupervisorLeaveApproval = () => {
   const { hasAccess, loading: accessLoading } = usePageAccess('leave-request-supervisor');
+  // Entries the backend writes for this page's requests name it as their source
+  useEffect(() => pushAuditSource('Leave Request (Supervisor)'), []);
   const { socket, connected } = useSocket();
   const refreshRef            = useRef(null);
 
@@ -627,8 +631,10 @@ const SupervisorLeaveApproval = () => {
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (deptFilter   !== 'all') params.set('departmentCode', deptFilter);
       const r = await axios.get(`${API_BASE_URL}/api/supervisor-leave/requests/me?${params.toString()}`, getAuthHeaders());
-      setRequests(Array.isArray(r.data) ? r.data : []);
-    } catch { setRequests([]); } finally { setLoading(false); }
+      const list = Array.isArray(r.data) ? r.data : [];
+      setRequests(list);
+      return list;
+    } catch { setRequests([]); return null; } finally { setLoading(false); }
   }, [statusFilter, deptFilter]);
 
   const fetchTxLogs = useCallback(async () => {
@@ -645,7 +651,16 @@ const SupervisorLeaveApproval = () => {
         if (deptCodes.length > 0) params.set('departmentCodes', deptCodes.join(','));
       }
       const r = await axios.get(`${API_BASE_URL}/api/supervisor-leave/transactions/me?${params.toString()}`, getAuthHeaders());
-      setTxLogs(Array.isArray(r.data) ? r.data : []);
+      const logs = Array.isArray(r.data) ? r.data : [];
+      setTxLogs(logs);
+      logAttendanceModuleAction({
+        module: 'Leave Request (Supervisor)',
+        auditButton: 'Viewed leave transaction logs',
+        targetEmployeeNumber: '#department',
+        targetEmployeeName: deptFilter !== 'all' ? deptFilter : 'All assigned departments',
+        auditEvent: 'leave_supervisor_transactions_view',
+        recordsCount: logs.length,
+      });
     } catch { setTxError('Failed to load transaction logs.'); } finally { setTxLoading(false); }
   }, [supervisorEmpNum, supervisorCtx, deptFilter]);
 
@@ -659,7 +674,19 @@ const SupervisorLeaveApproval = () => {
           detail: { employeeNumber: ctx.supervisorEmployeeNumber || supervisorEmpNum },
         }));
       }
-      await fetchRequests();
+      const list = await fetchRequests();
+      // One view entry per open / filter change — socket refreshes are not views
+      if (!cancelled && list) {
+        logAttendanceModuleAction({
+          module: 'Leave Request (Supervisor)',
+          auditButton: 'Viewed leave requests',
+          targetEmployeeNumber: '#department',
+          targetEmployeeName: deptFilter !== 'all' ? deptFilter : 'All assigned departments',
+          auditEvent: 'leave_supervisor_view',
+          recordsCount: list.length,
+          viewType: statusFilter !== 'all' ? `Status: ${statusFilter}` : 'All statuses',
+        });
+      }
     };
     load();
     return () => { cancelled = true; };

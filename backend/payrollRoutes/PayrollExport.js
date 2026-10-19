@@ -313,10 +313,12 @@ router.get('/export-appendix33/availability', authenticateToken, requireAdmin, (
 
       const count = Number(rows?.[0]?.count || 0);
       const skippedNoBudget = Math.max(0, Number(rows?.[0]?.total || 0) - count);
-      res.json({
+      const send = (skippedEmployees) => res.json({
         available: count > 0,
         count,
         skippedNoBudget,
+        // who is left out, so the download modal can list them
+        skippedEmployees,
         error: count === 0 && skippedNoBudget > 0
           ? `${skippedNoBudget} employee${skippedNoBudget === 1 ? ' has' : 's have'} finalized payroll for ${parsed.periodName} `
             + 'but no Budget Department yet. Set it in Department Assignment to include them.'
@@ -327,6 +329,32 @@ router.get('/export-appendix33/availability', authenticateToken, requireAdmin, (
         employmentType: parsed.employmentType || null,
         periodName: parsed.periodName,
       });
+
+      if (!skippedNoBudget) return send([]);
+
+      db.query(
+        `SELECT scoped.employeeNumber, MAX(scoped.name) AS name, MAX(scoped.department) AS department,
+                MAX(scoped.employmentTypeName) AS employmentTypeName, COUNT(*) AS records
+         FROM (${PAYROLL_SELECT} WHERE ${parsed.where}) AS scoped
+         WHERE NOT (${HAS_BUDGET_SQL})
+         GROUP BY scoped.employeeNumber
+         ORDER BY name`,
+        parsed.params,
+        (listErr, listRows) => {
+          if (listErr) {
+            // The count is still useful on its own; the list is a convenience
+            console.error('Appendix 33 availability: skipped list query failed', listErr);
+            return send([]);
+          }
+          send((listRows || []).map((r) => ({
+            employeeNumber: r.employeeNumber,
+            name: r.name || '',
+            department: r.department || '',
+            employmentType: r.employmentTypeName || '',
+            records: Number(r.records || 0),
+          })));
+        },
+      );
     },
   );
 });

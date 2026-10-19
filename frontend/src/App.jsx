@@ -139,7 +139,6 @@ import LeaveCommutation from "./components/LEAVE/LeaveCommutation";
 import ServiceCredits from "./components/LEAVE/ServiceCredits";
 import LeaveRequestSupervisor from "./components/LEAVE/LeaveRequestSupervisor";
 import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
-import DailyTimeRecordSupervisor from "./components/ATTENDANCE/DailyTimeRecordSupervisor";
 
 import UsersList from "./components/UsersList";
 import PagesList from "./components/PagesList";
@@ -158,6 +157,7 @@ import EarningsManagement from "./components/LEAVE/EarningsManagement";
 import RecordsPanel from "./components/LEAVE/RecordsPanel";
 import OfficialTimeFormSupervisor from "./components/ATTENDANCE/OfficialTimeFormSupervisor";
 import { adminPage, allUserPage, superTechPage, technicalPage, ADMIN_ROUTE_ROLES } from "./utils/gatedRoutes";
+import { recordServerLogout } from "./utils/auth";
 
 
 function applySystemCSSVariables(s) {
@@ -357,6 +357,74 @@ function App() {
         },
       },
 
+      // Unified toast look for every <Snackbar><Alert/></Snackbar> in the app.
+      // Nested under the Snackbar so it out-ranks per-page Alert `sx` colors
+      // without touching inline (non-toast) Alerts.
+      MuiSnackbar: {
+        // Toasts never pause: no hover/blur pause, clicks pass through.
+        defaultProps: { autoHideDuration: 4000, disableWindowBlurListener: true },
+        styleOverrides: {
+          root: () => {
+            // Light toast: white card, dark text, a thick accent bar + icon colored
+            // by severity so it stands out from the (white) module behind it
+            const bg = systemSettings.textColor || "#ffffff";
+            const fg = systemSettings.primaryColor || "#6d2323";
+            const accent = (color) => ({
+              borderLeftColor: `${color} !important`,
+              "& .MuiAlert-icon": { color: `${color} !important` },
+            });
+            return {
+              zIndex: 9999,
+              // Small corner toast: bottom-right, just above the fixed footer.
+              top: "auto !important",
+              bottom: "60px !important",
+              left: "auto !important",
+              right: "16px !important",
+              transform: "none !important",
+              maxWidth: "min(360px, calc(100% - 32px))",
+              pointerEvents: "none",
+              "& *": { pointerEvents: "none !important" },
+              "& .MuiAlert-root": {
+                width: "auto",
+                maxWidth: 360,
+                alignItems: "center",
+                padding: "4px 14px 4px 12px",
+                borderRadius: 8,
+                border: "1px solid rgba(0,0,0,0.12)",
+                borderLeft: `5px solid ${fg}`,
+                backgroundColor: bg,
+                color: "#1a1a1a",
+                boxShadow:
+                  "0 12px 32px rgba(0,0,0,0.28), 0 3px 8px rgba(0,0,0,0.16)",
+                fontFamily: "Poppins, sans-serif",
+                fontSize: "12.5px",
+                fontWeight: 500,
+                lineHeight: 1.45,
+                "&.MuiAlert-colorWarning": accent("#d97706"),
+                "&.MuiAlert-colorError": accent("#c62828"),
+                "&.MuiAlert-colorSuccess": accent("#2e7d32"),
+                "&.MuiAlert-colorInfo": accent("#1565c0"),
+              },
+              "& .MuiAlert-icon": {
+                padding: 0,
+                marginRight: 10,
+                color: `${fg} !important`,
+                opacity: 1,
+                "& .MuiSvgIcon-root": { fontSize: 20 },
+              },
+              "& .MuiAlert-message": {
+                padding: "6px 0",
+                fontWeight: 500,
+                color: "#1a1a1a",
+              },
+              // Toasts auto-dismiss; no close button or countdown chips.
+              "& .MuiAlert-action": { display: "none" },
+              "& .MuiAlert-message .MuiChip-root": { display: "none" },
+            };
+          },
+        },
+      },
+
       MuiTableHead: {
         styleOverrides: {
           root: {
@@ -524,6 +592,9 @@ function App() {
 
   const idleTimeoutRef = useRef(null);
   const logoutTimeoutRef = useRef(null);
+  // Mirrors idleWarningOpen so window listeners (stale closures) can read it.
+  const idleWarningOpenRef = useRef(false);
+  const logoutDeadlineRef = useRef(null);
 
   const IDLE_WARNING_TIME = 20 * 60 * 1000;
   const AUTO_LOGOUT_TIME = 30 * 60 * 1000;
@@ -536,6 +607,12 @@ function App() {
     "/forgot-password",
   ].includes(location.pathname);
 
+  const setIdleWarning = (open) => {
+    idleWarningOpenRef.current = open;
+    if (!open) logoutDeadlineRef.current = null;
+    setIdleWarningOpen(open);
+  };
+
   const clearTimers = () => {
     if (idleTimeoutRef.current) clearTimeout(idleTimeoutRef.current);
     if (logoutTimeoutRef.current) clearTimeout(logoutTimeoutRef.current);
@@ -545,9 +622,12 @@ function App() {
 
   const resetIdleTimer = () => {
     if (!isAuthenticatedPage) return;
+    // Once the warning is up, only "I'm still here" may extend the session.
+    if (idleWarningOpenRef.current) return;
     clearTimers();
     idleTimeoutRef.current = setTimeout(() => {
-      setIdleWarningOpen(true);
+      logoutDeadlineRef.current = Date.now() + COUNTDOWN_SECONDS * 1000;
+      setIdleWarning(true);
       logoutTimeoutRef.current = setTimeout(() => {
         handleAutoLogout();
       }, AUTO_LOGOUT_TIME - IDLE_WARNING_TIME);
@@ -555,16 +635,18 @@ function App() {
   };
 
   const handleLogout = () => {
+    recordServerLogout("manual");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
-    setIdleWarningOpen(false);
+    setIdleWarning(false);
     setSessionExpired(false);
     clearTimers();
     navigate("/");
   };
 
   const handleAutoLogout = () => {
-    setIdleWarningOpen(false);
+    setIdleWarning(false);
+    recordServerLogout("idle-timeout");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
     clearTimers();
@@ -586,16 +668,23 @@ function App() {
   useEffect(() => {
     let interval;
     if (idleWarningOpen) {
-      setTimeLeft(COUNTDOWN_SECONDS);
-      interval = setInterval(() => {
-        setTimeLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(interval);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+      // Count down against a fixed deadline so background-tab throttling
+      // can't drift it, and log out as soon as it hits 0.
+      const tick = () => {
+        const deadline =
+          logoutDeadlineRef.current ?? Date.now() + COUNTDOWN_SECONDS * 1000;
+        const remaining = Math.max(
+          0,
+          Math.ceil((deadline - Date.now()) / 1000),
+        );
+        setTimeLeft(remaining);
+        if (remaining === 0) {
+          clearInterval(interval);
+          handleAutoLogout();
+        }
+      };
+      tick();
+      interval = setInterval(tick, 1000);
     } else {
       setTimeLeft(0);
     }
@@ -610,7 +699,7 @@ function App() {
 
   useEffect(() => {
     if (!isAuthenticatedPage) {
-      setIdleWarningOpen(false);
+      setIdleWarning(false);
       clearTimers();
       return;
     }
@@ -1693,7 +1782,13 @@ function App() {
                 <ProtectedRoute
                   allowedRoles={["administrator", "superadmin", "technical", "staff"]}
                 >
-                  <DailyTimeRecordSupervisor />
+                  {/* Same page as Daily Time Record, scoped to the supervisor's departments */}
+                  <DailyTimeRecordFaculty
+                    variant="supervisor"
+                    pageAccessIdentifier="daily-time-record-supervisor"
+                    accessDeniedMessage="You do not have permission to access Supervisor Daily Time Record. You must be assigned as a supervisor in Supervisor Assignment."
+                    accessDeniedReturnPath="/home"
+                  />
                 </ProtectedRoute>
               }
             />
@@ -1874,7 +1969,7 @@ function App() {
             <Box
               component="button"
               onClick={() => {
-                setIdleWarningOpen(false);
+                setIdleWarning(false);
                 resetIdleTimer();
               }}
               sx={{

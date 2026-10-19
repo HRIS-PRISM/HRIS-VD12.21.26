@@ -8,6 +8,16 @@ const { broadcastToRoles, notifyMultipleUsers } = require('../socket/socketServi
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { parseBranchField } = require('../utils/branchScope');
+const { parseCwsScopeField } = require('../utils/cwsScope');
+const { insertNotificationsBulk, deleteNotificationsFor } = require('../utils/bulkNotifications');
+
+/** whole_day | partial_day; partial needs an effective time ("13:00"). */
+function parseHolidayType(body) {
+  const holiday_type = body.holiday_type === 'partial_day' ? 'partial_day' : 'whole_day';
+  const effective_time =
+    holiday_type === 'partial_day' && body.effective_time ? String(body.effective_time) : null;
+  return { holiday_type, effective_time };
+}
 
 function notifyEmployeesForHoliday(holidayId, branch, notificationDescription, res) {
   const finishOk = () => {
@@ -33,37 +43,20 @@ function notifyEmployeesForHoliday(holidayId, branch, notificationDescription, r
       console.error('Error fetching users for holiday notifications:', userErr.message);
       return finishOk();
     }
-    const employeeNumbers = Array.from(
-      new Set(
-        (users || [])
-          .map((u) => String(u.employeeNumber || '').trim())
-          .filter(Boolean),
-      ),
-    );
-    if (employeeNumbers.length === 0) return finishOk();
-    let completed = 0;
-    employeeNumbers.forEach((empNum) => {
-      db.query(
-        'INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link) VALUES (?, ?, 0, ?, ?)',
-        [empNum, notificationDescription, 'holiday', `/holiday/${holidayId}`],
-        (notifErr) => {
-          if (notifErr) {
-            db.query(
-              'INSERT INTO notifications (employeeNumber, description, read_status) VALUES (?, ?, 0)',
-              [empNum, notificationDescription],
-              () => {},
-            );
-          }
-          completed++;
-          if (completed === employeeNumbers.length) {
-            notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
-              notification_type: 'holiday',
-              description: notificationDescription,
-            });
-          }
-        },
-      );
-    });
+    insertNotificationsBulk(
+      (users || []).map((u) => u.employeeNumber),
+      { description: notificationDescription, type: 'holiday', link: `/holiday/${holidayId}` },
+    )
+      .then(({ inserted, employeeNumbers }) => {
+        console.log(`Created ${inserted} holiday notifications`);
+        if (employeeNumbers.length > 0) {
+          notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
+            notification_type: 'holiday',
+            description: notificationDescription,
+          });
+        }
+      })
+      .catch((e) => console.error('Holiday notifications failed:', e.message));
     finishOk();
   });
 }
@@ -93,6 +86,9 @@ router.get('/holiday', (req, res) => {
           status: row.status,
           image: row.image,
           branch: row.branch !== null && row.branch !== undefined ? Number(row.branch) : null,
+          cws_scope: row.cws_scope || null,
+          holiday_type: row.holiday_type || 'whole_day',
+          effective_time: row.effective_time || null,
         }));
         send(normalized);
       } catch (e) {
@@ -119,15 +115,20 @@ router.post('/holiday', authenticateToken, requireAdmin, upload.single('image'),
   const { title, about, date_start, date_end, status } = req.body;
   const image = req.file ? `/uploads/${req.file.filename}` : null;
   const branch = parseBranchField(req.body.branch);
+  const cws_scope = parseCwsScopeField(req.body.cws_scope);
+  const { holiday_type, effective_time } = parseHolidayType(req.body);
 
   if (!title) {
     return res.status(400).json({ error: 'Title is required' });
   }
+  if (holiday_type === 'partial_day' && !effective_time) {
+    return res.status(400).json({ error: 'effective_time is required for a partial-day holiday' });
+  }
 
-  const sql = `INSERT INTO holiday (title, about, date_start, date_end, description, date, status, image, branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const sql = `INSERT INTO holiday (title, about, date_start, date_end, description, date, status, image, branch, cws_scope, holiday_type, effective_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   db.query(
     sql,
-    [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch],
+    [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch, cws_scope, holiday_type, effective_time],
     (err, result) => {
       if (err) {
         console.error('Database Insert Error:', err.message);
@@ -167,14 +168,19 @@ router.put('/holiday/:id', authenticateToken, requireAdmin, upload.single('image
 
   const image = req.file ? `/uploads/${req.file.filename}` : null;
   const branch = parseBranchField(req.body.branch);
+  const cws_scope = parseCwsScopeField(req.body.cws_scope);
+  const { holiday_type, effective_time } = parseHolidayType(req.body);
+  if (holiday_type === 'partial_day' && !effective_time) {
+    return res.status(400).json({ error: 'effective_time is required for a partial-day holiday' });
+  }
 
   let sql, params;
   if (image) {
-    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, image = ?, branch = ? WHERE id = ?`;
-    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch, id];
+    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, image = ?, branch = ?, cws_scope = ?, holiday_type = ?, effective_time = ? WHERE id = ?`;
+    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', image, branch, cws_scope, holiday_type, effective_time, id];
   } else {
-    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, branch = ? WHERE id = ?`;
-    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', branch, id];
+    sql = `UPDATE holiday SET title = ?, about = ?, date_start = ?, date_end = ?, description = ?, date = ?, status = ?, branch = ?, cws_scope = ?, holiday_type = ?, effective_time = ? WHERE id = ?`;
+    params = [title, about || null, date_start || null, date_end || null, title, date_start || date_end, status || 'Active', branch, cws_scope, holiday_type, effective_time, id];
   }
 
   db.query(sql, params, (err, result) => {
@@ -236,6 +242,7 @@ router.delete('/holiday/:id', authenticateToken, requireAdmin, (req, res) => {
         return res.status(404).json({ error: 'Holiday record not found' });
       }
 
+      deleteNotificationsFor(`/holiday/${id}`);
       notifyPayrollChanged('deleted', { module: 'holiday', holidayId: id });
 
       broadcastToRoles(

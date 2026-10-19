@@ -1,3 +1,4 @@
+import { logPrintAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import axios from 'axios';
@@ -519,7 +520,10 @@ const AbsencesReport = () => {
   };
 
   // ── Print ─────────────────────────────────────────────────────────────────
-  const handlePrint = () => window.print();
+  const handlePrint = () => {
+    logPrintAudit({ module: 'Absences Report', item: 'Absences Report', periodStart: dateFrom, periodEnd: dateTo });
+    window.print();
+  };
 
   if (pageLoading) return <AbsencesReportWireframe />;
 

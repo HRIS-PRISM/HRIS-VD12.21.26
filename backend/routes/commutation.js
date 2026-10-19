@@ -26,6 +26,12 @@ const router  = express.Router();
 const db      = require('../db');
 const jwt     = require('jsonwebtoken');
 const { logAudit, authenticateToken, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
+const { auditDiff } = require('../utils/auditChanges');
+
+/** leave_commutation.status as words, for the audit trail. */
+const COMMUTATION_STATUS_LABELS = { 0: 'Pending', 1: 'Approved', 2: 'Released', 3: 'Cancelled' };
+const commutationStatusLabel = (s) =>
+  s == null ? null : COMMUTATION_STATUS_LABELS[Number(s)] || String(s);
 const {
   getScDisplayRemainingHours,
   computeScBalances,
@@ -46,6 +52,7 @@ const {
   assertCtoPeriodIsCurrentDisplay,
 } = require('../utils/ctoBalanceUtils');
 const { notifyEarningsChanged } = require('../socket/socketService');
+const { getPromiseConnection, refreshLeaveAssignmentCacheFromLedger } = require('../services/leaveCreditUsageService');
 
 let io;
 router.setSocketIO = (socketIO) => { io = socketIO; };
@@ -497,6 +504,13 @@ router.post('/leave_commutation/commute/:assignmentId', authenticateToken, requi
         'leave_commutation',
         commutationId,
         asgn.employeeNumber,
+        {
+          operation: 'update',
+          changes: [
+            { field: 'remaining', label: `${asgn.leave_code} remaining (hrs)`, old: remainingHours.toFixed(3), new: '0.000' },
+            { field: 'commuted', label: 'Commuted', old: null, new: `${commutedDaysStr} day(s)` },
+          ],
+        },
       );
 
       const [actorName, empName] = await Promise.all([
@@ -675,6 +689,11 @@ async function commuteServiceCreditPeriod(req, res) {
           commuted_hours: remainingHours,
           commuted_days: commutedDays,
           sc_type: scType,
+          operation: 'update',
+          changes: [
+            { field: 'remaining', label: 'Service Credit remaining (hrs)', old: Number(remainingHours).toFixed(3), new: '0.000' },
+            { field: 'commuted', label: 'Commuted', old: null, new: `${commutedDaysStr} day(s)` },
+          ],
         },
       );
 
@@ -867,6 +886,11 @@ async function commuteCtoPeriod(req, res) {
           cto_credit_id: ctoCreditId,
           commuted_hours: remainingHours,
           commuted_days: commutedDays,
+          operation: 'update',
+          changes: [
+            { field: 'remaining', label: 'CTO remaining (hrs)', old: Number(remainingHours).toFixed(3), new: '0.000' },
+            { field: 'commuted', label: 'Commuted', old: null, new: `${commutedDaysStr} day(s)` },
+          ],
         },
       );
 
@@ -961,9 +985,19 @@ router.put('/leave_commutation/:id', authenticateToken, requireAdmin, (req, res)
           'leave_commutation',
           id,
           current.employeeNumber,
-          { before: { status: current.status, approved_by: current.approved_by, remarks: current.remarks },
-            after: { status: newStatus, approved_by: approved_by !== undefined ? approved_by : current.approved_by,
-                     remarks: remarks !== undefined ? remarks : current.remarks } },
+          auditDiff(
+            'update',
+            { status: commutationStatusLabel(current.status), approved_by: current.approved_by, remarks: current.remarks },
+            { status: commutationStatusLabel(newStatus), approved_by: approved_by !== undefined ? approved_by : current.approved_by,
+              remarks: remarks !== undefined ? remarks : current.remarks },
+            {
+              extra: {
+                before: { status: current.status, approved_by: current.approved_by, remarks: current.remarks },
+                after: { status: newStatus, approved_by: approved_by !== undefined ? approved_by : current.approved_by,
+                         remarks: remarks !== undefined ? remarks : current.remarks },
+              },
+            },
+          ),
         );
         emitChange('leaveCommutationChanged');
         res.json({ id, status: newStatus, approved_by, approved_at: approvedAt, remarks });
@@ -1004,6 +1038,19 @@ router.delete('/leave_commutation/:id', authenticateToken, requireAdmin, async (
     );
     if (row.leave_assignment_id) {
       await unmarkAssignmentCommuted(row.leave_assignment_id);
+      // Commuting set remaining_hours to 0 directly; rebuild it from the ledger (the commutation
+      // line is voided above) so the credits really come back.
+      const conn = await getPromiseConnection();
+      try {
+        await conn.beginTransaction();
+        await refreshLeaveAssignmentCacheFromLedger(conn, row.leave_assignment_id);
+        await conn.commit();
+      } catch (e) {
+        await conn.rollback();
+        throw e;
+      } finally {
+        conn.release();
+      }
     }
     if (row.service_credit_id) {
       await unmarkServiceCreditCommuted(row.service_credit_id);
@@ -1022,7 +1069,18 @@ router.delete('/leave_commutation/:id', authenticateToken, requireAdmin, async (
       'leave_commutation',
       id,
       row.employeeNumber,
+      auditDiff('update', { status: commutationStatusLabel(row.status) }, { status: commutationStatusLabel(3) }),
     );
+    try {
+      const [actorName, empName] = await Promise.all([
+        getEmployeeFullName(actorEmpNum),
+        getEmployeeFullName(row.employeeNumber),
+      ]);
+      await insertTransactionLog(
+        row.employeeNumber,
+        `${formatUserDisplayName(actorEmpNum, actorName)} cancelled leave commutation #${id} for ${formatUserDisplayName(row.employeeNumber, empName)}; the commuted credits were returned to the balance.`,
+      );
+    } catch (_l) { /* non-fatal */ }
 
     emitChange('leaveCommutationChanged');
     emitChange('leaveAssignmentChanged');

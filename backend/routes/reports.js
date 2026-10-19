@@ -259,7 +259,10 @@ router.post('/api/reports/generate', authenticateToken, requireAdmin, async (req
         [report_type, period.month, period.year, employeeNumber, JSON.stringify(reportData)]
       );
 
-    logAudit(req.user, 'Generate', 'reports', result.insertId, null);
+    logAudit(req.user, 'Generate', 'reports', result.insertId, null, {
+      operation: 'create',
+      changes: [{ field: 'report', label: 'Report', old: null, new: `${report_type} · ${period.month}/${period.year}` }],
+    });
 
     res.json({
       success: true,
@@ -690,7 +693,10 @@ router.post('/api/reports/reset', authenticateToken, async (req, res) => {
       [reportId]
     );
 
-    logAudit(req.user, 'Delete', 'reports', reportId, null);
+    logAudit(req.user, 'Delete', 'reports', reportId, null, {
+      operation: 'delete',
+      changes: [{ field: 'report', label: 'Report', old: `${reportType} · ${period.month}/${period.year}`, new: null }],
+    });
 
     res.json({
       success: true,
@@ -1031,7 +1037,10 @@ router.post('/api/reports/employee/generate', authenticateToken, async (req, res
       [`employee_${report_type}`, period.month, period.year, employeeNumber, JSON.stringify(reportData)]
     );
 
-    logAudit(req.user, 'Generate', 'employee_reports', result.insertId, employeeNumber);
+    logAudit(req.user, 'Generate', 'employee_reports', result.insertId, employeeNumber, {
+      operation: 'create',
+      changes: [{ field: 'report', label: 'Report', old: null, new: `${report_type} · ${period.month}/${period.year}` }],
+    });
     res.json({
       success: true,
       message: `${report_type} report generated successfully`,

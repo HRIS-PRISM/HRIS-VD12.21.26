@@ -2,7 +2,7 @@ const db = require("../db");
 const { logAudit } = require("../middleware/auth");
 
 /**
- * After INSERT into leave_salary_shortfall: transaction_table + audit_log (leave_transaction).
+ * After INSERT into leave_salary_shortfall: transaction_table + audit_log (leave_salary_shortfall).
  * earnings_audit_log is reserved for leave / SC / CTO ledger rows only (see earningsRoutes auditEarning).
  */
 function mirrorAttendanceSalaryShortfallToAuditTrail({
@@ -46,11 +46,23 @@ function mirrorAttendanceSalaryShortfallToAuditTrail({
               entry_type: entryType,
               period_year: y,
               period_month: m,
+              period: periodLabel,
+              remarks: remarks || null,
+              operation: "create",
+              changes: [
+                {
+                  field: "salary_charge",
+                  label: `Salary charge · ${leaveCode}${et ? ` [${et}]` : ""}`,
+                  old: null,
+                  new: amountPart,
+                },
+              ],
             });
+            // Own module name (not leave_transaction, which the Audit Trail hides as message mirrors)
             logAudit(
               { employeeNumber: actor || targetEmployeeNumber },
               noCharge ? "Salary shortfall registry (no deduction)" : "Attendance salary deduction applied",
-              "leave_transaction",
+              "leave_salary_shortfall",
               result.insertId,
               targetEmployeeNumber,
               detailsJson,

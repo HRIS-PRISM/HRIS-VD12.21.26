@@ -3,8 +3,18 @@ const router = express.Router();
 const db = require('../db');
 const { authenticateToken, logAudit, requireAdmin } = require('../middleware/auth');
 const { notifyPayrollChanged } = require('../socket/socketService');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
-router.use(authenticateToken, requireAdmin);
+// Admin-only — scoped to this router's own paths. The router is mounted at '/',
+// so an unscoped router.use() would also block non-admins from every route
+// mounted after it (notifications, leave, profile, …).
+router.use(
+  [
+    '/api/item-table',
+  ],
+  authenticateToken,
+  requireAdmin,
+);
 const {
   fillExemptAttendanceForEmployeeOfficialRanges,
 } = require('../services/autoAttendanceService');
@@ -142,7 +152,8 @@ router.post('/api/item-table', (req, res) => {
       }
 
       try {
-        logAudit(req.user, 'Insert', 'item_table', result.insertId, employeeID);
+        logAudit(req.user, 'Insert', 'item_table', result.insertId, employeeID,
+          auditDiff('create', null, normalizedData));
       } catch (e) {
         console.error('Audit log error:', e);
       }
@@ -221,7 +232,7 @@ router.put('/api/item-table/:id', (req, res) => {
   console.log('Updating item data for ID:', id, normalizedData);
 
   db.query(
-    'SELECT employeeID, exempt_from_biometrics FROM item_table WHERE id = ? LIMIT 1',
+    'SELECT * FROM item_table WHERE id = ? LIMIT 1',
     [id],
     (preErr, preRows) => {
       if (preErr) {
@@ -282,7 +293,8 @@ router.put('/api/item-table/:id', (req, res) => {
           }
 
           try {
-            logAudit(req.user, 'Update', 'item_table', id, employeeID);
+            logAudit(req.user, 'Update', 'item_table', id, employeeID,
+              auditDiff('update', previous, normalizedData));
           } catch (e) {
             console.error('Audit log error:', e);
           }
@@ -339,8 +351,9 @@ router.put('/api/item-table/:id', (req, res) => {
 });
 
 // DELETE: Delete item
-router.delete('/api/item-table/:id', (req, res) => {
+router.delete('/api/item-table/:id', async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('item_table', id);
   db.query('DELETE FROM item_table WHERE id = ?', [id], (err, result) => {
     if (err) {
       console.error('Database Delete Error:', err.message);
@@ -351,7 +364,8 @@ router.delete('/api/item-table/:id', (req, res) => {
     }
 
     try {
-      logAudit(req.user, 'Delete', 'item_table', id, null);
+      logAudit(req.user, 'Delete', 'item_table', id, before?.employeeID || null,
+        auditDiff('delete', before, null));
     } catch (e) {
       console.error('Audit log error:', e);
     }

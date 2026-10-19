@@ -14,7 +14,6 @@ import API_BASE_URL from '../../apiConfig';
     InputAdornment,
     Avatar,
     IconButton,
-    Tooltip,
     Fade,
     Alert,
     alpha,
@@ -61,7 +60,6 @@ import API_BASE_URL from '../../apiConfig';
     Search,
     SearchOutlined,
     Assignment,
-    RestartAlt,
   } from '@mui/icons-material';
   import { useNavigate, useLocation } from 'react-router-dom';
   import useAttendanceWorkflow from '../../hooks/useAttendanceWorkflow';
@@ -108,6 +106,9 @@ import API_BASE_URL from '../../apiConfig';
     countSuggestedHalfDays,
   } from '../../utils/halfDayReview';
   import HalfDayReviewDialog from './HalfDayReviewDialog';
+  import HalfDayReviewActions from './HalfDayReviewActions';
+  import AttendanceDateTile from './AttendanceDateTile';
+  import UnresolvedHalfDaysDialog, { withoutReviewedHalfDay } from './UnresolvedHalfDaysDialog';
   import AttendanceRosterSidebar, { pad2, rosterDisplayName } from './AttendanceRosterSidebar';
   import { buildDisplayName } from './attendanceModuleEmployeeSearch';
   import {
@@ -124,13 +125,12 @@ import API_BASE_URL from '../../apiConfig';
     isHalfDayByTimeInOutOnly,
     computeOfficialWindowRenderedSec,
   } from '../../utils/officialAttendanceFromDailyRows';
-  import { resolveAttendanceModuleFromEmployment } from '../../utils/earningsEmpCatRules';
+  import { resolveAttendanceModuleFromEmployment, describeComputationMismatch } from '../../utils/earningsEmpCatRules';
   import {
     ZERO_HM,
     formatDurationHhMm,
     formatDurationMsToHhMm,
     normalizeDurationInput,
-    canonicalTardDisplay,
     displayDurationHhMm,
     sumDurationHhMm,
     parseClockToMinuteSec,
@@ -146,10 +146,16 @@ import API_BASE_URL from '../../apiConfig';
     fetchAttendanceCalendarMaps,
     getLeaveStatusLabelForDate,
     isSuspendedStatusLabel,
+    isHolidayStatusLabel,
     pickApplicableSuspension,
-    pickApplicableHoliday,
+    pickWholeDayHoliday,
+    clampRowsForPartialHoliday,
     fetchEmployeeBranch,
   } from './attendanceLeaveIntegration';
+import {
+  fetchCompressedWeekContext,
+  applyCompressedWeekEndTimes,
+} from '../../utils/compressedWeekAdjustment';
   import { getAuthHeaders } from '../../utils/auth';
   import OverallAttendanceCompareModal from './OverallAttendanceCompareModal';
   import {
@@ -648,7 +654,7 @@ const applyFacultyWholeDayOverrides = (rows, holidayByDate, suspensionByDate, em
       undertimeTotal: ZERO_HM,
       formattedfinalcalcFaculty: ZERO_HM,
     };
-    if (pickApplicableHoliday(holidayByDate, d, employeeBranch)) {
+    if (pickWholeDayHoliday(holidayByDate, d, employeeBranch)) {
       return { ...row, ...zeroed };
     }
     const susp = pickApplicableSuspension(
@@ -942,121 +948,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     }
   };
 
-  /** Regular Time: system tardiness + optional HR override (same row shape as NonTeaching editable cell). */
-  const EditableRegularTardinessCell = ({
-    row,
-    isFurlough,
-    isEven,
-    storedOverride,
-    onCommit,
-    onInvalid,
-    halfDayReviewByDate = null,
-    reviewLocked = false,
-  }) => {
-    const systemVal = canonicalTardDisplay(getCellValue(row, '_tardiness', isFurlough, null, halfDayReviewByDate));
-    const [local, setLocal] = React.useState(() => canonicalTardDisplay(storedOverride ?? systemVal));
-    React.useEffect(() => {
-      setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-    }, [row.date, storedOverride, systemVal]);
-    const normalizedStored = storedOverride != null && String(storedOverride).trim() !== '' ? normalizeDurationInput(storedOverride) : null;
-    const hasAdjusted = Boolean(normalizedStored && normalizedStored !== systemVal);
-
-    const baseBg = isEven ? '#fff' : T.rowOdd;
-    const cellBg = hasAdjusted ? alpha(T.tardiness.color, 0.06) : baseBg;
-
-    const applyBlur = () => {
-      const trimmed = String(local).trim();
-      if (trimmed === '') {
-        onCommit(null);
-        setLocal(systemVal);
-        return;
-      }
-      const n = normalizeDurationInput(local);
-      if (!n) {
-        onInvalid('Use HH:MM or HH:MM:SS (e.g. 00:05:00).');
-        setLocal(canonicalTardDisplay(storedOverride ?? systemVal));
-        return;
-      }
-      if (n === systemVal) onCommit(null);
-      else onCommit(n);
-      setLocal(n);
-    };
-
-    return (
-      <TableCell
-        sx={{
-          borderBottom: `1px solid ${T.divider}`,
-          borderRight: `1px solid ${T.divider}`,
-          px: 0.75,
-          py: 0.5,
-          verticalAlign: 'middle',
-          bgcolor: cellBg,
-          transition: 'background-color 0.12s',
-          'tr:hover &': { bgcolor: `${T.rowHover} !important` },
-        }}
-      >
-        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 0.35, minWidth: 96 }}>
-        <TextField
-          size="small"
-          fullWidth
-          disabled={reviewLocked || isFurlough}
-          value={local}
-          onChange={(e) => setLocal(e.target.value)}
-          onBlur={applyBlur}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.target.blur();
-          }}
-          placeholder={systemVal}
-          inputProps={{
-            'aria-label': 'Regular time tardiness',
-            sx: {
-              fontFamily: T.recordFont,
-              fontSize: '0.78rem',
-              textAlign: 'center',
-              py: 0.65,
-            },
-          }}
-          InputProps={{
-            endAdornment: (
-              <InputAdornment position="end" sx={{ ml: 0 }}>
-                <Tooltip title="Use system calculation" placement="top" arrow>
-                  <span>
-                    <IconButton
-                      size="small"
-                      aria-label="Use system calculation"
-                      disabled={isFurlough}
-                      onClick={() => {
-                        onCommit(null);
-                        setLocal(systemVal);
-                      }}
-                      sx={{ p: 0.35, color: T.accentMid }}
-                    >
-                      <RestartAlt sx={{ fontSize: 17 }} />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </InputAdornment>
-            ),
-          }}
-          sx={{
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 1,
-              bgcolor: '#fff',
-              fontSize: '0.78rem',
-            },
-            '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder },
-          }}
-          />
-          {hasAdjusted && !isFurlough && (
-            <Typography sx={{ fontSize: '0.58rem', color: T.muted, textAlign: 'center', lineHeight: 1.2 }}>
-              System: {systemVal}
-            </Typography>
-          )}
-        </Box>
-      </TableCell>
-    );
-  };
-
   // ─── Floating Totals Bar (unified style matching NonTeaching) ─────────────
   const FloatingTotalsBar = ({ totals, visible, onSave, saving, activeTab, startDate, endDate, showSaveButton = true }) => {
     const [expanded, setExpanded] = useState(true);
@@ -1221,170 +1112,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     );
   };
 
-  const parseUnresolvedHalfDayDateParts = (iso) => {
-    const raw = String(iso ?? '').slice(0, 10);
-    if (!raw) return { iso: raw, longLabel: raw };
-    const parsed = new Date(`${raw}T12:00:00`);
-    if (Number.isNaN(parsed.getTime())) return { iso: raw, longLabel: raw };
-    const longLabel = parsed.toLocaleDateString('en-US', {
-      month: 'long',
-      day: '2-digit',
-      year: 'numeric',
-    });
-    return { iso: raw, longLabel };
-  };
-
-  const UnresolvedHalfDaysDialog = ({ dates, onClose }) => {
-    const open = Array.isArray(dates) && dates.length > 0;
-    return (
-      <Dialog
-        open={open}
-        onClose={onClose}
-        maxWidth="xs"
-        fullWidth
-        PaperProps={{
-          sx: {
-            borderRadius: '14px',
-            overflow: 'hidden',
-            boxShadow: `0 24px 48px ${alpha(T.accent, 0.2)}`,
-          },
-        }}
-      >
-        <Box
-          sx={{
-            px: 2.5, py: 2,
-            bgcolor: T.accent,
-            display: 'flex', alignItems: 'flex-start', gap: 1.5,
-          }}
-        >
-          <Box
-            sx={{
-              width: 42, height: 42, borderRadius: '10px',
-              bgcolor: alpha('#fff', 0.14),
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <WarningIcon sx={{ fontSize: 22, color: '#FEF9E1' }} />
-          </Box>
-          <Box sx={{ flex: 1, minWidth: 0, pt: 0.15 }}>
-            <Typography sx={{ color: '#FEF9E1', fontWeight: 800, fontSize: '1rem', lineHeight: 1.2 }}>
-              Unresolved Half Days
-            </Typography>
-            <Typography sx={{ color: alpha('#FEF9E1', 0.82), fontSize: '0.74rem', mt: 0.35 }}>
-              Review required before saving to summary.
-            </Typography>
-          </Box>
-          <IconButton
-            onClick={onClose}
-            size="small"
-            sx={{
-              color: alpha('#FEF9E1', 0.9),
-              bgcolor: alpha('#fff', 0.1),
-              '&:hover': { bgcolor: alpha('#fff', 0.18) },
-            }}
-          >
-            <CloseIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-        </Box>
-
-        <Box sx={{ px: 2.5, pt: 2, pb: 1 }}>
-          <Typography sx={{ fontSize: '0.82rem', color: T.muted, mb: 1.5, lineHeight: 1.6 }}>
-            The following dates are flagged as half days but have not been reviewed yet:
-          </Typography>
-
-          <Box
-            sx={{
-              mx: -2.5,
-              mb: 1.5,
-              borderLeft: `1px solid ${T.accentBorder}`,
-              borderRight: `1px solid ${T.accentBorder}`,
-              borderTop: `1px solid ${T.accentBorder}`,
-              borderBottom: `1px solid ${T.accentBorder}`,
-            }}
-          >
-            {(dates || []).map((d, index) => {
-              const { iso, longLabel } = parseUnresolvedHalfDayDateParts(d);
-              return (
-              <Box
-                key={d}
-                sx={{
-                  bgcolor: T.accentFaint,
-                  ...(index > 0 ? { borderTop: `1px solid ${T.accentBorder}` } : {}),
-                }}
-              >
-                <Box
-                  sx={{
-                    display: 'flex', alignItems: 'center', gap: 1.25,
-                    px: 2.5, py: 0.85,
-                  }}
-                >
-                  <CalendarToday sx={{ fontSize: 13, color: T.accentMid, flexShrink: 0 }} />
-                  <Typography
-                    component="div"
-                    sx={{
-                      fontSize: '0.82rem', fontWeight: 600,
-                      color: T.text,
-                      fontVariantNumeric: 'tabular-nums',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <Box component="span" sx={{ fontWeight: 700 }}>{iso}</Box>
-                    <Box component="span" sx={{ color: T.faint, mx: 0.75 }}>|</Box>
-                    <Box component="span" sx={{ color: T.muted }}>{longLabel}</Box>
-                  </Typography>
-                </Box>
-              </Box>
-              );
-            })}
-          </Box>
-
-          <Box
-            sx={{
-              display: 'flex', alignItems: 'flex-start', gap: 1,
-              px: 1.25, py: 1,
-              borderRadius: '8px',
-              bgcolor: '#fafafa',
-              borderLeft: `3px solid ${alpha(T.accent, 0.45)}`,
-              border: `1px solid ${T.divider}`,
-              mb: 2,
-            }}
-          >
-            <InfoIcon sx={{ fontSize: 13, color: T.accentMid, mt: 0.2, flexShrink: 0 }} />
-            <Typography sx={{ fontSize: '0.75rem', color: T.muted, lineHeight: 1.55 }}>
-              Approve or deny each half day (enter rendered time or tardiness) before saving to summary or proceeding to the next step.
-            </Typography>
-          </Box>
-        </Box>
-
-        <Box
-          sx={{
-            px: 2.5, py: 1.75,
-            bgcolor: T.accentFaint,
-            borderTop: `1px solid ${T.divider}`,
-            display: 'flex', justifyContent: 'flex-end',
-          }}
-        >
-          <button
-            onClick={onClose}
-            style={{
-              background: T.accent, color: '#fff',
-              border: 'none', borderRadius: '8px',
-              padding: '8px 24px',
-              fontWeight: 700, fontSize: '0.82rem',
-              fontFamily: 'inherit', cursor: 'pointer',
-              transition: 'background 0.15s',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = T.accentDark; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = T.accent; }}
-          >
-            OK
-          </button>
-        </Box>
-      </Dialog>
-    );
-  };
-
   // ─── Styled Modal ──────────────────────────────────────────────────────────
   const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, showCancel = false, confirmLabel = null }) => {
     const typeConfig = {
@@ -1522,7 +1249,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
 
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
     const [snackbarCountdown, setSnackbarCountdown] = useState(6);
-    const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(6); };
+    const showSnackbar = (message, severity = 'success') => { setSnackbar({ open: true, message, severity }); setSnackbarCountdown(severity === 'warning' ? 10 : 6); };
     const handleCloseSnackbar = () => setSnackbar((p) => ({ ...p, open: false }));
 
     const [modal, setModal] = useState({ open: false, title: '', message: '', type: 'info', onConfirm: null, showCancel: false, confirmLabel: null });
@@ -1678,7 +1405,13 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
             );
             if (reqId !== rosterReqRef.current) return;
             const meta = savedRes.data?.metaByEmployee || {};
-            savedSet = new Set(Object.keys(meta).map((k) => String(k).trim()));
+            // Only rows saved with "Save to Summary" count — searching a module alone
+            // writes a daily late/undertime row with no totals (summarySaved: false).
+            savedSet = new Set(
+              Object.entries(meta)
+                .filter(([, m]) => m?.summarySaved !== false)
+                .map(([k]) => String(k).trim()),
+            );
           } catch {
             // Status is a nicety — a failure here must not blank the roster.
             if (reqId !== rosterReqRef.current) return;
@@ -1807,7 +1540,13 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     const isFurloughDate = (date, suspMap, leaveMap, holidayMap) =>
       Boolean(suspMap?.[date] || leaveMap?.[date] || holidayMap?.[date]);
 
-    const handleSubmit = async () => {
+    /**
+     * @param {{ auditView?: boolean }} [opts] auditView false for re-runs the user did not
+     *   ask for as a new view (live refresh) — no extra "Viewed" entry. From onClick it
+     *   receives an event, which still counts as a view.
+     */
+    const handleSubmit = async (opts) => {
+      const auditView = opts?.auditView !== false;
       if (submitInFlightRef.current) return;
       submitInFlightRef.current = true;
       localStorage.setItem('attendanceFaculty30EmployeeNumber', employeeNumber);
@@ -1826,7 +1565,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           });
           setEmployeeBranch(branch);
         }
-        const [deviceRows, maps, attendanceRes] = await Promise.all([
+        const [deviceRows, maps, attendanceRes, empCategory] = await Promise.all([
           postAttendanceDevicePreflightNoSync({
             apiBaseUrl: API_BASE_URL,
             getAuthHeaders,
@@ -1845,6 +1584,15 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
             params: { personId: employeeNumber, startDate, endDate },
             ...getAuthHeaders(),
           }),
+          // Employment category — the same source DTR Overall uses to pick the computation
+          // (quiet=1: a background check, not a "Viewed Employment Category")
+          axios
+            .get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${encodeURIComponent(employeeNumber)}`, {
+              ...getAuthHeaders(),
+              params: { quiet: 1 },
+            })
+            .then((r) => r.data || null)
+            .catch(() => null),
         ]);
 
         // ── FIX: fetch rawRows BEFORE the "no device records" guard, and only
@@ -1899,9 +1647,23 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
          // Shorten officialTimeOUT to the applicable partial-suspension cutoff
         // (never extending the original end) before this module's own
         // formulas run. maps.suspensionByDate itself is untouched.
-        const suspensionAdjustedRawRows = clampFacultyRowsForPartialSuspension(
-          rawRows,
-          maps.suspensionByDate,
+        const cwsContext = await fetchCompressedWeekContext({
+          apiBaseUrl: API_BASE_URL,
+          getAuthHeaders,
+          employeeNumber,
+          startDate,
+          endDate,
+        });
+        // Compressed week — only when an admin ticked Academic | 30 Hours
+        // on the holiday / suspension. Runs after the partial clamp.
+        const suspensionAdjustedRawRows = applyCompressedWeekEndTimes(
+          clampFacultyRowsForPartialSuspension(
+            clampRowsForPartialHoliday(rawRows, maps.holidayByDate, branch),
+            maps.suspensionByDate,
+            branch,
+          ),
+          cwsContext,
+          MODULE_TYPES.FACULTY_30HRS,
           branch,
         );
 
@@ -2151,9 +1913,18 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
         );
         const totalLateLabel = formatDurationHhMm(totalLateSec);
 
-        logAttendanceModuleAction({
+        // DTR Overall computes late/undertime from the employment category. If that
+        // category points to another computation, saving here would overwrite it.
+        const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.FACULTY_30HRS);
+        // Inside DTR Overall the hub already warned when this computation was opened
+
+        if (categoryMismatch && auditView && !embedded) showSnackbar(categoryMismatch.message, 'warning');
+
+        if (auditView) logAttendanceModuleAction({
           module: ATTENDANCE_AUDIT_MODULES.FACULTY_30HRS,
-          auditButton: 'Search Records',
+          changesSummary: categoryMismatch?.auditNote || null,
+          auditButton: 'Viewed attendance computation',
+          auditEvent: 'module_view',
           targetEmployeeNumber: employeeNumber,
           targetEmployeeName: processedData[0]?.username || null,
           periodStart: startDate,
@@ -2226,25 +1997,9 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
       [suspensionByDate, holidayByDate, leaveByDate, employeeBranch],
     );
 
-    const commitTardinessOverride = useCallback((date, normalizedOrNull) => {
-      setTardinessOverrides((prev) => {
-        const row = attendanceData.find((r) => r.date === date);
-        if (!row) return prev;
-        const f = isFurloughForDate(date);
-        const sys = canonicalTardDisplay(getCellValue(row, '_tardiness', f, null, halfDayReviewByDate));
-        const next = { ...prev };
-        if (normalizedOrNull == null || normalizedOrNull === sys) {
-          delete next[date];
-        } else {
-          next[date] = normalizedOrNull;
-        }
-        return next;
-      });
-    }, [attendanceData, isFurloughForDate, halfDayReviewByDate]);
-
     const getStatusStyle = (label) => {
       if (isSuspendedStatusLabel(label)) return { bgcolor: alpha('#d32f2f', 0.12), color: '#d32f2f', border: `1px solid ${alpha('#d32f2f', 0.4)}` };
-      if (label === 'HOLIDAY')        return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
+      if (isHolidayStatusLabel(label)) return { bgcolor: alpha('#f57c00', 0.12), color: '#f57c00', border: `1px solid ${alpha('#f57c00', 0.4)}` };
       if (label === 'ON LEAVE')       return { bgcolor: alpha('#2e7d32', 0.12), color: '#2e7d32', border: `1px solid ${alpha('#2e7d32', 0.4)}` };
       return {};
     };
@@ -2437,6 +2192,12 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     const openHalfDayDialog = useCallback((row, mode) => {
       setHalfDayReviewDialog({ row, mode });
     }, []);
+
+    /** Approve / Deny from the Unresolved Half Days modal — opens the same review dialog as the table row. */
+    const reviewUnresolvedHalfDay = useCallback((date, mode) => {
+      const row = attendanceData.find((r) => r.date === date);
+      if (row) openHalfDayDialog(row, mode);
+    }, [attendanceData, openHalfDayDialog]);
 
     useEffect(() => {
       if (!employeeNumber || !startDate || !endDate || !attendanceData.length) return;
@@ -2715,7 +2476,8 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     useAttendanceRealtimeRefresh(
       useCallback(() => {
         if (!employeeNumber || !startDate || !endDate) return;
-        handleSubmitRef.current();
+        // Live refresh after someone else's change — not a new view by this user
+        handleSubmitRef.current({ auditView: false });
       }, [employeeNumber, startDate, endDate]),
       { personId: employeeNumber, startDate, endDate, requireDateRange: true, matchMode: 'strict' },
     );
@@ -2892,7 +2654,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           <style>{`${ATTENDANCE_PAGE_SCROLL_CSS}${shimmerKf}`}</style>
 
           {/* ── Snackbar ── */}
-          <Snackbar open={snackbar.open} autoHideDuration={6000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
+          <Snackbar open={snackbar.open} autoHideDuration={snackbar.severity === 'warning' ? 10000 : 4000} onClose={handleCloseSnackbar} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
             <Alert onClose={handleCloseSnackbar} severity={snackbar.severity} variant="filled"
               sx={{ width: '100%', fontWeight: 600, backgroundColor: snackbar.severity === 'success' ? '#4caf50' : undefined, color: snackbar.severity === 'success' ? '#ffffff' : undefined, '& .MuiAlert-icon': { color: snackbar.severity === 'success' ? '#ffffff' : undefined } }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -2984,7 +2746,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
               minWidth: 0,
             }}
           >
-          <Box sx={{ minWidth: 0, width: '100%' }}>
+          <Box sx={{ minWidth: 0, width: '100%', '& > :last-child': { mb: 0 } }}>
           {/* ── Controls Card — hidden in DTR sliding drawer ── */}
           {!embedded && (
           <SectionCard sx={{ mb: 2 }}>
@@ -3035,7 +2797,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                   <FormControl sx={{ minWidth: 130 }} size="small">
                     <InputLabel sx={{ fontWeight: 600, fontSize: '0.8rem' }}>Year</InputLabel>
                     <Select value={selectedYear} label="Year"
-                      onChange={(e) => { setSelectedYear(e.target.value); setSelectedMonth(null); showSnackbar('Year changed — please click a month to load records.', 'info'); }}
+                      onChange={(e) => { setSelectedYear(e.target.value); setSelectedMonth(null); }}
                       sx={{ bgcolor: '#fff', borderRadius: 2, fontWeight: 600, fontSize: '0.85rem', '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder } }}>
                       {yearOptions.map((y) => <MenuItem key={y} value={y} sx={{ fontSize: '0.85rem' }}>{y}</MenuItem>)}
                     </Select>
@@ -3168,86 +2930,42 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                                         transition: 'background-color 0.12s',
                                       }}
                                     >
-                                      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.25 }}>
-                                        <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 0.75 }}>
-                                          <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, lineHeight: 1.2 }}>
-                                            {row.date}
-                                          </Typography>
-                                          {!rowIsAbsent && halfUi && (
-                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto' }}>
-                                              {halfUi === 'approved' ? (
-                                                <Box/>                                                 
-                                              ) : halfUi === 'rejected' ? (
-                                                <Box/>
-                                              ) : (
-                                                <>
-                                                  <Tooltip title="Approve half day — enter rendered time" placement="top" arrow>
-                                                    <IconButton
-                                                      size="small"
-                                                      onClick={() => openHalfDayDialog(row, 'approve')}
-                                                      sx={{
-                                                        p: 0.4,
-                                                        borderRadius: '4px',
-                                                        border: `1px solid ${T.divider}`,
-                                                        bgcolor: 'transparent',
-                                                        color: T.faint,
-                                                        '&:hover': { bgcolor: T.halfDay.bg, borderColor: T.halfDay.border },
-                                                      }}
-                                                    >
-                                                      <Box sx={{
-                                                        width: 13, height: 13, borderRadius: '2px',
-                                                        border: `2px solid ${T.faint}`,
-                                                        bgcolor: 'transparent',
-                                                      }} />
-                                                    </IconButton>
-                                                  </Tooltip>
-                                                  <Tooltip title="Deny half day — enter tardiness for Late Total" placement="top" arrow>
-                                                    <IconButton
-                                                      size="small"
-                                                      onClick={() => openHalfDayDialog(row, 'reject')}
-                                                      sx={{
-                                                        p: 0.4,
-                                                        borderRadius: '4px',
-                                                        border: `1px solid ${T.divider}`,
-                                                        bgcolor: 'transparent',
-                                                        color: T.faint,
-                                                        '&:hover': { bgcolor: alpha(T.accent, 0.08), borderColor: T.accentBorder },
-                                                      }}
-                                                    >
-                                                      <CloseIcon sx={{ fontSize: 13 }} />
-                                                    </IconButton>
-                                                  </Tooltip>
-                                                </>
-                                              )}
-                                            </Box>
+                                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <AttendanceDateTile date={row.date} day={row.day} />
+                                        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5, minWidth: 0 }}>
+                                          {rowIsAbsent && (
+                                            <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
+                                          )}
+                                          {!rowIsAbsent && halfUi === 'suggested' && (
+                                            <>
+                                              <Chip size="small" label="Half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
+                                              <HalfDayReviewActions
+                                                T={T}
+                                                onApprove={() => openHalfDayDialog(row, 'approve')}
+                                                onDeny={() => openHalfDayDialog(row, 'reject')}
+                                              />
+                                            </>
+                                          )}
+                                          {!rowIsAbsent && halfUi === 'approved' && (
+                                            <Chip size="small" label="Half day — confirmed" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
+                                          )}
+                                          {!rowIsAbsent && halfUi === 'rejected' && (
+                                            <Chip size="small" label="Not half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: alpha(T.accent, 0.1), color: T.accent, border: `1px solid ${T.accentBorder}` }} />
+                                          )}
+                                          {statusLabel && (
+                                            <Chip size="small" label={statusLabel}
+                                              sx={{
+                                                fontWeight: 700,
+                                                fontSize: '0.62rem',
+                                                height: 'auto',
+                                                minHeight: 16,
+                                                py: 0.15,
+                                                maxWidth: 'none',
+                                                '& .MuiChip-label': { px: 0.75, whiteSpace: 'nowrap' },
+                                                ...getStatusStyle(statusLabel),
+                                              }} />
                                           )}
                                         </Box>
-                                        {rowIsAbsent && (
-                                          <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, mt: 0.3, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
-                                        )}
-                                        {!rowIsAbsent && halfUi === 'suggested' && (
-                                          <Chip size="small" label="Half day — for review" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, mt: 0.3, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
-                                        )}
-                                        {!rowIsAbsent && halfUi === 'approved' && (
-                                          <Chip size="small" label="Half day — confirmed" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, mt: 0.3, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
-                                        )}
-                                        {!rowIsAbsent && halfUi === 'rejected' && (
-                                          <Chip size="small" label="Not half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, mt: 0.3, bgcolor: alpha(T.accent, 0.1), color: T.accent, border: `1px solid ${T.accentBorder}` }} />
-                                        )}
-                                        {statusLabel && (
-                                          <Chip size="small" label={statusLabel}
-                                            sx={{
-                                              fontWeight: 700,
-                                              fontSize: '0.62rem',
-                                              height: 'auto',
-                                              minHeight: 16,
-                                              py: 0.15,
-                                              mt: 0.3,
-                                              maxWidth: 'none',
-                                              '& .MuiChip-label': { px: 0.75, whiteSpace: 'nowrap' },
-                                              ...getStatusStyle(statusLabel),
-                                            }} />
-                                        )}
                                       </Box>
                                     </TableCell>
                                   );
@@ -3270,22 +2988,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                                       <React.Fragment key={col.key}>
                                         {buildCell(row[col.key] || '—', col.group, isEven)}
                                       </React.Fragment>
-                                    );
-                                  }
-
-                                  if (activeTab === 'regular' && col.key === '_tardiness') {
-                                    return (
-                                      <EditableRegularTardinessCell
-                                        key={col.key}
-                                        row={row}
-                                        isFurlough={isFurlough}
-                                        isEven={isEven}
-                                        storedOverride={tardinessOverrides[row.date]}
-                                        halfDayReviewByDate={halfDayReviewByDate}
-                                        reviewLocked={getHalfDayUiStatus(row) === 'suggested'}
-                                        onCommit={(v) => commitTardinessOverride(row.date, v)}
-                                        onInvalid={(msg) => showSnackbar(msg, 'warning')}
-                                      />
                                     );
                                   }
 
@@ -3359,7 +3061,6 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                       { swatch: { bgcolor: alpha(T.accent, 0.12), border: `1px solid ${alpha(T.accent, 0.3)}` }, label: 'Employee device punch-in/out' },
                       { swatch: { bgcolor: T.rendered.bg, border: `1px solid ${T.rendered.border}` },             label: 'Computed rendered time' },
                       { swatch: { bgcolor: T.tardiness.bg, border: `1px solid ${T.tardiness.border}` },           label: 'Computed tardiness' },
-                      { swatch: { bgcolor: 'rgba(109,35,35,0.08)', border: `1px solid ${T.accentBorder}` },         label: 'Regular Time: tardiness is system-calculated and editable (↻ restores system)' },
                       { swatch: { bgcolor: T.halfDay.bg, border: `1px solid ${T.halfDay.border}` }, label: 'Half day highlight' },
                       { swatch: { bgcolor: alpha('#b71c1c', 0.08), border: `1px solid ${alpha('#b71c1c', 0.55)}` }, label: 'Absent highlight' },
                       { swatch: { bgcolor: T.holiday.bg, border: `1px solid ${T.holiday.border}` },               label: 'Holiday' },
@@ -3392,7 +3093,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
 
           {/* Employee roster — right sidebar. Stretches to the full height of the
               results column and fits as many employees per page as there is room for. */}
-          <Box sx={{ minWidth: 0, width: '100%', display: { xs: 'none', lg: 'block' }, alignSelf: 'stretch', position: 'relative', minHeight: 420 }}>
+          <Box sx={{ minWidth: 0, width: '100%', display: { xs: 'none', lg: 'block' }, alignSelf: 'stretch', position: 'relative', minHeight: embedded ? 420 : 0 }}>
             <AttendanceRosterSidebar
               fillHeight
               themeT={T}
@@ -3462,6 +3163,8 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           <UnresolvedHalfDaysDialog
             dates={unresolvedDatesModal}
             onClose={() => setUnresolvedDatesModal(null)}
+            onReview={reviewUnresolvedHalfDay}
+            themeT={T}
           />
 
           {/* ── Styled Modal ── */}
@@ -3494,7 +3197,10 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
             moduleType={MODULE_TYPES.FACULTY_30HRS}
             themeT={T}
             onClose={() => setHalfDayReviewDialog(null)}
-            onConfirm={commitHalfDayReview}
+            onConfirm={(entry) => {
+              commitHalfDayReview(entry);
+              setUnresolvedDatesModal((prev) => withoutReviewedHalfDay(prev, entry?.date));
+            }}
           />
 
           {/* ── Scroll to Top FAB ── */}

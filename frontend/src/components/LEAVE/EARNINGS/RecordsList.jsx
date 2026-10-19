@@ -70,6 +70,7 @@ import {
   OpenInNew as OpenInNewIcon,
   RemoveCircleOutline as DeductIcon,
   Block as VoidIcon,
+  Remove as RemoveIcon,
 } from "@mui/icons-material";
 
 const T = {
@@ -136,10 +137,10 @@ const EARN_STATUS = {
   posted: { label: "Posted", ...T.statusApproved, icon: CheckIcon },
 };
 
-/** SC earnings voided via soft-delete — still shown in the list for transparency. */
+/** Leave / SC / CTO earnings voided via soft-delete — still shown in the list for transparency. */
 const isEarningVoided = (record) => {
   if (!record || record._earningsAuditSnapshot) return false;
-  if (record._earningType !== "sc") return false;
+  if (!["leave", "sc", "cto"].includes(record._earningType)) return false;
   return !!(record.voided_at) || Number(record.voided) === 1;
 };
 
@@ -625,63 +626,360 @@ const RejectDialog = ({ open, onClose, onConfirm, loading }) => {
 };
 
 // ─── Void Dialog ───────────────────────────────────────────────────────────────
-const VoidDialog = ({ open, onClose, onConfirm, loading, record }) => (
-  <Dialog
-    open={open}
-    onClose={onClose}
-    maxWidth="xs"
-    fullWidth
-    PaperProps={{ sx: { borderRadius: 3 } }}
-  >
-    <DialogTitle
-      sx={{
-        fontFamily: T.poppins,
-        fontWeight: 700,
-        fontSize: "0.95rem",
-        color: T.accent,
-      }}
+const VOID_TYPE_LABEL = { leave: "Leave", sc: "Service Credit", cto: "CTO" };
+
+/** Two steps: enter the reason, then confirm. The server re-checks payroll and used credits. */
+const VoidDialog = ({ open, onClose, onConfirm, loading, record, error }) => {
+  const [reason, setReason] = useState("");
+  const [step, setStep] = useState("reason"); // "reason" | "confirm"
+  useEffect(() => {
+    if (open) {
+      setReason("");
+      setStep("reason");
+    }
+  }, [open]);
+  const kind = VOID_TYPE_LABEL[record?._earningType] || "";
+  const code = record?.leave_code || (record?._earningType === "sc" ? "SC" : record?._earningType === "cto" ? "CTO" : "");
+  const hrs = toNum(record?.earned_hours);
+  const summary = record
+    ? `${code ? `${code} · ` : ""}${record.period_year}${record.period_month ? ` · ${monthShort(record.period_month)}` : ""}`
+    : "";
+  const amount = `${hrs >= 0 ? "+" : "−"}${Math.abs(hrs / 8).toFixed(3)} d`;
+  const btnSx = { textTransform: "none", fontFamily: T.poppins, fontWeight: 700, borderRadius: "9px", px: 2 };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={loading ? undefined : onClose}
+      maxWidth="xs"
+      fullWidth
+      PaperProps={{ sx: { borderRadius: 3, overflow: "hidden" } }}
     >
-      Void Service Credit Earning
-    </DialogTitle>
-    <DialogContent>
-      <Typography sx={{ fontSize: "0.8rem", color: T.muted, fontFamily: T.poppins, mb: 1.5, lineHeight: 1.5 }}>
-        This will void the earning record but keep it visible here for transparency. Voided earnings are
-        excluded from service credit balances and will not add to the current period remaining.
-      </Typography>
-      {record && (
-        <Typography sx={{ fontSize: "0.75rem", color: T.text, fontFamily: T.poppins, fontWeight: 600 }}>
-          {record.period_year}
-          {record.period_month ? ` · ${monthShort(record.period_month)}` : ""}
-          {" — "}
-          {toNum(record.earned_hours) >= 0 ? "Earned" : "Deducted"}{" "}
-          {Math.abs(toNum(record.earned_hours) / 8).toFixed(3)} days
-        </Typography>
-      )}
-    </DialogContent>
-    <DialogActions sx={{ px: 3, pb: 2 }}>
-      <Button
-        onClick={onClose}
-        sx={{ textTransform: "none", color: T.muted, fontFamily: T.poppins }}
+      <DialogTitle
+        sx={{ bgcolor: T.accent, color: "#fff", fontFamily: T.poppins, fontWeight: 800, fontSize: "0.95rem", display: "flex", alignItems: "center", gap: 1, py: 1.5 }}
       >
-        Cancel
-      </Button>
-      <AccentButton
-        variant="contained"
-        onClick={onConfirm}
-        disabled={loading}
-        sx={{ bgcolor: "#5f6368", "&:hover": { bgcolor: "#3c4043" } }}
-      >
-        {loading ? (
-          <CircularProgress size={14} sx={{ color: "#fff" }} />
-        ) : (
-          "Void earning"
+        <VoidIcon sx={{ fontSize: 18 }} />
+        {step === "reason" ? `Void ${kind} earning` : "Confirm void"}
+      </DialogTitle>
+
+      <DialogContent sx={{ pt: "18px !important" }}>
+        {/* The earning being voided */}
+        {record && (
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, p: 1.25, mb: 1.75, borderRadius: 2, border: "1px solid rgba(0,0,0,0.09)", bgcolor: "rgba(0,0,0,0.02)" }}>
+            <Box>
+              <Typography sx={{ fontSize: "0.66rem", color: T.muted, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 700 }}>
+                {hrs >= 0 ? "Earned" : "Deducted"}
+              </Typography>
+              <Typography sx={{ fontSize: "0.82rem", color: T.text, fontFamily: T.poppins, fontWeight: 700 }}>{summary}</Typography>
+            </Box>
+            <Typography sx={{ fontSize: "1rem", fontWeight: 800, color: hrs >= 0 ? "#2e7d32" : "#c62828", fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
+              {amount}
+            </Typography>
+          </Box>
         )}
-      </AccentButton>
-    </DialogActions>
-  </Dialog>
+
+        {step === "reason" ? (
+          <>
+            <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins, mb: 1.25, lineHeight: 1.55 }}>
+              The record stays visible, struck through, but no longer counts toward the balance. Not allowed once the
+              month is in Payroll Processing or the credits are already used.
+            </Typography>
+            <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, mb: 0.5 }}>
+              Reason <Box component="span" sx={{ color: "#c62828" }}>*</Box>
+            </Typography>
+            <TextField
+              size="small"
+              fullWidth
+              autoFocus
+              multiline
+              minRows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why is this earning being voided?"
+              inputProps={{ style: { fontSize: "0.8rem", fontFamily: T.poppins } }}
+            />
+          </>
+        ) : (
+          <>
+            <Box sx={{ display: "flex", gap: 1, p: 1.25, mb: 1.25, borderRadius: 2, bgcolor: "#fff4e5", border: "1px solid #ffcc80" }}>
+              <WarnIcon sx={{ fontSize: 18, color: "#e65100", mt: 0.1 }} />
+              <Typography sx={{ fontSize: "0.78rem", color: "#7a3d00", fontFamily: T.poppins, lineHeight: 1.5 }}>
+                {hrs >= 0
+                  ? `${Math.abs(hrs / 8).toFixed(3)} d will be taken back out of the ${code || kind} balance.`
+                  : `${Math.abs(hrs / 8).toFixed(3)} d will be restored to the ${code || kind} balance.`}{" "}
+                This cannot be undone.
+              </Typography>
+            </Box>
+            <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.muted, fontFamily: T.poppins, mb: 0.25 }}>Reason</Typography>
+            <Typography sx={{ fontSize: "0.8rem", color: T.text, fontFamily: T.poppins, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+              {reason.trim()}
+            </Typography>
+          </>
+        )}
+
+        {error && (
+          <Alert severity="error" sx={{ mt: 1.5, py: 0, fontSize: "0.75rem", borderRadius: 2 }}>
+            {error}
+          </Alert>
+        )}
+      </DialogContent>
+
+      <DialogActions sx={{ px: 3, pb: 2, pt: 1.5, gap: 1, borderTop: "1px solid rgba(0,0,0,0.08)" }}>
+        {step === "reason" ? (
+          <>
+            <Button onClick={onClose} sx={{ ...btnSx, color: T.muted, fontWeight: 600 }}>Cancel</Button>
+            <Button
+              variant="contained"
+              disableElevation
+              disabled={!reason.trim()}
+              onClick={() => setStep("confirm")}
+              sx={{ ...btnSx, bgcolor: T.accent, "&:hover": { bgcolor: "#5a1d1d" } }}
+            >
+              Continue
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => setStep("reason")} disabled={loading} sx={{ ...btnSx, color: T.muted, fontWeight: 600 }}>Back</Button>
+            <Button
+              variant="contained"
+              disableElevation
+              disabled={loading}
+              onClick={() => onConfirm(reason.trim())}
+              startIcon={loading ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <VoidIcon sx={{ fontSize: 15 }} />}
+              sx={{ ...btnSx, bgcolor: "#c62828", "&:hover": { bgcolor: "#a51f1f" } }}
+            >
+              {loading ? "Voiding…" : "Yes, void earning"}
+            </Button>
+          </>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+};
+
+// ─── Earning Record Card ───────────────────────────────────────────────────────
+// Written for the end user: a plain title, what period it is for, why it exists,
+// who approved it, and a step-by-step history — no raw system text.
+
+const LEAVE_NAMES = {
+  VL: "Vacation Leave",
+  SL: "Sick Leave",
+  FL: "Forced Leave",
+  SPL: "Special Privilege Leave",
+  ML: "Maternity Leave",
+  PL: "Paternity Leave",
+  SC: "Service Credit",
+  CTO: "Compensatory Time Off",
+};
+const leaveName = (code) => {
+  const c = String(code || "").trim().toUpperCase();
+  if (!c) return "";
+  return LEAVE_NAMES[c] ? `${LEAVE_NAMES[c]} (${c})` : c;
+};
+
+/** "2026-02-09" → "Feb 9, 2026" anywhere in a string. */
+const prettyDates = (s) =>
+  String(s || "").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (_, y, m, d) =>
+    `${monthShort(Number(m))} ${Number(d)}, ${y}`,
+  );
+/** "8.000" → "8", "1.250" → "1.25". */
+const trimNum = (n) => String(Number(Number(n).toFixed(3)));
+const hoursText = (h) => `${trimNum(h)} ${Number(h) === 1 ? "hour" : "hours"}`;
+
+/** Remarks → { tag, parts[] } in plain words. Unknown text is shown as-is, minus internal ids. */
+const explainRemarks = (record) => {
+  const raw = String(record?.remarks || "").trim();
+  let tag = "";
+  const parts = [];
+
+  const half = raw.match(/^Half-day policy deduction\s*[—-]\s*([\d.]+)\s*hrs?\s*charged to\s*([A-Za-z]+)(.*?)(?:\s+on\s+(\d{4}-\d{2}-\d{2}))?\s*$/i);
+  if (half) {
+    const [, hrs, charge, extra, date] = half;
+    parts.push(`${hoursText(hrs)}${date ? ` on ${prettyDates(date)}` : ""}`);
+    const chargeLabel = /salary/i.test(charge) ? "salary" : leaveName(charge);
+    parts.push(`charged to ${chargeLabel}`);
+    const note = String(extra || "").replace(/^[\s,;·—-]+/, "").trim();
+    if (note) parts.push(note);
+    return { tag: "Half day", parts };
+  }
+  if (/^Half-day salary/i.test(raw)) return { tag: "Half day", parts: ["Charged to salary"] };
+  if (/^Half-day leave-covered/i.test(raw)) return { tag: "Half day", parts: ["Covered by a filed leave"] };
+  if (/^Auto-deduction:/i.test(raw)) {
+    const body = raw.replace(/^Auto-deduction:\s*/i, "").replace(/\s*\(.*?\)/g, "").replace(/\s+for\s+\w+\s+\d{4}\s*$/i, "");
+    const text = body.replace(/(\d+\.\d+)d\b/g, (_, n) => `${trimNum(n)} d`);
+    return { tag: "Automatic", parts: [text.charAt(0).toUpperCase() + text.slice(1)] };
+  }
+  const fill = raw.match(/^Leave fill:\s*(.*?)\s*\(([A-Z]+)\)(?:\s*charged to\s*([A-Z]+))?/);
+  if (fill) {
+    parts.push(`Filed ${fill[1]} (${fill[2]})`);
+    if (fill[3]) parts.push(`charged to ${leaveName(fill[3])}`);
+    return { tag: "Leave", parts };
+  }
+
+  raw
+    .split(/\s*;\s*|\s+[•·]\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .forEach((seg) => {
+      let m;
+      if ((m = seg.match(/^ADJUSTMENT\s*\(missed\s*(.+?)\)$/i))) {
+        tag = tag || "Adjustment";
+        parts.push(`Late posting for ${m[1]}`);
+      } else if ((m = seg.match(/^Auto:\s*not earned\s*\((.*)\)$/i))) {
+        tag = tag || "Automatic";
+        parts.push(`Not earned — ${m[1]}`);
+      } else if ((m = seg.match(/^Auto:\s*(.*)$/i))) {
+        tag = tag || "Automatic";
+        parts.push(m[1].replace(/\s*=\s*[\d.]+\s*[dh]\s*$/i, ""));
+      } else if ((m = seg.match(/^Manual entry:\s*([\d.]+)\s*h/i))) {
+        tag = "Manual";
+        parts.push("Entered by HR", hoursText(m[1]));
+      } else if ((m = seg.match(/^Authority:\s*(.*)$/i))) {
+        parts.push(`Authority ${m[1]}`);
+      } else if ((m = seg.match(/^Note:\s*(.*)$/i))) {
+        parts.push(m[1]);
+      } else if ((m = seg.match(/^OVERRIDE to\s*([\d.]+)\s*([dh])\s*[—-]\s*(.*)$/i))) {
+        const unitWord = m[2].toLowerCase() === "d" ? (Number(m[1]) === 1 ? "day" : "days") : "hours";
+        parts.push(`Amount changed to ${trimNum(m[1])} ${unitWord} — ${m[3]}`);
+      } else {
+        parts.push(prettyDates(seg.replace(/\s*\(?\b(?:leave_request|policy ref)\s*#\d+\)?/gi, "")));
+      }
+    });
+  return { tag, parts: parts.filter(Boolean) };
+};
+
+/** Plain title, e.g. "Vacation Leave (VL) earned". */
+const recordTitle = (record, type, earnH) => {
+  if (type === "audit_half_day" || record.entry_type === "HALF_DAY_POLICY" || record._halfDayPolicyRecord)
+    return "Half-day deduction";
+  if (type === "audit_tardiness" || record.entry_type === "TARDINESS_DEDUCTION") return "Tardiness deduction";
+  const neg = earnH < 0;
+  if (type === "sc") return neg ? "Service Credit deducted" : "Service Credit earned";
+  if (type === "cto") return neg ? "Compensatory Time Off used" : "Compensatory Time Off earned";
+  const rmk = String(record.remarks || "").toLowerCase();
+  if (neg && record.entry_type === "DEDUCTION" && /absence|sc-first|cto override/.test(rmk)) return "Absence deduction";
+  const name = leaveName(record.leave_code) || "Leave";
+  return `${name} ${neg ? "deducted" : "earned"}`;
+};
+
+const personName = (num, lookup) => {
+  const raw = String(num ?? "").trim();
+  if (!raw) return "";
+  return (lookup && lookup[raw]) || `#${raw}`;
+};
+const whenText = (v) => {
+  const d = formatRecordDate(v);
+  const t = formatRecordTime(v);
+  return d && t ? `${d} · ${t}` : d || t || "";
+};
+
+const KIND = {
+  earn: { edge: "#2e7d32", iconBg: "rgba(46,125,50,0.10)", iconFg: "#1b6b2a", amount: "#1b6b2a", Icon: AddIcon },
+  ded: { edge: "#c62828", iconBg: "rgba(198,40,40,0.08)", iconFg: "#c62828", amount: "#c62828", Icon: RemoveIcon },
+  pend: { edge: "#ef9a2f", iconBg: "rgba(245,124,0,0.11)", iconFg: "#8a5200", amount: "#8a5200", Icon: HourIcon },
+  void: { edge: "#b0b3b8", iconBg: "rgba(95,99,104,0.09)", iconFg: "#5f6368", amount: T.faint, Icon: VoidIcon },
+};
+const PILL = {
+  approved: { label: "Approved", color: "#1b6b2a", bg: "rgba(46,125,50,0.10)", border: "rgba(46,125,50,0.30)" },
+  pending: { label: "Pending", color: "#8a5200", bg: "rgba(245,124,0,0.11)", border: "rgba(245,124,0,0.34)" },
+  rejected: { label: "Canceled", color: "#5f6368", bg: "rgba(95,99,104,0.09)", border: "rgba(95,99,104,0.28)" },
+  voided: { label: "Voided", color: "#5f6368", bg: "rgba(95,99,104,0.09)", border: "rgba(95,99,104,0.28)" },
+};
+
+/** One earnings_audit_log row → a plain sentence for the History timeline. */
+const describeAuditRow = (row, lookup, addedText) => {
+  const a = `${row.action || ""} ${row.new_status || ""}`.toLowerCase();
+  const who = personName(row.actor, lookup);
+  const by = who ? ` by ${who}` : "";
+  let reason = "";
+  try {
+    const p = row.payload ? JSON.parse(row.payload) : null;
+    reason = String(p?.reason || p?.void_reason || "").trim();
+  } catch {
+    /* payload is optional */
+  }
+  if (/void|delete|revers/.test(a)) return { text: `Voided${by}${reason ? ` — ${reason}` : ""}`, tone: "bad" };
+  if (/reject|cancel/.test(a)) return { text: `Canceled${by}${reason ? ` — ${reason}` : ""}`, tone: "bad" };
+  if (/approv|accept/.test(a)) return { text: `Approved${by}`, tone: "ok" };
+  if (/half_day|half-day/.test(a)) return { text: `Half-day deduction applied${by}`, tone: "ok" };
+  if (/creat|insert|add|post|earn|pending/.test(a)) return { text: addedText, tone: "" };
+  if (/updat|edit/.test(a)) return { text: `Updated${by}`, tone: "" };
+  const plain = String(row.action || "Change").replace(/[_-]+/g, " ");
+  return { text: `${plain.charAt(0).toUpperCase()}${plain.slice(1)}${by}`, tone: "" };
+};
+
+/** Timeline from the record itself, used when the audit log has nothing for it. */
+const historyFromRecord = (record, status, voided, lookup, addedText) => {
+  const steps = [{ text: addedText, when: whenText(record.created_at) }];
+  if (status === "approved" || voided) {
+    if (record.approved_by)
+      steps.push({ text: `Approved by ${personName(record.approved_by, lookup)}`, when: whenText(record.approved_at), tone: "ok" });
+  } else if (status === "rejected") {
+    steps.push({
+      text: `Canceled${record.approved_by ? ` by ${personName(record.approved_by, lookup)}` : ""}${record.rejected_reason ? ` — ${record.rejected_reason}` : ""}`,
+      when: whenText(record.approved_at),
+      tone: "bad",
+    });
+  } else if (status === "pending") {
+    steps.push({ text: "Waiting for approval", when: "" });
+  }
+  if (voided)
+    steps.push({
+      text: `Voided${record.voided_by ? ` by ${personName(record.voided_by, lookup)}` : ""}${record.void_reason ? ` — ${record.void_reason}` : ""}`,
+      when: whenText(record.voided_at),
+      tone: "bad",
+    });
+  return steps;
+};
+
+const HistoryTimeline = ({ steps }) => (
+  <Box component="ol" sx={{ listStyle: "none", m: 0, mt: 1.25, ml: 0.5, p: 0 }}>
+    {steps.map((s, i) => {
+      const last = i === steps.length - 1;
+      const dot = s.tone === "ok" ? "#2e7d32" : s.tone === "bad" ? "#9aa0a6" : "#d6c9c9";
+      return (
+        <Box
+          component="li"
+          key={i}
+          sx={{
+            position: "relative",
+            pl: "18px",
+            pb: last ? 0 : "10px",
+            fontSize: "0.7rem",
+            lineHeight: 1.45,
+            color: "#333",
+            fontFamily: T.poppins,
+            "&::before": { content: '""', position: "absolute", left: 3, top: 5, width: 8, height: 8, borderRadius: "50%", bgcolor: dot },
+            "&::after": last ? {} : { content: '""', position: "absolute", left: "6.5px", top: 15, bottom: -5, width: "1px", bgcolor: T.divider },
+          }}
+        >
+          {s.text}
+          {s.when && (
+            <Box component="small" sx={{ display: "block", color: T.faint, fontSize: "0.63rem", fontWeight: 500 }}>
+              {s.when}
+            </Box>
+          )}
+        </Box>
+      );
+    })}
+  </Box>
 );
 
-// ─── Earning Record Row ────────────────────────────────────────────────────────
+const linkBtnSx = {
+  border: 0,
+  bgcolor: "transparent",
+  fontFamily: T.poppins,
+  fontSize: "0.68rem",
+  fontWeight: 700,
+  color: T.muted,
+  cursor: "pointer",
+  px: 1,
+  py: 0.5,
+  borderRadius: "7px",
+  "&:hover": { bgcolor: "rgba(109,35,35,0.07)", color: T.accent },
+};
+
 const EarningRow = ({
   record,
   unit,
@@ -689,580 +987,230 @@ const EarningRow = ({
   onApprove,
   onReject,
   onVoid,
-  showTypeBadge,
-  onViewAudit,
   approverNameLookup = {},
   payrollLocked = false,
 }) => {
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState({ loaded: false, loading: false, steps: [] });
+
   const earnH = toNum(record.earned_hours ?? record.total_hours);
-  const status = record.earn_status || "pending";
+  const status = String(record.earn_status || "pending").toLowerCase();
   const voided = isEarningVoided(record);
-  const displayStatus = voided ? "voided" : status;
-  const isTardinessDeduction = record.entry_type === "TARDINESS_DEDUCTION";
-  const isAttendanceAbsenceDeduction = (() => {
-    if (!(earnH < 0)) return false;
-    if (isTardinessDeduction) return false;
-    if (record.entry_type !== "DEDUCTION") return false;
-    const rmk = String(record.remarks || "").toLowerCase();
-    // Only tag attendance-driven absence offsets (not generic/manual deductions).
-    return (
-      rmk.includes("absence offset") ||
-      rmk.includes("sc-first policy") ||
-      rmk.includes("cto override") ||
-      rmk.includes("attendance absence")
-    );
-  })();
-  const isHalfDayPolicy =
-    record.entry_type === "HALF_DAY_POLICY" || record._halfDayPolicyRecord;
-  const isEarningsAuditSnapshot = record._earningsAuditSnapshot === true;
-  const isSnapshotRow = isEarningsAuditSnapshot;
-  const isTardinessAuditRow = type === "audit_tardiness";
-  const isHalfDayAuditRow = type === "audit_half_day";
+  const isSnapshot = record._earningsAuditSnapshot === true;
+  const isHalfDayPolicy = record.entry_type === "HALF_DAY_POLICY" || record._halfDayPolicyRecord;
   const stableEarningId = earningPositiveId(record);
-  const isCrossMonthAdjustment =
+  const blockApprove = isPendingScCtoLedgerDeductionRow(record);
+
+  const pillKey = voided
+    ? "voided"
+    : status === "rejected" || status === "cancelled"
+      ? "rejected"
+      : status === "pending"
+        ? "pending"
+        : "approved";
+  const kind = pillKey === "voided" || pillKey === "rejected" ? "void" : pillKey === "pending" ? "pend" : earnH < 0 ? "ded" : "earn";
+  const k = KIND[kind];
+  const pill = PILL[pillKey];
+
+  const title = recordTitle(record, type, earnH);
+  const { tag, parts } = explainRemarks(record);
+  const forMonth = record.period_month ? `${monthName(record.period_month)} ${record.period_year}` : String(record.period_year || "");
+  const isCrossMonth =
     type === "leave" &&
     record._covers_month != null &&
     record._posted_period_month != null &&
     Number(record._covers_month) !== Number(record.period_month);
-  const blockApproveScCtoDeduction = isPendingScCtoLedgerDeductionRow(record);
+
+  const abs = Math.abs(earnH);
+  const amountNum = unit === "hours" ? abs.toFixed(3) : (abs / 8).toFixed(3);
+  const amountUnit = unit === "hours" ? "hrs" : abs === 8 ? "day" : "days";
+  const sign = earnH < 0 ? "−" : kind === "void" ? "" : "+";
+
+  const addedText =
+    tag === "Manual" ? "Entered by HR" : tag === "Automatic" ? "Added automatically by the system" : "Added";
+
+  // Who / when line
+  let whoLead = "";
+  let whoName = "";
+  let whoSub = "";
+  if (pillKey === "voided") {
+    whoLead = "Voided by";
+    whoName = personName(record.voided_by, approverNameLookup);
+    whoSub = [whenText(record.voided_at), record.void_reason ? `Reason: ${record.void_reason}` : ""].filter(Boolean).join(" · ");
+  } else if (pillKey === "rejected") {
+    whoLead = "Canceled by";
+    whoName = personName(record.approved_by, approverNameLookup);
+    whoSub = [whenText(record.approved_at || record.created_at), record.rejected_reason ? `Reason: ${record.rejected_reason}` : ""].filter(Boolean).join(" · ");
+  } else if (pillKey === "pending") {
+    whoLead = "Waiting for approval";
+    whoSub = record.created_at ? `Added ${whenText(record.created_at)}` : "";
+  } else if (record.approved_by) {
+    whoLead = "Approved by";
+    whoName = personName(record.approved_by, approverNameLookup);
+    whoSub = whenText(record.approved_at || record.created_at);
+  } else {
+    whoLead = isSnapshot ? "From the activity log" : "Added";
+    whoSub = whenText(record.created_at);
+  }
+
+  const canVoid =
+    !isSnapshot && !isHalfDayPolicy && ["leave", "sc", "cto"].includes(record._earningType) &&
+    status === "approved" && !voided && stableEarningId != null;
+  const canHistory = !isSnapshot && (record._halfDayPolicyRecord ? record._decisionLogId != null : stableEarningId != null);
+  const canDecide = pillKey === "pending" && stableEarningId != null && !isSnapshot;
+
+  const toggleHistory = async () => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (!next || history.loaded || history.loading) return;
+    const fallback = historyFromRecord(record, status, voided, approverNameLookup, addedText);
+    const auditType = record._halfDayPolicyRecord ? "half_day_policy" : record._earningType || type;
+    const auditId = record._halfDayPolicyRecord ? record._decisionLogId : record.id;
+    setHistory({ loaded: false, loading: true, steps: [] });
+    try {
+      const token = localStorage.getItem("token");
+      const res = await axios.get(`${API_BASE_URL}/api/earnings/audit/${auditType}/${auditId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const rows = Array.isArray(res.data) ? res.data : [];
+      const steps = rows.map((r) => ({ ...describeAuditRow(r, approverNameLookup, addedText), when: whenText(r.created_at) }));
+      if (status === "pending" && !voided) steps.push({ text: "Waiting for approval", when: "" });
+      setHistory({ loaded: true, loading: false, steps: rows.length ? steps : fallback });
+    } catch {
+      setHistory({ loaded: true, loading: false, steps: fallback });
+    }
+  };
+
+  const smallBtn = {
+    textTransform: "none",
+    fontFamily: T.poppins,
+    fontSize: "0.7rem",
+    fontWeight: 700,
+    borderRadius: "8px",
+    px: 1.75,
+    py: 0.4,
+    minWidth: 0,
+    boxShadow: "none",
+  };
+
   return (
     <Box
       sx={{
-        px: 1.5,
-        py: 1.25,
-        border: `1px solid ${
-          voided
-            ? "rgba(95,99,104,0.28)"
-            : isTardinessAuditRow
-            ? "rgba(198,40,40,0.22)"
-            : isHalfDayAuditRow
-              ? "rgba(46,125,50,0.3)"
-              : isHalfDayPolicy
-                ? "rgba(46,125,50,0.35)"
-                : isTardinessDeduction
-                  ? "rgba(198,40,40,0.15)"
-                  : "rgba(0,0,0,0.08)"
-        }`,
-        borderRadius: 2,
-        bgcolor: voided
-          ? "rgba(95,99,104,0.04)"
-          : isTardinessAuditRow
-          ? "rgba(198,40,40,0.03)"
-          : isHalfDayAuditRow
-            ? "rgba(46,125,50,0.04)"
-            : isHalfDayPolicy
-              ? "rgba(46,125,50,0.04)"
-              : isTardinessDeduction
-                ? "rgba(198,40,40,0.02)"
-                : "#fff",
-        mb: 0.75,
+        position: "relative",
+        bgcolor: kind === "void" ? "#fbfbfb" : "#fff",
+        border: `1px solid ${T.divider}`,
+        borderLeft: `4px solid ${k.edge}`,
+        borderRadius: "12px",
+        p: "12px 14px 10px",
+        mb: 1.25,
         animation: "emFadeUp 0.25s ease",
-        opacity: voided ? 0.82 : 1,
+        fontFamily: T.poppins,
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 0.75,
-              flexWrap: "wrap",
-              mb: 0.4,
-            }}
-          >
-            {/* Type badge — only shown in "all" view */}
-            {showTypeBadge && <TypeBadge type={type} />}
- 
-            <Typography
-              sx={{
-                fontSize: "0.78rem",
-                fontWeight: 700,
-                color: "#1a1a1a",
-                fontFamily: T.poppins,
-              }}
-            >
-              {record.period_year}
-              {record.period_month
-                ? ` · ${monthShort(record.period_month)}`
-                : ""}
-              {record.leave_code && ` · ${record.leave_code}`}
-              {record.sc_type &&
-                record.sc_type !== "commutative" &&
-                record.sc_type !== "non_commutative" &&
-                ` · SC (${String(record.sc_type).replace(/_/g, " ")})`}
-              {type === "cto" && !record.sc_type && ` · CTO`}
-            </Typography>
-            {/* Avoid duplicate status badge for half-day rows (Actions column already shows status). */}
-            {!isHalfDayPolicy && <StatusBadge status={displayStatus} />}
-            {isTardinessAuditRow && (
-              <Chip
-                size="small"
-                icon={<LateIcon style={{ fontSize: 9, color: "#c62828" }} />}
-                label="Tardiness (audit log)"
-                sx={{
-                  height: 16,
-                  fontSize: "0.56rem",
-                  fontWeight: 700,
-                  bgcolor: "rgba(198,40,40,0.08)",
-                  color: "#b71c1c",
-                  border: "1px solid rgba(198,40,40,0.22)",
-                }}
-              />
-            )}
-            {isHalfDayAuditRow && (
-              <Chip
-                size="small"
-                icon={<DeductIcon style={{ fontSize: 9, color: "#2e7d32" }} />}
-                label="Half-day (audit log)"
-                sx={{
-                  height: 16,
-                  fontSize: "0.56rem",
-                  fontWeight: 700,
-                  bgcolor: "rgba(46,125,50,0.1)",
-                  color: "#1b5e20",
-                  border: "1px solid rgba(46,125,50,0.28)",
-                }}
-              />
-            )}
-            {isHalfDayPolicy && (
-              <Chip
-                size="small"
-                icon={<DeductIcon style={{ fontSize: 9, color: "#2e7d32" }} />}
-                label="Half-day deduction"
-                sx={{
-                  height: 16,
-                  fontSize: "0.56rem",
-                  fontWeight: 700,
-                  bgcolor: "rgba(46,125,50,0.1)",
-                  color: "#1b5e20",
-                  border: "1px solid rgba(46,125,50,0.28)",
-                }}
-              />
-            )}
-            {isTardinessDeduction && (
-              <Chip
-                size="small"
-                icon={<DeductIcon style={{ fontSize: 9, color: "#c62828" }} />}
-                label="Tardiness Deduction"
-                sx={{
-                  height: 16,
-                  fontSize: "0.56rem",
-                  fontWeight: 700,
-                  bgcolor: "rgba(198,40,40,0.08)",
-                  color: "#c62828",
-                  border: "1px solid rgba(198,40,40,0.2)",
-                }}
-              />
-            )}
-            {isAttendanceAbsenceDeduction && (
-              <Chip
-                size="small"
-                icon={<DeductIcon style={{ fontSize: 9, color: "#6a1b9a" }} />}
-                label="Absence Deduction"
-                sx={{
-                  height: 16,
-                  fontSize: "0.56rem",
-                  fontWeight: 700,
-                  bgcolor: "rgba(106,27,154,0.08)",
-                  color: "#6a1b9a",
-                  border: "1px solid rgba(106,27,154,0.2)",
-                }}
-              />
-            )}
-          </Box>
-          {isCrossMonthAdjustment && (
-            <Typography
-              sx={{
-                fontSize: "0.62rem",
-                color: T.muted,
-                fontFamily: T.poppins,
-                mb: 0.35,
-                lineHeight: 1.35,
-              }}
-            >
-              Missed-month adjustment for <b>{monthName(record._covers_month)}</b> — recorded in{" "}
-              <b>
-                {monthName(record._posted_period_month)} {record.period_year}
-              </b>
-            </Typography>
-          )}
-          <Box
-            sx={{ display: "flex", alignItems: "baseline", gap: 0.4, mb: 0.25 }}
-          >
-            {isEarningsAuditSnapshot && Math.abs(earnH) > 1e-6 ? (
-              <>
-                <Typography
-                  sx={{
-                    fontSize: "0.58rem",
-                    color: T.faint,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.05em",
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  {earnH < 0 ? "Deducted" : "Earned"}
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: "0.82rem",
-                    fontWeight: 800,
-                    color: earnH < 0 ? "#c62828" : "#1a1a1a",
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  {earnH < 0 ? "−" : ""}
-                  {fmtHrs(Math.abs(earnH), unit)}
-                </Typography>
-              </>
-            ) : isEarningsAuditSnapshot ? (
-              <>
-                <Typography
-                  sx={{
-                    fontSize: "0.58rem",
-                    color: T.faint,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.05em",
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  Entry
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: "0.72rem",
-                    fontWeight: 700,
-                    color: T.muted,
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  Record from earnings_audit_log (details in notes below)
-                </Typography>
-              </>
-            ) : (
-              <>
-                <Typography
-                  sx={{
-                    fontSize: "0.58rem",
-                    color: T.faint,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.05em",
-                    fontFamily: T.poppins,
-                  }}
-                >
-                  {earnH < 0 ? "Deducted" : "Earned"}
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: "0.82rem",
-                    fontWeight: 800,
-                    color: voided ? T.faint : earnH < 0 ? "#c62828" : "#1a1a1a",
-                    fontFamily: T.poppins,
-                    textDecoration: voided ? "line-through" : "none",
-                  }}
-                >
-                  {earnH < 0 ? "−" : ""}
-                  {fmtHrs(Math.abs(earnH), unit)}
-                </Typography>
-              </>
-            )}
-          </Box>
-          {record.created_at && (
-            <Typography
-              sx={{
-                fontSize: "0.6rem",
-                color: T.faint,
-                fontFamily: T.poppins,
-                mt: 0.15,
-              }}
-            >
-              Added {formatRecordDate(record.created_at)}
-              {formatRecordTime(record.created_at)
-                ? ` · ${formatRecordTime(record.created_at)}`
-                : ""}
-            </Typography>
-          )}
-          {record.remarks && (
-            <Typography
-              sx={{
-                fontSize: "0.65rem",
-                color: T.muted,
-                fontFamily: T.poppins,
-              }}
-            >
-              {record.remarks}
-            </Typography>
-          )}
-          {record.approved_by && !voided && (
-            <Typography
-              sx={{
-                fontSize: "0.6rem",
-                color: T.faint,
-                fontFamily: T.poppins,
-                mt: 0.2,
-              }}
-            >
-              {status === "approved" ? "Approved" : "Rejected"} by{" "}
-              {formatApproverDisplay(record.approved_by, approverNameLookup)}
-              {record.rejected_reason ? ` — "${record.rejected_reason}"` : ""}
-            </Typography>
-          )}
-          {voided && record.voided_at && (
-            <Typography
-              sx={{
-                fontSize: "0.6rem",
-                color: T.faint,
-                fontFamily: T.poppins,
-                mt: 0.2,
-              }}
-            >
-              Voided {formatRecordDate(record.voided_at)}
-              {formatRecordTime(record.voided_at)
-                ? ` · ${formatRecordTime(record.voided_at)}`
-                : ""}
-            </Typography>
-          )}
+      {/* Top: icon · title · amount */}
+      <Box sx={{ display: "flex", gap: 1.25, alignItems: "flex-start" }}>
+        <Box sx={{ width: 34, height: 34, borderRadius: "10px", display: "grid", placeItems: "center", flexShrink: 0, bgcolor: k.iconBg, color: k.iconFg }}>
+          <k.Icon sx={{ fontSize: 18 }} />
         </Box>
- 
-        {/* Actions column */}
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 0.4,
-            flexShrink: 0,
-          }}
-        >
-          <StatusBadge status={displayStatus} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ m: 0, fontSize: "0.84rem", fontWeight: 700, lineHeight: 1.3, fontFamily: T.poppins, color: kind === "void" ? T.faint : T.text }}>
+            {title}
+          </Typography>
+          <Typography sx={{ mt: "2px", fontSize: "0.72rem", color: kind === "void" ? T.faint : "#666", fontWeight: 500, fontFamily: T.poppins }}>
+            For <Box component="b" sx={{ color: kind === "void" ? T.faint : T.text, fontWeight: 700 }}>{forMonth}</Box>
+          </Typography>
+        </Box>
+        <Box sx={{ textAlign: "right", flexShrink: 0 }}>
+          <Box sx={{ whiteSpace: "nowrap" }}>
+            <Box component="span" sx={{ fontSize: "1.12rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", lineHeight: 1.2, color: k.amount, textDecoration: kind === "void" ? "line-through" : "none" }}>
+              {sign}{amountNum}
+            </Box>
+            <Box component="span" sx={{ fontSize: "0.66rem", fontWeight: 600, color: "#666", ml: "2px" }}>{amountUnit}</Box>
+          </Box>
+          <Box component="span" sx={{ display: "inline-block", mt: "5px", fontSize: "0.62rem", fontWeight: 800, borderRadius: 99, px: "9px", py: "2px", border: `1px solid ${pill.border}`, color: pill.color, bgcolor: pill.bg }}>
+            {pill.label}
+          </Box>
+        </Box>
+      </Box>
 
-          {!isSnapshotRow && type === "sc" && !voided && stableEarningId != null && (
-            payrollLocked ? (
-              <Tooltip title={PAYROLL_LOCK_TOOLTIP} placement="top">
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 0.5,
-                    px: 0.9,
-                    py: 0.35,
-                    borderRadius: 1.5,
-                    bgcolor: "rgba(21,101,192,0.08)",
-                    border: "1px solid rgba(21,101,192,0.22)",
-                    cursor: "default",
-                  }}
-                >
-                  <CheckIcon sx={{ fontSize: 12, color: "#1565c0" }} />
-                  <Typography
-                    sx={{
-                      fontSize: "0.6rem",
-                      fontWeight: 800,
-                      color: "#1565c0",
-                      fontFamily: T.poppins,
-                      letterSpacing: "0.06em",
-                      textTransform: "uppercase",
-                      lineHeight: 1,
-                    }}
-                  >
-                    In payroll
-                  </Typography>
-                </Box>
-              </Tooltip>
-            ) : (
-            <Box
-              onClick={() => onVoid && onVoid(record)}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 0.5,
-                px: 0.9,
-                py: 0.35,
-                borderRadius: 1.5,
-                bgcolor: "rgba(95,99,104,0.06)",
-                border: "1px solid rgba(95,99,104,0.22)",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-                "&:hover": {
-                  bgcolor: "rgba(95,99,104,0.12)",
-                  border: "1px solid rgba(95,99,104,0.35)",
-                  transform: "translateY(-1px)",
-                },
-              }}
-              title="Void this earning (excluded from balances; record stays visible)"
-            >
-              <VoidIcon sx={{ fontSize: 12, color: "#5f6368" }} />
-              <Typography
-                sx={{
-                  fontSize: "0.6rem",
-                  fontWeight: 800,
-                  color: "#5f6368",
-                  fontFamily: T.poppins,
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  lineHeight: 1,
-                }}
-              >
+      {/* Why this record exists */}
+      {(tag || parts.length > 0 || isCrossMonth) && (
+        <Typography component="div" sx={{ m: 0, mt: 1.1, ml: "44px", fontSize: "0.74rem", color: "#333", lineHeight: 1.5, fontFamily: T.poppins }}>
+          {tag && (
+            <Box component="span" sx={{ display: "inline-block", fontSize: "0.6rem", fontWeight: 700, borderRadius: "6px", px: "7px", py: "1px", mr: 0.75, bgcolor: "rgba(109,35,35,0.06)", border: "1px solid rgba(109,35,35,0.14)", color: T.accent, verticalAlign: "1px" }}>
+              {tag}
+            </Box>
+          )}
+          {parts.join(" · ")}
+          {isCrossMonth && (
+            <Box sx={{ mt: 0.25, color: "#666", fontSize: "0.7rem" }}>
+              Covers <b>{monthName(record._covers_month)}</b>, recorded in <b>{monthName(record._posted_period_month)} {record.period_year}</b>
+            </Box>
+          )}
+        </Typography>
+      )}
+
+      {/* Footer: who / when · actions */}
+      <Box sx={{ mt: 1.25, pt: 1, borderTop: `1px solid ${T.divider}`, display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <Box sx={{ flex: 1, minWidth: 150, fontSize: "0.66rem", color: "#666", lineHeight: 1.45, fontFamily: T.poppins }}>
+          {whoLead}
+          {whoName && <> <Box component="b" sx={{ color: T.text, fontWeight: 600 }}>{whoName}</Box></>}
+          {whoSub && <><br />{whoSub}</>}
+        </Box>
+        <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+          {canVoid && (payrollLocked ? (
+            <Tooltip title={PAYROLL_LOCK_TOOLTIP} placement="top">
+              <Box component="span" sx={{ fontSize: "0.64rem", fontWeight: 700, color: "#1565c0", bgcolor: "rgba(21,101,192,0.08)", border: "1px solid rgba(21,101,192,0.22)", borderRadius: "7px", px: 1, py: 0.4, cursor: "default" }}>
+                In payroll
+              </Box>
+            </Tooltip>
+          ) : (
+            <Tooltip title="Cancel this earning. The record stays visible but no longer counts." placement="top">
+              <Box component="button" type="button" onClick={() => onVoid && onVoid(record)}
+                sx={{ ...linkBtnSx, "&:hover": { bgcolor: "rgba(198,40,40,0.08)", color: "#c62828" } }}>
                 Void
-              </Typography>
-            </Box>
-            )
+              </Box>
+            </Tooltip>
+          ))}
+          {canHistory && (
+            <Tooltip title="See what happened to this record" placement="top">
+              <Box component="button" type="button" onClick={toggleHistory} aria-expanded={historyOpen}
+                sx={{ ...linkBtnSx, ...(historyOpen ? { bgcolor: "rgba(109,35,35,0.07)", color: T.accent } : {}) }}>
+                {historyOpen ? "Hide history" : "History"}
+              </Box>
+            </Tooltip>
           )}
- 
-          {!isSnapshotRow && (
-            <Box
-              onClick={() => onViewAudit && onViewAudit(record)}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 0.5,
-                px: 0.9,
-                py: 0.35,
-                borderRadius: 1.5,
-                bgcolor: "rgba(0,0,0,0.03)",
-                border: "1px solid rgba(0,0,0,0.10)",
-                cursor: "pointer",
-                transition: "all 0.15s ease",
-                "&:hover": {
-                  bgcolor: "rgba(0,0,0,0.06)",
-                  transform: "translateY(-1px)",
-                },
-              }}
-              title={
-                record._halfDayPolicyRecord
-                  ? "View half-day policy audit trail"
-                  : "View earnings audit trail"
-              }
-            >
-              <HistoryIcon sx={{ fontSize: 12, color: T.faint }} />
-              <Typography
-                sx={{
-                  fontSize: "0.6rem",
-                  fontWeight: 800,
-                  color: T.faint,
-                  fontFamily: T.poppins,
-                  letterSpacing: "0.06em",
-                  textTransform: "uppercase",
-                  lineHeight: 1,
-                }}
-              >
-                Audit
-              </Typography>
-            </Box>
-          )}
- 
-          {status === "pending" && !voided && stableEarningId != null && (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-              {blockApproveScCtoDeduction ? (
-                <Tooltip
-                  title="SC/CTO deductions are posted from the Attendance deduction receipt (not here). Reject this pending row if it is obsolete."
-                  placement="left"
-                >
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 0.6,
-                      px: 1,
-                      py: 0.4,
-                      borderRadius: 1.5,
-                      bgcolor: "rgba(0,0,0,0.04)",
-                      border: "1px dashed rgba(0,0,0,0.18)",
-                      cursor: "not-allowed",
-                      opacity: 0.65,
-                    }}
-                  >
-                    <ApproveIcon sx={{ fontSize: 11, color: T.faint }} />
-                    <Typography
-                      sx={{
-                        fontSize: "0.58rem",
-                        fontWeight: 700,
-                        color: T.faint,
-                        fontFamily: T.poppins,
-                        letterSpacing: "0.04em",
-                        textTransform: "uppercase",
-                      }}
-                    >
-                      Approve (N/A)
-                    </Typography>
-                  </Box>
+          {canDecide && (
+            <>
+              {blockApprove ? (
+                <Tooltip title="SC/CTO deductions are posted from the deduction step, not here. Cancel this one if it is no longer needed." placement="top">
+                  <span>
+                    <Button size="small" variant="contained" disabled sx={smallBtn}>Approve</Button>
+                  </span>
                 </Tooltip>
               ) : (
-                <Box
-                  onClick={() => onApprove(record)}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 0.6,
-                    px: 1,
-                    py: 0.4,
-                    borderRadius: 1.5,
-                    bgcolor: "rgba(46,125,50,0.07)",
-                    border: "1px solid rgba(46,125,50,0.22)",
-                    cursor: "pointer",
-                    transition: "all 0.15s ease",
-                    "&:hover": {
-                      bgcolor: "rgba(46,125,50,0.14)",
-                      border: "1px solid rgba(46,125,50,0.4)",
-                      transform: "translateY(-1px)",
-                    },
-                  }}
-                >
-                  <ApproveIcon sx={{ fontSize: 11, color: "#2e7d32" }} />
-                  <Typography
-                    sx={{
-                      fontSize: "0.62rem",
-                      fontWeight: 700,
-                      color: "#2e7d32",
-                      fontFamily: T.poppins,
-                      letterSpacing: "0.04em",
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    Approve
-                  </Typography>
-                </Box>
+                <Button size="small" variant="contained" disableElevation onClick={() => onApprove(record)}
+                  sx={{ ...smallBtn, bgcolor: "#2e7d32", "&:hover": { bgcolor: "#256528" } }}>
+                  Approve
+                </Button>
               )}
- 
-              <Box
-                onClick={() => onReject(record)}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 0.6,
-                  px: 1,
-                  py: 0.4,
-                  borderRadius: 1.5,
-                  bgcolor: "rgba(198,40,40,0.07)",
-                  border: "1px solid rgba(198,40,40,0.22)",
-                  cursor: "pointer",
-                  transition: "all 0.15s ease",
-                  "&:hover": {
-                    bgcolor: "rgba(198,40,40,0.14)",
-                    border: "1px solid rgba(198,40,40,0.4)",
-                    transform: "translateY(-1px)",
-                  },
-                }}
-              >
-                <RejectIcon sx={{ fontSize: 11, color: "#c62828" }} />
-                <Typography
-                  sx={{
-                    fontSize: "0.62rem",
-                    fontWeight: 700,
-                    color: "#c62828",
-                    fontFamily: T.poppins,
-                    letterSpacing: "0.04em",
-                    textTransform: "uppercase",
-                  }}
-                >
-                  Cancel
-                </Typography>
-              </Box>
-            </Box>
+              <Button size="small" variant="outlined" onClick={() => onReject(record)}
+                sx={{ ...smallBtn, color: "#c62828", borderColor: "rgba(198,40,40,0.28)", "&:hover": { bgcolor: "rgba(198,40,40,0.08)", borderColor: "#c62828" } }}>
+                Cancel
+              </Button>
+            </>
           )}
         </Box>
       </Box>
+
+      {/* History timeline */}
+      <Collapse in={historyOpen} unmountOnExit>
+        {history.loading ? (
+          <Box sx={{ py: 1.25, pl: 1 }}><CircularProgress size={14} sx={{ color: T.accent }} /></Box>
+        ) : (
+          <HistoryTimeline steps={history.steps} />
+        )}
+      </Collapse>
     </Box>
   );
 };
@@ -1551,40 +1499,6 @@ const TYPE_FILTER_OPTIONS = [
   },
 ];
  
-// Badge shown on each earning row when viewing "all" types
-const TypeBadge = ({ type }) => {
-  const meta = TYPE_META[type];
-  if (!meta) return null;
-  const Icon = meta.icon;
-  return (
-    <Box
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.35,
-        px: 0.75,
-        py: 0.15,
-        borderRadius: "20px",
-        bgcolor: meta.bg,
-        border: `1px solid ${meta.border}`,
-      }}
-    >
-      <Icon sx={{ fontSize: 9, color: meta.color }} />
-      <Typography
-        sx={{
-          fontSize: "0.58rem",
-          fontWeight: 800,
-          color: meta.color,
-          fontFamily: T.poppins,
-          letterSpacing: "0.05em",
-        }}
-      >
-        {meta.label}
-      </Typography>
-    </Box>
-  );
-};
- 
 // ─── Type Filter Bar ──────────────────────────────────────────────────────────
 const TypeFilterBar = ({ typeFilter, onTypeFilter, typeCounts }) => (
   <Box
@@ -1744,6 +1658,7 @@ const RecordsList = ({
     open: false,
     record: null,
   });
+  const [voidError, setVoidError] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const { isPeriodLockedForPayroll } = usePayrollPeriodLock();
 
@@ -1757,13 +1672,6 @@ const RecordsList = ({
     [employeeNumber, year, month, isPeriodLockedForPayroll],
   );
 
-  const [auditDialog, setAuditDialog] = useState({
-    open: false,
-    record: null,
-    rows: [],
-    loading: false,
-    error: "",
-  });
  
   // ── fetch: all three or just one type ────────────────────────────────────
   const fetchEarnings = useCallback(async (opts) => {
@@ -1975,58 +1883,36 @@ const RecordsList = ({
     setActionLoading(false);
   };
 
-  const handleVoid = async () => {
+  const handleVoid = async (reason) => {
     const stableId = earningPositiveId(voidDialog.record);
     if (stableId == null) {
       setVoidDialog({ open: false, record: null });
       return;
     }
-    if (voidDialog.record && isRecordPayrollLocked(voidDialog.record)) {
-      setVoidDialog({ open: false, record: null });
+    if (!reason) {
+      setVoidError("Enter a reason for voiding.");
       return;
     }
     setActionLoading(true);
+    setVoidError("");
     try {
       const token = localStorage.getItem("token");
-      await axios.delete(`${API_BASE_URL}/api/earnings/sc/${stableId}`, {
+      const recordType = voidDialog.record._earningType || type;
+      // The server checks the payroll lock, used credits and commutation, and keeps the reason.
+      await axios.delete(`${API_BASE_URL}/api/earnings/${recordType}/${stableId}`, {
         headers: { Authorization: `Bearer ${token}` },
+        data: { reason },
       });
       setVoidDialog({ open: false, record: null });
       await fetchEarnings();
       if (onApproved) onApproved();
       if (onStatusChange) onStatusChange();
-    } catch {}
+    } catch (e) {
+      setVoidError(e?.response?.data?.error || "Could not void this earning.");
+    }
     setActionLoading(false);
   };
 
-  const openAudit = async (record) => {
-    const recordType = record._halfDayPolicyRecord
-      ? "half_day_policy"
-      : record._earningType || type;
-    const auditId = record._halfDayPolicyRecord ? record._decisionLogId : record.id;
-    if (auditId == null || auditId === "") return;
-    setAuditDialog({ open: true, record, rows: [], loading: true, error: "" });
-    try {
-      const token = localStorage.getItem("token");
-      const res = await axios.get(
-        `${API_BASE_URL}/api/earnings/audit/${recordType}/${auditId}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      setAuditDialog((p) => ({
-        ...p,
-        rows: Array.isArray(res.data) ? res.data : [],
-        loading: false,
-      }));
-    } catch (e) {
-      setAuditDialog((p) => ({
-        ...p,
-        loading: false,
-        error: "Failed to load earnings audit trail.",
-        rows: [],
-      }));
-    }
-  };
- 
   // ── early-out when no employee selected ──────────────────────────────────
   if (!employeeNumber) {
     if (standalone)
@@ -2039,7 +1925,6 @@ const RecordsList = ({
   }
  
   const pendingCount = statusCounts.pending;
-  const showTypeBadge = typeFilter === "all";   // show type badge only in "all" view
  
   const content = (
     <>
@@ -2072,14 +1957,13 @@ const RecordsList = ({
             record={record}
             unit={unit}
             type={record._earningType || type}
-            showTypeBadge={showTypeBadge}
             onApprove={handleApprove}
             onReject={(r) => setRejectDialog({ open: true, record: r })}
             onVoid={(r) => {
               if (isRecordPayrollLocked(r)) return;
+              setVoidError("");
               setVoidDialog({ open: true, record: r });
             }}
-            onViewAudit={openAudit}
             approverNameLookup={approverNameLookup}
             payrollLocked={isRecordPayrollLocked(record)}
           />
@@ -2097,156 +1981,8 @@ const RecordsList = ({
         onConfirm={handleVoid}
         loading={actionLoading}
         record={voidDialog.record}
+        error={voidError}
       />
-      <Dialog
-        open={auditDialog.open}
-        onClose={() =>
-          setAuditDialog({
-            open: false,
-            record: null,
-            rows: [],
-            loading: false,
-            error: "",
-          })
-        }
-        maxWidth="sm"
-        fullWidth
-        PaperProps={{
-          sx: { borderRadius: 3, overflow: "hidden", fontFamily: T.poppins },
-        }}
-      >
-        <DialogTitle
-          sx={{
-            bgcolor: T.accent,
-            color: "#fff",
-            fontWeight: 800,
-            fontFamily: T.poppins,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          Earnings Audit Trail
-          <IconButton
-            onClick={() =>
-              setAuditDialog({
-                open: false,
-                record: null,
-                rows: [],
-                loading: false,
-                error: "",
-              })
-            }
-            sx={{ color: "#fff" }}
-            size="small"
-          >
-            <Close sx={{ fontSize: 18 }} />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent sx={{ p: 2.25 }}>
-          {auditDialog.loading ? (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                py: 4,
-              }}
-            >
-              <CircularProgress size={22} />
-            </Box>
-          ) : auditDialog.error ? (
-            <Alert severity="error" sx={{ borderRadius: 2 }}>
-              {auditDialog.error}
-            </Alert>
-          ) : auditDialog.rows.length === 0 ? (
-            <Alert severity="info" sx={{ borderRadius: 2 }}>
-              No audit entries yet for this earning record.
-            </Alert>
-          ) : (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              {auditDialog.rows.map((r) => {
-                const dPart = formatRecordDate(r.created_at);
-                const tPart = formatRecordTime(r.created_at);
-                const timeLabel =
-                  dPart && tPart ? `${dPart} • ${tPart}` : dPart || tPart || "—";
-                return (
-                  <Box
-                    key={r.id}
-                    sx={{
-                      border: `1px solid ${T.divider}`,
-                      borderRadius: 2,
-                      p: 1.5,
-                      bgcolor: "#fff",
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        gap: 1,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: "0.72rem",
-                          fontWeight: 900,
-                          color: T.accent,
-                          textTransform: "uppercase",
-                          letterSpacing: "0.06em",
-                        }}
-                      >
-                        {String(r.action || "").toUpperCase()}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.65rem", color: T.faint }}>
-                        {timeLabel}
-                      </Typography>
-                    </Box>
-                    <Typography
-                      sx={{ fontSize: "0.7rem", color: T.muted, mt: 0.4 }}
-                    >
-                      Actor:{" "}
-                      {formatApproverDisplay(r.actor, approverNameLookup) || "—"}
-                    </Typography>
-                    <Typography sx={{ fontSize: "0.7rem", color: T.muted }}>
-                      Status: {(r.old_status || "—")} → {(r.new_status || "—")}
-                    </Typography>
-                    {r.notes && (
-                      <Typography sx={{ fontSize: "0.7rem", color: T.muted }}>
-                        Notes: {r.notes}
-                      </Typography>
-                    )}
-                  </Box>
-                );
-              })}
-            </Box>
-          )}
-        </DialogContent>
-        <DialogActions
-          sx={{
-            px: 2.25,
-            py: 1.5,
-            borderTop: `1px solid ${T.divider}`,
-            bgcolor: "rgba(0,0,0,0.02)",
-          }}
-        >
-          <Button
-            onClick={() =>
-              setAuditDialog({
-                open: false,
-                record: null,
-                rows: [],
-                loading: false,
-                error: "",
-              })
-            }
-            sx={{ textTransform: "none", fontWeight: 800, fontFamily: T.poppins }}
-          >
-            Close
-          </Button>
-        </DialogActions>
-      </Dialog>
     </>
   );
  

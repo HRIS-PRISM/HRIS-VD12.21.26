@@ -1192,7 +1192,7 @@ const UsersList = () => {
     try {
       const response = await axios.post(
         `${API_BASE_URL}/api/confidential-password/verify`,
-        { password: confidentialPasswordInput },
+        { password: confidentialPasswordInput, purpose: 'open the Users List' },
         getAuthHeaders(),
       );
       if (response.data.verified) {

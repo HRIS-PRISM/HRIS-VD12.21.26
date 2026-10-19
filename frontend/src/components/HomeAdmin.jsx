@@ -1,11 +1,14 @@
 import API_BASE_URL from "../apiConfig";
-import { getAuthHeaders } from "../utils/auth";
+import { RichTextView } from "./shared/RichTextEditor";
+import { richTextToPlain } from "../utils/richText";
+import { EVENT_TYPE_COLORS, withAlpha } from "../constants/eventTypeColors";
+import { isStillShowing } from "../utils/carouselVisibility";
+import { getAuthHeaders, recordServerLogout } from "../utils/auth";
 import {
   employeeNumbersMatch,
   extractNotificationList,
   findById,
   inferNotificationType,
-  latestByDate,
   normalizeNotification,
   parseNotificationTargetId,
   resolveEmployeeNumber,
@@ -86,6 +89,9 @@ import PendingActionsIcon from "@mui/icons-material/PendingActions";
 import CampaignIcon from "@mui/icons-material/Campaign";
 import PaymentsIcon from "@mui/icons-material/Payments";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
+import WorkOutlineIcon from "@mui/icons-material/WorkOutline";
+import ApartmentOutlinedIcon from "@mui/icons-material/ApartmentOutlined";
 import CloseIcon from "@mui/icons-material/Close";
 import {
   History,
@@ -770,7 +776,27 @@ const useAuth = () => {
     if (employeeNumber) fetchProfilePicture();
   }, [employeeNumber]);
 
-  return { username, fullName, employeeNumber, profilePicture };
+  // Header details: employment category + department (both optional).
+  const [employmentCategory, setEmploymentCategory] = useState("");
+  const [department, setDepartment] = useState(null); // { code, name }
+  useEffect(() => {
+    if (!employeeNumber) return;
+    const emp = encodeURIComponent(employeeNumber);
+    axios
+      // quiet=1: a dashboard header is not someone viewing the record (no audit entry)
+      .get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${emp}?quiet=1`, getAuthHeaders())
+      .then((res) => {
+        const label = res.data?.categoryLabel || "";
+        setEmploymentCategory(label && label !== "Unassigned" ? label.replace(" | ", " · ") : "");
+      })
+      .catch(() => setEmploymentCategory(""));
+    axios
+      .get(`${API_BASE_URL}/api/department-assignment/employee/${emp}`, getAuthHeaders())
+      .then((res) => setDepartment(res.data?.code ? res.data : null))
+      .catch(() => setDepartment(null));
+  }, [employeeNumber]);
+
+  return { username, fullName, employeeNumber, profilePicture, employmentCategory, department };
 };
 
 // ─── dashboard data hook ──────────────────────────────────────────────────────
@@ -1163,16 +1189,6 @@ const useCarousel = (items, autoPlay = true, interval = 5000) => {
     handleSlideSelect,
     togglePlayPause,
   };
-};
-
-// ─── time hook ────────────────────────────────────────────────────────────────
-const useTime = () => {
-  const [currentTime, setCurrentTime] = useState(new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return currentTime;
 };
 
 // ─── Wireframe loading ────────────────────────────────────────────────────────
@@ -2262,6 +2278,10 @@ const AUDIT_PREVIEW_HIDDEN_TABLES = new Set([
   "employee_stats",
 ]);
 
+/** Technical accounts are developers' — kept out of the dashboard's recent activity. */
+const isTechnicalActivity = (log) =>
+  String(log?.actor_role || "").toLowerCase() === "technical";
+
 const shouldShowAuditPreviewEntry = (log) => {
   const table = String(log?.table_name || "").toLowerCase();
   if (table === "leave_transaction") return false;
@@ -2330,7 +2350,11 @@ const CompactAuditLogs = ({ userRole }) => {
       .get(`${API_BASE_URL}/audit-logs`, getAuthHeaders())
       .then((res) => {
         const list = Array.isArray(res.data) ? res.data : [];
-        setLogs(list.filter(shouldShowAuditPreviewEntry).slice(0, 8));
+        setLogs(
+          list
+            .filter((log) => shouldShowAuditPreviewEntry(log) && !isTechnicalActivity(log))
+            .slice(0, 8),
+        );
       })
       .catch(() => setLogs([]))
       .finally(() => setLoading(false));
@@ -2343,9 +2367,9 @@ const CompactAuditLogs = ({ userRole }) => {
   useEffect(() => {
     if (!socket || !connected || !canView) return;
     const handleNew = (newLog) => {
-      if (!shouldShowAuditPreviewEntry(newLog)) return;
+      if (!shouldShowAuditPreviewEntry(newLog) || isTechnicalActivity(newLog)) return;
       setLogs((prev) => {
-        if (prev.some((l) => l.id === newLog.id)) return prev;
+        if (prev.some((l) => (l.logID ?? l.id) === (newLog.logID ?? newLog.id))) return prev;
         return [newLog, ...prev].slice(0, 8);
       });
     };
@@ -3473,7 +3497,7 @@ const LogoutDialog = ({ open, settings }) => (
 
 // ─── AdminHome ────────────────────────────────────────────────────────────────
 const AdminHome = () => {
-  const { username, fullName, employeeNumber, profilePicture } = useAuth();
+  const { username, fullName, employeeNumber, profilePicture, employmentCategory, department } = useAuth();
   const settings = useSystemSettings();
   const { socket, connected } = useSocket();
   const navigate = useNavigate();
@@ -3506,14 +3530,8 @@ const AdminHome = () => {
     }
   }, [loading, loadingCarousel, loadingPayroll]);
 
-  const isNotExpired = (date_end) => {
-    if (!date_end) return true;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const e = new Date(date_end);
-    e.setHours(0, 0, 0, 0);
-    return today <= e;
-  };
+  // Slideshow items stay up for a week after their end date.
+  const isNotExpired = (date_end) => isStillShowing(date_end);
 
   const scheduledHolidaysForCarousel = useMemo(
     () =>
@@ -3537,11 +3555,7 @@ const AdminHome = () => {
   const suspensionsForCarousel = useMemo(
     () =>
       (suspensions || [])
-        .filter(
-          (s) =>
-            !s.date_end ||
-            new Date(s.date_end) >= new Date(new Date().setHours(0, 0, 0, 0)),
-        )
+        .filter((s) => isNotExpired(s.date_end))
         .map((s) => ({
           id: `suspension-${s.id}`,
           title: s.title || "",
@@ -3555,11 +3569,7 @@ const AdminHome = () => {
   );
   const announcementsInRange = useMemo(
     () =>
-      (announcements || []).filter(
-        (a) =>
-          !a.date_end ||
-          new Date(a.date_end) >= new Date(new Date().setHours(0, 0, 0, 0)),
-      ),
+      (announcements || []).filter((a) => isNotExpired(a.date_end)),
     [announcements],
   );
   const carouselItems = useMemo(
@@ -3587,7 +3597,6 @@ const AdminHome = () => {
     handleSlideSelect,
     togglePlayPause,
   } = useCarousel(carouselItems);
-  const currentTime = useTime();
 
   const [userRole, setUserRole] = useState(null);
   const [calendarDate, setCalendarDate] = useState(new Date());
@@ -3620,8 +3629,27 @@ const AdminHome = () => {
     setOpenModal(false);
     setSelectedAnnouncement(null);
   };
+  // Previous / next inside the detail modal, following the carousel order.
+  const modalIndex = selectedAnnouncement
+    ? carouselItems.findIndex((c) => String(c.id) === String(selectedAnnouncement.id))
+    : -1;
+  const canStepModal = openModal && modalIndex >= 0 && carouselItems.length > 1;
+  const stepModal = (dir) => {
+    if (!canStepModal) return;
+    setSelectedAnnouncement(carouselItems[(modalIndex + dir + carouselItems.length) % carouselItems.length]);
+  };
+  useEffect(() => {
+    if (!canStepModal) return undefined;
+    const onKey = (e) => {
+      if (e.key === "ArrowLeft") stepModal(-1);
+      else if (e.key === "ArrowRight") stepModal(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   const handleLogout = () => {
     setLogoutOpen(true);
+    recordServerLogout("manual");
     setTimeout(() => {
       localStorage.removeItem("token");
       window.location.href = "/";
@@ -3693,9 +3721,8 @@ const AdminHome = () => {
           const detailsMap = {};
           announcementNotifs.forEach((notif) => {
             const targetId = parseNotificationTargetId(notif, "announcement");
-            const announcement =
-              findById(announcementList, targetId) ||
-              latestByDate(announcementList, ["date_start", "date", "id"]);
+            // No record link (older notifications) -> no card details, not the latest record.
+            const announcement = targetId ? findById(announcementList, targetId) : null;
             if (announcement) detailsMap[notif.id] = announcement;
           });
           setAnnouncementDetails(detailsMap);
@@ -3735,10 +3762,9 @@ const AdminHome = () => {
   }, [socket, connected]);
 
   const openDetailFromNotification = (item) => {
-    if (!item) {
-      setNotifModalOpen(false);
-      return;
-    }
+    // Older notifications have no record link: nothing specific to open, so
+    // stay in the list (never fall back to the latest record).
+    if (!item) return;
     setNotifModalOpen(false);
     // Defer so the notifications Modal can unmount before the detail Modal opens
     // (avoids MUI dual-modal focus/aria-hidden leaving a blank screen).
@@ -3835,9 +3861,7 @@ const AdminHome = () => {
             getAuthHeaders(),
           );
           const list = Array.isArray(annRes.data) ? annRes.data : [];
-          match =
-            findById(list, targetId) ||
-            latestByDate(list, ["date_start", "date", "id"]);
+          match = targetId ? findById(list, targetId) : null;
         }
         openDetailFromNotification(match);
       } catch (err) {
@@ -3847,14 +3871,12 @@ const AdminHome = () => {
     } else if (type === "holiday") {
       const targetId = parseNotificationTargetId(notification, "holiday");
       openDetailFromNotification(
-        mapHolidayToDetail(findById(rawHolidays, targetId)) ||
-          mapHolidayToDetail(latestByDate(rawHolidays, ["date_start", "date", "id"])),
+        targetId ? mapHolidayToDetail(findById(rawHolidays, targetId)) : null,
       );
     } else if (type === "suspension") {
       const targetId = parseNotificationTargetId(notification, "suspension");
       openDetailFromNotification(
-        mapSuspensionToDetail(findById(suspensions, targetId)) ||
-          mapSuspensionToDetail(latestByDate(suspensions, ["date_start", "date", "id"])),
+        targetId ? mapSuspensionToDetail(findById(suspensions, targetId)) : null,
       );
     } else if (type === "leave") {
       setNotifModalOpen(false);
@@ -3877,7 +3899,17 @@ const AdminHome = () => {
     }
   };
 
-  const derivedUnreadCount = notifications.filter(
+  // Announcement / suspension / holiday notifications only show while their record
+  // still exists (the same records as the Announcement page schedule). Older ones
+  // with no record link, or for deleted records, are hidden.
+  const liveNotifications = useMemo(() => (notifications || []).filter((n) => {
+    const type = inferNotificationType(n);
+    if (type === "announcement") return !!findById(announcements, parseNotificationTargetId(n, "announcement"));
+    if (type === "holiday") return !!findById(rawHolidays, parseNotificationTargetId(n, "holiday"));
+    if (type === "suspension") return !!findById(suspensions, parseNotificationTargetId(n, "suspension"));
+    return true;
+  }), [notifications, announcements, rawHolidays, suspensions]);
+  const derivedUnreadCount = liveNotifications.filter(
     (n) => n.read_status === 0,
   ).length;
 
@@ -3893,28 +3925,19 @@ const AdminHome = () => {
       }
       if (type === "holiday") {
         const id = parseNotificationTargetId(notif, "holiday");
-        return (
-          mapHolidayToDetail(findById(rawHolidays, id)) ||
-          scheduledHolidaysForCarousel[0] ||
-          mapHolidayToDetail(latestByDate(rawHolidays))
-        );
+        return id ? mapHolidayToDetail(findById(rawHolidays, id)) || null : null;
       }
       if (type === "suspension") {
         const id = parseNotificationTargetId(notif, "suspension");
-        return (
-          mapSuspensionToDetail(findById(suspensions, id)) ||
-          suspensionsForCarousel[0] ||
-          mapSuspensionToDetail(latestByDate(suspensions))
-        );
+        return id ? mapSuspensionToDetail(findById(suspensions, id)) || null : null;
       }
       return null;
     },
-    [announcementDetails, announcements, rawHolidays, suspensions, scheduledHolidaysForCarousel, suspensionsForCarousel],
+    [announcementDetails, announcements, rawHolidays, suspensions],
   );
 
   const filteredNotifications = useMemo(() => {
-    if (!Array.isArray(notifications)) return [];
-    return notifications.filter((n) => {
+    return liveNotifications.filter((n) => {
       const type = inferNotificationType(n);
       if (notifFilter === "all") return true;
       if (notifFilter === "unread") return n.read_status === 0;
@@ -3922,7 +3945,7 @@ const AdminHome = () => {
         return type === "contact" || type === "ticket";
       return type === notifFilter;
     });
-  }, [notifications, notifFilter]);
+  }, [liveNotifications, notifFilter]);
 
   const getNotificationDayLabel = useCallback((createdAt) => {
     if (!createdAt) return "Earlier";
@@ -4087,37 +4110,70 @@ const AdminHome = () => {
                   >
                     Hello, <span style={{ color: "#fff" }}>{fullName || username}</span>
                   </Typography>
-                  <Typography
+                  {/* Who is signed in: employee number · employment category · department */}
+                  <Box
                     sx={{
-                      fontSize: "0.75rem",
-                      color: "rgba(255,255,255,0.82)",
-                      fontWeight: 500,
                       display: "flex",
                       alignItems: "center",
-                      gap: 0.5,
-                      mt: 0.25,
+                      flexWrap: "wrap",
+                      columnGap: 1,
+                      rowGap: 0.25,
+                      mt: 0.35,
+                      fontSize: "0.74rem",
+                      fontWeight: 500,
+                      color: "rgba(255,255,255,0.85)",
                     }}
                   >
-                    <AccessTimeIcon sx={{ fontSize: 13 }} />
-                    {currentTime.toLocaleDateString("en-US", {
-                      weekday: "long",
-                      month: "long",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
-                    <span
-                      style={{
-                        marginLeft: 6,
-                        color: "#ffe0aa",
-                        fontWeight: 700,
-                      }}
-                    >
-                      {currentTime.toLocaleTimeString("en-US", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                  </Typography>
+                    {[
+                      employeeNumber && {
+                        key: "emp",
+                        icon: <BadgeOutlinedIcon sx={{ fontSize: 13 }} />,
+                        text: employeeNumber,
+                        strong: true,
+                      },
+                      employmentCategory && {
+                        key: "cat",
+                        icon: <WorkOutlineIcon sx={{ fontSize: 13 }} />,
+                        text: employmentCategory,
+                      },
+                      // No department assigned -> simply left out
+                      department && {
+                        key: "dept",
+                        icon: <ApartmentOutlinedIcon sx={{ fontSize: 13 }} />,
+                        text: department.name,
+                        title: department.code,
+                      },
+                    ]
+                      .filter(Boolean)
+                      .map((item, i) => (
+                        <React.Fragment key={item.key}>
+                          {i > 0 && (
+                            <Box component="span" sx={{ opacity: 0.45 }}>
+                              •
+                            </Box>
+                          )}
+                          <Box
+                            component="span"
+                            title={item.title || item.text}
+                            sx={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 0.5,
+                              minWidth: 0,
+                              maxWidth: 320,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              color: item.strong ? "#ffe0aa" : "inherit",
+                              fontWeight: item.strong ? 700 : 500,
+                            }}
+                          >
+                            {item.icon}
+                            {item.text}
+                          </Box>
+                        </React.Fragment>
+                      ))}
+                  </Box>
                 </Box>
               </Box>
 
@@ -4730,10 +4786,10 @@ const AdminHome = () => {
                         ? "SUSPENSION"
                         : "ANNOUNCEMENT";
                     const accentColor = isHoliday
-                      ? "#FB8C00"
+                      ? EVENT_TYPE_COLORS.holiday
                       : isSuspension
-                        ? "#B71C1C"
-                        : "#1976D2";
+                        ? EVENT_TYPE_COLORS.suspension
+                        : EVENT_TYPE_COLORS.announcement;
                     const fmtDate = (raw) => {
                       if (!raw) return null;
                       const d = new Date(raw);
@@ -4817,6 +4873,24 @@ const AdminHome = () => {
                                 "linear-gradient(to top, rgba(0,0,0,0.94) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.04) 100%)",
                             }}
                           />
+                          {canStepModal && (
+                            <>
+                              <IconButton
+                                aria-label="Previous"
+                                onClick={() => stepModal(-1)}
+                                sx={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", zIndex: 2, width: 36, height: 36, bgcolor: "rgba(255,255,255,0.9)", color: accentColor, boxShadow: "0 2px 10px rgba(0,0,0,0.3)", transition: "all 0.15s", "&:hover": { bgcolor: "#fff", transform: "translateY(-50%) scale(1.06)" } }}
+                              >
+                                <ArrowBackIosNewIcon sx={{ fontSize: 14 }} />
+                              </IconButton>
+                              <IconButton
+                                aria-label="Next"
+                                onClick={() => stepModal(1)}
+                                sx={{ position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)", zIndex: 2, width: 36, height: 36, bgcolor: "rgba(255,255,255,0.9)", color: accentColor, boxShadow: "0 2px 10px rgba(0,0,0,0.3)", transition: "all 0.15s", "&:hover": { bgcolor: "#fff", transform: "translateY(-50%) scale(1.06)" } }}
+                              >
+                                <ArrowForwardIosIcon sx={{ fontSize: 14 }} />
+                              </IconButton>
+                            </>
+                          )}
                           <Box
                             sx={{
                               position: "absolute",
@@ -4989,17 +5063,11 @@ const AdminHome = () => {
                             },
                           }}
                         >
-                          <Typography
-                            sx={{
-                              fontSize: "0.9rem",
-                              color: T.text,
-                              lineHeight: 1.9,
-                              whiteSpace: "pre-line",
-                            }}
-                          >
-                            {selectedAnnouncement.about ||
-                              "No additional details provided."}
-                          </Typography>
+                          <RichTextView
+                            value={selectedAnnouncement.about}
+                            fallback="No additional details provided."
+                            sx={{ fontSize: "0.9rem", color: T.text, lineHeight: 1.9 }}
+                          />
                         </Box>
                         <Box
                           sx={{
@@ -5023,9 +5091,9 @@ const AdminHome = () => {
                             }}
                           >
                             {[
-                              ["#FB8C00", "Holiday"],
-                              ["#B71C1C", "Suspension"],
-                              ["#1976D2", "Announcement"],
+                              [EVENT_TYPE_COLORS.holiday, "Holiday"],
+                              [EVENT_TYPE_COLORS.suspension, "Suspension"],
+                              [EVENT_TYPE_COLORS.announcement, "Announcement"],
                             ].map(([color, label]) => (
                               <Box
                                 key={label}
@@ -5051,6 +5119,11 @@ const AdminHome = () => {
                               </Box>
                             ))}
                           </Box>
+                          {canStepModal && (
+                            <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.muted, whiteSpace: "nowrap" }}>
+                              {modalIndex + 1} / {carouselItems.length}
+                            </Typography>
+                          )}
                           <Button
                             onClick={handleCloseModal}
                             size="small"
@@ -5210,7 +5283,7 @@ const AdminHome = () => {
                     },
                   }}
                 >
-                  {Array.isArray(notifications) && notifications.length > 0 ? (
+                  {liveNotifications.length > 0 ? (
                     filteredNotifications.length > 0 ? (
                       filteredNotifications 
                         .slice(0, 50)
@@ -5238,18 +5311,18 @@ const AdminHome = () => {
                             },
                             holiday: {
                               label: "Holiday",
-                              accent: "#1565c0",
-                              iconBg: "#e3f2fd",
+                              accent: EVENT_TYPE_COLORS.holiday,
+                              iconBg: withAlpha(EVENT_TYPE_COLORS.holiday, 0.1),
                             },
                             suspension: {
                               label: "Suspension",
-                              accent: "#c62828",
-                              iconBg: "#ffebee",
+                              accent: EVENT_TYPE_COLORS.suspension,
+                              iconBg: withAlpha(EVENT_TYPE_COLORS.suspension, 0.1),
                             },
                             announcement: {
                               label: "Announcement",
-                              accent: T.accent,
-                              iconBg: T.accentFaint,
+                              accent: EVENT_TYPE_COLORS.announcement,
+                              iconBg: withAlpha(EVENT_TYPE_COLORS.announcement, 0.08),
                             },
                             leave: {
                               label: "Leave",
@@ -5368,7 +5441,7 @@ const AdminHome = () => {
                             : null;
                           const itemTitle =
                             carouselItem?.title || notif.title || "";
-                          const itemAbout = carouselItem?.about || "";
+                          const itemAbout = richTextToPlain(carouselItem?.about || "");
 
                           if (isImageType) {
                             return (

@@ -4,7 +4,7 @@ const db = require('../db');
 const path = require('path');
 const fs = require('fs');
 const { upload } = require('../middleware/upload');
-const { authenticateToken, requireAdmin, requireTechnical } = require('../middleware/auth');
+const { authenticateToken, requireAdmin, requireTechnical, logAudit } = require('../middleware/auth');
 
 // ── Generalized default settings ─────────────────────────────────────────────
 const DEFAULT_SETTINGS = {
@@ -62,6 +62,209 @@ const mergeWithDefaults = (fetched) => {
     merged[key] = fetched[key];
   });
   return merged;
+};
+
+// ── Settings audit ───────────────────────────────────────────────────────────
+// Each save is logged as one "Updated system setting(s)" entry whose description
+// says what it did ("Made the first name required on the registration form") and
+// whose changes list each value before → after.
+
+const REGISTRATION_FIELD_LABELS = {
+  firstName: 'first name',
+  middleName: 'middle name',
+  lastName: 'last name',
+  nameExtension: 'name extension',
+  email: 'email',
+  employeeNumber: 'employee number',
+  employmentCategory: 'employment category',
+  department: 'department',
+  password: 'password',
+};
+
+/** 'institutionName' / 'global_mfa_enabled' → 'institution name' / 'global mfa enabled' */
+const humanizeKey = (key) =>
+  String(key)
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const capitalize = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/** 'a' · 'a and b' · 'a, b and c' */
+const joinWords = (items) =>
+  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+const parseJsonObject = (value) => {
+  if (value && typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const MAX_AUDIT_VALUE = 200;
+const auditValue = (v) => {
+  if (v === undefined || v === null || v === '') return null;
+  const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (/^data:[^;]+;base64,/.test(s)) return '(file data)';
+  return s.length > MAX_AUDIT_VALUE ? `${s.slice(0, MAX_AUDIT_VALUE)}…` : s;
+};
+
+const isTrue = (v) => v === true || String(v).toLowerCase() === 'true';
+
+/**
+ * What one setting change did → { phrases: [...], changes: [...] }.
+ * phrases are sentence fragments joined into the entry's description.
+ */
+const describeSettingChange = (key, oldRaw, newRaw) => {
+  if (key === 'registration_field_requirements') {
+    const before = parseJsonObject(oldRaw) || {};
+    const after = parseJsonObject(newRaw) || {};
+    const required = [];
+    const optional = [];
+    const changes = [];
+    Object.keys(after).forEach((field) => {
+      const was = field in before ? isTrue(before[field]) : null;
+      const now = isTrue(after[field]);
+      if (was === now) return;
+      const label = REGISTRATION_FIELD_LABELS[field] || humanizeKey(field);
+      (now ? required : optional).push(`the ${label}`);
+      changes.push({
+        field,
+        label: capitalize(label),
+        old: was === null ? null : was ? 'Required' : 'Optional',
+        new: now ? 'Required' : 'Optional',
+      });
+    });
+    const parts = [];
+    if (required.length) parts.push(`${joinWords(required)} required`);
+    if (optional.length) parts.push(`${joinWords(optional)} optional`);
+    return {
+      phrases: parts.length ? [`made ${parts.join(' and ')} on the registration form`] : [],
+      changes,
+    };
+  }
+
+  if (key === 'global_mfa_enabled') {
+    const was = oldRaw === undefined || oldRaw === null ? null : isTrue(oldRaw);
+    const now = isTrue(newRaw);
+    if (was === now) return { phrases: [], changes: [] };
+    return {
+      phrases: [`${now ? 'enabled' : 'disabled'} two-factor authentication for all users`],
+      changes: [{
+        field: key,
+        label: 'Two-factor authentication',
+        old: was === null ? null : was ? 'Enabled' : 'Disabled',
+        new: now ? 'Enabled' : 'Disabled',
+      }],
+    };
+  }
+
+  if (key === 'enableWatermark') {
+    const was = oldRaw === undefined || oldRaw === null ? null : isTrue(oldRaw);
+    const now = isTrue(newRaw);
+    if (was === now) return { phrases: [], changes: [] };
+    return {
+      phrases: [`${now ? 'enabled' : 'disabled'} the watermark`],
+      changes: [{
+        field: key,
+        label: 'Watermark',
+        old: was === null ? null : was ? 'Enabled' : 'Disabled',
+        new: now ? 'Enabled' : 'Disabled',
+      }],
+    };
+  }
+
+  const oldVal = auditValue(oldRaw);
+  const newVal = auditValue(typeof newRaw === 'boolean' ? String(newRaw) : newRaw);
+  if (oldVal === newVal) return { phrases: [], changes: [] };
+  const label = humanizeKey(key);
+  return {
+    phrases: [describeValueEdit(label, oldVal, newVal)],
+    changes: [{ field: key, label: capitalize(label), old: oldVal, new: newVal }],
+  };
+};
+
+/** Short, single-line values are quoted in the sentence; long ones (footer text, logos) are not. */
+const SENTENCE_VALUE_MAX = 40;
+const quotable = (v) =>
+  v != null && v.length <= SENTENCE_VALUE_MAX && !/[\r\n]/.test(v) && v !== '(file data)';
+
+/**
+ *   changed the copyright symbol from "©" to "℗"
+ *   set the certifier name to "Juan Dela Cruz"     (was empty)
+ *   cleared the admin email                        (now empty)
+ *   updated the footer text                        (values too long to quote)
+ */
+const describeValueEdit = (label, oldVal, newVal) => {
+  if (oldVal == null) return quotable(newVal) ? `set the ${label} to "${newVal}"` : `set the ${label}`;
+  if (newVal == null) return `cleared the ${label}`;
+  if (quotable(oldVal) && quotable(newVal)) return `changed the ${label} from "${oldVal}" to "${newVal}"`;
+  return `updated the ${label}`;
+};
+
+/**
+ * setting_key → the value in effect before the save. A key with no saved row
+ * falls back to its default — that is what the page showed, so saving the
+ * default unchanged is not a change.
+ */
+const readSettingValues = (keys, callback) => {
+  if (!keys.length) return callback(null, {});
+  db.query(
+    'SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN (?)',
+    [keys],
+    (err, rows) => {
+      if (err) return callback(err);
+      const values = {};
+      keys.forEach((k) => {
+        if (DEFAULT_SETTINGS[k] !== undefined) values[k] = DEFAULT_SETTINGS[k];
+      });
+      (rows || []).forEach((r) => { values[r.setting_key] = r.setting_value; });
+      callback(null, values);
+    },
+  );
+};
+
+/**
+ * Log one save of one or more settings. Every change is named in the description:
+ *   'Changed the copyright symbol from "©" to "℗" and updated the footer text'
+ */
+const logSettingsAudit = (req, oldValues, newValues) => {
+  const clauses = [];
+  const changes = [];
+  Object.keys(newValues).forEach((key) => {
+    const { phrases, changes: c } = describeSettingChange(key, oldValues[key], newValues[key]);
+    changes.push(...c);
+    clauses.push(...phrases);
+  });
+
+  const description = clauses.length
+    ? capitalize(joinWords(clauses))
+    : 'Saved system settings (no change)';
+
+  const keys = Object.keys(newValues);
+  // The global two-factor switch gets its own wording, like an employee's own switch
+  // ("Turned off two-factor authentication") — it applies to every account at sign-in
+  const globalMfaChange = changes.find((c) => c.field === 'global_mfa_enabled');
+  const action = keys.length === 1 && globalMfaChange
+    ? `Turned ${globalMfaChange.new === 'Enabled' ? 'on' : 'off'} two-factor authentication for all employees`
+    : keys.length === 1 ? 'Updated system setting' : 'Updated system settings';
+  logAudit(
+    req.user,
+    action,
+    'system_settings',
+    null,
+    null,
+    {
+      operation: 'update',
+      description,
+      setting_keys: keys.slice(0, 40),
+      changes,
+    },
+  );
 };
 
 // ============================================
@@ -139,6 +342,13 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
     return res.status(400).json({ error: 'No settings provided' });
   }
 
+  // Read the current values first so the audit entry shows before → after
+  readSettingValues(Object.keys(settings), (readErr, oldValues) => {
+  if (readErr) {
+    console.error('Error reading settings:', readErr);
+    return res.status(500).json({ error: 'Failed to update settings', details: readErr.message });
+  }
+
   db.getConnection((err, connection) => {
     if (err) {
       console.error('Error getting connection:', err);
@@ -190,6 +400,7 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
 
                 connection.release();
                 console.log('Settings updated successfully');
+                logSettingsAudit(req, oldValues, settings);
                 res.json({ success: true, message: 'Settings updated successfully' });
               });
             }
@@ -198,29 +409,39 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
       });
     });
   });
+  });
 });
 
-// UPDATE single setting by key
+// UPDATE single setting by key (technical only — includes the global two-factor switch)
 router.put('/api/system-settings/:key', authenticateToken, requireTechnical, (req, res) => {
   const { key } = req.params;
   const { value } = req.body;
 
   const settingValue = typeof value === 'boolean' ? value.toString() : value;
 
-  db.query(
-    `INSERT INTO system_settings (setting_key, setting_value)
-     VALUES (?, ?)
-     ON DUPLICATE KEY UPDATE setting_value = ?`,
-    [key, settingValue, settingValue],
-    (err) => {
-      if (err) {
-        console.error('Error updating setting:', err);
-        return res.status(500).json({ error: 'Failed to update setting', details: err.message });
-      }
-
-      res.json({ success: true, message: 'Setting updated successfully' });
+  // Read the current value first so the audit entry shows before → after
+  readSettingValues([key], (readErr, oldValues) => {
+    if (readErr) {
+      console.error('Error reading setting:', readErr);
+      return res.status(500).json({ error: 'Failed to update setting', details: readErr.message });
     }
-  );
+
+    db.query(
+      `INSERT INTO system_settings (setting_key, setting_value)
+       VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE setting_value = ?`,
+      [key, settingValue, settingValue],
+      (err) => {
+        if (err) {
+          console.error('Error updating setting:', err);
+          return res.status(500).json({ error: 'Failed to update setting', details: err.message });
+        }
+
+        logSettingsAudit(req, oldValues, { [key]: settingValue });
+        res.json({ success: true, message: 'Setting updated successfully' });
+      }
+    );
+  });
 });
 
 // DELETE single setting by key
@@ -328,6 +549,10 @@ router.post('/api/system-settings/reset', authenticateToken, requireTechnical, (
 
                   connection.release();
                   console.log('Settings reset to defaults successfully');
+                  logAudit(req.user, 'Updated system settings', 'system_settings', null, null, {
+                    operation: 'update',
+                    description: 'Reset all system settings to their defaults',
+                  });
                   res.json({ success: true, message: 'Settings reset to default successfully' });
                 });
               }

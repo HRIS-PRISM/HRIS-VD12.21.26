@@ -186,13 +186,16 @@ const RowItem = ({ icon, title, meta, right, onClick }) => (
   </Box>
 );
 
-const EmptyLine = ({ text }) => (
+// Same empty-state look as the Leave Balances card (icon, short text, corner watermark).
+const EmptyLine = ({ text, icon: Icon = NoteAddIcon }) => (
   <Box sx={{
+    position: "relative", overflow: "hidden",
     display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-    flex: 1, minHeight: 100, textAlign: "center", px: 2, gap: 1,
+    flex: 1, minHeight: 100, height: "100%", textAlign: "center", px: 2, gap: 1,
   }}>
-    <NoteAddIcon sx={{ fontSize: 48, color: "rgba(0,0,0,0.14)" }} />
+    <Icon sx={{ fontSize: 48, color: "rgba(0,0,0,0.14)" }} />
     <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontWeight: 600 }}>{text}</Typography>
+    <Icon sx={{ position: "absolute", right: -8, bottom: -12, fontSize: 96, color: "rgba(109,35,35,0.04)", pointerEvents: "none" }} />
   </Box>
 );
 

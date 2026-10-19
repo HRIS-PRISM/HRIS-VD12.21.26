@@ -6,7 +6,9 @@ let express,
   upload,
   xlsx,
   fs,
-  fillExemptAttendance;
+  fillExemptAttendance,
+  diffRows,
+  getRemittanceLock;
 try {
   express = require('express');
   router = express.Router();
@@ -16,6 +18,8 @@ try {
   ({ fillExemptAttendance } = require('../services/autoAttendanceService'));
   xlsx = require('xlsx');
   fs = require('fs');
+  ({ diffRows } = require('../utils/auditChanges'));
+  ({ getRemittanceLock } = require('../utils/remittanceLock'));
 } catch (depErr) {
   console.error(
     '[officialtime] FATAL: Failed to load dependency —',
@@ -209,6 +213,7 @@ router.post(
 
       let updatedCount = 0;
       const processedRecords = [];
+      const auditChanges = [];
       const insertWarnings = [];
       const skippedRows = [];
 
@@ -242,6 +247,36 @@ router.post(
         }
 
         const employeeNumber = personRows[0].agencyEmployeeNum;
+
+        const lock = await getRemittanceLock(employeeNumber, conn);
+        if (lock) {
+          insertWarnings.push(
+            `Row ${rowNum}: ${row.firstname} ${row.lastname} skipped — payroll for ${lock.startDate} to ${lock.endDate} is already processed. Re-import after ${lock.endDate}.`,
+          );
+          continue;
+        }
+
+        // Audit snapshot of the deductions this row is about to overwrite
+        const [remBefore] = await queryAsync(
+          conn,
+          'SELECT * FROM remittance_table WHERE employeeNumber = ? LIMIT 1',
+          [employeeNumber],
+        );
+        const [payBefore] = await queryAsync(
+          conn,
+          'SELECT personalLifeRetIns, rtIns, ec FROM payroll_processing WHERE employeeNumber = ? LIMIT 1',
+          [employeeNumber],
+        );
+        const who = `${row.lastname}, ${row.firstname} (#${employeeNumber})`;
+        const remAfter = {
+          gsisSalaryLoan: row.consoloan, gsisPolicyLoan: row.plreg, gfal: row.gfal, mpl: row.mpl,
+          mplLite: row.mpl_lite, emergencyLoan: row.emrgyln, rel: row.rel, gsl: row.gsl, gbk: row.gbk,
+        };
+        const payAfter = { personalLifeRetIns: row.ps, rtIns: row.gs, ec: row.ec };
+        [
+          ...diffRows(remBefore ? 'update' : 'create', remBefore || null, remAfter),
+          ...(payBefore ? diffRows('update', payBefore, payAfter) : []),
+        ].forEach((c) => auditChanges.push({ ...c, label: `${who} · ${c.label}` }));
 
         // STEP 4: update remittance
         const remittanceQuery = `
@@ -290,7 +325,7 @@ router.post(
         const payrollQuery = `
           UPDATE payroll_processing
           SET personalLifeRetIns = ?, rtIns = ?, ec = ?
-          WHERE employeeNumber = ?
+          WHERE employeeNumber = ? AND (status IS NULL OR status != 1)
         `;
         await queryAsync(conn, payrollQuery, [
           row.ps,
@@ -326,6 +361,8 @@ router.post(
             skippedCount: skippedRows.length,
             warningCount: insertWarnings.length,
             recordedAt: new Date().toISOString(),
+            operation: 'update',
+            changes: auditChanges,
           },
         );
       } catch (auditErr) {

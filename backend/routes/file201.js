@@ -5,6 +5,7 @@ const path = require('path');
 
 const db = require('../db');
 const { authenticateToken, logAudit } = require('../middleware/auth');
+const { auditDiff } = require('../utils/auditChanges');
 
 const router = express.Router();
 
@@ -211,10 +212,9 @@ router.post('/admin/documents', authenticateToken, (req, res, next) => {
         'file201_documents',
         result.insertId,
         employeeNumber,
-        {
-          fileName: displayName,
-          fileType,
-        },
+        auditDiff('create', null, { fileName: displayName, fileType, remarks }, {
+          extra: { fileName: displayName, fileType },
+        }),
       );
 
       return res.status(201).json({
@@ -310,10 +310,17 @@ router.put('/admin/documents/:id', authenticateToken, (req, res) => {
         'file201_documents',
         id,
         previous.employee_number,
-        {
-          before: { fileType: previous.file_type, remarks: previous.remarks },
-          after: { fileType, remarks },
-        },
+        auditDiff(
+          'update',
+          { fileType: previous.file_type, remarks: previous.remarks },
+          { fileType, remarks },
+          {
+            extra: {
+              before: { fileType: previous.file_type, remarks: previous.remarks },
+              after: { fileType, remarks },
+            },
+          },
+        ),
       );
 
       return res.json({ success: true, message: 'FILE 201 document updated.' });
@@ -355,10 +362,10 @@ router.delete('/admin/documents/:id', authenticateToken, (req, res) => {
         return res.status(500).json({ success: false, message: 'Failed to delete document metadata.' });
       }
 
-      logAudit(req.user, 'Delete', 'file201_documents', id, doc.employee_number, {
-        fileName: doc.file_name,
-        storedFileName: doc.stored_file_name,
-      });
+      logAudit(req.user, 'Delete', 'file201_documents', id, doc.employee_number,
+        auditDiff('delete', { fileName: doc.file_name }, null, {
+          extra: { fileName: doc.file_name, storedFileName: doc.stored_file_name },
+        }));
 
       return res.json({ success: true, message: 'FILE 201 document deleted.' });
     });

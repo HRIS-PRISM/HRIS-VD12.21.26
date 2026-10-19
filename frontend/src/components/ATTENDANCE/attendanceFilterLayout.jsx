@@ -7,8 +7,9 @@ import {
   MenuItem,
   alpha,
   Chip,
+  Button,
 } from '@mui/material';
-import { FilterList, CalendarToday, PersonSearch } from '@mui/icons-material';
+import { FilterList, CalendarToday, PersonSearch, Search, Clear, CheckCircle } from '@mui/icons-material';
 
 /** Shared theme tokens for attendance filter panels (matches AttendanceDevice). */
 export const FILTER_T = {
@@ -37,8 +38,9 @@ export const filterScrollbarSx = {
 export const filterCompactSelectSx = {
   borderRadius: '8px',
   fontSize: '0.76rem',
+  fontWeight: 600,
   bgcolor: '#fff',
-  '& .MuiOutlinedInput-notchedOutline': { borderColor: FILTER_T.accentBorder },
+  '& .MuiOutlinedInput-notchedOutline': { borderColor: alpha(FILTER_T.accent, 0.25) },
   '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: FILTER_T.accent },
   '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
     borderColor: FILTER_T.accent,
@@ -79,10 +81,14 @@ export function useAttendanceCompactPage() {
   }, []);
 }
 
-/** Keeps document scroll on attendance module pages (matches DTR pages). */
+/**
+ * Keeps document scroll on attendance module pages (matches DTR pages).
+ * `height: auto` overrides index.css `body { height: 100vh }`: MUI dialogs set body overflow hidden
+ * while open, which clipped a fixed-height body and snapped the page back to the top on close.
+ */
 export const ATTENDANCE_PAGE_SCROLL_CSS = `
   html { overflow-y: auto; }
-  body { min-height: 100vh; }
+  body { height: auto; min-height: 100vh; }
 `;
 
 /** Clear body scroll lock left by LoadingOverlay after fetch / when results appear. */
@@ -131,23 +137,177 @@ export const filterPanelScrollSx = {
 };
 
 /** Standard "Attendance Filter" card header */
-export const AttendanceFilterHeader = ({ title = 'Attendance Filter' }) => (
+export const AttendanceFilterHeader = ({ title = 'Attendance Filter', rightContent = null }) => (
   <Box
     sx={{
       px: 2,
       py: 1,
+      minHeight: 42,
+      boxSizing: 'border-box',
       borderBottom: `1px solid ${FILTER_T.divider}`,
       display: 'flex',
       alignItems: 'center',
+      justifyContent: 'space-between',
       gap: 1,
       bgcolor: FILTER_T.accentFaint,
       flexShrink: 0,
     }}
   >
-    <FilterList sx={{ fontSize: 13, color: FILTER_T.accent }} />
-    <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: FILTER_T.accent }}>
-      {title}
-    </Typography>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+      <Box sx={{ width: 24, height: 24, borderRadius: '7px', bgcolor: alpha(FILTER_T.accent, 0.1), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <FilterList sx={{ fontSize: 14, color: FILTER_T.accent }} />
+      </Box>
+      <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: FILTER_T.accent }}>
+        {title}
+      </Typography>
+    </Box>
+    {rightContent}
+  </Box>
+);
+
+/** Clear + Search pair for top-stacked filter cards (sits in the header). */
+export const AttendanceFilterActions = ({
+  onClear,
+  onSearch,
+  searchDisabled = false,
+  searchLabel = 'Search Records',
+}) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+    <Button
+      size="small"
+      onClick={onClear}
+      startIcon={<Clear sx={{ fontSize: '14px !important' }} />}
+      sx={{
+        height: 28,
+        px: 1.25,
+        borderRadius: '8px',
+        textTransform: 'none',
+        fontSize: '0.74rem',
+        fontWeight: 700,
+        color: FILTER_T.muted,
+        '&:hover': { bgcolor: alpha('#C62828', 0.06), color: '#C62828' },
+      }}
+    >
+      Clear
+    </Button>
+    <Button
+      size="small"
+      variant="contained"
+      onClick={onSearch}
+      disabled={searchDisabled}
+      startIcon={<Search sx={{ fontSize: '15px !important' }} />}
+      sx={{
+        height: 28,
+        px: 1.5,
+        borderRadius: '8px',
+        textTransform: 'none',
+        fontSize: '0.74rem',
+        fontWeight: 700,
+        bgcolor: FILTER_T.accent,
+        boxShadow: `0 2px 6px ${alpha(FILTER_T.accent, 0.25)}`,
+        '&:hover': { bgcolor: FILTER_T.accentDark },
+        '&.Mui-disabled': { bgcolor: alpha(FILTER_T.accent, 0.35), color: '#fff' },
+      }}
+    >
+      {searchLabel}
+    </Button>
+  </Box>
+);
+
+/** One-line year + 12-month strip for top-stacked filter cards. */
+export const AttendanceFilterMonthStrip = ({
+  selectedYear,
+  onYearChange,
+  yearOptions,
+  selectedMonth,
+  onMonthClick,
+  months = MONTHS_SHORT,
+}) => (
+  <Box>
+    <AttendanceFilterSectionLabel icon={CalendarToday}>Quick month</AttendanceFilterSectionLabel>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <Box sx={{ width: 76, flexShrink: 0 }}>
+        <AttendanceFilterYearSelect
+          value={selectedYear}
+          onChange={onYearChange}
+          yearOptions={yearOptions}
+          sx={{ height: 26, padding: '0 6px', fontWeight: 700, color: FILTER_T.accent }}
+        />
+      </Box>
+      <AttendanceFilterMonthGrid
+        months={months}
+        selectedMonth={selectedMonth}
+        onMonthClick={onMonthClick}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          mb: 0,
+          gridTemplateColumns: {
+            xs: 'repeat(6, minmax(0, 1fr))',
+            md: 'repeat(12, minmax(0, 1fr))',
+          },
+        }}
+      />
+    </Box>
+  </Box>
+);
+
+/**
+ * Step heading: icon tile + "STEP n" eyebrow over the title.
+ * The active step gets a solid maroon tile; later steps a tinted one.
+ */
+const StepHeading = ({ n, icon: Icon, title, active = false, right = null, sx = {} }) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.1, ...sx }}>
+    <Box
+      sx={{
+        width: 34,
+        height: 34,
+        borderRadius: '10px',
+        flexShrink: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        bgcolor: active ? FILTER_T.accent : alpha(FILTER_T.accent, 0.1),
+        boxShadow: active ? `0 3px 8px ${alpha(FILTER_T.accent, 0.3)}` : 'none',
+      }}
+    >
+      <Icon sx={{ fontSize: 18, color: active ? '#FEF9E1' : FILTER_T.accent }} />
+    </Box>
+    <Box sx={{ minWidth: 0, flex: 1 }}>
+      <Typography sx={{ fontSize: '0.56rem', fontWeight: 800, letterSpacing: '0.12em', color: alpha(FILTER_T.accent, 0.6), lineHeight: 1.3 }}>
+        STEP {n}
+      </Typography>
+      <Typography sx={{ fontSize: '0.86rem', fontWeight: 800, color: FILTER_T.accent, lineHeight: 1.25 }}>
+        {title}
+      </Typography>
+    </Box>
+    {right}
+  </Box>
+);
+
+/** Small keyboard-key chip for the search hint row. */
+const Kbd = ({ children }) => (
+  <Box
+    component="kbd"
+    sx={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 16,
+      height: 16,
+      px: 0.4,
+      borderRadius: '4px',
+      bgcolor: '#fff',
+      border: `1px solid ${alpha(FILTER_T.accent, 0.2)}`,
+      borderBottomWidth: 2,
+      fontFamily: 'inherit',
+      fontSize: '0.56rem',
+      fontWeight: 700,
+      color: FILTER_T.accentMid,
+      lineHeight: 1,
+    }}
+  >
+    {children}
   </Box>
 );
 
@@ -155,41 +315,25 @@ export const AttendanceFilterHeader = ({ title = 'Attendance Filter' }) => (
 export const AttendanceEmployeeSearchSection = ({ children, selected = false, sx = {} }) => (
   <Box
     sx={{
-      mb: 1,
-      p: 1.25,
-      borderRadius: '12px',
-      border: `2px solid ${selected ? FILTER_T.accent : alpha(FILTER_T.accent, 0.35)}`,
-      bgcolor: selected ? alpha(FILTER_T.accent, 0.04) : alpha(FILTER_T.accent, 0.09),
-      boxShadow: selected
-        ? `inset 0 0 0 1px ${alpha(FILTER_T.accent, 0.08)}`
-        : `0 0 0 4px ${alpha(FILTER_T.accent, 0.06)}`,
+      mb: 1.5,
+      p: 1.5,
+      borderRadius: '14px',
+      border: `1.5px solid ${selected ? alpha(FILTER_T.accent, 0.45) : alpha(FILTER_T.accent, 0.3)}`,
+      bgcolor: selected ? alpha(FILTER_T.accent, 0.03) : alpha(FILTER_T.accent, 0.06),
+      boxShadow: selected ? 'none' : `0 0 0 4px ${alpha(FILTER_T.accent, 0.05)}`,
+      transition: 'background-color 0.2s, border-color 0.2s, box-shadow 0.2s',
       ...sx,
     }}
   >
-    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.75 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-        <Box
-          sx={{
-            px: 0.75,
-            py: 0.25,
-            borderRadius: '5px',
-            bgcolor: FILTER_T.accent,
-            color: '#FEF9E1',
-            fontSize: '0.58rem',
-            fontWeight: 800,
-            letterSpacing: '0.06em',
-            flexShrink: 0,
-          }}
-        >
-          STEP 1
-        </Box>
-        <PersonSearch sx={{ fontSize: 16, color: FILTER_T.accent, flexShrink: 0 }} />
-        <Typography sx={{ fontSize: '0.76rem', fontWeight: 800, color: FILTER_T.accent }}>
-          Find Employee
-        </Typography>
-      </Box>
-      {selected && (
+    <StepHeading
+      n={1}
+      icon={PersonSearch}
+      title="Find Employee"
+      active
+      sx={{ mb: 1.25 }}
+      right={selected && (
         <Chip
+          icon={<CheckCircle style={{ fontSize: 12, color: '#2e7d32' }} />}
           label="Selected"
           size="small"
           sx={{
@@ -199,14 +343,21 @@ export const AttendanceEmployeeSearchSection = ({ children, selected = false, sx
             bgcolor: alpha('#2e7d32', 0.12),
             color: '#2e7d32',
             border: `1px solid ${alpha('#2e7d32', 0.25)}`,
+            '& .MuiChip-icon': { ml: '6px', mr: '-2px' },
           }}
         />
       )}
-    </Box>
-    <Typography sx={{ fontSize: '0.64rem', color: FILTER_T.muted, mb: 1, lineHeight: 1.45 }}>
-      Search by name or employee number first. Use arrow keys and press Enter to select.
-    </Typography>
+    />
     {children}
+    {!selected && (
+      <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, mt: 0.9, color: FILTER_T.muted, fontSize: '0.6rem', fontWeight: 600 }}>
+        <Kbd>↑</Kbd><Kbd>↓</Kbd>
+        <span>move</span>
+        <Box component="span" sx={{ mx: 0.25, color: FILTER_T.faint }}>·</Box>
+        <Kbd>Enter</Kbd>
+        <span>select</span>
+      </Box>
+    )}
   </Box>
 );
 
@@ -240,10 +391,13 @@ export const AttendanceFilterYearSelect = ({
     onChange={onChange}
     style={{
       width: '100%',
-      padding: '5px 8px',
-      borderRadius: '6px',
-      border: `1px solid ${FILTER_T.accentBorder}`,
-      fontSize: '0.74rem',
+      height: 32,
+      padding: '0 8px',
+      boxSizing: 'border-box',
+      borderRadius: '8px',
+      border: `1px solid ${alpha(FILTER_T.accent, 0.25)}`,
+      fontSize: '0.76rem',
+      fontWeight: 600,
       outline: 'none',
       fontFamily: 'inherit',
       background: '#fff',
@@ -275,7 +429,8 @@ export const AttendanceFilterQuickSelect = ({ onChange, value = '' }) => (
       onChange={(e) => onChange(e.target.value)}
       sx={{
         ...filterCompactSelectSx,
-        '& .MuiSelect-select': { py: '5px !important', fontSize: '0.72rem' },
+        height: 32,
+        '& .MuiSelect-select': { py: '5px !important', fontSize: '0.74rem' },
       }}
       renderValue={() => 'Quick Dates'}
     >
@@ -348,7 +503,7 @@ export const AttendanceFilterMonthHeader = ({ onClear, showClear = false }) => (
 export const monthGridContainerSx = {
   display: 'grid',
   gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-  gap: '4px',
+  gap: '5px',
   mb: 1.25,
 };
 
@@ -356,15 +511,16 @@ export const getMonthGridCellSx = (isSelected) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  minHeight: 26,
-  height: 26,
+  minHeight: 28,
+  height: 28,
   px: 0.4,
-  borderRadius: '5px',
+  borderRadius: '7px',
   cursor: 'pointer',
   boxSizing: 'border-box',
-  border: `1px solid ${isSelected ? FILTER_T.accent : alpha(FILTER_T.accent, 0.38)}`,
+  border: `1px solid ${isSelected ? FILTER_T.accent : alpha(FILTER_T.accent, 0.3)}`,
   bgcolor: isSelected ? FILTER_T.accent : '#fff',
-  transition: 'all 0.12s ease',
+  boxShadow: isSelected ? `0 2px 6px ${alpha(FILTER_T.accent, 0.3)}` : 'none',
+  transition: 'background-color 0.12s, border-color 0.12s',
   '&:hover': isSelected
     ? { bgcolor: FILTER_T.accentDark }
     : { bgcolor: FILTER_T.accentFaint, borderColor: FILTER_T.accent },
@@ -409,9 +565,9 @@ export const AttendanceFilterMonthGrid = ({
 export const AttendanceFilterSummaryBox = ({ title = 'Summary', primary, secondary }) => (
   <Box
     sx={{
-      px: 1.25,
-      py: 1,
-      borderRadius: 1.5,
+      px: 1.5,
+      py: 1.1,
+      borderRadius: '12px',
       bgcolor: FILTER_T.accentFaint,
       border: `1px solid ${FILTER_T.accentBorder}`,
     }}
@@ -432,9 +588,9 @@ export const AttendanceFilterSummaryBox = ({ title = 'Summary', primary, seconda
     {primary && (
       <Typography
         sx={{
-          fontSize: '0.84rem',
+          fontSize: '0.9rem',
           fontWeight: 800,
-          color: FILTER_T.text,
+          color: FILTER_T.accent,
           lineHeight: 1.2,
           whiteSpace: 'nowrap',
           overflow: 'hidden',
@@ -457,6 +613,34 @@ export const AttendanceFilterSummaryBox = ({ title = 'Summary', primary, seconda
       </Typography>
     )}
   </Box>
+);
+
+/** Native date input matching the filter's year/quick fields (custom range From / To). */
+export const AttendanceFilterDateInput = ({ value, onChange, disabled = false }) => (
+  <Box
+    component="input"
+    type="date"
+    value={value}
+    onChange={onChange}
+    disabled={disabled}
+    sx={{
+      width: '100%',
+      height: 32,
+      px: 1,
+      boxSizing: 'border-box',
+      borderRadius: '8px',
+      border: `1px solid ${alpha(FILTER_T.accent, 0.25)}`,
+      bgcolor: disabled ? '#f5f5f5' : '#fff',
+      fontSize: '0.76rem',
+      fontWeight: 600,
+      fontFamily: 'inherit',
+      color: FILTER_T.text,
+      outline: 'none',
+      transition: 'border-color 0.15s, box-shadow 0.15s',
+      '&:hover': { borderColor: FILTER_T.accent },
+      '&:focus': { borderColor: FILTER_T.accent, boxShadow: `0 0 0 3px ${alpha(FILTER_T.accent, 0.12)}` },
+    }}
+  />
 );
 
 /** Horizontal toggle pills (e.g. View Mode) */
@@ -505,6 +689,27 @@ export const AttendanceFilterToggleRow = ({ options, value, onChange }) => (
 /** Full filter card body wrapper (for top-stacked filter cards) */
 export const AttendanceFilterCardBody = ({ children, scroll = false }) => (
   <Box sx={scroll ? { ...filterPanelScrollSx, px: 2, py: 1 } : filterPanelBoxSx}>
+    {children}
+  </Box>
+);
+
+/**
+ * Keeps the filter's Search button in view: a solid footer under the scrolling
+ * filter panel (filterPanelScrollSx). Place it as the panel's next sibling inside
+ * the filterSidebarCardSx card — not inside the scroll box — so nothing shows through.
+ */
+export const AttendanceFilterFooter = ({ children, sx = {} }) => (
+  <Box
+    sx={{
+      flexShrink: 0,
+      px: 2,
+      pt: 1.25,
+      pb: 1.5,
+      bgcolor: '#fff',
+      borderTop: `1px solid ${FILTER_T.divider}`,
+      ...sx,
+    }}
+  >
     {children}
   </Box>
 );
@@ -566,26 +771,7 @@ export const AttendanceFilterDateControls = ({
   months = MONTHS_SHORT,
 }) => (
   <>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.85 }}>
-      <Box
-        sx={{
-          px: 0.75,
-          py: 0.2,
-          borderRadius: '5px',
-          bgcolor: alpha(FILTER_T.accent, 0.12),
-          color: FILTER_T.accent,
-          fontSize: '0.58rem',
-          fontWeight: 800,
-          letterSpacing: '0.06em',
-          flexShrink: 0,
-        }}
-      >
-        STEP 2
-      </Box>
-      <Typography sx={{ fontSize: '0.64rem', color: FILTER_T.muted, fontWeight: 600, lineHeight: 1.3 }}>
-        Choose year and month after selecting an employee
-      </Typography>
-    </Box>
+    <StepHeading n={2} icon={CalendarToday} title="Choose Period" sx={{ mb: 1.25 }} />
     <AttendanceFilterYearQuickRow
       selectedYear={selectedYear}
       onYearChange={onYearChange}

@@ -304,7 +304,6 @@ const HrmsRequestForms = () => {
         `HRMS-Request-Form-${new Date().toISOString().split('T')[0]}.pdf`,
         { title: 'HRMS Request Form' },
       );
-      showSnackbar('PDF downloaded successfully', 'success');
     } catch (err) {
       console.error('Error generating PDF:', err);
       showSnackbar('Error generating PDF: ' + err.message, 'error');
@@ -403,7 +402,7 @@ const HrmsRequestForms = () => {
 
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={handleCloseSnackbar}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
