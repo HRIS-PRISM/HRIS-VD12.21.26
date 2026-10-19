@@ -76,6 +76,17 @@
     return CAVITE_DEVICE_PATTERN.test(name) ? 1 : 0;
   }
 
+  function isValidYmd(value) {
+    const ymd = String(value || '').trim();
+    const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return false;
+    const date = new Date(`${ymd}T00:00:00.000Z`);
+    return !Number.isNaN(date.getTime())
+      && date.getUTCFullYear() === Number(match[1])
+      && date.getUTCMonth() + 1 === Number(match[2])
+      && date.getUTCDate() === Number(match[3]);
+  }
+
   /**
    * Optional employee filter from a request body: null when not given (= everyone),
    * otherwise the de-duplicated, trimmed IDs (an empty array means "nobody").
@@ -848,9 +859,20 @@
       .catch((err) => res.status(500).json({ error: err.message }));
   });
 
-  // Additional endpoint for attendance with date filtering
-  router.post('/api/attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
-    const { personID, startDate, endDate } = req.body;
+  /**
+   * Shared raw-punch reader. `personID` must already have been authorized by
+   * the calling route; keeping that decision outside this helper lets the
+   * administrative endpoint retain its current employee-selection rules while
+   * the personal endpoint always supplies the verified session identity.
+   */
+  function handleRawAttendanceRequest(
+    req,
+    res,
+    personID,
+    { auditPersonalRead = false, validatedStartDate = null, validatedEndDate = null } = {},
+  ) {
+    const startDate = validatedStartDate ?? req.body.startDate;
+    const endDate = validatedEndDate ?? req.body.endDate;
 
     // Optional paging: send { page, pageSize, sort } to get one page back as
     // { data, total, page, pageSize }. Paged requests use the exact Manila days
@@ -916,12 +938,106 @@
         };
       });
 
-      if (!paged) return res.json(records);
+      if (!paged) {
+        if (auditPersonalRead) {
+          logAttendanceModuleButton(req, {
+            module: 'Attendance Records',
+            button: 'Viewed own Attendance Records',
+            targetEmployeeNumber: personID,
+            periodStart: startDate,
+            periodEnd: endDate,
+            extra: {
+              audit_event: 'personal_attendance_view',
+              outcome: 'success',
+              own_record: true,
+              paged: false,
+              records_count: records.length,
+            },
+          });
+        }
+        return res.json(records);
+      }
 
       countPromise
-        .then((total) => res.json({ data: records, total, page, pageSize }))
+        .then((total) => {
+          if (auditPersonalRead) {
+            logAttendanceModuleButton(req, {
+              module: 'Attendance Records',
+              button: 'Viewed own Attendance Records',
+              targetEmployeeNumber: personID,
+              periodStart: startDate,
+              periodEnd: endDate,
+              extra: {
+                audit_event: 'personal_attendance_view',
+                outcome: 'success',
+                own_record: true,
+                paged: true,
+                page,
+                page_size: pageSize,
+                sort: sortDir.toLowerCase(),
+                records_count: records.length,
+                total,
+              },
+            });
+          }
+          return res.json({ data: records, total, page, pageSize });
+        })
         .catch((countErr) => res.status(500).json({ error: countErr.message }));
     });
+  }
+
+  const PERSONAL_EMPLOYEE_FIELDS = ['personID', 'personId', 'employeeNumber', 'employee_number', 'employeeID'];
+
+  router.post('/api/me/attendance', authenticateToken, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const personID = String(req.user?.employeeNumber || '').trim();
+    const suppliedEmployeeFields = PERSONAL_EMPLOYEE_FIELDS.filter((field) =>
+      Object.prototype.hasOwnProperty.call(body, field),
+    );
+
+    if (suppliedEmployeeFields.length) {
+      if (personID) {
+        logAttendanceModuleButton(req, {
+          module: 'Attendance Records',
+          button: 'Denied personal attendance access',
+          targetEmployeeNumber: personID,
+          periodStart: body.startDate || null,
+          periodEnd: body.endDate || null,
+          extra: {
+            audit_event: 'personal_attendance_view',
+            outcome: 'denied',
+            reason: 'client_employee_identifier_supplied',
+            own_record: true,
+            supplied_identifier_fields: suppliedEmployeeFields,
+          },
+        });
+      }
+      return res.status(403).json({ error: 'Employee identifier is not accepted for this endpoint' });
+    }
+
+    if (!personID) {
+      return res.status(403).json({ error: 'Authenticated employee identity is unavailable' });
+    }
+
+    const startDate = String(body.startDate || '').trim();
+    const endDate = String(body.endDate || '').trim();
+    if (!isValidYmd(startDate) || !isValidYmd(endDate)) {
+      return res.status(400).json({ error: 'Valid startDate and endDate (YYYY-MM-DD) are required' });
+    }
+    if (startDate > endDate) {
+      return res.status(400).json({ error: 'startDate must not be later than endDate' });
+    }
+
+    return handleRawAttendanceRequest(req, res, personID, {
+      auditPersonalRead: true,
+      validatedStartDate: startDate,
+      validatedEndDate: endDate,
+    });
+  });
+
+  // Additional endpoint for attendance with date filtering
+  router.post('/api/attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
+    return handleRawAttendanceRequest(req, res, req.body.personID);
   });
 
   // Raw device taps for several employees, so print can flag punches that will not mount.
@@ -3939,6 +4055,7 @@
           title: r.title,
           reason: r.reason,
           id: r.id,
+          image: r.image || null,
           personnel_scope: r.personnel_scope || 'all',
           suspension_type: r.suspension_type || 'whole_day',
           effective_time: r.effective_time || null,
@@ -4056,6 +4173,7 @@
           title: r.title,
           reason,
           id: r.id,
+          image: r.image || null,
           branch: r.branch !== null && r.branch !== undefined ? Number(r.branch) : null,
           cws_scope: r.cws_scope || null,
           holiday_type: r.holiday_type || 'whole_day',
