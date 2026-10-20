@@ -3,6 +3,22 @@ const router = express.Router();
 const db = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 
+const MANILA_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * AttendanceRecordInfo stores Unix milliseconds. Build the current Philippine
+ * calendar-day range explicitly so the result does not depend on the server's
+ * local timezone (or on UTC midnight).
+ */
+function currentManilaDayRange(nowMs = Date.now()) {
+  const manilaDate = new Date(nowMs + MANILA_UTC_OFFSET_MS)
+    .toISOString()
+    .slice(0, 10);
+  const startMs = Date.parse(`${manilaDate}T00:00:00+08:00`);
+  return { manilaDate, startMs, endMs: startMs + DAY_MS };
+}
+
 // GET Dashboard Statistics
 router.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
   try {
@@ -76,18 +92,24 @@ router.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
       .query('SELECT COUNT(*) as total FROM users WHERE role != "admin"');
     stats.activeUsers = activeUsers[0].total;
 
-    // Today's Attendance (Time In records for today)
-    const today = new Date().toISOString().split('T')[0];
-    const todayStart = new Date(today).getTime();
-    const todayEnd = todayStart + 24 * 60 * 60 * 1000;
+    // Today's attendance uses the HRIS calendar day (Asia/Manila). Device
+    // timestamps are epoch milliseconds, so UTC-day bounds undercount morning
+    // punches and include punches from the following Philippine morning.
+    const { manilaDate, startMs: todayStart, endMs: todayEnd } =
+      currentManilaDayRange();
 
     const [attendanceToday] = await db
       .promise()
       .query(
-        'SELECT COUNT(DISTINCT PersonID) as total FROM attendancerecordinfo WHERE AttendanceState = 1 AND AttendanceDateTime BETWEEN ? AND ?',
+        `SELECT COUNT(DISTINCT PersonID) AS total
+         FROM attendancerecordinfo
+         WHERE AttendanceState = 1
+           AND AttendanceDateTime >= ?
+           AND AttendanceDateTime < ?`,
         [todayStart, todayEnd]
       );
-    stats.presentToday = attendanceToday[0].total;
+    stats.presentToday = Number(attendanceToday[0]?.total) || 0;
+    stats.attendanceDate = manilaDate;
 
     // Pending leave requests needing action (0 = pending review, 1 = awaiting HR)
     const [pendingLeaves] = await db
@@ -577,6 +599,7 @@ router.get(
 );
 
 module.exports = router;
+module.exports.currentManilaDayRange = currentManilaDayRange;
 
 
 
