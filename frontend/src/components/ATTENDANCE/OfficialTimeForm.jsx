@@ -1,8 +1,7 @@
 import API_BASE_URL from "../../apiConfig";
+import UploadDiscrepancyDialog from "./UploadDiscrepancyDialog";
+import { collectUploadDiscrepancies } from "../../utils/officialTimeUploadDiscrepancies";
 import {
-  logOfficialTimeAdd,
-  logOfficialTimeDelete,
-  logOfficialTimeEdit,
   logOfficialTimeSearch,
 } from "../../utils/moduleEmployeeSearchAudit";
 import React, {
@@ -945,6 +944,8 @@ const getAuthHeaders = () => ({
     "Content-Type": "application/json",
   },
 });
+// The form shadows getAuthHeaders to add X-Audit-Source when it is a panel
+const getBaseAuthHeaders = getAuthHeaders;
 
 // [NEW] Client-side mirror of the backend's OFFICIAL_TIME_ADMIN_ROLES check
 // (administrator / superadmin / technical). Decodes the same JWT already
@@ -1811,9 +1812,20 @@ const OfficialTimeForm = ({
   initialContext = null,
   onClose,
   onScheduleSaved,
+  // Page this panel was opened from (e.g. "Daily Time Record (Overall)") —
+  // sent as X-Audit-Source so every audit entry made here names it.
+  auditSource = null,
 } = {}) => {
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess("official-time");
+
+  // Shadows the module-level helper for every request this form makes
+  const getAuthHeaders = useCallback(() => {
+    const base = getBaseAuthHeaders();
+    return auditSource
+      ? { ...base, headers: { ...base.headers, "X-Audit-Source": auditSource } }
+      : base;
+  }, [auditSource]);
 
   // [NEW] Admin roles get an Edit/Delete bypass on every schedule block,
   // active or inactive — see the matching backend bypass in
@@ -2014,6 +2026,14 @@ const OfficialTimeForm = ({
 
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
+  // { items, proceed } while the upload discrepancy warning is open
+  const [discrepancyPrompt, setDiscrepancyPrompt] = useState(null);
+  /** Confirm & Upload: list discrepancies first, upload only if the user continues. */
+  const confirmWithDiscrepancyCheck = (result, proceed) => {
+    const items = collectUploadDiscrepancies(result);
+    if (!items.length) return proceed();
+    setDiscrepancyPrompt({ items, proceed });
+  };
   const [warningMessage, setWarningMessage] = useState("");
   const [warningOverlap, setWarningOverlap] = useState(null);
 
@@ -2306,6 +2326,7 @@ const OfficialTimeForm = ({
         targetName: emp?.name || String(emp.employeeNumber || id),
         scheduleCount: countUniqueSchedules(res.data),
         hadExisting,
+        auditSource,
       });
     } catch (err) {
       if (selectSeq !== employeeSelectSeqRef.current) return;
@@ -2314,7 +2335,7 @@ const OfficialTimeForm = ({
     } finally {
       if (selectSeq === employeeSelectSeqRef.current) setLoading(false);
     }
-  }, [buildDefaultRecords, showToast, stampServerRecords]);
+  }, [buildDefaultRecords, showToast, stampServerRecords, getAuthHeaders, auditSource]);
 
   const embeddedSeedRef = useRef("");
   useEffect(() => {
@@ -2380,12 +2401,6 @@ const OfficialTimeForm = ({
       await axios.delete(`${API_BASE_URL}/officialtimetable/${employeeID}`, {
         ...getAuthHeaders(),
         params: { startDate, endDate },
-      });
-      logOfficialTimeDelete({
-        targetEmployeeNumber: employeeID,
-        targetName: selectedEmployee?.name || employeeID,
-        periodStart: startDate,
-        periodEnd: endDate,
       });
       showToast(deleteScheduleTarget.wasActive ? "Active official time deleted." : "Inactive official time deleted.");
       setDeleteScheduleTarget(null);
@@ -2493,7 +2508,6 @@ const OfficialTimeForm = ({
       setLastSaved(new Date());
       showToast("Official time saved successfully.");
       setShowScheduleModal(false);
-      logOfficialTimeAdd({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: draftStartDate, periodEnd: draftEndDate, academicYear: academicYearForBackend });
       const res = await axios.get(`${API_BASE_URL}/officialtimetable/${employeeID}`, officialTimeGetConfig(true));
       const allRows = res.data || [];
       stampServerRecords(allRows);
@@ -2583,7 +2597,6 @@ const OfficialTimeForm = ({
         getAuthHeaders(),
       );
       showToast("Schedule updated successfully.");
-      logOfficialTimeEdit({ targetEmployeeNumber: employeeID, targetName: selectedEmployee?.name || employeeID, periodStart: newStartDate, periodEnd: newEndDate || normalizeDateStr(viewScheduleInfo.endDate) });
       setIsEditingViewSchedule(false);
       setEditViewRecords([]);
       setEditViewEndDate(""); setEditViewStartDate("");
@@ -4178,6 +4191,13 @@ const OfficialTimeForm = ({
           </Dialog>
 
           {/* ── Warning / Error ── */}
+          <UploadDiscrepancyDialog
+            open={!!discrepancyPrompt}
+            items={discrepancyPrompt?.items || []}
+            onCancel={() => setDiscrepancyPrompt(null)}
+            onContinue={() => { const proceed = discrepancyPrompt?.proceed; setDiscrepancyPrompt(null); proceed?.(); }}
+          />
+
           <Dialog open={showWarningModal} onClose={() => { setShowWarningModal(false); setWarningOverlap(null); }} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
@@ -4700,7 +4720,7 @@ const OfficialTimeForm = ({
                 {analyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {analyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmUpload} disabled={confirming || !uploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(analyzeResult, handleConfirmUpload)} disabled={confirming || !uploadAcknowledgeChecked}
                   startIcon={confirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4829,7 +4849,7 @@ const OfficialTimeForm = ({
                 {deptAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {deptAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmDeptUpload} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(deptAnalyzeResult, handleConfirmDeptUpload)} disabled={deptConfirming || !deptUploadAcknowledgeChecked}
                   startIcon={deptConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >
@@ -4966,7 +4986,7 @@ const OfficialTimeForm = ({
                 {catAnalyzeResult?.ok ? "Cancel" : "Close"}
               </Button>
               {catAnalyzeResult?.ok && (
-                <Button variant="contained" disableElevation onClick={handleConfirmCatUpload} disabled={catConfirming || !catUploadAcknowledgeChecked}
+                <Button variant="contained" disableElevation onClick={() => confirmWithDiscrepancyCheck(catAnalyzeResult, handleConfirmCatUpload)} disabled={catConfirming || !catUploadAcknowledgeChecked}
                   startIcon={catConfirming ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <CloudUploadIcon />}
                   sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 180, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
                 >

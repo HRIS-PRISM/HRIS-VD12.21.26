@@ -194,7 +194,13 @@ router.delete('/learning_and_development_table/:id', authenticateToken, (req, re
   });
 });
 
-const { excelDateToUTCDate } = require('../utils/excelDate');
+// Helper function to convert Excel date to UTC date
+function excelDateToUTCDate(excelDate) {
+  const date = new Date((excelDate - 25569) * 86400 * 1000);
+  return new Date(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  );
+}
 
 // POST - Upload learning and development records from Excel file
 router.post(

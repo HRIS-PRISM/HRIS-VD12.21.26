@@ -41,6 +41,7 @@ import {
 import DTRTemplate from './DTRTemplate';
 import { DTRPrintStyles, printDtrHtml, downloadDtrHtml } from './DailyTimeRecordPrintable';
 import { fetchEmployeeDisplayName, formatDtrPdfFileName } from '../../utils/dtrFormatHelpers';
+import { logOwnRecordAction, OWN_RECORD_PAGES } from '../../utils/moduleEmployeeSearchAudit';
 
 // ─── DESIGN TOKENS (unified with DailyTimeRecordFaculty / DailyTimeRecord) ───
 const T = {
@@ -132,6 +133,8 @@ const DailyTimeRecordHonorarium = () => {
   const [pageLoading, setPageLoading] = useState(true);
   const initialLoadDone = useRef(false);
   const fetchRequestSeqRef = useRef(0);
+  // Audit once per period viewed — not on socket-driven reloads of the same period
+  const lastAuditedPeriodRef = useRef('');
 
   // ── Snackbar ───────────────────────────────────────────────────────────────
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
@@ -201,6 +204,18 @@ const DailyTimeRecordHonorarium = () => {
       const honorariumRecords = data.filter(
         (r) => r.specialType === 'HONORARIUM' && (r.specialTimeIN || r.specialTimeOUT),
       );
+      const periodKey = `${personID}|${startDate}|${endDate}`;
+      if (lastAuditedPeriodRef.current !== periodKey) {
+        lastAuditedPeriodRef.current = periodKey;
+        logOwnRecordAction({
+          page: OWN_RECORD_PAGES.DTR_HONORARIUM,
+          action: 'view',
+          personID,
+          periodStart: startDate,
+          periodEnd: endDate,
+          recordsCount: honorariumRecords.length,
+        });
+      }
       if (data.length > 0) {
         setRecords(honorariumRecords);
         const { firstName, lastName, middleName } = data[0];
@@ -257,7 +272,7 @@ const DailyTimeRecordHonorarium = () => {
 
   const fetchApprovedLeaves = async (empID) => {
     try {
-      const response = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request`, getAuthHeaders());
+      const response = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request/${encodeURIComponent(empID)}`, getAuthHeaders());
       const hrApproved = response.data.filter(
         (req) => String(req.status) === '2' && String(req.employeeNumber) === String(empID),
       );
@@ -332,6 +347,14 @@ const DailyTimeRecordHonorarium = () => {
     await printDtrHtml(dtrRef.current, {
       title: resolveSinglePdfName().replace(/\.pdf$/i, ''),
     });
+    logOwnRecordAction({
+      page: OWN_RECORD_PAGES.DTR_HONORARIUM,
+      action: 'print',
+      personID,
+      periodStart: startDate,
+      periodEnd: endDate,
+      recordsCount: records.length,
+    });
   };
 
   const downloadPDF = async () => {
@@ -340,6 +363,15 @@ const DailyTimeRecordHonorarium = () => {
     setSinglePrintStatus('Preparing PDF download…');
     try {
       await downloadDtrHtml(dtrRef.current, resolveSinglePdfName());
+      logOwnRecordAction({
+        page: OWN_RECORD_PAGES.DTR_HONORARIUM,
+        action: 'download',
+        format: 'pdf',
+        personID,
+        periodStart: startDate,
+        periodEnd: endDate,
+        recordsCount: records.length,
+      });
     } catch (error) {
       console.error('Error downloading DTR PDF:', error);
       setSnackbar({

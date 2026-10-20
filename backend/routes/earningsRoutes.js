@@ -1,4 +1,5 @@
 const express = require("express");
+const { creditName } = require("../utils/leaveCreditNames");
   const router = express.Router();
   const db = require("../db");
   const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require("../middleware/auth");
@@ -11,6 +12,9 @@ const express = require("express");
   } = require("../services/leaveCreditUsageService");
   const { applyLateEarningCarry, reverseLateEarningCarry } = require("../services/lateEarningCarry");
   const leaveRules = require("../services/leaveRequestRules");
+  const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
+  const { resolveHoursPerDay } = require("../services/hoursPerDayService");
+  const leaveBorrow = require("../services/leaveBorrowService");
   const attendanceWriter = require("../services/attendanceResultWriter");
   const {
     getServiceCreditRunningTotals,
@@ -67,7 +71,41 @@ const express = require("express");
   } = require("../utils/leaveAssignmentBalanceUtils");
 
   const toNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-  const toDaysVal = (hrs) => Number((toNum(hrs) / 8).toFixed(3));
+  /** Day length for an employee in a period (HR override > officialtime schedule > 8h), see hoursPerDayService. */
+  const hoursPerDayForPeriod = async (employeeNumber, year, month) => {
+    const y = parseInt(year, 10);
+    const m = parseInt(month, 10);
+    const date = Number.isFinite(y) && m >= 1 && m <= 12 ? `${y}-${String(m).padStart(2, "0")}-01` : null;
+    return (await resolveHoursPerDay(employeeNumber, date)).hoursPerDay;
+  };
+
+  /**
+   * After an EARNED credit is approved, pay down the employee's open borrow of the same type
+   * (see services/leaveBorrowService.js). Never blocks the approval: reconcileRepayments is
+   * idempotent, so a failure here is retried by the next approval or POST /api/leave-borrow/reconcile.
+   */
+  const repayBorrowAfterApproval = async (req, rec, code) => {
+    try {
+      if (!(toNum(rec.earned_hours) > 0)) return null;
+      if (String(rec.entry_type || "EARNED").toUpperCase() !== "EARNED") return null;
+      if (!leaveBorrow.BORROW_CODES.includes(String(code || "").trim().toUpperCase())) return null;
+      const out = await leaveBorrow.reconcileRepayments(rec.employee_number, code, getActorEmployeeNumber(req));
+      if (!out.repayments.length) return null;
+      const last = out.repayments[out.repayments.length - 1];
+      auditEarning(req, "repaid borrowed credits from earnings", String(code).toUpperCase() === "SC" ? "sc" : String(code).toUpperCase() === "CTO" ? "cto" : "leave", rec.id, "approved", "approved", rec, {
+        transaction_message: `Repaid ${out.repaid_hours} hrs of borrowed ${String(code).toUpperCase()} from this earning. Still owed: ${last.borrow.outstanding_hours} hrs.`,
+      });
+      return {
+        repaid_hours: out.repaid_hours,
+        outstanding_hours: last.borrow.outstanding_hours,
+        settled: last.borrow.status !== "OPEN",
+        borrow_id: last.borrow.id,
+      };
+    } catch (e) {
+      console.error("[earnings] borrow repayment after approval (will retry on next approval):", e.message);
+      return null;
+    }
+  };
 
   const parseJsonSafe = (raw) => {
     if (raw == null) return {};
@@ -175,7 +213,7 @@ const express = require("express");
    * Logs leave_salary_shortfall only when shortfall_hours > 0 (Option B).
    * Zero / fully-covered outcomes live in attendance_result only.
    */
-  const recordLeaveSalaryShortfall = (req, row) =>
+  const insertLeaveSalaryShortfall = (req, row, hoursPerDay) =>
     new Promise((resolve, reject) => {
       const sh = Math.max(0, toNum(row.shortfall_hours));
       if (sh <= 0) return resolve();
@@ -184,7 +222,7 @@ const express = require("express");
         return reject(new Error("leave_salary_shortfall: invalid period_month"));
       }
       const py = parseInt(row.period_year, 10);
-      const sd = sh / 8;
+      const sd = sh / hoursPerDay;
       const neg = toNum(row.negative_balance_days);
       const leaveCode = String(row.leave_code || "");
       const entryType = row.entry_type ? String(row.entry_type) : null;
@@ -229,6 +267,12 @@ const express = require("express");
         },
       );
     });
+
+  const recordLeaveSalaryShortfall = async (req, row) => {
+    if (Math.max(0, toNum(row.shortfall_hours)) <= 0) return;
+    const hoursPerDay = await hoursPerDayForPeriod(row.employee_number, row.period_year, row.period_month);
+    return insertLeaveSalaryShortfall(req, row, hoursPerDay);
+  };
 
   const getIo = (req) => {
     // Primary wiring in backend/index.js: app.locals.io = io
@@ -347,7 +391,8 @@ const express = require("express");
       const remBefore = toNum(row.remaining_hours);
       const dh = Math.abs(toNum(deductionHours));
       const shortfallHours = Math.max(0, dh - remBefore);
-      const negativeBalanceDays = (remBefore - dh) / 8;
+      const hoursPerDay = await hoursPerDayForPeriod(rec.employee_number, rec.period_year, rec.period_month);
+      const negativeBalanceDays = (remBefore - dh) / hoursPerDay;
       const sid = sourceId != null ? parseInt(sourceId, 10) : null;
       const leave_credit_usage_id = await insertCreditUsageLine(conn, {
         leave_assignment_id: assignmentId,
@@ -659,7 +704,8 @@ const express = require("express");
     }
 
     const shortfallHours = deductionHours;
-    const negativeBalanceDays = -deductionHours / 8;
+    const hoursPerDay = await hoursPerDayForPeriod(rec.employee_number, rec.period_year, rec.period_month);
+    const negativeBalanceDays = -deductionHours / hoursPerDay;
     await attachSideEffects(shortfallHours, negativeBalanceDays, null);
   };
 
@@ -869,6 +915,78 @@ const express = require("express");
     return { actionSuffix: "", notes: null };
   };
 
+  /** "30.464 hrs (3.808 days)" — 8 hrs = 1 day (CSC). */
+  const fmtHrsDays = (h) => {
+    const v = Math.abs(toNum(h));
+    return `${v.toFixed(3)} hrs (${(v / 8).toFixed(3)} days)`;
+  };
+
+  const AUDIT_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const fmtMonthYear = (y, m) => {
+    const mm = parseInt(m, 10);
+    return mm >= 1 && mm <= 12 && y ? `${AUDIT_MONTHS[mm - 1]} ${y}` : y ? String(y) : "";
+  };
+
+  /**
+   * One wording for every credit deduction (audit action, description, employee log):
+   *   "Applied deduction - Vacation Leave (VL)"
+   *   "Deducted 30.464 hrs (3.808 days) from Vacation Leave (VL) for tardiness and undertime, February 2026"
+   */
+  const describeCreditDeduction = ({ type, payload, hours, reason }) => {
+    const name = creditName(type, payload);
+    const when = fmtMonthYear(payload.period_year, payload.period_month);
+    return {
+      action: `Applied deduction - ${name}`,
+      description: `Deducted ${fmtHrsDays(hours)} from ${name}${reason ? ` for ${reason}` : ""}${when ? `, ${when}` : ""}`,
+    };
+  };
+
+  /**
+   * Taking an entry back off the leave card. Not "deleted": a pending entry is cancelled,
+   * an approved deduction is reversed (credits restored), approved earned credits are cancelled.
+   */
+  const describeEarningRemoval = (type, rec = {}) => {
+    const hrs = toNum(rec.earned_hours);
+    const name = creditName(type, rec);
+    const when = fmtMonthYear(rec.period_year, rec.period_month);
+    const whenPart = when ? `, ${when}` : "";
+    const approved = String(rec.earn_status || "").toLowerCase() === "approved";
+    if (hrs < 0) {
+      return approved
+        ? {
+            action: `Reversed deduction - ${name}`,
+            description: `Reversed a deduction of ${fmtHrsDays(hrs)}; credits restored to ${name}${whenPart}`,
+            amount: `+${fmtHrsDays(hrs)} restored`,
+          }
+        : {
+            action: `Cancelled deduction - ${name}`,
+            description: `Cancelled a pending deduction of ${fmtHrsDays(hrs)} from ${name}${whenPart}`,
+            amount: `none · pending ${fmtHrsDays(hrs)} was never deducted`,
+          };
+    }
+    return {
+      action: `Cancelled earning - ${name}`,
+      description: `Cancelled ${approved ? "" : "pending "}earned credits of ${fmtHrsDays(hrs)} for ${name}${whenPart}`,
+      amount: approved
+        ? `−${fmtHrsDays(hrs)} taken off the balance`
+        : `none · pending ${fmtHrsDays(hrs)} was never credited`,
+    };
+  };
+
+  const removalTxMessage = (type, rec, actorDisplay, targetDisplay) =>
+    `${actorDisplay} updated ${targetDisplay}'s leave credits: ${describeEarningRemoval(type, rec).description}.`;
+
+  const auditEarningRemoval = (req, type, id, oldStatus, newStatus, rec) => {
+    const rm = describeEarningRemoval(type, rec);
+    const reversed = toNum(rec?.earned_hours) < 0 && String(rec?.earn_status || "").toLowerCase() === "approved";
+    auditEarning(req, rm.action, type, id, oldStatus, newStatus ?? (reversed ? "reversed" : "cancelled"), rec, {
+      description: rm.description,
+      amount_label: rm.amount,
+      month_label: fmtMonthYear(rec?.period_year, rec?.period_month),
+      hours: Math.abs(toNum(rec?.earned_hours)),
+    });
+  };
+
   const auditEarning = (
     req,
     action,
@@ -898,8 +1016,53 @@ const express = require("express");
     const isTardinessLeaveAction =
       String(type || "").toLowerCase() === "leave" &&
       (payloadEntryType === "TARDINESS_DEDUCTION" || /\btardiness\b/i.test(String(action || "")));
-    const extras =
+    let extras =
       auditExtras && typeof auditExtras === "object" ? auditExtras : {};
+
+    // Lifecycle of an earnings entry, worded with the credit, the hours and the month:
+    //   "Created earning - Vacation Leave (VL)" · "Requested 10.000 hrs (1.250 days) of earned …"
+    let entryChange = null;
+    const lifecycle = /^(created|approved|rejected) (?:leave|service credit|cto) earnings$/i.exec(String(action || ""));
+    if (lifecycle && !extras.description) {
+      const verb = lifecycle[1].toLowerCase();
+      const p = payload || {};
+      const hrs = toNum(p.earned_hours ?? p.earnedHrs);
+      const isDed = hrs < 0;
+      const name = creditName(type, p);
+      const when = fmtMonthYear(p.period_year, p.period_month);
+      const forWhen = when ? ` for ${when}` : "";
+      const amount = fmtHrsDays(hrs);
+      const Verb = verb.charAt(0).toUpperCase() + verb.slice(1);
+      action = `${Verb} ${isDed ? "deduction" : "earning"} - ${name}`;
+      const description = {
+        created: isDed
+          ? `Requested a deduction of ${amount} from ${name}${forWhen} (pending approval)`
+          : `Requested ${amount} of earned ${name}${forWhen} (pending approval)`,
+        approved: isDed
+          ? `Approved a deduction of ${amount} from ${name}${forWhen}`
+          : `Approved ${amount} of earned ${name}${forWhen}; credited to the balance`,
+        rejected: isDed
+          ? `Rejected a deduction of ${amount} from ${name}${forWhen}; balance unchanged`
+          : `Rejected ${amount} of earned ${name}${forWhen}; not credited`,
+      }[verb];
+      const sign = isDed ? "−" : "+";
+      const amountLabel = {
+        created: `${sign}${amount} requested · not yet ${isDed ? "deducted" : "credited"}`,
+        approved: `${sign}${amount}`,
+        rejected: `none · ${amount} not ${isDed ? "deducted" : "credited"}`,
+      }[verb];
+      extras = {
+        ...extras,
+        description,
+        amount_label: amountLabel,
+        month_label: when || undefined,
+        hours: Math.abs(hrs),
+        ...(p.reason ? { remarks: p.reason } : p.remarks ? { remarks: p.remarks } : {}),
+      };
+      if (verb === "created") {
+        entryChange = { field: "hours", label: isDed ? "Deduction requested" : "Earned credits requested", old: null, new: amount, submitted: true };
+      }
+    }
 
     if (!isTardinessLeaveAction && !isScCtoDeductionPayload(type, payload)) {
       // Store also in earnings_audit_log (dedicated earnings audit trail)
@@ -911,7 +1074,8 @@ const express = require("express");
       insertEarningsAuditLog(
         type,
         id,
-        `${action}${actionSuffix}`,
+        // Credit names already carry the code ("Vacation Leave (VL)")
+        String(action).includes(actionSuffix.trim()) ? action : `${action}${actionSuffix}`,
         oldStatus,
         newStatus,
         actor,
@@ -919,6 +1083,31 @@ const express = require("express");
         { ...payload, targetEmployeeNumber },
       );
     }
+    // Before → after for the audit trail's Changes column
+    const changes = entryChange ? [entryChange] : [];
+    // A deduction posted straight to the ledger has no approval step, so no status change to show
+    if (
+      payload?.ledger_only !== true &&
+      (oldStatus != null || newStatus != null) &&
+      String(oldStatus ?? "") !== String(newStatus ?? "")
+    ) {
+      changes.push({ field: "status", label: "Status", old: oldStatus ?? null, new: newStatus ?? null });
+    }
+    const balMatch = /Balance updated:\s*(-?[\d.]+)\s*hrs\s*→\s*(-?[\d.]+)\s*hrs/i.exec(
+      typeof extras.transaction_message === "string" ? extras.transaction_message : "",
+    );
+    if (balMatch) {
+      changes.push({ field: "balance", label: `${creditName(type, payload || {})} balance (hrs)`, old: balMatch[1], new: balMatch[2] });
+    }
+    // Shown under the description: "Amount −4.000 hrs (0.500 days)" · "Balance 49.536 → 45.536 hrs"
+    if (!extras.amount_label && extras.deducted_hours != null) {
+      extras = { ...extras, amount_label: `−${fmtHrsDays(extras.deducted_hours)}` };
+    }
+    if (!extras.balance_label && balMatch) {
+      extras = { ...extras, balance_label: `${toNum(balMatch[1]).toFixed(3)} → ${toNum(balMatch[2]).toFixed(3)} hrs` };
+    }
+    const periodYear = payload?.period_year;
+    const periodMonth = payload?.period_month;
     let details;
     try {
       details = JSON.stringify({
@@ -928,6 +1117,9 @@ const express = require("express");
         old_status: oldStatus,
         new_status: newStatus,
         payload,
+        operation: "update",
+        changes,
+        ...(periodYear ? { period: `${periodYear}${periodMonth ? `-${String(periodMonth).padStart(2, "0")}` : ""}` } : {}),
         ...extras,
       });
     } catch (e) {
@@ -1501,6 +1693,15 @@ const stats = {
               return acc;
             }, {}),
             updated_by: actor,
+            operation: "update",
+            changes: Object.keys(updateFields)
+              .filter((key) => String(oldRecord[key] ?? "") !== String(updateFields[key] ?? ""))
+              .map((key) => ({
+                field: key,
+                label: key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+                old: oldRecord[key] ?? null,
+                new: updateFields[key] ?? null,
+              })),
           };
           logAudit(
             { employeeNumber: actor },
@@ -1828,39 +2029,32 @@ router.post("/leave", authenticateToken, requireAdmin, (req, res) => {
         ]);
         const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
         const targetDisplay = formatUserDisplayName(employeeNumber, targetName);
-        const txMessageBase = buildEarningsTransactionMessage({
-          actionLabel: "applied",
-          actorDisplay,
-          targetDisplay,
-          earningTypeLabel: "tardiness leave deduction",
-          hoursValue: hrs,
-          leaveCode: leave_code,
-          periodYear: py,
-          periodMonth: pm,
+        const auditPayload = {
+          employee_number: employeeNumber,
+          leave_code,
+          earned_hours: hrs,
+          period_year: py,
+          period_month: pm,
+          entry_type: normalizedEntry,
+          remarks: remarks || null,
+          ledger_only: true,
+        };
+        const ded = describeCreditDeduction({
+          type: "leave",
+          payload: auditPayload,
+          hours: deductedHrs,
+          reason: "tardiness",
         });
         const txMessage =
-          `${txMessageBase}. ` +
+          `${actorDisplay} applied a deduction to ${targetDisplay}: ${ded.description}. ` +
           `Balance updated: ${beforeHrs.toFixed(3)} hrs → ${afterHrs.toFixed(3)} hrs (−${deductedHrs.toFixed(3)} hrs).`;
         await insertTransactionLog(employeeNumber, txMessage, actorEmpNum);
-        auditEarning(
-          req,
-          "applied tardiness leave deduction",
-          "leave",
-          null,
-          null,
-          "approved",
-          {
-            employee_number: employeeNumber,
-            leave_code,
-            earned_hours: hrs,
-            period_year: py,
-            period_month: pm,
-            entry_type: normalizedEntry,
-            remarks: remarks || null,
-            ledger_only: true,
-          },
-          { transaction_message: txMessage },
-        );
+        auditEarning(req, ded.action, "leave", null, null, "approved", auditPayload, {
+          transaction_message: txMessage,
+          description: ded.description,
+          month_label: fmtMonthYear(py, pm),
+          deducted_hours: deductedHrs,
+        });
         res.status(201).json({
           id: null,
           employee_number: employeeNumber,
@@ -2289,7 +2483,10 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
     console.error("[earnings] approve post-commit log:", logErr.message);
   }
 
-  db.query("SELECT * FROM leave_earnings WHERE id = ?", [id], (e, r) => res.json(r ? r[0] : { id }));
+  const borrowRepayment = await repayBorrowAfterApproval(req, rec, rec.leave_code);
+  db.query("SELECT * FROM leave_earnings WHERE id = ?", [id], (e, r) =>
+    res.json(r ? { ...r[0], borrow_repayment: borrowRepayment } : { id }),
+  );
 });
 
   router.patch("/leave/:id/reject", authenticateToken, requireAdmin, (req, res) => {
@@ -2348,7 +2545,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
    * Runs before the type's own delete handler; that handler does the reversal.
    */
   const EARNING_TABLES = { leave: "leave_earnings", sc: "sc_earnings", cto: "cto_earnings" };
-  const fmtDays = (h) => `${(toNum(h) / 8).toFixed(3)} d`;
+  const fmtDays = (h, hoursPerDay = 8) => `${(toNum(h) / hoursPerDay).toFixed(3)} d`;
   const guardEarningVoid = (type) => async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid earning id" });
@@ -2373,6 +2570,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       }
 
       const hrs = toNum(rec.earned_hours);
+      const hpd = await hoursPerDayForPeriod(rec.employee_number, rec.period_year, rec.period_month);
       if (type === "leave") {
         const period = await findPeriodAssignment({
           employeeNumber: rec.employee_number,
@@ -2384,6 +2582,16 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           return res.status(409).json({ error: "This leave period is commuted; its earnings can no longer be voided.", code: "COMMUTED" });
         }
       }
+      const borrowSrc = type === "leave" ? "LEAVE" : type.toUpperCase();
+      const repaidFromThis = hrs > 0
+        ? await new Promise((ok) =>
+            db.query(
+              "SELECT COALESCE(SUM(hours), 0) AS s FROM leave_borrow_repayment WHERE earning_source = ? AND earning_id = ? AND voided_at IS NULL",
+              [borrowSrc, id],
+              (e, r) => ok(e ? 0 : toNum(r?.[0]?.s)),
+            ),
+          )
+        : 0;
       if (hrs > 0) {
         const remaining =
           type === "leave"
@@ -2395,11 +2603,19 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
                     ok(e ? 0 : toNum(cur?.remaining)),
                   ),
                 );
-        if (remaining + 1e-6 < hrs) {
+        if (remaining + repaidFromThis + 1e-6 < hrs) {
           return res.status(409).json({
-            error: `Credits already used: only ${fmtDays(remaining)} left, but this earning added ${fmtDays(hrs)}. Voiding it would make the balance negative.`,
+            error: `Credits already used: only ${fmtDays(remaining, hpd)} left, but this earning added ${fmtDays(hrs, hpd)}. Voiding it would make the balance negative.`,
             code: "CREDITS_USED",
           });
+        }
+      }
+
+      if (repaidFromThis > 0) {
+        try {
+          await leaveBorrow.voidRepaymentsForEarning(borrowSrc, id, `Earning #${id} voided: ${reason}`, getActorEmployeeNumber(req));
+        } catch (be) {
+          return res.status(be.status || 500).json({ error: be.message || "Could not reverse the borrow repayment made from this earning", code: be.code || "BORROW_REVERSAL_FAILED" });
         }
       }
 
@@ -2428,7 +2644,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       const doDelete = () => {
         db.query("DELETE FROM leave_earnings WHERE id = ?", [id], (err2) => {
           if (err2) return res.status(500).json({ error: "Failed to delete" });
-          auditEarning(req, "deleted leave earnings", "leave", parseInt(id), rec.earn_status, null, rec);
+          auditEarningRemoval(req, "leave", parseInt(id), rec.earn_status, null, rec);
           emitEarningsChanged("deleted", {
             module: "leave",
             employeeNumber: String(rec.employee_number),
@@ -2444,16 +2660,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
             ]);
             const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
             const targetDisplay = formatUserDisplayName(rec.employee_number, targetName);
-            const txMessage = buildEarningsTransactionMessage({
-              actionLabel: "deleted",
-              actorDisplay,
-              targetDisplay,
-              earningTypeLabel: "leave earnings",
-              hoursValue: toNum(rec.earned_hours),
-              leaveCode: rec.leave_code,
-              periodYear: rec.period_year,
-              periodMonth: rec.period_month,
-            });
+            const txMessage = removalTxMessage("leave", rec, actorDisplay, targetDisplay);
             await insertTransactionLog(rec.employee_number, txMessage, actorEmpNum);
           })();
           res.json({ deleted: true, id: parseInt(id) });
@@ -2498,7 +2705,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           }
           conn.release();
 
-          auditEarning(req, "voided leave earnings", "leave", parseInt(id, 10), rec.earn_status, "voided", rec);
+          auditEarningRemoval(req, "leave", parseInt(id, 10), rec.earn_status, null, rec);
           emitEarningsChanged("deleted", {
             module: "leave",
             employeeNumber: String(rec.employee_number),
@@ -2523,16 +2730,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
               getEmployeeFullName(actorEmpNum),
               getEmployeeFullName(rec.employee_number),
             ]);
-            const txMessage = buildEarningsTransactionMessage({
-              actionLabel: "voided",
-              actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-              targetDisplay: formatUserDisplayName(rec.employee_number, targetName),
-              earningTypeLabel: "leave earnings",
-              hoursValue: toNum(rec.earned_hours),
-              leaveCode: rec.leave_code,
-              periodYear: rec.period_year,
-              periodMonth: rec.period_month,
-            });
+            const txMessage = removalTxMessage("leave", rec, formatUserDisplayName(actorEmpNum, actorName), formatUserDisplayName(rec.employee_number, targetName));
             await insertTransactionLog(rec.employee_number, txMessage, actorEmpNum);
           } catch (logErr) {
             console.error("[earnings] void log:", logErr.message);
@@ -2644,7 +2842,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           const usedBefore = toNum(periodBase.used_hours);
           const applyHrs = Math.min(needScHrs, Math.max(0, totalRemBefore));
           const scShortfallHrs = Math.max(0, needScHrs - totalRemBefore);
-          const scNegBalDays = (totalRemBefore - needScHrs) / 8;
+          const scNegBalDays = (totalRemBefore - needScHrs) / (await hoursPerDayForPeriod(emp, rec.period_year, periodMonth));
           const snapUsed = usedBefore + applyHrs;
           const snapRem = Math.max(0, totalRemBefore - applyHrs);
 
@@ -2831,7 +3029,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
         );
         if (isScPeriodKeyClosed(allRows, period_year, pm, sc_type)) {
           return res.status(400).json({
-            error: "This period is voided or commuted and cannot receive new credits.",
+            error: "This period was commuted (converted to cash) and cannot receive new credits.",
           });
         }
       } catch (e) {
@@ -2902,21 +3100,10 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
             getEmployeeFullName(actorEmpNum),
             getEmployeeFullName(employeeNumber),
           ]);
-          const txMessageBase = buildEarningsTransactionMessage({
-            actionLabel: "applied",
-            actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-            targetDisplay: formatUserDisplayName(employeeNumber, targetName),
-            earningTypeLabel: "service credit balance deduction",
-            hoursValue: earnedHrs,
-            periodYear: period_year,
-            periodMonth: pm,
-          });
           const b0 = meta.totalRemBefore;
           const b1 = meta.snapRem;
           const dd = -meta.applyHrs;
-          const withBal = `${txMessageBase}. Balance updated: ${b0.toFixed(3)} hrs → ${b1.toFixed(3)} hrs (${dd >= 0 ? "+" : "−"}${Math.abs(dd).toFixed(3)} hrs).`;
-          await insertTransactionLog(employeeNumber, withBal, actorEmpNum);
-          auditEarning(req, "applied service credit balance deduction", "sc", null, null, "approved", {
+          const auditPayload = {
             employee_number: employeeNumber,
             employeeNumber,
             sc_type,
@@ -2926,7 +3113,23 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
             entry_type: entry_type_val,
             remarks: remarks || null,
             ledger_only: true,
-          }, { transaction_message: withBal });
+          };
+          const ded = describeCreditDeduction({ type: "sc", payload: auditPayload, hours: meta.applyHrs });
+          const shortfall = toNum(meta.scShortfallHrs) > 0
+            ? `; ${fmtHrsDays(meta.scShortfallHrs)} not covered by the balance (salary shortfall)`
+            : "";
+          const description = `${ded.description}${shortfall}`;
+          const withBal =
+            `${formatUserDisplayName(actorEmpNum, actorName)} applied a deduction to ` +
+            `${formatUserDisplayName(employeeNumber, targetName)}: ${description}. ` +
+            `Balance updated: ${b0.toFixed(3)} hrs → ${b1.toFixed(3)} hrs (${dd >= 0 ? "+" : "−"}${Math.abs(dd).toFixed(3)} hrs).`;
+          await insertTransactionLog(employeeNumber, withBal, actorEmpNum);
+          auditEarning(req, ded.action, "sc", null, null, "approved", auditPayload, {
+            transaction_message: withBal,
+            description,
+            month_label: fmtMonthYear(period_year, pm),
+            deducted_hours: toNum(meta.applyHrs),
+          });
           emitEarningsChanged("approved", {
             module: "sc",
             employeeNumber: String(employeeNumber),
@@ -3110,7 +3313,10 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
                 period_month: rec.period_month,
                 earning_id: parseInt(id, 10),
               });
-              db.query("SELECT * FROM sc_earnings WHERE id = ?", [id], (e, r) => res.json(r ? r[0] : { id }));
+              const borrowRepayment = await repayBorrowAfterApproval(req, rec, "SC");
+              db.query("SELECT * FROM sc_earnings WHERE id = ?", [id], (e, r) =>
+                res.json(r ? { ...r[0], borrow_repayment: borrowRepayment } : { id }),
+              );
             })().catch((e) => {
               console.error("[earnings] SC approve finalize:", e.message);
               res.status(500).json({ error: e.message || "Failed to finalize SC approval" });
@@ -3257,7 +3463,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       const doVoid = () => {
         db.query("UPDATE sc_earnings SET voided_at = NOW(), voided = 1, is_applied = 0 WHERE id = ?", [id], (err2) => {
           if (err2) return res.status(500).json({ error: "Failed to void SC earning" });
-          auditEarning(req, "voided service credit earnings", "sc", parseInt(id), rec.earn_status, null, rec);
+          auditEarningRemoval(req, "sc", parseInt(id), rec.earn_status, null, rec);
           emitEarningsChanged("deleted", {
             module: "sc",
             employeeNumber: String(rec.employee_number),
@@ -3271,15 +3477,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
               getEmployeeFullName(actorEmpNum),
               getEmployeeFullName(rec.employee_number),
             ]);
-            const txMessage = buildEarningsTransactionMessage({
-              actionLabel: "voided",
-              actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-              targetDisplay: formatUserDisplayName(rec.employee_number, targetName),
-              earningTypeLabel: "service credit earnings",
-              hoursValue: toNum(rec.earned_hours),
-              periodYear: rec.period_year,
-              periodMonth: rec.period_month,
-            });
+            const txMessage = removalTxMessage("sc", rec, formatUserDisplayName(actorEmpNum, actorName), formatUserDisplayName(rec.employee_number, targetName));
             await insertTransactionLog(rec.employee_number, txMessage, actorEmpNum);
           })();
           res.json({ voided: true, id: parseInt(id) });
@@ -3300,7 +3498,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
             } catch (e) {
               console.error("[earnings] SC deduction void reversal:", e);
             }
-            auditEarning(req, "voided service credit earnings", "sc", parseInt(id), rec.earn_status, null, rec);
+            auditEarningRemoval(req, "sc", parseInt(id), rec.earn_status, null, rec);
             emitEarningsChanged("deleted", {
               module: "sc",
               employeeNumber: String(rec.employee_number),
@@ -3345,7 +3543,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           } catch (e) {
             console.error("[earnings] SC void earn cascade reversal:", e);
           }
-          auditEarning(req, "voided service credit earnings", "sc", parseInt(id), rec.earn_status, null, rec);
+          auditEarningRemoval(req, "sc", parseInt(id), rec.earn_status, null, rec);
           emitEarningsChanged("deleted", {
             module: "sc",
             employeeNumber: String(rec.employee_number),
@@ -3359,15 +3557,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
               getEmployeeFullName(actorEmpNum),
               getEmployeeFullName(rec.employee_number),
             ]);
-            const txMessage = buildEarningsTransactionMessage({
-              actionLabel: "voided",
-              actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-              targetDisplay: formatUserDisplayName(rec.employee_number, targetName),
-              earningTypeLabel: "service credit earnings",
-              hoursValue: toNum(rec.earned_hours),
-              periodYear: rec.period_year,
-              periodMonth: rec.period_month,
-            });
+            const txMessage = removalTxMessage("sc", rec, formatUserDisplayName(actorEmpNum, actorName), formatUserDisplayName(rec.employee_number, targetName));
             await insertTransactionLog(rec.employee_number, txMessage, actorEmpNum);
           })();
           res.json({ voided: true, id: parseInt(id) });
@@ -3451,7 +3641,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
           const usedBefore = toNum(periodBase.used_hours);
           const applyHrs = Math.min(needHrs, Math.max(0, totalRemBefore));
           const ctoShortfallHrs = Math.max(0, needHrs - totalRemBefore);
-          const ctoNegBalDays = (totalRemBefore - needHrs) / 8;
+          const ctoNegBalDays = (totalRemBefore - needHrs) / (await hoursPerDayForPeriod(emp, rec.period_year, periodMonth));
           const snapUsed = usedBefore + applyHrs;
           const snapRem = Math.max(0, totalRemBefore - applyHrs);
 
@@ -3521,6 +3711,18 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       })();
     });
   };
+
+  // Borrow repayments for SC / CTO use the same ledger writers as the Deduct step (see leaveBorrowService).
+  const asLedgerWriter = (apply) => (rec, actor) =>
+    new Promise((resolve, reject) => {
+      const stubReq = { user: { username: actor, employeeNumber: actor } };
+      const stubRes = { status: () => ({ json: (body) => reject(new Error(body?.error || "Ledger write failed")) }) };
+      apply(stubReq, stubRes, rec, null, resolve);
+    });
+  leaveBorrow.registerLedgerWriters({
+    CTO: asLedgerWriter(applyCtoDeductionLedger),
+    SC: asLedgerWriter(applyScDeductionLedger),
+  });
 
   router.get("/cto/all", authenticateToken, requireAdmin, (req, res) => {
     db.query(
@@ -3623,7 +3825,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
         );
         if (isCtoPeriodKeyClosed(allRows, period_year, pm)) {
           return res.status(400).json({
-            error: "This period is voided or commuted and cannot receive new credits.",
+            error: "This period was commuted (converted to cash) and cannot receive new credits.",
           });
         }
       } catch (e) {
@@ -3695,19 +3897,8 @@ const earnedHrs = toNum(earned_hours || ot_hours);
             getEmployeeFullName(actorEmpNum),
             getEmployeeFullName(employeeNumber),
           ]);
-          const txMessageBase = buildEarningsTransactionMessage({
-            actionLabel: "applied",
-            actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-            targetDisplay: formatUserDisplayName(employeeNumber, targetName),
-            earningTypeLabel: "CTO balance deduction",
-            hoursValue: earnedHrs,
-            periodYear: period_year,
-            periodMonth: pm,
-          });
           const afterBal = await getCtoRemainingHoursTotal(employeeNumber);
-          const withBal = `${txMessageBase}. Balance updated: ${meta.totalRemBefore.toFixed(3)} hrs → ${toNum(afterBal).toFixed(3)} hrs (−${meta.applyHrs.toFixed(3)} hrs, CTO ledger).`;
-          await insertTransactionLog(employeeNumber, withBal, actorEmpNum);
-          auditEarning(req, "applied CTO balance deduction", "cto", null, null, "approved", {
+          const auditPayload = {
             employee_number: employeeNumber,
             employeeNumber,
             earned_hours: earnedHrs,
@@ -3716,7 +3907,23 @@ const earnedHrs = toNum(earned_hours || ot_hours);
             entry_type: entry_type_val,
             remarks: remarks || null,
             ledger_only: true,
-          }, { transaction_message: withBal });
+          };
+          const ded = describeCreditDeduction({ type: "cto", payload: auditPayload, hours: meta.applyHrs });
+          const shortfall = toNum(meta.ctoShortfallHrs) > 0
+            ? `; ${fmtHrsDays(meta.ctoShortfallHrs)} not covered by the balance (salary shortfall)`
+            : "";
+          const description = `${ded.description}${shortfall}`;
+          const withBal =
+            `${formatUserDisplayName(actorEmpNum, actorName)} applied a deduction to ` +
+            `${formatUserDisplayName(employeeNumber, targetName)}: ${description}. ` +
+            `Balance updated: ${meta.totalRemBefore.toFixed(3)} hrs → ${toNum(afterBal).toFixed(3)} hrs (−${meta.applyHrs.toFixed(3)} hrs).`;
+          await insertTransactionLog(employeeNumber, withBal, actorEmpNum);
+          auditEarning(req, ded.action, "cto", null, null, "approved", auditPayload, {
+            transaction_message: withBal,
+            description,
+            month_label: fmtMonthYear(period_year, pm),
+            deducted_hours: toNum(meta.applyHrs),
+          });
           emitEarningsChanged("approved", {
             module: "cto",
             employeeNumber: String(employeeNumber),
@@ -3899,7 +4106,10 @@ const earnedHrs = toNum(earned_hours || ot_hours);
             period_month: rec.period_month,
             earning_id: parseInt(id, 10),
           });
-          db.query("SELECT * FROM cto_earnings WHERE id = ?", [id], (e, r) => res.json(r ? r[0] : { id }));
+          const borrowRepayment = await repayBorrowAfterApproval(req, rec, "CTO");
+          db.query("SELECT * FROM cto_earnings WHERE id = ?", [id], (e, r) =>
+            res.json(r ? { ...r[0], borrow_repayment: borrowRepayment } : { id }),
+          );
         })().catch((e) => {
           console.error("[earnings] CTO approve finalize:", e.message);
           res.status(500).json({ error: e.message || "Failed to finalize CTO approval" });
@@ -4044,7 +4254,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
       const doDelete = () => {
         db.query("DELETE FROM cto_earnings WHERE id = ?", [id], (err2) => {
           if (err2) return res.status(500).json({ error: "Failed to delete CTO" });
-          auditEarning(req, "deleted cto earnings", "cto", parseInt(id), rec.earn_status, null, rec);
+          auditEarningRemoval(req, "cto", parseInt(id), rec.earn_status, null, rec);
           emitEarningsChanged("deleted", {
             module: "cto",
             employeeNumber: String(rec.employee_number),
@@ -4058,15 +4268,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
               getEmployeeFullName(actorEmpNum),
               getEmployeeFullName(rec.employee_number),
             ]);
-            const txMessage = buildEarningsTransactionMessage({
-              actionLabel: "deleted",
-              actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-              targetDisplay: formatUserDisplayName(rec.employee_number, targetName),
-              earningTypeLabel: "CTO earnings",
-              hoursValue: toNum(rec.earned_hours),
-              periodYear: rec.period_year,
-              periodMonth: rec.period_month,
-            });
+            const txMessage = removalTxMessage("cto", rec, formatUserDisplayName(actorEmpNum, actorName), formatUserDisplayName(rec.employee_number, targetName));
             await insertTransactionLog(rec.employee_number, txMessage, actorEmpNum);
           })();
           res.json({ deleted: true, id: parseInt(id) });
@@ -4148,7 +4350,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
             } catch (e) {
               console.error("[earnings] CTO deduction void reversal:", e);
             }
-            auditEarning(req, "deleted cto earnings", "cto", parseInt(id), rec.earn_status, null, rec);
+            auditEarningRemoval(req, "cto", parseInt(id), rec.earn_status, null, rec);
             emitEarningsChanged("deleted", {
               module: "cto",
               employeeNumber: String(rec.employee_number),
@@ -4190,7 +4392,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
           } catch (e) {
             console.error("[earnings] CTO void earn cascade reversal:", e);
           }
-          auditEarning(req, "deleted cto earnings", "cto", parseInt(id), rec.earn_status, null, rec);
+          auditEarningRemoval(req, "cto", parseInt(id), rec.earn_status, null, rec);
           emitEarningsChanged("deleted", {
             module: "cto",
             employeeNumber: String(rec.employee_number),
@@ -4204,15 +4406,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
               getEmployeeFullName(actorEmpNum),
               getEmployeeFullName(rec.employee_number),
             ]);
-            const txMessage = buildEarningsTransactionMessage({
-              actionLabel: "deleted",
-              actorDisplay: formatUserDisplayName(actorEmpNum, actorName),
-              targetDisplay: formatUserDisplayName(rec.employee_number, targetName),
-              earningTypeLabel: "CTO earnings",
-              hoursValue: toNum(rec.earned_hours),
-              periodYear: rec.period_year,
-              periodMonth: rec.period_month,
-            });
+            const txMessage = removalTxMessage("cto", rec, formatUserDisplayName(actorEmpNum, actorName), formatUserDisplayName(rec.employee_number, targetName));
             await insertTransactionLog(rec.employee_number, txMessage, actorEmpNum);
           })();
           res.json({ deleted: true, id: parseInt(id) });
@@ -4227,6 +4421,215 @@ const earnedHrs = toNum(earned_hours || ot_hours);
   //  MONTHLY SUMMARY
   //  GET /api/earnings/monthly/:employeeNumber?year=2026
   // ══════════════════════════════════════════════════════════════════════════════
+  // ─── POST /sc-cto/void-rollback ────────────────────────────────────────────
+  // The SC / CTO counterpart of Leave's void-rollback (Abstract → Void): for one
+  // employee and year, roll back every absence / tardiness deduction charged to
+  // SC or CTO and the SC / CTO earnings entered in Earnings Management. Credits
+  // given in Assignment Management stay. Refused when an affected month is in
+  // Payroll Processing, or when the balance would go below zero.
+  router.post("/sc-cto/void-rollback", authenticateToken, requireAdmin, async (req, res) => {
+    const emp = String(req.body?.employeeNumber || "").trim();
+    const type = String(req.body?.type || "").trim().toUpperCase();
+    const year = parseInt(req.body?.year, 10);
+    const reason = String(req.body?.reason || "").trim().slice(0, 500);
+    if (!emp || !["SC", "CTO"].includes(type) || !Number.isFinite(year)) {
+      return res.status(400).json({ error: "employeeNumber, type (SC or CTO) and year are required" });
+    }
+    if (!reason) {
+      return res.status(400).json({ error: "A reason is required to void.", code: "REASON_REQUIRED" });
+    }
+
+    const isSc = type === "SC";
+    const label = isSc ? "Service Credit" : "CTO";
+    const earningsTable = isSc ? "sc_earnings" : "cto_earnings";
+    const ledgerTable = isSc ? "service_credit" : "cto_credit";
+    const q = (sql, params) =>
+      new Promise((ok, no) => db.query(sql, params, (e, r) => (e ? no(e) : ok(r || []))));
+
+    try {
+      // What the rollback touches: earnings of the year and the period rows they sit in
+      const earnings = await q(
+        `SELECT * FROM ${earningsTable}
+          WHERE employee_number = ? AND period_year = ?
+            AND voided_at IS NULL AND (voided IS NULL OR voided = 0)
+            AND earn_status IN ('approved','pending')`,
+        [emp, year],
+      );
+      const ledgerPeriods = await q(
+        `SELECT DISTINCT ${isSc ? "sc_type," : ""} period_month FROM ${ledgerTable}
+          WHERE employeeNumber = ? AND period_year = ? AND voided_at IS NULL`,
+        [emp, year],
+      );
+      const isDeduction = (r) => String(r.entry_type || "").toUpperCase() === "DEDUCTION" && toNum(r.earned_hours) < 0;
+      const approvedDeductions = earnings.filter((r) => r.earn_status === "approved" && isDeduction(r));
+      const approvedEarned = earnings.filter((r) => r.earn_status === "approved" && !isDeduction(r) && toNum(r.earned_hours) > 0);
+      // Deductions applied straight to the ledger (e.g. the SC-first / CTO policy offset):
+      // they have no earnings row, only a usage line marked "<sc|cto>_direct_deduction:<id>"
+      const usageTable = isSc ? "service_credit_usage" : "cto_usage";
+      const usageFk = isSc ? "service_credit_id" : "cto_credit_id";
+      const directDeductions = await q(
+        `SELECT u.hours_applied, l.period_month FROM ${usageTable} u
+           INNER JOIN ${ledgerTable} l ON l.id = u.${usageFk}
+          WHERE u.employeeNumber = ? AND l.period_year = ? AND l.voided_at IS NULL
+            AND u.action = 'offset' AND u.remarks LIKE ?`,
+        [emp, year, `${isSc ? "sc" : "cto"}_direct_deduction:%`],
+      );
+      const directHrs = directDeductions.reduce((s, r) => s + toNum(r.hours_applied), 0);
+
+      // Period groups (sc_type + month) to reverse and refresh
+      const groupKey = (scType, m) => `${isSc ? scType || "non_commutative" : ""}|${m ?? ""}`;
+      const groups = new Map();
+      [...earnings, ...ledgerPeriods].forEach((r) =>
+        groups.set(groupKey(r.sc_type, r.period_month), { scType: r.sc_type || "non_commutative", month: r.period_month ?? null }),
+      );
+      if (!earnings.length && !directDeductions.length) {
+        return res.status(404).json({ error: `No ${label} deductions or earnings to void for ${year}.` });
+      }
+
+      // Payroll lock: any month this rollback touches
+      const months = [...new Set(
+        [...earnings, ...directDeductions].map((r) => parseInt(r.period_month, 10)).filter((m) => m >= 1 && m <= 12),
+      )];
+      const lockDates = (months.length ? months : Array.from({ length: 12 }, (_, i) => i + 1))
+        .map((m) => `${year}-${String(m).padStart(2, "0")}-01`);
+      const locked = await leaveRules.findPayrollLockedMonths(emp, lockDates);
+      if (locked.length) {
+        return res.status(409).json({
+          code: "PAYROLL_LOCKED",
+          error: `Cannot void: ${locked.join(", ")} is already in Payroll Processing. Remove it there first.`,
+        });
+      }
+
+      // Salary deductions of the year go with the rollback too; payroll must not have used them yet
+      try {
+        await salaryShortfallVoid.assertNotLocked(emp, year, [type]);
+      } catch (se) {
+        return res.status(se.status || 500).json({ error: se.message, code: se.code || "SALARY_VOID_FAILED" });
+      }
+
+      // Borrowed credits of this type and year: give back repayments and remove the covered lines first.
+      let borrowsVoided = [];
+      try {
+        borrowsVoided = await leaveBorrow.voidBorrowsForYear(emp, type, year, `${label} year rollback ${year}: ${reason}`, getActorEmployeeNumber(req));
+      } catch (be) {
+        return res.status(be.status || 500).json({ error: be.message || "Could not void the borrowed credits", code: be.code || "BORROW_VOID_FAILED" });
+      }
+
+      // The salary deductions: marked voided (not deleted), logged to the audit log and the transaction history
+      let salaryVoided = [];
+      try {
+        salaryVoided = await salaryShortfallVoid.voidForYear({
+          employeeNumber: emp,
+          year,
+          types: [type],
+          reason: `${label} year rollback ${year}: ${reason}`,
+          actor: getActorEmployeeNumber(req),
+        });
+      } catch (se) {
+        return res.status(se.status || 500).json({ error: se.message || "Could not void the salary deductions", code: se.code || "SALARY_VOID_FAILED" });
+      }
+
+      // Balance check: deductions come back first, then the earned credits go
+      const balBefore = isSc ? await getScRemainingHoursTotal(emp) : await getCtoRemainingHoursTotal(emp);
+      const { hoursPerDay: voidHpd } = await resolveHoursPerDay(emp);
+      const restoredHrs =
+        approvedDeductions.reduce((s, r) => s + Math.abs(toNum(r.earned_hours)), 0) + directHrs;
+      const removedHrs = approvedEarned.reduce((s, r) => s + toNum(r.earned_hours), 0);
+      if (balBefore + restoredHrs - removedHrs < -1e-6) {
+        return res.status(409).json({
+          code: "CREDITS_USED",
+          error: `Cannot void: the ${label} earned in ${year} has already been used. Only ${fmtDays(balBefore + restoredHrs, voidHpd)} would be left, but the earnings to void add ${fmtDays(removedHrs, voidHpd)}.`,
+        });
+      }
+
+      // 1) Deductions (and direct ledger deductions) per period, with their attendance coverage
+      let deductionsVoided = 0;
+      for (const g of groups.values()) {
+        const reversal = isSc
+          ? await reverseScPeriodAttendanceDeductionsAsync(db, emp, g.scType, year, g.month)
+          : await reverseCtoPeriodAttendanceDeductionsAsync(db, emp, year, g.month);
+        deductionsVoided += reversal.voidedEarningIds.length + reversal.voidedLedgerIds.length;
+        for (const eid of reversal.voidedEarningIds) {
+          await (isSc
+            ? attendanceWriter.voidAttendanceResultsForScDeduction({ sc_earning_id: eid })
+            : attendanceWriter.voidAttendanceResultsForCtoDeduction({ cto_earning_id: eid }));
+        }
+        for (const lid of reversal.voidedLedgerIds) {
+          await (isSc
+            ? attendanceWriter.voidAttendanceResultsForScDeduction({ service_credit_ledger_id: lid })
+            : attendanceWriter.voidAttendanceResultsForCtoDeduction({ cto_credit_ledger_id: lid }));
+        }
+      }
+
+      // 2) Every other earning of the year (earned credits, pending deductions)
+      const actor = req.user?.username || getActorEmployeeNumber(req) || null;
+      const ids = earnings.map((r) => r.id);
+      if (ids.length) await q(
+        `UPDATE ${earningsTable}
+            SET voided_at = COALESCE(voided_at, NOW()), voided = 1, is_applied = 0,
+                void_reason = ?, voided_by = ?
+          WHERE id IN (?)`,
+        [reason, actor, ids],
+      );
+
+      // 3) Recompute each period's ledger now that its earnings are gone
+      for (const g of groups.values()) {
+        const row = isSc
+          ? await findLatestScPeriodRow(db, emp, g.scType, year, g.month)
+          : await findLatestCtoPeriodRow(db, emp, year, g.month);
+        if (row) await (isSc ? refreshScPeriodLedgerOnRow(db, row) : refreshCtoPeriodLedgerOnRow(db, row));
+      }
+
+      const balAfter = isSc ? await getScRemainingHoursTotal(emp) : await getCtoRemainingHoursTotal(emp);
+      const earnedVoided = earnings.length - approvedDeductions.length;
+      const hd = (h) => `${Number(toNum(h).toFixed(3))} hrs (${(toNum(h) / voidHpd).toFixed(3)} d)`;
+      const [actorName, targetName] = await Promise.all([
+        getEmployeeFullName(getActorEmployeeNumber(req)),
+        getEmployeeFullName(emp),
+      ]);
+      const who = targetName || `#${emp}`;
+      const fullName = isSc ? "Service Credit" : "Compensatory Time-Off (CTO)";
+      const description =
+        `Reversed ${year} ${fullName} deductions and earnings: ` +
+        `${restoredHrs > 0 ? `${fmtHrsDays(restoredHrs)} of absences / tardiness restored to ${type}` : "no deductions to restore"}` +
+        `${removedHrs > 0 ? `; ${fmtHrsDays(removedHrs)} of earned ${type} cancelled` : ""}`;
+
+      try {
+        logAudit(req.user, `Reversed deductions & earnings - ${fullName}`, earningsTable, null, emp, {
+          // An update of the leave card, not a deletion (entries stay, marked reversed)
+          operation: "update",
+          description,
+          amount_label: [
+            restoredHrs > 0 ? `+${fmtHrsDays(restoredHrs)} restored` : null,
+            removedHrs > 0 ? `−${fmtHrsDays(removedHrs)} cancelled` : null,
+          ].filter(Boolean).join(" · ") || "none",
+          balance_label: `${toNum(balBefore).toFixed(3)} → ${toNum(balAfter).toFixed(3)} hrs`,
+          remarks: reason,
+          period_start: `${year}-01-01`,
+          period_end: `${year}-12-31`,
+          changes: [
+            { field: "balance", label: `${fullName} balance (${year})`, old: hd(balBefore), new: hd(balAfter) },
+            { field: "deductions", label: "Deductions reversed (credits restored)", old: null, new: `${deductionsVoided} · ${fmtHrsDays(restoredHrs)}` },
+            { field: "earnings", label: "Earned credits cancelled", old: null, new: `${earnedVoided} · ${fmtHrsDays(removedHrs)}` },
+          ],
+        });
+      } catch (e) {
+        console.error("[earnings] sc/cto void-rollback audit:", e.message);
+      }
+      insertTransactionLog(
+        emp,
+        `${formatUserDisplayName(getActorEmployeeNumber(req), actorName)} updated ${who}'s leave credits: ${description} (reason: ${reason}). Balance updated: ${hd(balBefore)} → ${hd(balAfter)}.`,
+        getActorEmployeeNumber(req),
+      );
+      emitEarningsChanged("deleted", { module: isSc ? "sc" : "cto", employeeNumber: emp, period_year: year });
+
+      res.json({ voided: true, type, year, deductionsVoided, earningsVoided: earnedVoided, balanceBefore: balBefore, balanceAfter: balAfter, borrowsVoided: borrowsVoided.length, salaryDeductionsVoided: salaryVoided.length });
+    } catch (e) {
+      console.error("[earnings] sc/cto void-rollback:", e);
+      res.status(500).json({ error: e.message || "Failed to void" });
+    }
+  });
+
   router.get("/monthly/:employeeNumber", authenticateToken, requireSelfOrAdmin('employeeNumber'), (req, res) => {
     const { employeeNumber } = req.params;
     const year = req.query.year || new Date().getFullYear();

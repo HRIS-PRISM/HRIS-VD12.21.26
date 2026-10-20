@@ -1,6 +1,7 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
+import { pushAuditSource } from '../../utils/axiosSetup';
 import { useSocket } from '../../contexts/SocketContext';
 import LoadingOverlay from '../LoadingOverlay';
 import SuccessfulOverlay from '../SuccessfulOverlay';
@@ -106,7 +107,7 @@ import {
   attendanceMainPanelHeightSx,
   useAttendanceCompactPage,
   filterPanelScrollSx,
-  AttendanceFilterStickyFooter,
+  AttendanceFilterFooter,
 } from './attendanceFilterLayout';
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
 import AttendancePunchStatusSidebar from './AttendancePunchStatusSidebar';
@@ -1345,6 +1346,9 @@ const ViewAttendanceRecord = () => {
 
   useAttendanceCompactPage();
 
+  // Changes made from this page (e.g. the punch status sidebar) are audited as coming from here
+  useEffect(() => pushAuditSource('Attendance Device'), []);
+
   const { hasAccess, loading: accessLoading } =
     usePageAccess('view-attendance');
 
@@ -1914,9 +1918,34 @@ const ViewAttendanceRecord = () => {
 
       // 2. Record counts for the period — only for those employees.
       setLoadPhase(`Counting device records for ${scoped.length} employee${scoped.length === 1 ? '' : 's'}…`);
+      // Load click (syncDevice) is a person viewing the list → one audit entry;
+      // the automatic realtime refresh is not logged.
+      const filterLabel = (value, unassigned = 'Unassigned') =>
+        value === '__UNASSIGNED__' ? unassigned : value || null;
       const summaryRes = await axios.post(
         `${API_BASE_URL}/attendance/api/device-attendance-summary`,
-        { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
+        {
+          startDate,
+          endDate,
+          personIds: scoped.map((u) => u.employeeNumber),
+          ...(syncDevice
+            ? {
+                auditView: true,
+                monthLabel:
+                  selectedMonth != null ? `${monthsShort[selectedMonth]} ${selectedYear}` : null,
+                auditFilters: {
+                  department: filterLabel(scope.dept),
+                  employmentCategory: filterLabel(scope.cat),
+                  status:
+                    scope.status === 'Active'
+                      ? 'Active'
+                      : scope.status === '__NOT_ACTIVE__'
+                        ? 'Not active'
+                        : null,
+                },
+              }
+            : {}),
+        },
         getAuthHeaders(),
       );
       if (!isCurrent()) return;
@@ -1972,7 +2001,12 @@ const ViewAttendanceRecord = () => {
     if (syncDevice && scoped.length) {
       axios.post(
         `${API_BASE_URL}/attendance/api/bulk-auto-save`,
-        { startDate, endDate, personIds: scoped.map((u) => u.employeeNumber) },
+        {
+          startDate,
+          endDate,
+          personIds: scoped.map((u) => u.employeeNumber),
+          monthLabel: selectedMonth != null ? `${monthsShort[selectedMonth]} ${selectedYear}` : null,
+        },
         getAuthHeaders(),
       )
         .catch((err) => {
@@ -2557,6 +2591,7 @@ const goToComputationModule = async (selectedComputationType) => {
 
   // ─── Left panel content — compact, no scroll ──────────────────────────
   const renderLeftPanel = () => (
+    <>
     <Box sx={filterPanelScrollSx}>
       {/* View Mode toggle */}
       <FormSectionLabel icon={People}>View Mode</FormSectionLabel>
@@ -2797,9 +2832,10 @@ const goToComputationModule = async (selectedComputationType) => {
           </Box>
         </Box>
       )}
+    </Box>
 
       {viewMode === 'single' && (
-        <AttendanceFilterStickyFooter>
+        <AttendanceFilterFooter>
           <Button
             variant="contained"
             fullWidth
@@ -2819,9 +2855,9 @@ const goToComputationModule = async (selectedComputationType) => {
           >
             Fetch Records
           </Button>
-        </AttendanceFilterStickyFooter>
+        </AttendanceFilterFooter>
       )}
-    </Box>
+    </>
   );
 
   // ─── Render ────────────────────────────────────────────────────────────

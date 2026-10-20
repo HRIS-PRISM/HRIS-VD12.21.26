@@ -51,6 +51,7 @@ const ForgotPassword = () => {
 
   const recaptchaRef = useRef(null);
   const [recaptchaToken, setRecaptchaToken] = useState("");
+  const [resetToken, setResetToken] = useState("");
 
   const steps = ["Enter Email", "Verify Code", "New Password"];
 
@@ -120,6 +121,8 @@ const ForgotPassword = () => {
       });
       const data = await response.json();
       if (response.ok) {
+        // resetToken proves the code was verified; /reset-password only accepts it
+        setResetToken(data.resetToken || "");
         setCurrentStep(2);
       } else {
         setErrorMessage(data.error || "Invalid verification code.");
@@ -158,6 +161,7 @@ const ForgotPassword = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: formData.email,
+          resetToken,
           newPassword: formData.newPassword,
           confirmPassword: formData.confirmPassword,
         }),

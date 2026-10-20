@@ -15,7 +15,7 @@ import { richTextToPlain } from "../utils/richText";
 import { EVENT_TYPE_COLORS, withAlpha } from "../constants/eventTypeColors";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CampaignOutlinedIcon from "@mui/icons-material/CampaignOutlined";
-import { getAuthHeaders } from "../utils/auth";
+import { getAuthHeaders, recordServerLogout } from "../utils/auth";
 import {
   employeeNumbersMatch,
   extractNotificationList,
@@ -988,7 +988,7 @@ const Home = () => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  const handleLogout = () => { localStorage.removeItem("token"); navigate("/login"); };
+  const handleLogout = () => { recordServerLogout("manual"); localStorage.removeItem("token"); navigate("/login"); };
 
   // Announcement / suspension / holiday notifications only show while their record
   // still exists (the same records as the Announcement page schedule). Older ones

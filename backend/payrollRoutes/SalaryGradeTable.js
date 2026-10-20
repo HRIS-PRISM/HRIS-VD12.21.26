@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin } = require('../middleware/auth');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 const multer = require('multer');
 const { parse } = require('csv-parse/sync');
 
@@ -24,7 +25,10 @@ router.post('/salary-grade', authenticateToken, requireAdmin, (req, res) => {
       console.error('Error inserting data:', err);
       return res.status(500).send('Error inserting data');
     }
-    try { logAudit(req.user, 'Insert', 'salary_grade_table', results.insertId, null); } catch (e) { console.error('Audit log error:', e); }
+    try {
+      logAudit(req.user, 'Insert', 'salary_grade_table', results.insertId, null,
+        auditDiff('create', null, { effectivityDate, sg_number, step1, step2, step3, step4, step5, step6, step7, step8 }));
+    } catch (e) { console.error('Audit log error:', e); }
     notifyPayrollChanged('created', { module: 'salary-grade', id: results.insertId, sg_number, effectivityDate });
     res.status(200).send('Salary grade added successfully');
   });
@@ -68,7 +72,15 @@ router.post('/salary-grade/bulk-import', authenticateToken, requireAdmin, upload
       console.error('Bulk import error:', err);
       return res.status(500).send('Error importing data');
     }
-    try { logAudit(req.user, 'BulkImport', 'salary_grade_table', null, null); } catch (e) { console.error('Audit log error:', e); }
+    try {
+      logAudit(req.user, 'BulkImport', 'salary_grade_table', null, null, {
+        operation: 'create',
+        changes: [
+          { field: 'rows', label: 'Rows imported', old: null, new: String(results.affectedRows) },
+          { field: 'file', label: 'File', old: null, new: req.file.originalname || null },
+        ],
+      });
+    } catch (e) { console.error('Audit log error:', e); }
     notifyPayrollChanged('created', { module: 'salary-grade', count: results.affectedRows });
     res.status(200).json({ imported: results.affectedRows });
   });
@@ -87,8 +99,9 @@ router.get('/salary-grade', authenticateToken, requireAdmin, (req, res) => {
 });
 
 // ── UPDATE ───────────────────────────────────────────────────────────────────
-router.put('/salary-grade/:id', authenticateToken, requireAdmin, (req, res) => {
+router.put('/salary-grade/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('salary_grade_table', id);
   const {
     effectivityDate, sg_number,
     step1, step2, step3, step4, step5, step6, step7, step8,
@@ -103,22 +116,28 @@ router.put('/salary-grade/:id', authenticateToken, requireAdmin, (req, res) => {
       console.error('Error updating data:', err);
       return res.status(500).send('Error updating data');
     }
-    try { logAudit(req.user, 'Update', 'salary_grade_table', id, null); } catch (e) { console.error('Audit log error:', e); }
+    try {
+      logAudit(req.user, 'Update', 'salary_grade_table', id, null,
+        auditDiff('update', before, { effectivityDate, sg_number, step1, step2, step3, step4, step5, step6, step7, step8 }));
+    } catch (e) { console.error('Audit log error:', e); }
     notifyPayrollChanged('updated', { module: 'salary-grade', id, sg_number, effectivityDate });
     res.status(200).send('Salary grade updated successfully');
   });
 });
 
 // ── DELETE ───────────────────────────────────────────────────────────────────
-router.delete('/salary-grade/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/salary-grade/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('salary_grade_table', id);
   const query = 'DELETE FROM salary_grade_table WHERE id = ?';
   db.query(query, [id], (err) => {
     if (err) {
       console.error('Error deleting data:', err);
       return res.status(500).send('Error deleting data');
     }
-    try { logAudit(req.user, 'Delete', 'salary_grade_table', id, null); } catch (e) { console.error('Audit log error:', e); }
+    try {
+      logAudit(req.user, 'Delete', 'salary_grade_table', id, null, auditDiff('delete', before, null));
+    } catch (e) { console.error('Audit log error:', e); }
     notifyPayrollChanged('deleted', { module: 'salary-grade', id });
     res.status(200).send('Salary grade deleted successfully');
   });

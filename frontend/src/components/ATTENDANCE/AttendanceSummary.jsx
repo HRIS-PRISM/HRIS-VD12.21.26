@@ -1,6 +1,7 @@
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import { logAttendanceModuleAction } from '../../utils/moduleEmployeeSearchAudit';
 import {
   Box,
   Typography,
@@ -1379,7 +1380,9 @@ const OverallAttendance = () => {
     };
   };
 
-  const fetchAttendanceData = async () => {
+  // `audit: true` only for the Search / Reload buttons — refreshes after a save,
+  // delete or live update are not something the user viewed on purpose.
+  const fetchAttendanceData = async ({ audit = false } = {}) => {
     if (fetchInFlightRef.current) return;
     if (!startDate || !endDate) return;
     fetchInFlightRef.current = true;
@@ -1406,11 +1409,21 @@ const OverallAttendance = () => {
 
         // Searching a computation module writes a daily late/undertime row (for the
         // DTR) with no totals. Only rows saved with "Save to Summary" belong here.
-        setAttendanceData(
-          (Array.isArray(overallRows) ? overallRows : [])
-            .filter(isSavedSummaryRow)
-            .map(mapSummaryRow),
-        );
+        const savedRows = (Array.isArray(overallRows) ? overallRows : []).filter(isSavedSummaryRow);
+        setAttendanceData(savedRows.map(mapSummaryRow));
+        if (audit) {
+          logAttendanceModuleAction({
+            module: 'Attendance Summary',
+            auditButton: 'Viewed attendance summaries',
+            auditEvent: 'summary_view',
+            targetEmployeeNumber: person || '#all-users',
+            targetEmployeeName: person ? null : dept ? `Department: ${dept}` : 'All employees',
+            periodStart: startDate,
+            periodEnd: endDate,
+            recordsCount: savedRows.length,
+            changesSummary: !person && dept ? dept : null,
+          });
+        }
         setTimeout(() => {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 150);
@@ -1746,12 +1759,42 @@ const OverallAttendance = () => {
       describeExcluded(missingCategory, () => 'No employment category — set it in Employment Category first'),
     ].filter(Boolean).join('\n');
 
-    const go = (records) => navigate('/earnings-management', {
-      state: {
-        fromAttendanceSummaryRegular: true,
-        payrollAttendanceRecords: records.map(withLateTotal),
-      },
-    });
+    const go = (records) => {
+      // Audit the hand-off: nothing is saved here (payroll is submitted later in
+      // Earnings Management, which logs that itself), so it is a VIEW — the records
+      // are opened in Deductions & Earnings Management.
+      try {
+        const ids = [...new Set(records.map((r) => String(r.personID ?? r.employeeNumber ?? '').trim()).filter(Boolean))];
+        const first = records[0] || {};
+        const periodStart = String(first.startDate || '').slice(0, 10) || null;
+        const periodEnd = String(first.endDate || '').slice(0, 10) || null;
+        if (ids.length) {
+          logAttendanceModuleAction({
+            module: 'Attendance Summary',
+            auditButton: 'Viewed attendance summaries in Deductions & Earnings Management',
+            auditEvent: 'summary_forward_earnings',
+            targetEmployeeNumber: ids.length === 1 ? ids[0] : '#selected',
+            targetEmployeeName: ids.length === 1 ? null : `${ids.length} employees`,
+            periodStart,
+            periodEnd,
+            recordsCount: records.length,
+            changesSummary: `Employees: ${ids.join(', ')}`,
+            saveRemarks:
+              jobOrder.length + missingCategory.length > 0
+                ? `${jobOrder.length + missingCategory.length} excluded (Job Order or no employment category)`
+                : null,
+          });
+        }
+      } catch (e) {
+        console.error('Audit log failed', e);
+      }
+      navigate('/earnings-management', {
+        state: {
+          fromAttendanceSummaryRegular: true,
+          payrollAttendanceRecords: records.map(withLateTotal),
+        },
+      });
+    };
 
     if (regular.length === 0) {
       showModal(
@@ -1871,6 +1914,8 @@ const OverallAttendance = () => {
             h: tardiness.h, m: tardiness.m, s: tardiness.s,
             rh: rendered.h, rm: rendered.m, rs: rendered.s,
             department: record.code,
+            // Audit reads "Sent to Job Order Payroll" instead of a plain add
+            source: 'attendance-summary',
           };
           await axios.post(`${API_BASE_URL}/PayrollJORoutes/payroll-jo`, payload, getAuthHeaders());
           successCount++;
@@ -2052,7 +2097,7 @@ const OverallAttendance = () => {
                 <Tooltip title="Reload records">
                   <span>
                     <IconButton
-                      onClick={fetchAttendanceData}
+                      onClick={() => fetchAttendanceData({ audit: true })}
                       disabled={!startDate || !endDate || loading}
                       sx={{
                         bgcolor: alpha(T.accent, 0.06), color: T.accent, width: 38, height: 38,
@@ -2226,7 +2271,7 @@ const OverallAttendance = () => {
                   <Button
                     variant="contained"
                     fullWidth
-                    onClick={fetchAttendanceData}
+                    onClick={() => fetchAttendanceData({ audit: true })}
                     disabled={!canFetch}
                     startIcon={loading
                       ? <CircularProgress size={13} sx={{ color: '#fff' }} />

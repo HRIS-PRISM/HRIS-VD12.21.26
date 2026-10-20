@@ -274,7 +274,19 @@ const getCtoPeriodHeadForKey = (records = [], periodYear, periodMonth) => {
 const isCtoPeriodKeyClosed = (records = [], periodYear, periodMonth) => {
   const head = getCtoPeriodHeadForKey(records, periodYear, periodMonth);
   if (!head) return false;
-  return isCtoPeriodVoided(head) || isCtoCommutedLocked(head);
+  if (isCtoCommutedLocked(head)) return true;
+  if (!isCtoPeriodVoided(head)) return false;
+  // A voided newest row alone does not close the month: reversing a deduction voids
+  // only that deduction's snapshot row. A period Void voids every row of the month.
+  const key = normalizeCtoPeriodKey({ period_year: periodYear, period_month: periodMonth });
+  const live = (records || []).filter(
+    (r) => normalizeCtoPeriodKey(r) === key && !isCtoPeriodVoided(r),
+  );
+  // Every row voided (period Void) → the month can be recorded again: a new
+  // record starts a fresh period; the voided rows and their earnings stay voided.
+  if (!live.length) return false;
+  const liveHead = live.reduce((a, b) => (toNum(b.id) > toNum(a.id) ? b : a));
+  return isCtoCommutedLocked(liveHead);
 };
 
 const isCtoPeriodChronologicallyAfter = (anchorPeriod, targetYear, targetMonth) => {
@@ -292,7 +304,7 @@ const assertCtoPeriodAssignableForCredits = (records = [], periodYear, periodMon
   if (isCtoPeriodKeyClosed(filtered, periodYear, periodMonth)) {
     return {
       ok: false,
-      error: "This period is voided or commuted and cannot receive new credits.",
+      error: "This period was commuted (converted to cash) and cannot receive new credits.",
     };
   }
 
@@ -306,7 +318,7 @@ const assertCtoPeriodAssignableForCredits = (records = [], periodYear, periodMon
     if (isCtoPeriodVoided(current) || isCtoCommutedLocked(current)) {
       return {
         ok: false,
-        error: "This period is voided or commuted and cannot receive new credits.",
+        error: "This period was commuted (converted to cash) and cannot receive new credits.",
       };
     }
     return { ok: true };
@@ -1361,6 +1373,7 @@ module.exports = {
   refreshCtoPeriodLedgerOnRow,
   restoreCtoPeriodUsedHoursAsync,
   reverseCtoDeductionEarningAsync,
+  reverseCtoDeductionUsageAsync,
   reverseCtoPeriodAttendanceDeductionsAsync,
   loadCtoChainContextAsync,
   syncCtoPeriodCarryAsync,

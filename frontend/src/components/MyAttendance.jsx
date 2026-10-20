@@ -1,3 +1,4 @@
+import { logPrintAudit } from "../utils/auditOutput";
 import React, { useState, useEffect } from "react";
 import {
   Box,
@@ -624,7 +625,7 @@ const MyAttendance = () => {
         <DialogActions>
           <Button onClick={() => setPrintDialogOpen(false)}>Cancel</Button>
           <Button
-            onClick={() => { window.print(); setPrintDialogOpen(false); }}
+            onClick={() => { logPrintAudit({ module: 'My Attendance', item: 'own Attendance Calendar' }); window.print(); setPrintDialogOpen(false); }}
             variant="contained"
             sx={{ bgcolor: T.accent, "&:hover": { bgcolor: T.accentDark } }}
           >

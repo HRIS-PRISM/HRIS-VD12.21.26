@@ -4,9 +4,18 @@ const router = express.Router();
 const { notifyPayrollChanged, notifyMultipleUsers } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, isAdminRole } = require('../middleware/auth');
 const { insertNotificationsBulk } = require('../utils/bulkNotifications');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
+
+/** DATE column (JS Date at local midnight) or string → "YYYY-MM-DD" for audit text. */
+function auditYmd(v) {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  }
+  return v ? String(v).slice(0, 10) : null;
+}
 
 // "2026-10-01" + "2026-10-15" -> "October 1–15, 2026"
 function formatPayPeriod(startDate, endDate) {
@@ -344,10 +353,20 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
             });
             logAudit(
               req.user,
-              'CREATE_FAILED',
+              'Created released payroll',
               'payroll_released',
               null,
-              recordsToRelease.map(r => r.employeeNumber).join(', ')
+              recordsToRelease.length === 1 ? recordsToRelease[0].employeeNumber : null,
+              {
+                operation: 'create',
+                outcome: 'failed',
+                error_message: 'Database error — nothing was released',
+                description:
+                  `Tried to release the payroll of ${recordsToRelease.length} ` +
+                  `employee${recordsToRelease.length === 1 ? '' : 's'}, but it failed — nothing was released`,
+                employee_numbers: recordsToRelease.map((r) => r.employeeNumber),
+                changes: [],
+              },
             );
             return res.status(500).json({ 
               error: 'Internal server error',
@@ -356,14 +375,25 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           }
 
 
-          // Log successful insertion — one audit entry per released employee
+          // One entry per released employee. Releasing moves the finished payroll
+          // to Released / payslips — no amount changes, so no changes list.
           for (const record of recordsToRelease) {
+            const who = String(record.name || '').trim() || `#${record.employeeNumber}`;
             logAudit(
               req.user,
-              'CREATE',
+              'Created released payroll',
               'payroll_released',
               record.id,
-              record.employeeNumber
+              record.employeeNumber,
+              {
+                operation: 'create',
+                description:
+                  `Released ${who}'s payroll for ${formatPayPeriod(auditYmd(record.startDate), auditYmd(record.endDate))} ` +
+                  '— payslip sent to the employee',
+                period_start: auditYmd(record.startDate),
+                period_end: auditYmd(record.endDate),
+                changes: [],
+              },
             );
           }
 
@@ -422,8 +452,9 @@ router.get('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) 
 
 
 // DELETE released payroll record (if needed for admin purposes)
-router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) => {
+router.delete('/released-payroll/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('payroll_released', id);
   const query = 'DELETE FROM payroll_released WHERE id = ?';
 
 
@@ -442,7 +473,8 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, re
 
 
     // Audit log: deleting released payroll record
-    logAudit(req.user, 'delete', 'payroll_released', id);
+    logAudit(req.user, 'delete', 'payroll_released', id, before?.employeeNumber || null,
+      auditDiff('delete', before, null));
 
     notifyPayrollChanged('deleted', { module: 'payroll-released', id });
 
@@ -452,14 +484,47 @@ router.delete('/released-payroll/:id', authenticateToken, requireAdmin, (req, re
 });
 
 
-// POST - Log payslip print (download)
+// POST - Log a payslip opened on screen (General Payslip: picking a month).
+// Employees can only log their own payslip; worded here from the verified token.
+router.post('/log-view', authenticateToken, (req, res) => {
+  const { employeeNumber, periodLabel, periodStart, periodEnd, monthsShown } = req.body || {};
+  const actor = String(req.user?.employeeNumber || '').trim();
+  const target = isAdminRole(req.user?.role) ? String(employeeNumber || actor).trim() : actor;
+  if (!actor || !target) {
+    return res.status(400).json({ error: 'Missing employeeNumber' });
+  }
+  const isOwn = target === actor;
+  const clip = (v, n) => (v == null || v === '' ? null : String(v).slice(0, n));
+  try {
+    logAudit(req.user, isOwn ? 'Viewed own Payslip' : `Viewed Payslip of #${target}`, 'Payslip', null, target, {
+      audit_event: 'view',
+      access: 'On screen',
+      own_record: isOwn,
+      month_label: clip(periodLabel, 40),
+      period_start: clip(periodStart, 10),
+      period_end: clip(periodEnd, 10),
+      months_shown: clip(monthsShown, 120),
+    });
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Audit log error:', e);
+    res.status(500).json({ error: 'Failed to log audit' });
+  }
+});
+
+// POST - Log payslip download (the page saves the payslip as a PDF)
 router.post('/log-print', authenticateToken, (req, res) => {
   const { employeeNumber } = req.body;
   if (!employeeNumber) {
     return res.status(400).json({ error: 'Missing employeeNumber' });
   }
   try {
-    logAudit(req.user, 'Print Payslip', 'payslip_print', null, employeeNumber);
+    logAudit(req.user, 'Downloaded Payslip', 'Payslip', null, employeeNumber, {
+      audit_event: 'output',
+      output_kind: 'download',
+      item: 'Payslip',
+      file_format: 'PDF',
+    });
     res.json({ success: true });
   } catch (e) {
     console.error('Audit log error:', e);

@@ -51,7 +51,7 @@ const minutesLabel = (mins) => {
   return `${h12}:${String(m).padStart(2, "0")} ${ap}`;
 };
 
-export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = false, children, footer }) => (
+export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = false, width = 480, children, footer }) => (
   <Dialog
     open={open}
     onClose={() => !busy && onClose()}
@@ -59,7 +59,7 @@ export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = f
     PaperProps={{
       sx: {
         width: "100%",
-        maxWidth: wide ? 920 : 480,
+        maxWidth: wide ? 920 : width,
         borderRadius: "22px",
         overflow: "hidden",
         boxShadow: "0 30px 70px -25px rgba(90,15,30,.45)",
@@ -267,7 +267,7 @@ export const NoteToggle = ({ value, onChange, disabled }) => {
   );
 };
 
-export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I checked the amount and balances above." }) => (
+export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I have reviewed the amounts and balances above and accept responsibility for this deduction. It will be recorded in the audit trail under my name." }) => (
   <>
     {warning && (
       <Box sx={{ bgcolor: D.badBg, borderRadius: "12px", px: 1.75, py: 1.5, fontSize: "0.78rem", fontFamily: D.font, color: D.ink, lineHeight: 1.5 }}>{warning}</Box>

@@ -4,6 +4,7 @@ const multer = require("multer");
 const router = express.Router();
 const socketService = require("../socket/socketService");
 const authenticateToken = require("./authMiddleware");
+const { requireEmployeeAccess, requireRowOwner, scopeListResponse } = require("../utils/employeeAccess");
 const {
   fetchDashboardRow,
   logDashboardCreate,
@@ -15,7 +16,7 @@ router.use(authenticateToken);
 
 
 
-router.get("/work-experience-table", (req, res) => {
+router.get("/work-experience-table", scopeListResponse('person_id'), (req, res) => {
   const query = "SELECT * FROM work_experience_table";
   db.query(query, (err, result) => {
     if (err) return res.status(500).send(err);
@@ -24,7 +25,7 @@ router.get("/work-experience-table", (req, res) => {
 });
 
 // GET work experience by person_id
-router.get('/work-experience-by-person/:person_id', (req, res) => {
+router.get('/work-experience-by-person/:person_id', requireEmployeeAccess((req) => req.params.person_id), (req, res) => {
   const { person_id } = req.params;
   const sql = `SELECT * FROM work_experience_table WHERE person_id = ?`;
   db.query(sql, [person_id], (err, results) => {
@@ -37,7 +38,7 @@ router.get('/work-experience-by-person/:person_id', (req, res) => {
   });
 });
 
-router.post("/work-experience-table", (req, res) => {
+router.post("/work-experience-table", requireEmployeeAccess((req) => req.body.person_id, { write: true }), (req, res) => {
   const { person_id, workDateFrom, workDateTo, workPositionTitle, workCompany, workMonthlySalary, SalaryJobOrPayGrade, StatusOfAppointment, isGovtService } = req.body;
 
   const query = "INSERT INTO work_experience_table (person_id, workDateFrom, workDateTo, workPositionTitle, workCompany, workMonthlySalary, SalaryJobOrPayGrade, StatusOfAppointment, isGovtService) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -56,7 +57,7 @@ router.post("/work-experience-table", (req, res) => {
   });
 });
 
-router.put("/work-experience-table/:id", (req, res) => {
+router.put("/work-experience-table/:id", requireRowOwner('work_experience_table'), (req, res) => {
   const { person_id, workDateFrom, workDateTo, workPositionTitle, workCompany, workMonthlySalary, SalaryJobOrPayGrade, StatusOfAppointment, isGovtService } = req.body;
   const { id } = req.params;
 
@@ -81,7 +82,7 @@ router.put("/work-experience-table/:id", (req, res) => {
   });
 });
 
-router.delete("/work-experience-table/:id", (req, res) => {
+router.delete("/work-experience-table/:id", requireRowOwner('work_experience_table'), (req, res) => {
   const { id } = req.params;
 
   const query = "DELETE FROM work_experience_table WHERE id = ?";

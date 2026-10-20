@@ -139,7 +139,6 @@ import LeaveCommutation from "./components/LEAVE/LeaveCommutation";
 import ServiceCredits from "./components/LEAVE/ServiceCredits";
 import LeaveRequestSupervisor from "./components/LEAVE/LeaveRequestSupervisor";
 import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
-import DailyTimeRecordSupervisor from "./components/ATTENDANCE/DailyTimeRecordSupervisor";
 
 import UsersList from "./components/UsersList";
 import PagesList from "./components/PagesList";
@@ -158,6 +157,7 @@ import EarningsManagement from "./components/LEAVE/EarningsManagement";
 import RecordsPanel from "./components/LEAVE/RecordsPanel";
 import OfficialTimeFormSupervisor from "./components/ATTENDANCE/OfficialTimeFormSupervisor";
 import { adminPage, allUserPage, superTechPage, technicalPage, ADMIN_ROUTE_ROLES } from "./utils/gatedRoutes";
+import { recordServerLogout } from "./utils/auth";
 
 
 function applySystemCSSVariables(s) {
@@ -365,8 +365,14 @@ function App() {
         defaultProps: { autoHideDuration: 4000, disableWindowBlurListener: true },
         styleOverrides: {
           root: () => {
-            const bg = systemSettings.primaryColor || "#6d2323";
-            const fg = systemSettings.textColor || "#ffffff";
+            // Light toast: white card, dark text, a thick accent bar + icon colored
+            // by severity so it stands out from the (white) module behind it
+            const bg = systemSettings.textColor || "#ffffff";
+            const fg = systemSettings.primaryColor || "#6d2323";
+            const accent = (color) => ({
+              borderLeftColor: `${color} !important`,
+              "& .MuiAlert-icon": { color: `${color} !important` },
+            });
             return {
               zIndex: 9999,
               // Small corner toast: bottom-right, just above the fixed footer.
@@ -382,28 +388,34 @@ function App() {
                 width: "auto",
                 maxWidth: 360,
                 alignItems: "center",
-                padding: "2px 12px",
+                padding: "4px 14px 4px 12px",
                 borderRadius: 8,
-                border: "none",
+                border: "1px solid rgba(0,0,0,0.12)",
+                borderLeft: `5px solid ${fg}`,
                 backgroundColor: bg,
-                color: fg,
-                boxShadow: "0 6px 20px rgba(0,0,0,0.18)",
+                color: "#1a1a1a",
+                boxShadow:
+                  "0 12px 32px rgba(0,0,0,0.28), 0 3px 8px rgba(0,0,0,0.16)",
                 fontFamily: "Poppins, sans-serif",
-                fontSize: "12px",
+                fontSize: "12.5px",
                 fontWeight: 500,
                 lineHeight: 1.45,
+                "&.MuiAlert-colorWarning": accent("#d97706"),
+                "&.MuiAlert-colorError": accent("#c62828"),
+                "&.MuiAlert-colorSuccess": accent("#2e7d32"),
+                "&.MuiAlert-colorInfo": accent("#1565c0"),
               },
               "& .MuiAlert-icon": {
                 padding: 0,
                 marginRight: 10,
                 color: `${fg} !important`,
                 opacity: 1,
-                "& .MuiSvgIcon-root": { fontSize: 16 },
+                "& .MuiSvgIcon-root": { fontSize: 20 },
               },
               "& .MuiAlert-message": {
                 padding: "6px 0",
                 fontWeight: 500,
-                color: fg,
+                color: "#1a1a1a",
               },
               // Toasts auto-dismiss; no close button or countdown chips.
               "& .MuiAlert-action": { display: "none" },
@@ -623,6 +635,7 @@ function App() {
   };
 
   const handleLogout = () => {
+    recordServerLogout("manual");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
     setIdleWarning(false);
@@ -633,6 +646,7 @@ function App() {
 
   const handleAutoLogout = () => {
     setIdleWarning(false);
+    recordServerLogout("idle-timeout");
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
     clearTimers();
@@ -1768,7 +1782,13 @@ function App() {
                 <ProtectedRoute
                   allowedRoles={["administrator", "superadmin", "technical", "staff"]}
                 >
-                  <DailyTimeRecordSupervisor />
+                  {/* Same page as Daily Time Record, scoped to the supervisor's departments */}
+                  <DailyTimeRecordFaculty
+                    variant="supervisor"
+                    pageAccessIdentifier="daily-time-record-supervisor"
+                    accessDeniedMessage="You do not have permission to access Supervisor Daily Time Record. You must be assigned as a supervisor in Supervisor Assignment."
+                    accessDeniedReturnPath="/home"
+                  />
                 </ProtectedRoute>
               }
             />

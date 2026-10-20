@@ -55,6 +55,8 @@ import {
   ErrorOutline as ErrorOutlineIcon,
   Warning as WarningIcon,
   AccountBalance as GsisSectionIcon,
+  Lock as LockIcon,
+  InfoOutlined as InfoIcon,
 } from '@mui/icons-material';
 
 import ReorderIcon from '@mui/icons-material/Reorder';
@@ -532,6 +534,190 @@ const ConfirmModal = ({
   </Modal>
 );
 
+// ─── Remittance saved — which payroll periods the edit reached ───────────────
+const PeriodRow = ({ icon: Icon, children, muted = false }) => (
+  <Box
+    sx={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: 1,
+      px: 1.5,
+      py: 1,
+      borderRadius: 2,
+      bgcolor: muted ? '#fafafa' : T.accentFaint,
+      border: `1px solid ${muted ? T.divider : T.accentBorder}`,
+    }}
+  >
+    <Icon sx={{ fontSize: 14, color: muted ? T.faint : T.accent, flexShrink: 0 }} />
+    <Typography
+      sx={{
+        fontSize: '0.8rem',
+        fontWeight: muted ? 500 : 600,
+        color: muted ? T.muted : T.text,
+      }}
+    >
+      {children}
+    </Typography>
+  </Box>
+);
+
+const SavedSectionLabel = ({ children }) => (
+  <Typography
+    sx={{
+      fontSize: '0.66rem',
+      fontWeight: 700,
+      letterSpacing: '0.09em',
+      textTransform: 'uppercase',
+      color: alpha(T.accent, 0.55),
+      mb: 0.75,
+    }}
+  >
+    {children}
+  </Typography>
+);
+
+const RemittanceSavedModal = ({ open, onClose, appliedPeriods = [], processedPeriod }) => (
+  <Modal
+    open={open}
+    onClose={onClose}
+    sx={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      p: 2,
+      zIndex: 1400,
+    }}
+  >
+    <Fade in={open}>
+      <Box
+        sx={{
+          width: '100%',
+          maxWidth: 420,
+          borderRadius: 3,
+          overflow: 'hidden',
+          boxShadow: '0 24px 64px rgba(0,0,0,0.22)',
+          bgcolor: T.surface,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <Box
+          sx={{
+            px: 3.5,
+            py: 2.5,
+            background: T.headerGrad,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          <Box
+            sx={{
+              position: 'absolute',
+              top: -40,
+              right: -30,
+              width: 140,
+              height: 140,
+              borderRadius: '50%',
+              bgcolor: 'rgba(255,255,255,0.04)',
+            }}
+          />
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, position: 'relative', zIndex: 1 }}>
+            <Box
+              sx={{
+                width: 36,
+                height: 36,
+                borderRadius: 2,
+                bgcolor: 'rgba(255,255,255,0.15)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <SaveIcon sx={{ fontSize: 17, color: '#fff' }} />
+            </Box>
+            <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.93rem' }}>
+              Remittance Saved
+            </Typography>
+          </Box>
+          <IconButton
+            onClick={onClose}
+            size="small"
+            sx={{
+              color: 'rgba(255,255,255,0.75)',
+              position: 'relative',
+              zIndex: 1,
+              '&:hover': { bgcolor: 'rgba(255,255,255,0.12)' },
+            }}
+          >
+            <Close sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Box>
+
+        <Box sx={{ px: 3.5, py: 3, display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+          <Box>
+            <SavedSectionLabel>Updated payroll</SavedSectionLabel>
+            {appliedPeriods.length ? (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                {appliedPeriods.map((p) => (
+                  <PeriodRow key={`${p.startDate}-${p.endDate}`} icon={FactCheckIcon}>
+                    {formatPeriod(p.startDate, p.endDate)}
+                  </PeriodRow>
+                ))}
+              </Box>
+            ) : (
+              <Typography sx={{ fontSize: '0.82rem', color: T.text, lineHeight: 1.6 }}>
+                No unprocessed payroll yet. The new amounts will apply starting
+                with the next payroll period.
+              </Typography>
+            )}
+          </Box>
+
+          {processedPeriod && (
+            <Box>
+              <SavedSectionLabel>Not changed · already processed</SavedSectionLabel>
+              <PeriodRow icon={LockIcon} muted>
+                {formatPeriod(processedPeriod.startDate, processedPeriod.endDate)}
+              </PeriodRow>
+              <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.75 }}>
+                Processed payroll keeps its original amounts.
+              </Typography>
+            </Box>
+          )}
+        </Box>
+
+        <Box
+          sx={{
+            px: 3.5,
+            py: 2,
+            borderTop: `1px solid ${T.divider}`,
+            bgcolor: '#f9f9f9',
+            display: 'flex',
+            justifyContent: 'flex-end',
+          }}
+        >
+          <AccentButton
+            onClick={onClose}
+            variant="contained"
+            sx={{
+              fontSize: '0.8rem',
+              bgcolor: T.accent,
+              color: '#fff',
+              boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
+              '&:hover': { bgcolor: T.accentDark },
+            }}
+          >
+            Got it
+          </AccentButton>
+        </Box>
+      </Box>
+    </Fade>
+  </Modal>
+);
+
 // ─── Error / Info Modal ────────────────────────────────────────────────────────
 const ErrorModal = ({
   open,
@@ -791,6 +977,71 @@ const FormSectionLabel = ({ icon: Icon, children }) => (
         color: alpha(T.accent, 0.45),
       }}
     >
+      {children}
+    </Typography>
+  </Box>
+);
+
+// ─── Processed-payroll lock ────────────────────────────────────────────────────
+// The API sends lockedFrom / lockedUntil while the employee's payroll for the
+// current period is already Processed; edits reopen after lockedUntil.
+const isRemittanceLocked = (r) => !!r?.lockedUntil;
+
+/** '2026-09-16', '2026-09-30' → 'Sep 16, 2026 – Sep 30, 2026' */
+const formatPeriod = (start, end) => {
+  const fmt = (s) => {
+    const [y, m, d] = String(s || '').slice(0, 10).split('-').map(Number);
+    if (!y || !m || !d) return s || '—';
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  };
+  return `${fmt(start)} – ${fmt(end)}`;
+};
+
+const LockedBadge = ({ remittance }) =>
+  isRemittanceLocked(remittance) ? (
+    <Tooltip
+      title={`Payroll for ${remittance.lockedFrom} to ${remittance.lockedUntil} is already processed. Editable again after ${remittance.lockedUntil}.`}
+      arrow
+    >
+      <Chip
+        icon={<LockIcon sx={{ fontSize: '11px !important' }} />}
+        label={`Locked until ${remittance.lockedUntil}`}
+        size="small"
+        sx={{
+          height: 18,
+          fontSize: '0.62rem',
+          fontWeight: 600,
+          bgcolor: alpha(T.accent, 0.08),
+          color: T.accentMid,
+          border: `1px solid ${T.accentBorder}`,
+          '& .MuiChip-icon': { color: T.accentMid },
+        }}
+      />
+    </Tooltip>
+  ) : null;
+
+/** Notice panel in the page's own style (accent-tinted, like the info panels). */
+const ThemedNotice = ({ icon: Icon, children }) => (
+  <Box
+    sx={{
+      display: 'flex',
+      alignItems: 'flex-start',
+      gap: 1.5,
+      px: 2,
+      py: 1.5,
+      mb: 2.5,
+      borderRadius: 2,
+      bgcolor: T.accentFaint,
+      border: `1px solid ${T.accentBorder}`,
+      borderLeft: `3px solid ${T.accent}`,
+    }}
+  >
+    <Icon sx={{ fontSize: 17, color: T.accent, mt: 0.2, flexShrink: 0 }} />
+    <Typography sx={{ fontSize: '0.8rem', color: T.text, lineHeight: 1.6 }}>
       {children}
     </Typography>
   </Box>
@@ -1199,6 +1450,12 @@ const EmployeeRemittance = () => {
     onConfirm: () => {},
   });
 
+  const [savedResult, setSavedResult] = useState({
+    open: false,
+    appliedPeriods: [],
+    processedPeriod: null,
+  });
+
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
 
@@ -1590,7 +1847,7 @@ const EmployeeRemittance = () => {
         }
       });
 
-      await axios.put(
+      const res = await axios.put(
         `${API_BASE_URL}/Remittance/employee-remittance/${editRemittance.id}`,
         updateData,
         getAuthHeaders(),
@@ -1600,9 +1857,21 @@ const EmployeeRemittance = () => {
       setSelectedEditEmployee(null);
       setIsEditing(false);
       fetchRemittances();
-      setSuccessAction('edit');
-      setSuccessOpen(true);
-      setTimeout(() => setSuccessOpen(false), 2000);
+
+      // When the employee has processed payroll, say plainly which periods
+      // picked up the change — processed ones keep their original amounts.
+      const impact = res.data?.impact;
+      if (impact?.lastProcessed) {
+        setSavedResult({
+          open: true,
+          appliedPeriods: impact.unprocessedPeriods || [],
+          processedPeriod: impact.lastProcessed,
+        });
+      } else {
+        setSuccessAction('edit');
+        setSuccessOpen(true);
+        setTimeout(() => setSuccessOpen(false), 2000);
+      }
     } catch (err) {
       console.error('Error updating data:', err);
       if (err.response?.data?.message) {
@@ -1941,6 +2210,12 @@ const EmployeeRemittance = () => {
           icon={errorModal.icon}
           iconColor={errorModal.iconColor}
           iconBg={errorModal.iconBg}
+        />
+        <RemittanceSavedModal
+          open={savedResult.open}
+          onClose={() => setSavedResult((p) => ({ ...p, open: false }))}
+          appliedPeriods={savedResult.appliedPeriods}
+          processedPeriod={savedResult.processedPeriod}
         />
         <ConfirmModal
           open={confirmModal.open}
@@ -2612,6 +2887,7 @@ const EmployeeRemittance = () => {
                               label={empCatMap[remittance.employeeNumber?.toString()]?.label}
                               colorHex={empCatMap[remittance.employeeNumber?.toString()]?.colorHex}
                             />
+                            <LockedBadge remittance={remittance} />
                           </Box>
                           <Typography
                             sx={{
@@ -2727,6 +3003,7 @@ const EmployeeRemittance = () => {
                               label={empCatMap[remittance.employeeNumber?.toString()]?.label}
                               colorHex={empCatMap[remittance.employeeNumber?.toString()]?.colorHex}
                             />
+                            <LockedBadge remittance={remittance} />
                           </Box>
                         </Box>
                         <Box
@@ -2886,6 +3163,20 @@ const EmployeeRemittance = () => {
                               employeeNames[editRemittance.employeeNumber] ||
                               '—'}
                           </Typography>
+                          {isRemittanceLocked(editRemittance) && (
+                            <Chip
+                              icon={<LockIcon sx={{ fontSize: '10px !important', color: '#fff !important' }} />}
+                              label="Locked — payroll processed"
+                              size="small"
+                              sx={{
+                                height: 16,
+                                fontSize: '0.62rem',
+                                bgcolor: 'rgba(255,255,255,0.18)',
+                                color: '#fff',
+                                fontWeight: 600,
+                              }}
+                            />
+                          )}
                           {!isEditing && (
                             <Chip
                               label="View mode"
@@ -2943,6 +3234,35 @@ const EmployeeRemittance = () => {
                       },
                     }}
                   >
+                    {isRemittanceLocked(editRemittance) && (
+                      <ThemedNotice icon={LockIcon}>
+                        The payroll for{' '}
+                        <strong>
+                          {editRemittance.lockedFrom} to {editRemittance.lockedUntil}
+                        </strong>{' '}
+                        is already processed, so this remittance can't be edited or
+                        deleted. It can be edited again after{' '}
+                        <strong>{editRemittance.lockedUntil}</strong> for the next
+                        payroll period.
+                      </ThemedNotice>
+                    )}
+
+                    {!isRemittanceLocked(editRemittance) &&
+                      editRemittance.lastProcessedUntil && (
+                        <ThemedNotice icon={InfoIcon}>
+                          The payroll for{' '}
+                          <strong>
+                            {formatPeriod(
+                              editRemittance.lastProcessedFrom,
+                              editRemittance.lastProcessedUntil,
+                            )}
+                          </strong>{' '}
+                          is already processed and will keep its original amounts.
+                          Changes here apply only to unprocessed and future payroll
+                          periods.
+                        </ThemedNotice>
+                      )}
+
                     {/* ── Employee section — always read-only ── */}
                     <FormSectionLabel icon={PersonIcon}>
                       Employee Information
@@ -3169,6 +3489,7 @@ const EmployeeRemittance = () => {
                       <>
                         <AccentButton
                           onClick={() => handleDelete(editRemittance.id)}
+                          disabled={isRemittanceLocked(editRemittance)}
                           variant="outlined"
                           startIcon={
                             <DeleteIcon sx={{ fontSize: '14px !important' }} />
@@ -3188,9 +3509,14 @@ const EmployeeRemittance = () => {
                         </AccentButton>
                         <AccentButton
                           onClick={handleStartEdit}
+                          disabled={isRemittanceLocked(editRemittance)}
                           variant="contained"
                           startIcon={
-                            <EditIcon sx={{ fontSize: '14px !important' }} />
+                            isRemittanceLocked(editRemittance) ? (
+                              <LockIcon sx={{ fontSize: '14px !important' }} />
+                            ) : (
+                              <EditIcon sx={{ fontSize: '14px !important' }} />
+                            )
                           }
                           sx={{
                             fontSize: '0.8rem',
@@ -3198,9 +3524,12 @@ const EmployeeRemittance = () => {
                             color: '#fff',
                             boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
                             '&:hover': { bgcolor: T.accentDark },
+                            '&.Mui-disabled': { bgcolor: '#ddd', boxShadow: 'none' },
                           }}
                         >
-                          Edit Record
+                          {isRemittanceLocked(editRemittance)
+                            ? `Locked until ${editRemittance.lockedUntil}`
+                            : 'Edit Record'}
                         </AccentButton>
                       </>
                     ) : (

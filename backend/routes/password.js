@@ -3,10 +3,66 @@ const router = express.Router();
 const db = require('../db');
 const bcrypt = require('bcryptjs');
 const transporter = require('../config/email');
-const { authenticateToken } = require('../middleware/auth');
-const { verificationCodes, generateVerificationCode } = require('../utils/verificationCodes');
+const { authenticateToken, logAudit, employeeNumbersMatch } = require('../middleware/auth');
+const { noteAudited } = require('../utils/auditRequestContext');
+const {
+  verificationCodes,
+  generateVerificationCode,
+  generateStepToken,
+  safeEqual,
+} = require('../utils/verificationCodes');
+const { revokeAllSessions } = require('../utils/sessions');
+const { limitByIp } = require('../utils/rateLimiter');
+
+const FIFTEEN_MIN = 15 * 60 * 1000;
+// Wrong codes allowed per requested code before it is thrown away
+const MAX_CODE_ATTEMPTS = 5;
+
+/**
+ * Check a stored code record. Returns null when the code is right, else the
+ * error message. Too many wrong tries delete the record (a new code is needed).
+ */
+const checkStoredCode = (key, storedData, code) => {
+  if (!storedData) return 'No verification code found. Please request a new one.';
+  if (Date.now() > storedData.expires) {
+    verificationCodes.delete(key);
+    return 'Verification code has expired. Please request a new one.';
+  }
+  if (!safeEqual(String(code || '').trim(), storedData.code)) {
+    storedData.attempts = (storedData.attempts || 0) + 1;
+    if (storedData.attempts >= MAX_CODE_ATTEMPTS) {
+      verificationCodes.delete(key);
+      return 'Too many wrong codes. Please request a new one.';
+    }
+    return 'Invalid verification code';
+  }
+  return null;
+};
+
+/**
+ * The caller may only start or finish a password change for their own account.
+ * (Each query also matches the email, so it can only hit the caller's own row.)
+ */
+const isOwnAccount = (req, employeeNumber) => employeeNumbersMatch(req.user?.employeeNumber, employeeNumber);
 
 const RECAPTCHA_SECRET_KEY = '6LczLdwrAAAAAOJjTxN85KXGfCSZfM68l4YOYMr9';
+
+// ── Audit Logs ───────────────────────────────────────────────────────────────
+// Account security gets plain entries ("Changed password", "Changed email", …)
+// instead of the generic request capture ("Created Verify Current Password"),
+// and the in-between steps (sending / checking a code) are not logged on their
+// own. Passwords and codes are never stored.
+const ACCOUNT_MODULE = 'Account Settings';
+const AUTH_MODULE = 'Authentication';
+const securityAudit = (actor, action, module, details = {}) => {
+  try {
+    const target = typeof actor === 'object' ? actor?.employeeNumber : actor;
+    logAudit(actor, action, module, null, target || null, { audit_event: 'security', ...details });
+  } catch (e) {
+    console.error('Audit log error:', e);
+  }
+};
+const MASKED = '••••••';
 
 // Update email
 router.post('/update-email', authenticateToken, (req, res) => {
@@ -18,6 +74,8 @@ router.post('/update-email', authenticateToken, (req, res) => {
   if (!employeeNumber)
     return res.status(400).json({ error: 'employeeNumber missing in JWT' });
 
+  db.query('SELECT email FROM users WHERE id = ? LIMIT 1', [userId], (oldErr, oldRows) => {
+  const oldEmail = !oldErr && oldRows?.[0] ? oldRows[0].email || null : null;
   db.query('UPDATE users SET email = ? WHERE id = ?', [email, userId], (err, userResult) => {
     if (err)
       return res.status(500).json({ error: 'Failed to update users table.' });
@@ -37,14 +95,23 @@ router.post('/update-email', authenticateToken, (req, res) => {
             error: 'User not found in person_table. Check employeeNumber.',
           });
 
+        securityAudit(req.user, 'Changed email', ACCOUNT_MODULE, {
+          operation: 'update',
+          changes: [{ field: 'email', label: 'Email', old: oldEmail, new: email }],
+        });
         res.json({ message: 'Email updated in both users and person_table.' });
       }
     );
   });
+  });
 });
 
 // Forgot password
-router.post('/forgot-password', async (req, res) => {
+// Same answer whether or not the email has an account, so the form cannot be
+// used to find out which emails are registered (the audit log keeps the truth)
+const FORGOT_SENT_MESSAGE = 'If an account uses this email, a verification code has been sent to it.';
+
+router.post('/forgot-password', limitByIp('forgot-password', 5, FIFTEEN_MIN), async (req, res) => {
   const { email, recaptchaToken } = req.body;
 
   if (!email) return res.status(400).json({ error: 'Email is required' });
@@ -73,7 +140,7 @@ router.post('/forgot-password', async (req, res) => {
       }
 
       if (results.length === 0) {
-        return res.status(404).json({ error: 'No account found with this email address' });
+        return res.json({ message: FORGOT_SENT_MESSAGE });
       }
 
       const user = results[0];
@@ -83,6 +150,10 @@ router.post('/forgot-password', async (req, res) => {
         code: verificationCode,
         expires: Date.now() + 15 * 60 * 1000,
         userId: user.id,
+        attempts: 0,
+        resetToken: null, // set once the code is verified; required to reset
+        // For the Audit Logs of the next steps (they run before login)
+        employeeNumber: user.employeeNumber || null,
       });
 
       const mailOptions = {
@@ -106,7 +177,8 @@ router.post('/forgot-password', async (req, res) => {
       };
 
       await transporter.sendMail(mailOptions);
-      res.json({ message: 'Verification code sent to your email' });
+      securityAudit(user.employeeNumber, 'Password reset code requested', AUTH_MODULE, { email });
+      res.json({ message: FORGOT_SENT_MESSAGE });
     });
   } catch (error) {
     console.error('Error sending email:', error);
@@ -115,7 +187,7 @@ router.post('/forgot-password', async (req, res) => {
 });
 
 // Verify reset code
-router.post('/verify-reset-code', (req, res) => {
+router.post('/verify-reset-code', limitByIp('verify-reset-code', 10, FIFTEEN_MIN), (req, res) => {
   const { email, code } = req.body;
 
   if (!email || !code) {
@@ -123,32 +195,29 @@ router.post('/verify-reset-code', (req, res) => {
   }
 
   const storedData = verificationCodes.get(email);
-
-  if (!storedData) {
-    return res.status(400).json({ error: 'No verification code found. Please request a new one.' });
+  const codeError = checkStoredCode(email, storedData, code);
+  if (codeError) {
+    if (storedData?.employeeNumber) {
+      securityAudit(storedData.employeeNumber, 'Password reset failed: wrong verification code', AUTH_MODULE, {
+        outcome: 'failed',
+      });
+    }
+    return res.status(400).json({ error: codeError });
   }
 
-  if (Date.now() > storedData.expires) {
-    verificationCodes.delete(email);
-    return res.status(400).json({
-      error: 'Verification code has expired. Please request a new one.',
-    });
-  }
-
-  if (storedData.code !== code) {
-    return res.status(400).json({ error: 'Invalid verification code' });
-  }
-
+  // One-time token the reset step must present — proof this code was verified
+  storedData.resetToken = generateStepToken();
+  noteAudited(); // a correct code is a step, not an action — "reset completed" is logged
   res.json({
     message: 'Code verified successfully',
-    userId: storedData.userId,
     verified: true,
+    resetToken: storedData.resetToken,
   });
 });
 
 // Reset password
 router.post('/reset-password', async (req, res) => {
-  const { email, newPassword, confirmPassword } = req.body;
+  const { email, resetToken, newPassword, confirmPassword } = req.body;
 
   if (!email || !newPassword || !confirmPassword) {
     return res.status(400).json({ error: 'All fields are required' });
@@ -158,16 +227,32 @@ router.post('/reset-password', async (req, res) => {
     return res.status(400).json({ error: 'Passwords do not match' });
   }
 
+  if (String(newPassword).length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters' });
+  }
+
   const storedData = verificationCodes.get(email);
 
-  if (!storedData) {
+  // Only after /verify-reset-code accepted the emailed code
+  if (
+    !storedData ||
+    Date.now() > storedData.expires ||
+    !storedData.resetToken ||
+    !safeEqual(resetToken, storedData.resetToken)
+  ) {
+    if (storedData?.employeeNumber) {
+      securityAudit(storedData.employeeNumber, 'Password reset refused: code not verified', AUTH_MODULE, {
+        outcome: 'failed',
+      });
+    }
     return res.status(400).json({ error: 'Invalid or expired session. Please start over.' });
   }
 
   try {
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    const query = 'UPDATE users SET password = ? WHERE email = ?';
-    db.query(query, [hashedPassword, email], (err, result) => {
+    // The account the code was sent for — not every account sharing the email
+    const query = 'UPDATE users SET password = ?, failed_login_count = 0, locked_until = NULL WHERE id = ?';
+    db.query(query, [hashedPassword, storedData.userId], async (err, result) => {
       if (err) {
         console.error('Database error:', err);
         return res.status(500).json({ error: 'Failed to update password' });
@@ -178,6 +263,14 @@ router.post('/reset-password', async (req, res) => {
       }
 
       verificationCodes.delete(email);
+      if (storedData.employeeNumber) {
+        // Anyone signed in with the old password is signed out
+        await revokeAllSessions(storedData.employeeNumber);
+        securityAudit(storedData.employeeNumber, 'Password reset completed', AUTH_MODULE, {
+          operation: 'update',
+          changes: [{ field: 'password', label: 'Password', old: MASKED, new: `${MASKED} (reset)` }],
+        });
+      }
       res.json({ message: 'Password updated successfully' });
     });
   } catch (error) {
@@ -239,9 +332,13 @@ router.post('/verify-current-password', authenticateToken, async (req, res) => {
       const isMatch = await bcrypt.compare(currentPassword, user.password);
 
       if (!isMatch) {
+        securityAudit(req.user, 'Password change failed: wrong current password', ACCOUNT_MODULE, {
+          outcome: 'failed',
+        });
         return res.status(400).json({ error: 'Current password is incorrect' });
       }
 
+      noteAudited(); // first step of a password change — "Changed password" is logged at the end
       res.json({ message: 'Password verified', verified: true });
     });
   } catch (error) {
@@ -259,6 +356,14 @@ router.post('/send-password-change-code', authenticateToken, async (req, res) =>
       return res.status(400).json({
         error: 'Email and employee number are required',
       });
+    }
+
+    if (!isOwnAccount(req, employeeNumber)) {
+      securityAudit(req.user, 'Password change refused: not the signed-in account', ACCOUNT_MODULE, {
+        outcome: 'failed',
+        target_employee: String(employeeNumber),
+      });
+      return res.status(403).json({ error: 'You can only change your own password.' });
     }
 
     const query = `
@@ -286,11 +391,13 @@ router.post('/send-password-change-code', authenticateToken, async (req, res) =>
       }
 
       const user = result[0];
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      const code = generateVerificationCode();
 
       verificationCodes.set(`${email}:${employeeNumber}`, {
         code,
         expires: Date.now() + 10 * 60 * 1000,
+        attempts: 0,
+        changeToken: null, // set once the code is verified; required to finish
       });
 
       try {
@@ -314,6 +421,7 @@ router.post('/send-password-change-code', authenticateToken, async (req, res) =>
           `,
         });
 
+        noteAudited(); // step of a password change, not an action of its own
         res.json({ message: 'Verification code sent successfully' });
       } catch (emailErr) {
         console.error('Email send error:', emailErr);
@@ -327,7 +435,11 @@ router.post('/send-password-change-code', authenticateToken, async (req, res) =>
 });
 
 // Verify password change code
-router.post('/verify-password-change-code', async (req, res) => {
+router.post(
+  '/verify-password-change-code',
+  limitByIp('verify-password-change-code', 10, FIFTEEN_MIN),
+  authenticateToken,
+  async (req, res) => {
   try {
     const { email, employeeNumber, code } = req.body;
 
@@ -337,26 +449,23 @@ router.post('/verify-password-change-code', async (req, res) => {
       });
     }
 
-    const storedData = verificationCodes.get(`${email}:${employeeNumber}`);
+    if (!isOwnAccount(req, employeeNumber)) {
+      return res.status(403).json({ error: 'You can only change your own password.' });
+    }
 
-    if (!storedData) {
-      return res.status(400).json({
-        error: 'No verification code found. Please request a new one.',
+    const key = `${email}:${employeeNumber}`;
+    const storedData = verificationCodes.get(key);
+    const codeError = checkStoredCode(key, storedData, code);
+    if (codeError) {
+      securityAudit(String(employeeNumber), 'Password change failed: wrong verification code', ACCOUNT_MODULE, {
+        outcome: 'failed',
       });
+      return res.status(400).json({ error: codeError });
     }
 
-    if (Date.now() > storedData.expires) {
-      verificationCodes.delete(`${email}:${employeeNumber}`);
-      return res.status(400).json({
-        error: 'Verification code has expired. Please request a new one.',
-      });
-    }
-
-    if (storedData.code !== code) {
-      return res.status(400).json({ error: 'Invalid verification code' });
-    }
-
-    res.json({ verified: true, message: 'Code verified successfully' });
+    storedData.changeToken = generateStepToken();
+    noteAudited(); // step of a password change, not an action of its own
+    res.json({ verified: true, message: 'Code verified successfully', changeToken: storedData.changeToken });
   } catch (error) {
     console.error('Error verifying code:', error);
     res.status(500).json({ error: 'Verification failed' });
@@ -364,9 +473,9 @@ router.post('/verify-password-change-code', async (req, res) => {
 });
 
 // Complete password change
-router.post('/complete-password-change', async (req, res) => {
+router.post('/complete-password-change', authenticateToken, async (req, res) => {
   try {
-    const { email, employeeNumber, newPassword, confirmPassword } = req.body;
+    const { email, employeeNumber, changeToken, newPassword, confirmPassword } = req.body;
 
     if (!email || !employeeNumber || !newPassword || !confirmPassword) {
       return res.status(400).json({
@@ -382,14 +491,28 @@ router.post('/complete-password-change', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
+    if (!isOwnAccount(req, employeeNumber)) {
+      securityAudit(req.user, 'Password change refused: not the signed-in account', ACCOUNT_MODULE, {
+        outcome: 'failed',
+        target_employee: String(employeeNumber),
+      });
+      return res.status(403).json({ error: 'You can only change your own password.' });
+    }
+
+    // Only after /verify-password-change-code accepted the emailed code
     const storedData = verificationCodes.get(`${email}:${employeeNumber}`);
-    if (!storedData) {
+    if (
+      !storedData ||
+      Date.now() > storedData.expires ||
+      !storedData.changeToken ||
+      !safeEqual(changeToken, storedData.changeToken)
+    ) {
       return res.status(400).json({ error: 'Invalid or expired session. Please start over.' });
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     const query = 'UPDATE users SET password = ?, isDefaultPassword = 0 WHERE email = ? AND employeeNumber = ?';
-    db.query(query, [hashedPassword, email, employeeNumber], (err, result) => {
+    db.query(query, [hashedPassword, email, employeeNumber], async (err, result) => {
       if (err) {
         console.error('Database error:', err);
         return res.status(500).json({ error: 'Failed to update password' });
@@ -400,6 +523,13 @@ router.post('/complete-password-change', async (req, res) => {
       }
 
       verificationCodes.delete(`${email}:${employeeNumber}`);
+      // Other devices signed in with the old password are signed out; this one stays
+      const currentToken = String(req.headers.authorization || '').split(' ')[1] || null;
+      await revokeAllSessions(req.user.employeeNumber, { exceptToken: currentToken });
+      securityAudit(String(employeeNumber), 'Changed password', ACCOUNT_MODULE, {
+        operation: 'update',
+        changes: [{ field: 'password', label: 'Password', old: MASKED, new: `${MASKED} (changed)` }],
+      });
       res.json({ message: 'Password changed successfully' });
     });
   } catch (error) {

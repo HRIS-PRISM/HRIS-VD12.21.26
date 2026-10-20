@@ -10,6 +10,7 @@ const {
   requireSupervisorModuleAccess,
   ADMIN_ROLES,
 } = require('../middleware/auth');
+const { auditDiff } = require('../utils/auditChanges');
 const {
   empMatchSql: supervisorEmpMatchSql,
   bindEmpMatchParams,
@@ -314,7 +315,8 @@ router.post('/api/supervisor-assignment', authenticateToken, requireAdmin, async
         ]);
         const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
         const supDisplay   = formatUserDisplayName(canonicalSupervisor, supName);
-        logAudit({ employeeNumber: actorEmpNum }, `Assign Supervisor - ${assignedRole} for dept ${departmentCode}`, 'supervisor_assignment', insertedId, canonicalSupervisor);
+        logAudit({ employeeNumber: actorEmpNum }, `Assign Supervisor - ${assignedRole} for dept ${departmentCode}`, 'supervisor_assignment', insertedId, canonicalSupervisor,
+          auditDiff('create', null, { departmentCode, role: assignedRole, start, end }));
         await insertTransactionLog(
           String(canonicalSupervisor),
           `${actorDisplay} assigned ${supDisplay} as ${assignedRole} for department ${departmentCode}.`,
@@ -385,7 +387,13 @@ router.put('/api/supervisor-assignment/:id', authenticateToken, requireAdmin, as
             if (String(newEnd) !== String(current.end)) changeParts.push(`end to ${newEnd}`);
             const changeSummary = changeParts.length ? changeParts.join(', ') : 'no changes';
 
-            logAudit({ employeeNumber: actorEmpNum }, `Update Supervisor Assignment - ${changeSummary}`, 'supervisor_assignment', id, current.supervisorEmployeeNumber);
+            logAudit({ employeeNumber: actorEmpNum }, `Update Supervisor Assignment - ${changeSummary}`, 'supervisor_assignment', id, current.supervisorEmployeeNumber,
+              auditDiff('update', current, {
+                role: assignedRole,
+                start: newStart,
+                end: newEnd,
+                status: shouldReactivate ? 0 : current.status,
+              }));
             await insertTransactionLog(
               String(current.supervisorEmployeeNumber),
               `${actorDisplay} updated ${supDisplay}'s assignment (${changeSummary}) for department ${current.departmentCode}.`,
@@ -445,7 +453,8 @@ router.delete('/api/supervisor-assignment/:id', authenticateToken, requireAdmin,
         ]);
         const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
         const supDisplay   = formatUserDisplayName(current.supervisorEmployeeNumber, supName);
-        logAudit({ employeeNumber: actorEmpNum }, `Remove Supervisor - ${current.role} from dept ${current.departmentCode}`, 'supervisor_assignment', id, current.supervisorEmployeeNumber);
+        logAudit({ employeeNumber: actorEmpNum }, `Remove Supervisor - ${current.role} from dept ${current.departmentCode}`, 'supervisor_assignment', id, current.supervisorEmployeeNumber,
+          auditDiff('delete', current, null));
         await insertTransactionLog(
           String(current.supervisorEmployeeNumber),
           `${actorDisplay} removed ${supDisplay} as ${current.role} from department ${current.departmentCode}.`,
@@ -676,6 +685,17 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
               'leave_request',
               leaveRequestId,
               request.employeeNumber,
+              {
+                operation: 'update',
+                remarks: remarks || null,
+                changes: [{
+                  field: 'status',
+                  label: `${leaveDescRes} status`,
+                  date: request.leave_date ? String(request.leave_date).slice(0, 10) : null,
+                  old: 'Pending',
+                  new: Number(newStatus) === 1 ? 'Approved by Supervisor' : 'Denied',
+                }],
+              },
             );
             await insertTransactionLog(
               String(request.employeeNumber),
@@ -783,6 +803,17 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
                 'leave_request',
                 null,
                 actingSupervisor,
+                {
+                  operation: 'update',
+                  remarks: remarks || null,
+                  changes: pending.map((r) => ({
+                    field: 'status',
+                    label: `#${r.employeeNumber} · ${r.leave_description || r.leave_code} status`,
+                    date: r.leave_date ? String(r.leave_date).slice(0, 10) : null,
+                    old: 'Pending',
+                    new: actionLabel === 'approved' ? 'Approved by Supervisor' : 'Denied',
+                  })),
+                },
               );
               await Promise.all(
                 pending.map(async (r) => {
@@ -1028,6 +1059,62 @@ router.get('/api/supervisor-dtr/employees/me', authenticateToken, requireSupervi
   } catch (e) {
     console.error('[supervisor-dtr] employees/me resolve error:', e.message);
     return res.status(500).json({ error: 'Failed to fetch supervisor DTR employees' });
+  }
+});
+
+/**
+ * GET /api/supervisor-dtr/approved-leaves/me?startDate=&endDate=&departmentCode=
+ * HR-approved leave (status 2) of the employees in the supervisor's department(s),
+ * for the leave markers on Supervisor DTR. Supervisors are staff, so the admin-only
+ * GET /leaveRoute/leave_request refused them (logged as "Access denied").
+ * Same department scope as /api/supervisor-dtr/employees/me.
+ */
+router.get('/api/supervisor-dtr/approved-leaves/me', authenticateToken, requireSupervisorModuleAccess(DTR_SUPERVISOR_IDENTIFIER), async (req, res) => {
+  const { departmentCode, startDate, endDate } = req.query;
+  const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+
+  try {
+    const actorEmployeeNumber = await resolveActorEmployeeNumber(req);
+    if (!actorEmployeeNumber) return res.json([]);
+
+    const { departments } = await fetchSupervisorDepartments(actorEmployeeNumber, { includeExpired: true });
+    if (!departments.length) return res.json([]);
+
+    let codes = departments.map((d) => d.code);
+    if (departmentCode && codes.includes(departmentCode)) codes = [departmentCode];
+
+    const params = [...codes];
+    let dateSql = '';
+    if (ymd(startDate) && ymd(endDate)) {
+      dateSql = 'AND lr.leave_date BETWEEN ? AND ?';
+      params.push(ymd(startDate), ymd(endDate));
+    }
+
+    const sql = `
+      SELECT lr.*, lt.leave_description,
+        DATE_FORMAT(lr.leave_date, '%Y-%m-%d') AS leave_date,
+        DATE_FORMAT(lr.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+      FROM leave_request lr
+      LEFT JOIN leave_table lt ON lr.leave_code = lt.leave_code
+      WHERE lr.status = 2
+        AND lr.employeeNumber IN (
+          SELECT da.employeeNumber FROM department_assignment da
+          WHERE da.code IN (${codes.map(() => '?').join(',')})
+        )
+        ${dateSql}
+      ORDER BY lr.leave_date ASC
+    `;
+
+    db.query(sql, params, (err, rows) => {
+      if (err) {
+        console.error('[supervisor-dtr] approved-leaves/me error:', err.message);
+        return res.status(500).json({ error: 'Failed to fetch approved leaves' });
+      }
+      res.json(Array.isArray(rows) ? rows : []);
+    });
+  } catch (e) {
+    console.error('[supervisor-dtr] approved-leaves/me resolve error:', e.message);
+    return res.status(500).json({ error: 'Failed to fetch approved leaves' });
   }
 });
 

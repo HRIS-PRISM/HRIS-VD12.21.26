@@ -5,18 +5,22 @@
  *  - Photo box: "ID picture taken within the last 6 months 4.5 cm. X 3.5 cm (passport size) Computer generated or photocopied picture is not acceptable"
  *  - Signature box label: blank (no e-signature note)
  */
+import { logPrintAudit } from '../../../utils/auditOutput';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PrintIcon from '@mui/icons-material/Print';
 import { Container, Box, CircularProgress, Typography } from '@mui/material';
 import AccessDenied from '../../AccessDenied';
 import usePageAccess from '../../../hooks/usePageAccess';
+import useViewAudit from '../../../hooks/useViewAudit';
 import useActiveTemplate from '../../../hooks/useActiveTemplate';
 import TemplateInfoBanner from '../../TemplateInfoBanner';
 
 const PDS4_2017 = () => {
   const navigate = useNavigate();
   const { hasAccess, loading: accessLoading } = usePageAccess('pds4');
+  // Audit Logs: "Viewed own PDS Page 4 (2017 form)" once access is confirmed
+  useViewAudit({ module: 'Personal Data Sheet', item: 'PDS Page 4 (2017 form)', ready: !accessLoading && hasAccess !== false });
   const { template, loading: templateLoading, versionLabel, downloadTemplate } = useActiveTemplate();
 
   useEffect(() => {
@@ -274,7 +278,7 @@ const PDS4_2017 = () => {
         </div>
       </div>
 
-      <button onClick={() => window.print()} className="no-print"
+      <button onClick={() => { logPrintAudit({ module: 'Personal Data Sheet', item: 'PDS Page 4 (2017 form)' }); window.print(); }} className="no-print"
         style={{ position: 'fixed', bottom: '60px', right: '30px', backgroundColor: '#6D2323', color: '#FFFFFF', padding: '14px 20px', border: 'none', borderRadius: '50px', display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold', boxShadow: '0px 4px 15px rgba(0,0,0,0.3)', zIndex: 9999 }}>
         <PrintIcon style={{ fontSize: '24px' }} /> Save / Print
       </button>

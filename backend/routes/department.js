@@ -4,6 +4,7 @@ const db = require('../db');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
 const { getResolved } = require('../services/payrollTemplate/positionOverrides');
 const { notifyPayrollChanged } = require('../socket/socketService');
+const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
 // GET the department one employee is assigned to — the row the system uses
 // (latest), with the department's full name. For the Home / HomeAdmin header:
@@ -232,7 +233,8 @@ router.post('/api/department-table', (req, res) => {
     if (err) return res.status(500).send(err);
 
     try {
-      logAudit(req.user, 'Insert', 'department_table', result.insertId, null);
+      logAudit(req.user, 'Insert', 'department_table', result.insertId, null,
+        auditDiff('create', null, { code, description }));
     } catch (e) {
       console.error('Audit log error:', e);
     }
@@ -248,16 +250,18 @@ router.post('/api/department-table', (req, res) => {
 });
 
 // PUT: Update a department table
-router.put('/api/department-table/:id', (req, res) => {
+router.put('/api/department-table/:id', async (req, res) => {
   const { id } = req.params;
   const { code, description } = req.body;
+  const before = await fetchAuditRow('department_table', id);
 
   const sql = `UPDATE department_table SET code = ?, description = ? WHERE id = ?`;
   db.query(sql, [code, description, id], (err, result) => {
     if (err) return res.status(500).send(err);
 
     try {
-      logAudit(req.user, 'Update', 'department_table', id, null);
+      logAudit(req.user, 'Update', 'department_table', id, null,
+        auditDiff('update', before, { code, description }));
     } catch (e) {
       console.error('Audit log error:', e);
     }
@@ -269,13 +273,15 @@ router.put('/api/department-table/:id', (req, res) => {
 });
 
 // DELETE: Delete a department table
-router.delete('/api/department-table/:id', (req, res) => {
+router.delete('/api/department-table/:id', async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('department_table', id);
   db.query('DELETE FROM department_table WHERE id = ?', [id], (err, result) => {
     if (err) return res.status(500).send(err);
 
     try {
-      logAudit(req.user, 'Delete', 'department_table', id, null);
+      logAudit(req.user, 'Delete', 'department_table', id, null,
+        auditDiff('delete', before, null));
     } catch (e) {
       console.error('Audit log error:', e);
     }
@@ -437,9 +443,10 @@ router.post('/api/department-assignment', async (req, res) => {
     return res.status(400).json({ error: 'Choose a Department and/or a Budget Department.' });
   }
 
-  const finish = (updated, id, action, saved) => {
+  const finish = (updated, id, action, saved, before = null) => {
     try {
-      logAudit(req.user, action, 'department_assignment', id, employeeNumber);
+      logAudit(req.user, action, 'department_assignment', id, employeeNumber,
+        auditDiff(updated ? 'update' : 'create', before, saved));
     } catch (e) {
       console.error('Audit log error:', e);
     }
@@ -491,7 +498,7 @@ router.post('/api/department-assignment', async (req, res) => {
             }
             return res.status(500).send(updErr);
           }
-          finish(true, existingId, 'Update', saved);
+          finish(true, existingId, 'Update', saved, existing);
         });
         return;
       }
@@ -522,9 +529,11 @@ router.put('/api/department-assignment/:id', async (req, res) => {
   // employee must not already have an assignment (existing duplicates of the same
   // employee can still be edited — they are cleaned up from the duplicates warning).
   let verified;
+  let before = null;
   try {
-    const [current] = await db.promise().query('SELECT employeeNumber FROM department_assignment WHERE id = ?', [id]);
+    const [current] = await db.promise().query('SELECT * FROM department_assignment WHERE id = ?', [id]);
     if (!current.length) return res.status(404).json({ error: 'Department assignment not found' });
+    before = current[0];
     const sameEmployee =
       String(current[0].employeeNumber ?? '').trim() === String(req.body.employeeNumber ?? '').trim();
     verified = await verifyAssignmentEmployee(req.body.employeeNumber, { excludeId: sameEmployee ? null : id });
@@ -583,7 +592,8 @@ router.put('/api/department-assignment/:id', async (req, res) => {
     }
 
     try {
-      logAudit(req.user, 'Update', 'department_assignment', id, employeeNumber);
+      logAudit(req.user, 'Update', 'department_assignment', id, employeeNumber,
+        auditDiff('update', before, { code: deptCode, budgetCode, budgetType, name, employeeNumber }));
     } catch (e) {
       console.error('Audit log error:', e);
     }
@@ -602,8 +612,9 @@ router.put('/api/department-assignment/:id', async (req, res) => {
 });
 
 // DELETE: Delete a department assignment
-router.delete('/api/department-assignment/:id', (req, res) => {
+router.delete('/api/department-assignment/:id', async (req, res) => {
   const { id } = req.params;
+  const before = await fetchAuditRow('department_assignment', id);
   db.query(
     'DELETE FROM department_assignment WHERE id = ?',
     [id],
@@ -618,7 +629,8 @@ router.delete('/api/department-assignment/:id', (req, res) => {
       }
 
       try {
-        logAudit(req.user, 'Delete', 'department_assignment', id, null);
+        logAudit(req.user, 'Delete', 'department_assignment', id, before?.employeeNumber || null,
+          auditDiff('delete', before, null));
       } catch (e) {
         console.error('Audit log error:', e);
       }

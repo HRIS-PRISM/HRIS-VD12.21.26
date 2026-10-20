@@ -1,28 +1,36 @@
   const db = require('../db');
   const express = require('express');
   const router = express.Router();
-  const jwt = require('jsonwebtoken');
   const { notifyAttendanceChanged } = require('../socket/socketService');
   const {
     getLatestAttendanceRecordInfo,
   } = require('../socket/attendanceRecordInfoSocketApi');
-  const { logAudit } = require('../middleware/auth');
+  const { logAudit, authenticateToken, requireAdmin, requireSupervisorModuleAccess } = require('../middleware/auth');
+  const { requireEmployeeAccess } = require('../utils/employeeAccess');
+  const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+
+  /** Overall attendance totals worth showing before → after (the big JSON columns are left out). */
+  const OVERALL_AUDIT_LABELS = {
+    overallRenderedOfficialTime: 'Rendered (official time)',
+    overallRenderedOfficialTimeTardiness: 'Tardiness (official time)',
+    overallTotalOfficialSchedule: 'Official schedule total',
+    totalRenderedTimeMorning: 'Rendered morning',
+    totalRenderedTimeAfternoon: 'Rendered afternoon',
+    totalRenderedHonorarium: 'Rendered honorarium',
+    totalRenderedServiceCredit: 'Rendered service credit',
+    totalRenderedOvertime: 'Rendered overtime',
+    absentDays: 'Absent days',
+    halfDays: 'Half days',
+    absentTime: 'Absent time',
+    halfDayShortfallTime: 'Half-day shortfall',
+    lateTotalTime: 'Late total',
+    absentDates: 'Absent dates',
+    halfDayDates: 'Half-day dates',
+    computation_module_type: 'Computation',
+    edit_remarks: 'Edit remarks',
+  };
+  const OVERALL_AUDIT_FIELDS = Object.keys(OVERALL_AUDIT_LABELS);
   const { syncAggregatedDeviceDays } = require('../services/deviceAttendanceSyncService');
-
-  function authenticateToken(req, res, next) {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-
-    if (!token) return res.status(401).json({ error: 'No token provided' });
-
-    jwt.verify(token, process.env.JWT_SECRET || 'secret', (err, user) => {
-      if (err) {
-        return res.status(403).json({ error: 'Invalid token' });
-      }
-      req.user = user;
-      next();
-    });
-  }
 
   /**
    * Calendar YYYY-MM-DD for MySQL DATE / ISO strings without local-TZ drift.
@@ -66,6 +74,17 @@
     const name = String(deviceName || '').trim();
     if (!name) return null;
     return CAVITE_DEVICE_PATTERN.test(name) ? 1 : 0;
+  }
+
+  function isValidYmd(value) {
+    const ymd = String(value || '').trim();
+    const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return false;
+    const date = new Date(`${ymd}T00:00:00.000Z`);
+    return !Number.isNaN(date.getTime())
+      && date.getUTCFullYear() === Number(match[1])
+      && date.getUTCMonth() + 1 === Number(match[2])
+      && date.getUTCDate() === Number(match[3]);
   }
 
   /**
@@ -423,6 +442,9 @@
       changesSummary,
       saveRemarks,
       viewType,
+      fillRemarks,
+      auditSource,
+      dtrOptions,
     } = req.body || {};
 
     if (!module || !auditButton || !targetEmployeeNumber) {
@@ -458,6 +480,11 @@
           changes_summary: changesSummary || null,
           save_remarks: saveRemarks || null,
           view_type: viewType || null,
+          fill_remarks: fillRemarks || null,
+          // Page the action was taken from when it differs from the module
+          // (e.g. the modification panel inside Daily Time Record (Overall))
+          audit_source: auditSource ? String(auditSource).slice(0, 80) : null,
+          dtr_options: dtrOptions ? String(dtrOptions).slice(0, 300) : null,
         },
       });
     } catch (e) {
@@ -467,8 +494,73 @@
     res.json({ ok: true });
   });
 
+  // ── Self-service record pages (DTR / My Attendance Records) ────────────────
+  // One entry per on-screen view ("Viewed …"), print ("Printed …") or download
+  // ("Downloaded …"); how it was accessed and the actor's role are details. Worded here from the verified token so the
+  // client cannot word its own audit entry.
+  const OWN_RECORD_PAGES = {
+    'attendance-records': 'Attendance Records',
+    'dtr-regular': 'Daily Time Record',
+    'dtr-honorarium': 'Daily Time Record (Honorarium)',
+    'dtr-overtime': 'Daily Time Record (Overtime)',
+    'dtr-service-credits': 'Daily Time Record (Service Credits)',
+  };
+  const OWN_RECORD_FORMATS = { pdf: 'PDF', excel: 'Excel' };
+  const ownRecordAccess = (action, formatLabel) => {
+    if (action === 'view') return 'On screen';
+    if (action === 'print') return 'Opened the print dialog';
+    if (action === 'download') return formatLabel ? `Downloaded as ${formatLabel}` : 'Downloaded';
+    return null;
+  };
+  const ROLE_LABELS = {
+    staff: 'Employee',
+    admin: 'Administrator',
+    administrator: 'Administrator',
+    superadmin: 'Superadmin',
+    technical: 'Technical',
+  };
+
+  // POST: one VIEW audit row per on-screen view / print / download of a self-service record
+  router.post('/api/own-record-audit', authenticateToken, (req, res) => {
+    const { page, action, personID, periodStart, periodEnd, recordsCount, format } = req.body || {};
+    const pageLabel = OWN_RECORD_PAGES[page];
+    const formatLabel = action === 'download' ? OWN_RECORD_FORMATS[format] || null : null;
+    const access = ownRecordAccess(action, formatLabel);
+    const actor = String(req.user?.employeeNumber || '').trim();
+    const target = String(personID || '').trim();
+    if (!pageLabel || !access || !actor || !target) {
+      return res.status(400).json({ error: 'page, action and personID are required' });
+    }
+
+    const role = String(req.user?.role || '').toLowerCase();
+    const isOwn = actor === target;
+    const verb = { print: 'Printed', download: 'Downloaded' }[action] || 'Viewed';
+    const sentence = isOwn ? `${verb} own ${pageLabel}` : `${verb} ${pageLabel} of #${target}`;
+
+    try {
+      logAttendanceModuleButton(req, {
+        module: pageLabel,
+        button: sentence,
+        targetEmployeeNumber: target,
+        periodStart: periodStart || null,
+        periodEnd: periodEnd || null,
+        extra: {
+          audit_event: 'own_record_view',
+          access,
+          role: ROLE_LABELS[role] || role || null,
+          own_record: isOwn,
+          records_count: recordsCount ?? null,
+          file_format: formatLabel,
+        },
+      });
+    } catch (e) {
+      console.error('own-record-audit error:', e);
+    }
+    res.json({ ok: true });
+  });
+
   // Endpoint to fetch attendance records
-  router.get('/api/attendance', authenticateToken, (req, res) => {
+  router.get('/api/attendance', authenticateToken, requireEmployeeAccess((req) => req.query.personId), (req, res) => {
     const { personId, startDate, endDate } = req.query;
     const sql = `
       SELECT DISTINCT attendancerecord.*, users.employeeNumber, users.username,
@@ -697,7 +789,7 @@
   });
 
   // Endpoint to check if attendance record exists
-  router.get('/api/check-attendance', authenticateToken, (req, res) => {
+  router.get('/api/check-attendance', authenticateToken, requireEmployeeAccess((req) => req.query.personID), (req, res) => {
     const { personID, date } = req.query;
     const sql = `SELECT EXISTS(SELECT * FROM attendancerecord WHERE personID = ? AND date = ?) AS exists`;
     db.query(sql, [personID, date], (err, results) => {
@@ -708,11 +800,12 @@
   });
 
   // Endpoint to update attendance records
-  router.post('/api/update-attendance', authenticateToken, (req, res) => {
+  router.post('/api/update-attendance', authenticateToken, requireAdmin, (req, res) => {
     const { records } = req.body;
 
-    const promises = records.map((record) => {
+    const promises = records.map(async (record) => {
       const sql = `UPDATE attendancerecord SET timeIN = ?, breaktimeIN = ?, breaktimeOUT = ?, timeOUT = ? WHERE id = ?`;
+      const before = await fetchAuditRow('attendancerecord', record.id);
       return new Promise((resolve, reject) => {
         db.query(
           sql,
@@ -725,12 +818,20 @@
           ],
           (err) => {
             if (err) return reject(err);
+            const audit = auditDiff('update', before, {
+              timeIN: record.timeIN,
+              breaktimeIN: record.breaktimeIN,
+              breaktimeOUT: record.breaktimeOUT,
+              timeOUT: record.timeOUT,
+            });
+            const day = before?.date || record.date || null;
             logAudit(
               req.user,
               'update',
               'Attendance Module',
               record.id,
               record.personID,
+              { ...audit, changes: audit.changes.map((c) => ({ ...c, date: day })) },
             );
             resolve();
           },
@@ -758,9 +859,20 @@
       .catch((err) => res.status(500).json({ error: err.message }));
   });
 
-  // Additional endpoint for attendance with date filtering
-  router.post('/api/attendance', authenticateToken, (req, res) => {
-    const { personID, startDate, endDate } = req.body;
+  /**
+   * Shared raw-punch reader. `personID` must already have been authorized by
+   * the calling route; keeping that decision outside this helper lets the
+   * administrative endpoint retain its current employee-selection rules while
+   * the personal endpoint always supplies the verified session identity.
+   */
+  function handleRawAttendanceRequest(
+    req,
+    res,
+    personID,
+    { auditPersonalRead = false, validatedStartDate = null, validatedEndDate = null } = {},
+  ) {
+    const startDate = validatedStartDate ?? req.body.startDate;
+    const endDate = validatedEndDate ?? req.body.endDate;
 
     // Optional paging: send { page, pageSize, sort } to get one page back as
     // { data, total, page, pageSize }. Paged requests use the exact Manila days
@@ -826,16 +938,110 @@
         };
       });
 
-      if (!paged) return res.json(records);
+      if (!paged) {
+        if (auditPersonalRead) {
+          logAttendanceModuleButton(req, {
+            module: 'Attendance Records',
+            button: 'Viewed own Attendance Records',
+            targetEmployeeNumber: personID,
+            periodStart: startDate,
+            periodEnd: endDate,
+            extra: {
+              audit_event: 'personal_attendance_view',
+              outcome: 'success',
+              own_record: true,
+              paged: false,
+              records_count: records.length,
+            },
+          });
+        }
+        return res.json(records);
+      }
 
       countPromise
-        .then((total) => res.json({ data: records, total, page, pageSize }))
+        .then((total) => {
+          if (auditPersonalRead) {
+            logAttendanceModuleButton(req, {
+              module: 'Attendance Records',
+              button: 'Viewed own Attendance Records',
+              targetEmployeeNumber: personID,
+              periodStart: startDate,
+              periodEnd: endDate,
+              extra: {
+                audit_event: 'personal_attendance_view',
+                outcome: 'success',
+                own_record: true,
+                paged: true,
+                page,
+                page_size: pageSize,
+                sort: sortDir.toLowerCase(),
+                records_count: records.length,
+                total,
+              },
+            });
+          }
+          return res.json({ data: records, total, page, pageSize });
+        })
         .catch((countErr) => res.status(500).json({ error: countErr.message }));
+    });
+  }
+
+  const PERSONAL_EMPLOYEE_FIELDS = ['personID', 'personId', 'employeeNumber', 'employee_number', 'employeeID'];
+
+  router.post('/api/me/attendance', authenticateToken, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const personID = String(req.user?.employeeNumber || '').trim();
+    const suppliedEmployeeFields = PERSONAL_EMPLOYEE_FIELDS.filter((field) =>
+      Object.prototype.hasOwnProperty.call(body, field),
+    );
+
+    if (suppliedEmployeeFields.length) {
+      if (personID) {
+        logAttendanceModuleButton(req, {
+          module: 'Attendance Records',
+          button: 'Denied personal attendance access',
+          targetEmployeeNumber: personID,
+          periodStart: body.startDate || null,
+          periodEnd: body.endDate || null,
+          extra: {
+            audit_event: 'personal_attendance_view',
+            outcome: 'denied',
+            reason: 'client_employee_identifier_supplied',
+            own_record: true,
+            supplied_identifier_fields: suppliedEmployeeFields,
+          },
+        });
+      }
+      return res.status(403).json({ error: 'Employee identifier is not accepted for this endpoint' });
+    }
+
+    if (!personID) {
+      return res.status(403).json({ error: 'Authenticated employee identity is unavailable' });
+    }
+
+    const startDate = String(body.startDate || '').trim();
+    const endDate = String(body.endDate || '').trim();
+    if (!isValidYmd(startDate) || !isValidYmd(endDate)) {
+      return res.status(400).json({ error: 'Valid startDate and endDate (YYYY-MM-DD) are required' });
+    }
+    if (startDate > endDate) {
+      return res.status(400).json({ error: 'startDate must not be later than endDate' });
+    }
+
+    return handleRawAttendanceRequest(req, res, personID, {
+      auditPersonalRead: true,
+      validatedStartDate: startDate,
+      validatedEndDate: endDate,
     });
   });
 
+  // Additional endpoint for attendance with date filtering
+  router.post('/api/attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
+    return handleRawAttendanceRequest(req, res, req.body.personID);
+  });
+
   // Raw device taps for several employees, so print can flag punches that will not mount.
-  router.post('/api/attendance-raw-batch', authenticateToken, (req, res) => {
+  router.post('/api/attendance-raw-batch', authenticateToken, requireEmployeeAccess((req) => req.body.personIDs), (req, res) => {
     const personIDs = [...new Set(
       (Array.isArray(req.body?.personIDs) ? req.body.personIDs : [])
         .map((id) => String(id ?? '').trim())
@@ -888,7 +1094,7 @@
   });
 
   // Send to DTR Module endpoint
-  router.post('/api/send-to-dtr', authenticateToken, async (req, res) => {
+  router.post('/api/send-to-dtr', authenticateToken, requireAdmin, async (req, res) => {
     const { personID, startDate, endDate } = req.body;
 
     try {
@@ -914,12 +1120,17 @@
 
       if (req.body.auditButton) {
         logAttendanceDeviceButton(req, {
-          button: req.body.auditButton,
+          button: 'Viewed DTR',
           targetEmployeeNumber: personID,
           targetName: req.body.targetEmployeeName || null,
           periodStart: startDate,
           periodEnd: endDate,
           monthLabel: req.body.monthLabel || null,
+          extra: {
+            description: `Opened the DTR for ${req.body.monthLabel || `${startDate} to ${endDate}`}`,
+            records_count: recordCount,
+            clicked_button: req.body.auditButton,
+          },
         });
       }
 
@@ -935,7 +1146,7 @@
   });
 
   // Bulk send to DTR for multiple users
-  router.post('/api/bulk-send-to-dtr', authenticateToken, async (req, res) => {
+  router.post('/api/bulk-send-to-dtr', authenticateToken, requireAdmin, async (req, res) => {
     const { userIDs, startDate, endDate } = req.body;
 
     if (!Array.isArray(userIDs) || userIDs.length === 0) {
@@ -983,13 +1194,23 @@
 
       if (req.body.auditButton) {
         logAttendanceDeviceButton(req, {
-          button: req.body.auditButton,
+          button: 'Viewed DTR',
           targetEmployeeNumber: null,
           targetName: `${successCount} of ${userIDs.length} selected`,
           periodStart: startDate,
           periodEnd: endDate,
           monthLabel: req.body.monthLabel || null,
-          extra: { selected_user_ids: userIDs, success_count: successCount },
+          extra: {
+            description:
+              `Opened the DTR of ${userIDs.length} selected employee${userIDs.length === 1 ? '' : 's'} ` +
+              `for ${req.body.monthLabel || `${startDate} to ${endDate}`}` +
+              (successCount < userIDs.length ? ` (${successCount} had attendance records)` : ''),
+            employees_loaded: userIDs.length,
+            employees_with_records: successCount,
+            records_count: totalRecords,
+            selected_user_ids: userIDs,
+            clicked_button: req.body.auditButton,
+          },
         });
       }
 
@@ -1007,7 +1228,7 @@
   // Endpoint to save attendance records
   // Batched: one SELECT to find existing rows, then one INSERT for the missing
   // ones (was 2 queries per record — an N+1 loop).
-  router.post('/api/save-attendance', authenticateToken, (req, res) => {
+  router.post('/api/save-attendance', authenticateToken, requireAdmin, (req, res) => {
     const { records } = req.body;
 
     if (!Array.isArray(records) || records.length === 0) {
@@ -1067,12 +1288,19 @@
             results.find(
               (r) => r.personID === record.personID && r.date === record.date,
             ).status = 'saved';
+            const audit = auditDiff('create', null, {
+              timeIN: record.timeIN,
+              breaktimeIN: record.breaktimeIN,
+              breaktimeOUT: record.breaktimeOUT,
+              timeOUT: record.timeOUT,
+            });
             logAudit(
               req.user,
               'create',
               'Attendance Management',
               record.date,
               record.personID,
+              { ...audit, changes: audit.changes.map((c) => ({ ...c, date: record.date })) },
             );
           });
           return { results, saved: toInsert };
@@ -1097,7 +1325,7 @@
   });
 
   // Fetch records
-  router.post('/api/view-attendance', authenticateToken, (req, res) => {
+  router.post('/api/view-attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
     const { personID, startDate, endDate } = req.body;
 
     const query = `
@@ -1159,7 +1387,7 @@
   // ─── OPTIMIZED: Lightweight employee list for instant table render ────────────
   // Avoids full-table attendancerecordinfo GROUP BY (was the main list bottleneck).
   // Device names are fetched only for people missing person_table names.
-  router.get('/api/dtr-employee-list', authenticateToken, (req, res) => {
+  router.get('/api/dtr-employee-list', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate, skipAudit } = req.query;
 
     if (!startDate || !endDate) {
@@ -1252,7 +1480,7 @@
   // ─── OPTIMIZED: Paginated / by-employeeNumbers attendance ───────────────────
   // Prefer body.employeeNumbers (client already ranked the list) — skips CTE
   // re-rank, officialtime join, and attendancerecordinfo aggregation.
-  router.post('/api/view-attendance-all-users-paged', authenticateToken, (req, res) => {
+  router.post('/api/view-attendance-all-users-paged', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const {
       startDate,
       endDate,
@@ -1415,7 +1643,7 @@
   });
 
   // Get all attendance records for date range (original — kept for compatibility)
-  router.post('/api/view-attendance-all-users', authenticateToken, (req, res) => {
+  router.post('/api/view-attendance-all-users', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate } = req.body;
 
     if (!startDate || !endDate) {
@@ -1490,7 +1718,7 @@
   // changedRowKeys is an optional array of "personID-date" strings sent by the
   // frontend to identify which rows were dirty. If not provided we fall back to
   // detecting changes by comparing old vs new values (safe default).
-  router.put('/api/view-attendance', authenticateToken, (req, res) => {
+  router.put('/api/view-attendance', authenticateToken, requireAdmin, (req, res) => {
     const { records, remarks, changedRowKeys } = req.body;
 
     // Build a Set for O(1) lookup — frontend sends "personID-date" strings
@@ -1646,7 +1874,7 @@
   });
 
   // GET API for fetching attendance records
-  router.get('/api/dtr', authenticateToken, (req, res) => {
+  router.get('/api/dtr', authenticateToken, requireEmployeeAccess((req) => req.query.personID), (req, res) => {
     const { personID, startDate, endDate } = req.query;
 
     if (!personID || !startDate || !endDate) {
@@ -1756,10 +1984,149 @@
       );
     });
 
+  // ── Audit for the daily late/undertime save ─────────────────────────────────
+  const COMPUTATION_TYPE_LABELS = {
+    NON_TEACHING: 'Non-Academic (Non-Teaching)',
+    FACULTY_30HRS: 'Academic – Faculty 30 hrs',
+    DESIGNATED_40HRS: 'Academic – Faculty Designated (40 hrs)',
+  };
+  const computationTypeLabel = (t) => (t ? COMPUTATION_TYPE_LABELS[t] || String(t) : null);
+
+  const durationToSec = (v) => {
+    const m = String(v || '').trim().match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+    return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) : 0;
+  };
+  const secToHhMm = (sec) =>
+    `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}`;
+
+  /** Totals of a daily late/undertime list (array or stored JSON). */
+  const summarizeDailyLate = (rowsOrJson) => {
+    let list = rowsOrJson;
+    if (typeof list === 'string') {
+      try { list = JSON.parse(list); } catch { list = []; }
+    }
+    if (!Array.isArray(list)) list = [];
+    let late = 0;
+    let under = 0;
+    let days = 0;
+    list.forEach((r) => {
+      const l = durationToSec(r?.lateTotal);
+      const u = durationToSec(r?.undertimeTotal);
+      late += l;
+      under += u;
+      if (l + u > 0) days += 1;
+    });
+    return { late: secToHhMm(late), undertime: secToHhMm(under), days };
+  };
+
+  const countHalfDays = (v) =>
+    String(v || '').split(',').map((s) => s.trim()).filter(Boolean).length;
+
+  /**
+   * One entry per save that changed something — which computation (Non-Academic,
+   * Academic 30 hrs / 40 hrs) was saved, what it replaced, and the totals.
+   * Saves that change nothing (the modules re-save on every load) are not logged.
+   */
+  const logDailyLateSave = (req, { pid, sd, ed, before, modType, rows, halfDates }) => {
+    // Why the module re-saved (e.g. "turned on the 1:00 missing-break charge"); plain text only
+    const reason = String(req.body?.auditReason || '').replace(/[^\w\s:().,'/-]/g, '').trim().slice(0, 120);
+    const after = summarizeDailyLate(rows);
+    const prev = before ? summarizeDailyLate(before.daily_late_undertime) : null;
+    const typeBefore = before?.computation_module_type || null;
+    const halfAfter = halfDates != null ? countHalfDays(halfDates) : (before ? countHalfDays(before.halfDayDates) : 0);
+    const halfBefore = before ? countHalfDays(before.halfDayDates) : null;
+
+    const changes = [];
+    const add = (field, label, oldV, newV) => {
+      if (String(oldV ?? '') !== String(newV ?? '')) changes.push({ field, label, old: oldV ?? null, new: newV ?? null });
+    };
+    add('computation_module_type', 'Computation', computationTypeLabel(typeBefore), computationTypeLabel(modType));
+    add('late_total', 'Total late', prev?.late, after.late);
+    add('undertime_total', 'Total undertime', prev?.undertime, after.undertime);
+    add('days_with_deduction', 'Days with late / undertime', prev?.days, after.days);
+    add('half_days', 'Approved half days', halfBefore, halfAfter);
+    if (before && changes.length === 0) return; // re-save of the same result
+
+    const periodText = new Date(`${sd}T00:00:00Z`).toLocaleDateString('en-US', {
+      month: 'long', year: 'numeric', timeZone: 'UTC',
+    });
+    const typeText = computationTypeLabel(modType) || 'unknown computation';
+    let description;
+    if (!before) {
+      description = `Saved the ${typeText} late/undertime computation for ${periodText}`;
+    } else if (typeBefore && modType && typeBefore !== modType) {
+      description =
+        `Changed the late/undertime computation for ${periodText} from ` +
+        `${computationTypeLabel(typeBefore)} to ${typeText}`;
+    } else {
+      description = `Updated the ${typeText} late/undertime computation for ${periodText}`;
+    }
+    if (reason) description += ` after the user ${reason}`;
+
+    logAudit(
+      req.user,
+      before ? 'Updated late/undertime computation' : 'Created late/undertime computation',
+      'Overall Attendance Record',
+      `${sd} to ${ed}`,
+      pid,
+      {
+        operation: before ? 'update' : 'create',
+        description,
+        computation_module_type: modType,
+        period_start: sd,
+        period_end: ed,
+        changes,
+      },
+    );
+  };
+
+  /**
+   * Attendance summary (overall_attendance_record) save → one entry that says
+   * which computation it came from:
+   *   "Saved the February 2026 attendance summary from the Non-Academic (Non-Teaching) computation"
+   * Computation codes are shown as names in Changes too.
+   */
+  const logOverallSummarySave = (req, { operation, before, after, sd, ed, pid, modType, remark }) => {
+    const withLabel = (row) =>
+      row && row.computation_module_type != null
+        ? { ...row, computation_module_type: computationTypeLabel(row.computation_module_type) }
+        : row;
+    const periodText = sd
+      ? new Date(`${String(sd).slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'long', year: 'numeric', timeZone: 'UTC',
+      })
+      : 'this period';
+    const typeText = computationTypeLabel(modType || before?.computation_module_type);
+    let description;
+    if (remark) description = `Edited the ${periodText} attendance summary`;
+    else if (operation === 'create') {
+      description = `Created the ${periodText} attendance summary${typeText ? ` from the ${typeText} computation` : ''}`;
+    } else {
+      description = `Saved the ${periodText} attendance summary${typeText ? ` from the ${typeText} computation` : ''}`;
+    }
+    logAudit(
+      req.user,
+      operation === 'create' ? 'Created attendance summary' : 'Updated attendance summary',
+      'Attendance Summary',
+      `${sd} to ${ed}`,
+      pid,
+      auditDiff(operation, withLabel(before), withLabel(after), {
+        labels: OVERALL_AUDIT_LABELS,
+        extra: {
+          description,
+          computation_module_type: modType || null,
+          ...(remark ? { remarks: remark } : {}),
+          period_start: sd,
+          period_end: ed,
+        },
+      }),
+    );
+  };
+
   // Upsert daily late/undertime when attendance module loads (no full save required)
   router.put(
     '/api/overall_attendance_record/daily-late-undertime',
-    authenticateToken,
+    authenticateToken, requireEmployeeAccess((req) => req.body.personID, { write: true }),
     async (req, res) => {
       const {
         personID,
@@ -1791,6 +2158,15 @@
       try {
         const existingId = await findOverallByExactPeriod(pid, sd, ed);
         if (existingId) {
+          // Current values, so the audit entry shows what this save replaced
+          const before = await new Promise((resolve) => {
+            db.query(
+              `SELECT daily_late_undertime, computation_module_type, halfDayDates
+                 FROM overall_attendance_record WHERE id = ? LIMIT 1`,
+              [existingId],
+              (err, found) => resolve(err ? null : found?.[0] || null),
+            );
+          });
           await new Promise((resolve, reject) => {
             db.query(
               `UPDATE overall_attendance_record SET
@@ -1805,6 +2181,9 @@
                 else resolve(result);
               },
             );
+          });
+          logDailyLateSave(req, {
+            pid, sd, ed, before: before || {}, modType, rows, halfDates,
           });
           notifyAttendanceChanged('overall-daily-late-updated', {
             scope: 'overall_attendance_record',
@@ -1841,6 +2220,7 @@
             },
           );
         });
+        logDailyLateSave(req, { pid, sd, ed, before: null, modType, rows, halfDates });
         notifyAttendanceChanged('overall-daily-late-created', {
           scope: 'overall_attendance_record',
           personID: pid,
@@ -1863,7 +2243,7 @@
 
   router.post(
     '/api/overall_attendance_record/daily-late-undertime/batch',
-    authenticateToken,
+    authenticateToken, requireEmployeeAccess((req) => req.body.employeeNumbers),
     (req, res) => {
       const { startDate, endDate, employeeNumbers } = req.body;
       const sd = normalizeYmd(startDate);
@@ -1958,7 +2338,7 @@
   );
 
   // Insert overall attendance record (upsert by exact person+period)
-  router.post('/api/overall_attendance', authenticateToken, async (req, res) => {
+  router.post('/api/overall_attendance', authenticateToken, requireAdmin, async (req, res) => {
     const {
       personID,
       startDate,
@@ -2005,7 +2385,11 @@
       }
 
       const existingId = await findOverallByExactPeriod(pid, sd, ed);
+      const overallAfter = Object.fromEntries(
+        OVERALL_AUDIT_FIELDS.filter((f) => f !== 'edit_remarks').map((f) => [f, req.body[f] ?? null]),
+      );
       if (existingId) {
+        const overallBefore = await fetchAuditRow('overall_attendance_record', existingId);
         await new Promise((resolve, reject) => {
           db.query(
             `UPDATE overall_attendance_record SET
@@ -2066,13 +2450,13 @@
           );
         });
 
-        logAudit(
-          req.user,
-          `Saved Overall Attendance Record`,
-          'Attendance Module (Non-Teaching/30hrs/40hrs)',
-          `${sd} to ${ed}`,
-          pid,
-        );
+        logOverallSummarySave(req, {
+          operation: 'update',
+          before: overallBefore,
+          after: overallAfter,
+          sd, ed, pid,
+          modType: computation_module_type,
+        });
         notifyAttendanceChanged('overall-updated', {
           scope: 'overall_attendance_record',
           personID: pid,
@@ -2138,13 +2522,13 @@
         );
       });
 
-      logAudit(
-        req.user,
-        `Saved Overall Attendance Record`,
-        'Attendance Module (Non-Teaching/30hrs/40hrs)',
-        `${sd} to ${ed}`,
-        pid,
-      );
+      logOverallSummarySave(req, {
+        operation: 'create',
+        before: null,
+        after: overallAfter,
+        sd, ed, pid,
+        modType: computation_module_type,
+      });
       notifyAttendanceChanged('overall-created', {
         scope: 'overall_attendance_record',
         personID: pid,
@@ -2163,7 +2547,7 @@
   });
 
   // Fetch overall attendance record
-  router.get('/api/overall_attendance_record', authenticateToken, (req, res) => {
+  router.get('/api/overall_attendance_record', authenticateToken, requireEmployeeAccess((req) => req.query.personID), (req, res) => {
     const { personID, startDate, endDate } = req.query;
 
     const query = `
@@ -2207,7 +2591,7 @@
   // yields exactly one row per summary record.
   router.get(
     '/api/overall_attendance_record/bulk',
-    authenticateToken,
+    authenticateToken, requireSupervisorModuleAccess(),
     (req, res) => {
       const startDate = normalizeYmd(req.query.startDate);
       const endDate = normalizeYmd(req.query.endDate);
@@ -2324,7 +2708,7 @@
   );
 
   // List absent dates across employees (for Absences Report)
-  router.get('/api/overall_attendance_absences', authenticateToken, (req, res) => {
+  router.get('/api/overall_attendance_absences', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { from, to, limitDays } = req.query;
 
     const windowDays = Number(limitDays) > 0 ? Math.min(Number(limitDays), 366) : 120;
@@ -2426,8 +2810,9 @@
   // Update overall attendance record
   router.put(
     '/api/overall_attendance_record/:id',
-    authenticateToken,
-    (req, res) => {
+    authenticateToken, requireAdmin,
+    async (req, res) => {
+      const overallBefore = await fetchAuditRow('overall_attendance_record', req.params.id);
       const {
         personID, startDate, endDate,
         totalRenderedTimeMorning, totalRenderedTimeMorningTardiness,
@@ -2536,14 +2921,19 @@
                 console.error(error);
                 return res.status(500).json({ message: 'Database error', error });
               }
-              logAudit(
-                req.user,
-                `Updated Overall Attendance Record`,
-                'AttendanceSummary',
-                `${startDate} to ${endDate}`,
-                personID,
-                remark ? { remarks: remark } : null,
-              );
+              // Module saves (no remark) and Attendance Summary's manual Edit (remark)
+              logOverallSummarySave(req, {
+                operation: 'update',
+                before: overallBefore,
+                after: Object.fromEntries(
+                  OVERALL_AUDIT_FIELDS.filter((f) => f !== 'edit_remarks' && f in req.body).map((f) => [f, req.body[f] ?? null]),
+                ),
+                sd: normalizeYmd(startDate),
+                ed: normalizeYmd(endDate),
+                pid: personID,
+                modType: computation_module_type,
+                remark,
+              });
               notifyAttendanceChanged('overall-updated', {
                 scope: 'overall_attendance_record',
                 id, personID, startDate, endDate,
@@ -2559,9 +2949,10 @@
   // Delete overall attendance record
   router.delete(
     '/api/overall_attendance_record/:id/:personID',
-    authenticateToken,
-    (req, res) => {
+    authenticateToken, requireAdmin,
+    async (req, res) => {
       const { id, personID } = req.params;
+      const overallBefore = await fetchAuditRow('overall_attendance_record', id);
 
       const query = `DELETE FROM overall_attendance_record WHERE id = ? AND personID = ?`;
 
@@ -2578,10 +2969,19 @@
         }
         logAudit(
           req.user,
-          `Deleted Overall Attendance Record`,
-          'AttendanceSummary',
+          'Deleted attendance summary',
+          'Attendance Summary',
           id,
           personID,
+          auditDiff(
+            'delete',
+            overallBefore &&
+              Object.fromEntries(
+                ['startDate', 'endDate', ...OVERALL_AUDIT_FIELDS].map((f) => [f, overallBefore[f] ?? null]),
+              ),
+            null,
+            { labels: { startDate: 'Period start', endDate: 'Period end', ...OVERALL_AUDIT_LABELS } },
+          ),
         );
         notifyAttendanceChanged('overall-deleted', {
           scope: 'overall_attendance_record',
@@ -2593,7 +2993,7 @@
   );
 
   // fetch audit logs
-  router.get('/api/audit-log', (req, res) => {
+  router.get('/api/audit-log', authenticateToken, requireAdmin, (req, res) => {
     const sql = `SELECT * FROM audit_log ORDER BY timestamp DESC`;
     db.query(sql, (err, results) => {
       if (err)
@@ -2603,7 +3003,7 @@
   });
 
   // GET TIME IN TIME OUT FOR PERIOD
-  router.post('/api/attendance-records', authenticateToken, (req, res) => {
+  router.post('/api/attendance-records', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
     const { personID, startDate, endDate } = req.body;
 
     if (!personID || !startDate || !endDate) {
@@ -2635,7 +3035,7 @@
   });
 
   // GET /attendance/monthly - Monthly attendance statistics
-  router.get('/attendance/monthly', authenticateToken, (req, res) => {
+  router.get('/attendance/monthly', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { month } = req.query;
 
     let startDate = '2025-09-01';
@@ -2667,7 +3067,7 @@
   });
 
   // Get unique PersonIDs from AttendanceRecordInfo (optionally scoped to a date range)
-  router.get('/api/attendance-record-info/latest', authenticateToken, async (req, res) => {
+  router.get('/api/attendance-record-info/latest', authenticateToken, requireSupervisorModuleAccess(), async (req, res) => {
     const limit = Number.parseInt(req.query.limit, 10) || 100;
 
     try {
@@ -2688,7 +3088,7 @@
   const allDeviceUsersCache = new Map();
   const ALL_DEVICE_USERS_TTL_MS = 90_000;
 
-  router.get('/api/all-device-users', authenticateToken, (req, res) => {
+  router.get('/api/all-device-users', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate, mode } = req.query || {};
     const hasRange = Boolean(startDate && endDate);
     const lean = String(mode || '') === 'compare';
@@ -2794,7 +3194,7 @@
   });
 
   // One round-trip for Device Insights section (date-scoped)
-  router.post('/api/device-insights-bundle', authenticateToken, (req, res) => {
+  router.post('/api/device-insights-bundle', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate } = req.body || {};
     if (!startDate || !endDate) {
       return res.status(400).json({ error: 'startDate and endDate are required' });
@@ -2892,7 +3292,7 @@
   });
 
   // Aggregated day counts per employee for a date range
-  router.post('/api/device-attendance-summary', authenticateToken, (req, res) => {
+  router.post('/api/device-attendance-summary', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate } = req.body || {};
 
     if (!startDate || !endDate) {
@@ -2936,12 +3336,40 @@
         return res.status(500).json({ error: err.message });
       }
 
+      // One VIEW per Load click (auditView); realtime refreshes are not logged
+      if (req.body.auditView) {
+        const f = req.body.auditFilters || {};
+        const filters = [
+          f.department && `Department: ${f.department}`,
+          f.employmentCategory && `Category: ${f.employmentCategory}`,
+          f.status && `Status: ${f.status}`,
+        ].filter(Boolean);
+        const employeeCount = personIds ? personIds.length : null;
+        const withRecords = (results || []).filter((r) => Number(r.recordsCount) > 0).length;
+        const periodText = req.body.monthLabel || `${startDate} to ${endDate}`;
+        logAttendanceDeviceButton(req, {
+          button: 'Viewed attendance device records',
+          periodStart: startDate,
+          periodEnd: endDate,
+          monthLabel: req.body.monthLabel || null,
+          extra: {
+            description:
+              `Viewed the device attendance records of ${employeeCount != null ? `${employeeCount} employees` : 'all employees'}` +
+              ` for ${periodText}`,
+            view_type: 'all_users',
+            employees_loaded: employeeCount,
+            employees_with_records: withRecords,
+            filters: filters.length ? filters.join(' · ') : 'None',
+          },
+        });
+      }
+
       res.json(results);
     });
   });
 
   // Modification record counts per employee from attendancerecord for a date range
-  router.post('/api/device-modification-summary', authenticateToken, (req, res) => {
+  router.post('/api/device-modification-summary', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate } = req.body || {};
 
     if (!startDate || !endDate) {
@@ -2968,7 +3396,7 @@
   });
 
   // Per-employee punch bracket consistency for a date range
-  router.post('/api/device-punch-insights', authenticateToken, (req, res) => {
+  router.post('/api/device-punch-insights', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const { startDate, endDate } = req.body || {};
 
     if (!startDate || !endDate) {
@@ -3013,7 +3441,7 @@
   });
 
   // Aggregated device attendance list for the Attendance Device tab.
-  router.post('/api/device-attendance-list', authenticateToken, async (req, res) => {
+  router.post('/api/device-attendance-list', authenticateToken, requireSupervisorModuleAccess(), async (req, res) => {
     const { startDate, endDate } = req.body || {};
     const limitRaw = Number.parseInt(req.body?.limit, 10);
     const limit = Number.isFinite(limitRaw)
@@ -3121,7 +3549,7 @@
   });
 
   // Auto-save and fetch attendance records
-  router.post('/api/all-attendance', authenticateToken, async (req, res) => {
+  router.post('/api/all-attendance', authenticateToken, requireSupervisorModuleAccess(), async (req, res) => {
     const { personID, startDate, endDate } = req.body;
     const syncDeviceToRecords = req.body.syncDeviceToRecords !== false;
 
@@ -3232,9 +3660,13 @@
           records[0]?.PersonName ||
           null;
 
+        // Audit: this route writes every entry itself (the generic request logger
+        // skips it — see auditRequestContext). One VIEW when a person loaded the
+        // records, plus one CREATE/UPDATE only when device punches were written.
+        const periodText = req.body.monthLabel || `${rangeStart} to ${rangeEnd}`;
         if (req.body.auditButton) {
           logAttendanceDeviceButton(req, {
-            button: req.body.auditButton,
+            button: 'Viewed attendance device records',
             targetEmployeeNumber: personID,
             targetName: syncTargetName,
             periodStart: startDate,
@@ -3242,24 +3674,33 @@
             monthLabel: req.body.monthLabel || null,
             searchQuery: req.body.searchQuery || null,
             extra: {
-              records_loaded: records.length,
-              device_saved: savedCount,
-              device_updated: updatedCount,
+              description: `Viewed the device attendance records for ${periodText}`,
+              records_count: records.length,
+              clicked_button: req.body.auditButton,
             },
           });
-        } else if (
-          syncDeviceToRecords &&
-          (savedCount > 0 || updatedCount > 0)
-        ) {
+        }
+        if (syncDeviceToRecords && (savedCount > 0 || updatedCount > 0)) {
+          const dayWord = (n) => `${n} day${n === 1 ? '' : 's'}`;
+          const parts = [];
+          if (savedCount > 0) parts.push(`added ${dayWord(savedCount)}`);
+          if (updatedCount > 0) parts.push(`updated ${dayWord(updatedCount)}`);
           logAttendanceDeviceButton(req, {
-            button: 'Auto-synced device records',
+            button: updatedCount > 0 ? 'Updated attendance records' : 'Created attendance records',
             targetEmployeeNumber: personID,
             targetName: syncTargetName,
             periodStart: startDate,
             periodEnd: endDate,
+            monthLabel: req.body.monthLabel || null,
             extra: {
+              operation: updatedCount > 0 ? 'update' : 'create',
+              description:
+                `Synced device punches into attendance records for ${periodText}: ` +
+                `${parts.join(' and ')}`,
               device_saved: savedCount,
               device_updated: updatedCount,
+              sync_failed: syncFailedCount || null,
+              triggered_by: req.body.auditButton ? 'Viewing device records' : 'Automatic refresh',
             },
           });
         }
@@ -3331,7 +3772,7 @@
   });
 
   // Bulk auto-save for all users in date range (batched — no per-user N+1)
-  router.post('/api/bulk-auto-save', authenticateToken, async (req, res) => {
+  router.post('/api/bulk-auto-save', authenticateToken, requireAdmin, async (req, res) => {
     const { startDate, endDate } = req.body;
 
     if (!startDate || !endDate) {
@@ -3401,7 +3842,33 @@
         records.map((r) => String(r.PersonID ?? '').trim()).filter(Boolean),
       ).size;
 
-      logAudit(req.user, 'bulk-auto-save', 'Device Attendance Records', `${startDate} && ${endDate}`, null);
+      // Logged only when the sync actually wrote attendance days. The generic
+      // request logger skips this endpoint (auditRequestContext), so a sync that
+      // changed nothing leaves no entry.
+      if (savedCount > 0 || updatedCount > 0) {
+        const dayWord = (n) => `${n} day${n === 1 ? '' : 's'}`;
+        const parts = [];
+        if (savedCount > 0) parts.push(`added ${dayWord(savedCount)}`);
+        if (updatedCount > 0) parts.push(`updated ${dayWord(updatedCount)}`);
+        logAttendanceDeviceButton(req, {
+          button: updatedCount > 0 ? 'Updated attendance records' : 'Created attendance records',
+          periodStart: startDate,
+          periodEnd: endDate,
+          monthLabel: req.body.monthLabel || null,
+          extra: {
+            operation: updatedCount > 0 ? 'update' : 'create',
+            description:
+              `Synced device punches into attendance records for ` +
+              `${req.body.monthLabel || `${startDate} to ${endDate}`}: ${parts.join(' and ')}`,
+            view_type: 'all_users',
+            employees_checked: uniqueUsers,
+            device_saved: savedCount,
+            device_updated: updatedCount,
+            sync_failed: errorCount || null,
+            triggered_by: 'Viewing device records of all employees',
+          },
+        });
+      }
 
       if (savedCount > 0 || updatedCount > 0) {
         notifyAttendanceChanged('bulk-auto-sync', {
@@ -3430,7 +3897,7 @@
   });
 
   // DTR Print Status
-  router.post('/api/dtr-print-status', authenticateToken, async (req, res) => {
+  router.post('/api/dtr-print-status', authenticateToken, requireSupervisorModuleAccess(), async (req, res) => {
     const { employeeNumbers, year, month } = req.body;
 
     if (!employeeNumbers || !Array.isArray(employeeNumbers) || employeeNumbers.length === 0) {
@@ -3462,7 +3929,7 @@
   });
 
   // Mark DTRs as printed
-  router.post('/api/mark-dtr-printed', authenticateToken, async (req, res) => {
+  router.post('/api/mark-dtr-printed', authenticateToken, requireAdmin, async (req, res) => {
     const { employeeNumbers, year, month, startDate, endDate } = req.body;
 
     if (!employeeNumbers || !Array.isArray(employeeNumbers) || employeeNumbers.length === 0) {
@@ -3499,12 +3966,26 @@
         return res.status(500).json({ error: err.message });
       }
 
+      const periodText = new Date(Date.UTC(yearNum, monthNum - 1, 1))
+        .toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
       logAudit(
         req.user,
-        `Printed DTR Records`,
-        'Daily Time Record Overall',
+        'Updated DTR print status',
+        'Daily Time Record (Overall)',
         `${startDate} to ${endDate}`,
-        empNums.join(', '),
+        empNums.length === 1 ? empNums[0] : null,
+        {
+          operation: 'update',
+          description:
+            empNums.length === 1
+              ? `Marked the ${periodText} DTR as printed`
+              : `Marked the ${periodText} DTRs of ${empNums.length} employees as printed`,
+          period_start: startDate,
+          period_end: endDate,
+          employees_loaded: empNums.length,
+          changes: [{ field: 'print_status', label: 'Print status', old: null, new: 'Printed' }],
+          employee_numbers: empNums.slice(0, 200),
+        },
       );
 
       notifyAttendanceChanged('dtr-printed', {
@@ -3574,6 +4055,7 @@
           title: r.title,
           reason: r.reason,
           id: r.id,
+          image: r.image || null,
           personnel_scope: r.personnel_scope || 'all',
           suspension_type: r.suspension_type || 'whole_day',
           effective_time: r.effective_time || null,
@@ -3596,7 +4078,7 @@
   });
 
   // Get approved leaves within date range
-  router.get('/api/leaves', authenticateToken, (req, res) => {
+  router.get('/api/leaves', authenticateToken, requireEmployeeAccess((req) => req.query.personId || req.query.employeeNumber), (req, res) => {
     const { startDate, endDate, personId, employeeNumber } = req.query;
     const employeeKey = String(personId || employeeNumber || '').trim();
 
@@ -3691,6 +4173,7 @@
           title: r.title,
           reason,
           id: r.id,
+          image: r.image || null,
           branch: r.branch !== null && r.branch !== undefined ? Number(r.branch) : null,
           cws_scope: r.cws_scope || null,
           holiday_type: r.holiday_type || 'whole_day',
@@ -3712,7 +4195,7 @@
   });
 
   // Fetch ALL days in range (including days with no record)
-  router.post('/api/view-attendance-full', authenticateToken, (req, res) => {
+  router.post('/api/view-attendance-full', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
     const { personID, startDate, endDate } = req.body;
 
     if (!personID || !startDate || !endDate) {
@@ -3783,7 +4266,7 @@
   // FIX: remarks (global save reason) is ONLY written to rows that were actually
   // changed. changedDateKeys is an optional array of date strings sent by the
   // frontend. For rows NOT in that set, remarks is left untouched (CASE … ELSE).
-  router.put('/api/view-attendance-full', authenticateToken, async (req, res) => {
+  router.put('/api/view-attendance-full', authenticateToken, requireAdmin, async (req, res) => {
     const { records, remarks, changedDateKeys } = req.body;
 
     if (!Array.isArray(records) || records.length === 0) {
@@ -4014,7 +4497,7 @@
   });
 
   // ─── GET /api/attendance_adjustment ──────────────────────────────────────────
-  router.get('/api/attendance_adjustment', authenticateToken, (req, res) => {
+  router.get('/api/attendance_adjustment', authenticateToken, requireSupervisorModuleAccess(), (req, res) => {
     const {
       personID,
       dateFrom,
@@ -4348,7 +4831,7 @@
   };
 
   // Update a single raw device punch status (AttendanceRecordInfo.AttendanceState)
-  router.patch('/api/attendance-record-state', authenticateToken, async (req, res) => {
+  router.patch('/api/attendance-record-state', authenticateToken, requireAdmin, async (req, res) => {
     const { personID, attendanceDateTime, attendanceState } = req.body || {};
     const personKey = String(personID ?? '').trim();
     const ts = Number(attendanceDateTime);
@@ -4432,6 +4915,16 @@
         );
       });
 
+      const punchAt = new Date(ts);
+      const punchDateText = punchAt.toLocaleDateString('en-US', {
+        timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric',
+      });
+      const punchTimeText = punchAt.toLocaleTimeString('en-US', {
+        timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit',
+      });
+      const fromLabel = attendanceStateLabel(previousState);
+      const toLabel = attendanceStateLabel(newState);
+
       logAudit(
         req.user,
         `Updated punch state ${previousState} → ${newState} | ${dateYmd}`,
@@ -4439,6 +4932,17 @@
         `${personKey}|${ts}`,
         personKey,
         {
+          operation: 'update',
+          description:
+            `Changed the ${punchTimeText} punch on ${punchDateText} from ${fromLabel} to ${toLabel}` +
+            (dtrRestored ? ' and rebuilt that day of the DTR' : ''),
+          changes: [{
+            field: 'attendance_state',
+            label: `Punch at ${punchTimeText}`,
+            date: dateYmd,
+            old: fromLabel,
+            new: toLabel,
+          }],
           personID: personKey,
           attendanceDateTime: ts,
           previousState,
@@ -4469,7 +4973,7 @@
   });
 
   // Force-restore a single row from raw device punches (clears manual lock)
-  router.post('/api/force-sync-from-device', authenticateToken, async (req, res) => {
+  router.post('/api/force-sync-from-device', authenticateToken, requireAdmin, async (req, res) => {
     const { personID, date } = req.body || {};
 
     if (!personID || !date) {
@@ -4495,7 +4999,7 @@
   });
 
   // Bulk force-restore locked rows from raw device punches
-  router.post('/api/bulk-force-sync-from-device', authenticateToken, async (req, res) => {
+  router.post('/api/bulk-force-sync-from-device', authenticateToken, requireAdmin, async (req, res) => {
     const { rows } = req.body || {};
 
     if (!Array.isArray(rows) || rows.length === 0) {

@@ -4,6 +4,7 @@
  *  - Date format: dd/mm/yyyy
  *  - Signature area says: (wet signature/e-signature/digital certificate)
  */
+import { logPrintAudit } from '../../../utils/auditOutput';
 import API_BASE_URL from '../../../apiConfig';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -12,6 +13,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import { Container, Box, CircularProgress, Typography } from '@mui/material';
 import AccessDenied from '../../AccessDenied';
 import usePageAccess from '../../../hooks/usePageAccess';
+import useViewAudit from '../../../hooks/useViewAudit';
 import useProfileSections from '../../../hooks/useProfileSections';
 import { getAuthHeaders } from '../../../utils/auth';
 import useActiveTemplate from '../../../hooks/useActiveTemplate';
@@ -27,6 +29,8 @@ const PDS3_2025 = () => {
   const [otherInfo, setOtherInfo] = useState([]);
   const { sections } = useProfileSections();
   const { hasAccess, loading: accessLoading } = usePageAccess('pds3');
+  // Audit Logs: "Viewed own PDS Page 3 (2025 form)" once access is confirmed
+  useViewAudit({ module: 'Personal Data Sheet', item: 'PDS Page 3 (2025 form)', ready: !accessLoading && hasAccess !== false });
   const { template, loading: templateLoading, versionLabel, downloadTemplate } = useActiveTemplate();
 
   useEffect(() => {
@@ -185,7 +189,7 @@ const PDS3_2025 = () => {
         </div>
       </div>
 
-      <button onClick={() => window.print()} className="no-print"
+      <button onClick={() => { logPrintAudit({ module: 'Personal Data Sheet', item: 'PDS Page 3 (2025 form)' }); window.print(); }} className="no-print"
         style={{ position: 'fixed', bottom: '60px', right: '30px', backgroundColor: '#6D2323', color: '#FFFFFF', padding: '14px 20px', border: 'none', borderRadius: '50px', display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold', boxShadow: '0px 4px 15px rgba(0,0,0,0.3)', zIndex: 9999 }}>
         <PrintIcon style={{ fontSize: '24px' }} /> Save / Print
       </button>

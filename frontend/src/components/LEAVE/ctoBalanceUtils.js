@@ -383,7 +383,17 @@ export const getCtoPeriodHeadForKey = (records = [], periodYear, periodMonth) =>
 export const isCtoPeriodKeyClosed = (records = [], periodYear, periodMonth) => {
   const head = getCtoPeriodHeadForKey(records, periodYear, periodMonth);
   if (!head) return false;
-  return isCtoPeriodVoided(head) || isCtoCommutedLocked(head);
+  if (isCtoCommutedLocked(head)) return true;
+  if (!isCtoPeriodVoided(head)) return false;
+  // Same rule as the server: reversing a deduction voids only its own snapshot row;
+  // the month is closed only when a period Void voided every row of it.
+  const key = normalizeCtoPeriodKey({ period_year: periodYear, period_month: periodMonth });
+  const live = (records || []).filter((r) => normalizeCtoPeriodKey(r) === key && !isCtoPeriodVoided(r));
+  // Every row voided (period Void) → the month can be recorded again: a new
+  // record starts a fresh period; the voided rows and their earnings stay voided.
+  if (!live.length) return false;
+  const liveHead = live.reduce((a, b) => (Number(b.id) > Number(a.id) ? b : a));
+  return isCtoCommutedLocked(liveHead);
 };
 
 export const isCtoPeriodChronologicallyAfter = (anchorPeriod, targetYear, targetMonth) => {
@@ -401,7 +411,7 @@ export const assertCtoPeriodAssignableForCredits = (records = [], periodYear, pe
   if (isCtoPeriodKeyClosed(filtered, periodYear, periodMonth)) {
     return {
       ok: false,
-      error: "This period is voided or commuted and cannot receive new credits.",
+      error: "This period was commuted (converted to cash) and cannot receive new credits.",
     };
   }
 
@@ -415,7 +425,7 @@ export const assertCtoPeriodAssignableForCredits = (records = [], periodYear, pe
     if (isCtoPeriodVoided(current) || isCtoCommutedLocked(current)) {
       return {
         ok: false,
-        error: "This period is voided or commuted and cannot receive new credits.",
+        error: "This period was commuted (converted to cash) and cannot receive new credits.",
       };
     }
     return { ok: true };

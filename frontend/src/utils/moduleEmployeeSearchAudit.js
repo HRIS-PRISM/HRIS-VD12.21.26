@@ -9,6 +9,7 @@ export const ATTENDANCE_AUDIT_MODULES = {
   MODIFICATION: 'Attendance Modification',
   STATE: 'Attendance State',
   DTR_OVERALL: 'Daily Time Record (Overall)',
+  DTR_SUPERVISOR: 'Daily Time Record (Supervisor)',
   OFFICIAL_TIME: 'Official Time',
 };
 
@@ -106,6 +107,9 @@ export function logAttendanceModuleAction({
   changesSummary,
   saveRemarks,
   viewType,
+  fillRemarks,
+  auditSource,
+  dtrOptions,
 }) {
   if (!module || !auditButton || !targetEmployeeNumber) return;
 
@@ -140,6 +144,9 @@ export function logAttendanceModuleAction({
         changesSummary: changesSummary || null,
         saveRemarks: saveRemarks || null,
         viewType: viewType || null,
+        fillRemarks: fillRemarks || null,
+        auditSource: auditSource || null,
+        dtrOptions: dtrOptions || null,
       },
       {
         headers: {
@@ -164,13 +171,10 @@ export function logAttendanceHalfDayReview({
   if (!module || !entry || !targetEmployeeNumber || !computationModuleType) return;
 
   const status = String(entry.status || '').toLowerCase();
-  const auditButton =
-    status === 'approved'
-      ? 'approved Half Day'
-      : status === 'rejected'
-        ? 'rejected Half Day'
-        : null;
-  if (!auditButton) return;
+  // Approving / rejecting changes the half day's status → an UPDATE
+  // (the description says "Approved the half day on …" / "Rejected …").
+  if (status !== 'approved' && status !== 'rejected') return;
+  const auditButton = 'Updated half-day status';
 
   const isApproved = status === 'approved';
   const tardiness = isApproved
@@ -218,10 +222,13 @@ export function logAttendanceModificationView({
   monthLabel,
   recordsCount,
   viewType = 'records',
+  auditSource,
 }) {
   logAttendanceModuleAction({
     module: ATTENDANCE_AUDIT_MODULES.MODIFICATION,
-    auditButton: viewType === 'full_month' ? 'Loaded full month' : 'Loaded records',
+    auditSource: auditSource || null,
+    auditButton:
+      viewType === 'full_month' ? 'Viewed full-month attendance records' : 'Viewed attendance records',
     targetEmployeeNumber,
     targetUsername: targetUsername || null,
     targetEmployeeName: targetUsername || null,
@@ -244,11 +251,15 @@ export function logAttendanceModificationSave({
   rowsChanged,
   changesSummary,
   saveRemarks,
+  fillRemarks,
   viewType = 'records',
+  auditSource,
 }) {
   logAttendanceModuleAction({
     module: ATTENDANCE_AUDIT_MODULES.MODIFICATION,
-    auditButton: 'Saved changes',
+    auditButton: 'Updated attendance records',
+    fillRemarks: fillRemarks || null,
+    auditSource: auditSource || null,
     targetEmployeeNumber,
     targetUsername: targetUsername || null,
     targetEmployeeName: targetUsername || null,
@@ -263,7 +274,10 @@ export function logAttendanceModificationSave({
   });
 }
 
-/** After Fetch Records in Attendance State (employee + month). */
+/**
+ * Attendance State: an employee's punches were viewed — on screen (Search),
+ * printed (print dialog opened) or downloaded as Excel. viewType: 'screen' | 'print' | 'excel'.
+ */
 export function logAttendanceStateView({
   targetEmployeeNumber,
   targetUsername,
@@ -271,10 +285,14 @@ export function logAttendanceStateView({
   periodEnd,
   monthLabel,
   recordsCount,
+  viewType = 'screen',
 }) {
   logAttendanceModuleAction({
     module: ATTENDANCE_AUDIT_MODULES.STATE,
-    auditButton: 'Fetched records',
+    auditButton:
+      { print: 'Printed punch records', excel: 'Downloaded punch records' }[viewType] ||
+      'Viewed punch records',
+    viewType,
     targetEmployeeNumber,
     targetUsername: targetUsername || null,
     targetEmployeeName: targetUsername || null,
@@ -286,7 +304,12 @@ export function logAttendanceStateView({
   });
 }
 
-/** After admin corrects a raw punch status in Attendance State. */
+/**
+ * After admin corrects a raw punch status in Attendance State.
+ * Not used by Attendance State any more — PATCH /attendance-record-state logs the
+ * change itself (with the punch time and before → after status); calling this too
+ * wrote a second entry for the same change.
+ */
 export function logAttendanceStateChange({
   targetEmployeeNumber,
   targetUsername,
@@ -314,6 +337,50 @@ export function logAttendanceStateChange({
   });
 }
 
+/** Self-service record pages — keys accepted by POST /attendance/api/own-record-audit. */
+export const OWN_RECORD_PAGES = {
+  ATTENDANCE_RECORDS: 'attendance-records',
+  DTR_REGULAR: 'dtr-regular',
+  DTR_HONORARIUM: 'dtr-honorarium',
+  DTR_OVERTIME: 'dtr-overtime',
+  DTR_SERVICE_CREDITS: 'dtr-service-credits',
+};
+
+/**
+ * View / print / download on a self-service record page, logged as "Viewed own …",
+ * "Printed own …" or "Downloaded own …"; the server adds the caller's role and
+ * file format as details.
+ * @param {{ page: string, action: 'view'|'print'|'download', personID: string,
+ *   periodStart?: string, periodEnd?: string, recordsCount?: number, format?: 'pdf'|'excel' }} entry
+ */
+export function logOwnRecordAction({ page, action, personID, periodStart, periodEnd, recordsCount, format }) {
+  if (!page || !action || !personID) return;
+
+  const token = localStorage.getItem('token');
+  if (!token) return;
+
+  axios
+    .post(
+      `${API_BASE_URL}/attendance/api/own-record-audit`,
+      {
+        page,
+        action,
+        personID: String(personID),
+        periodStart: periodStart || null,
+        periodEnd: periodEnd || null,
+        recordsCount: recordsCount ?? null,
+        format: format || null,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      },
+    )
+    .catch(() => {});
+}
+
 /** After Search in Daily Time Record (Overall) — single employee. */
 export function logDtrOverallSearch({
   targetEmployeeNumber,
@@ -322,10 +389,12 @@ export function logDtrOverallSearch({
   periodEnd,
   monthLabel,
   recordsCount,
+  // Daily Time Record (Supervisor) runs the same page
+  module = ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
 }) {
   logAttendanceModuleAction({
-    module: ATTENDANCE_AUDIT_MODULES.DTR_OVERALL,
-    auditButton: 'Search',
+    module,
+    auditButton: 'Viewed DTR',
     targetEmployeeNumber,
     targetUsername: targetUsername || null,
     targetEmployeeName: targetUsername || null,
@@ -333,7 +402,8 @@ export function logDtrOverallSearch({
     periodEnd,
     monthLabel,
     auditEvent: 'dtr_overall_search',
-    recordsCount: recordsCount ?? 0,
+    // null = not counted (all-employees search) — shown as no count, not "0"
+    recordsCount: recordsCount ?? null,
   });
 }
 
@@ -343,10 +413,12 @@ export function logOfficialTimeSearch({
   targetName,
   scheduleCount,
   hadExisting,
+  auditSource,
 }) {
   logAttendanceModuleAction({
     module: ATTENDANCE_AUDIT_MODULES.OFFICIAL_TIME,
-    auditButton: 'Searched employee',
+    auditSource: auditSource || null,
+    auditButton: 'Viewed official time',
     targetEmployeeNumber,
     targetUsername: targetName || null,
     targetEmployeeName: targetName || null,
@@ -358,67 +430,5 @@ export function logOfficialTimeSearch({
   });
 }
 
-/** Official Time — new schedule saved. */
-export function logOfficialTimeAdd({
-  targetEmployeeNumber,
-  targetName,
-  periodStart,
-  periodEnd,
-  academicYear,
-}) {
-  logAttendanceModuleAction({
-    module: ATTENDANCE_AUDIT_MODULES.OFFICIAL_TIME,
-    auditButton: 'Added schedule',
-    targetEmployeeNumber,
-    targetUsername: targetName || null,
-    targetEmployeeName: targetName || null,
-    periodStart,
-    periodEnd,
-    monthLabel: academicYear || null,
-    auditEvent: 'official_time_add',
-    rowsChanged: 7,
-    changesSummary: periodStart && periodEnd ? `${periodStart} to ${periodEnd}` : null,
-  });
-}
-
-/** Official Time — inactive schedule deleted. */
-export function logOfficialTimeDelete({
-  targetEmployeeNumber,
-  targetName,
-  periodStart,
-  periodEnd,
-}) {
-  logAttendanceModuleAction({
-    module: ATTENDANCE_AUDIT_MODULES.OFFICIAL_TIME,
-    auditButton: 'Deleted inactive schedule',
-    targetEmployeeNumber,
-    targetUsername: targetName || null,
-    targetEmployeeName: targetName || null,
-    periodStart,
-    periodEnd,
-    auditEvent: 'official_time_delete',
-    rowsChanged: 7,
-    changesSummary: periodStart && periodEnd ? `${periodStart} to ${periodEnd}` : null,
-  });
-}
-
-/** Official Time — existing schedule updated. */
-export function logOfficialTimeEdit({
-  targetEmployeeNumber,
-  targetName,
-  periodStart,
-  periodEnd,
-}) {
-  logAttendanceModuleAction({
-    module: ATTENDANCE_AUDIT_MODULES.OFFICIAL_TIME,
-    auditButton: 'Edited schedule',
-    targetEmployeeNumber,
-    targetUsername: targetName || null,
-    targetEmployeeName: targetName || null,
-    periodStart,
-    periodEnd,
-    auditEvent: 'official_time_edit',
-    rowsChanged: 7,
-    changesSummary: periodStart && periodEnd ? `${periodStart} to ${periodEnd}` : null,
-  });
-}
+// Official Time add / edit / delete are audited by the backend routes themselves,
+// with the per-day before → after times (routes/officialtime.js).

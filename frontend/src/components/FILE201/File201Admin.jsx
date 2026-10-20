@@ -1,3 +1,4 @@
+import { logDownloadAudit, fileFormatOf } from '../../utils/auditOutput';
 import React, {
   useEffect,
   useMemo,
@@ -1428,6 +1429,13 @@ const File201Admin = () => {
       const link = document.createElement('a');
       link.href = blobUrl;
       link.download = doc.file_name;
+      logDownloadAudit({
+        module: '201 File',
+        item: `201 File document (${doc.file_name})`,
+        format: fileFormatOf(doc.file_name),
+        fileName: doc.file_name,
+        targetEmployeeNumber: doc.employee_number || null,
+      });
       document.body.appendChild(link);
       link.click();
       link.remove();

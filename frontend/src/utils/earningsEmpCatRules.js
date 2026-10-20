@@ -67,6 +67,55 @@ export function resolveAttendanceModuleFromEmployment(categoryOrMeta) {
   return null;
 }
 
+const COMPUTATION_NAMES = {
+  NON_TEACHING: 'Non-Academic (Non-Teaching)',
+  FACULTY_30HRS: 'Academic – Faculty 30 hrs',
+  DESIGNATED_40HRS: 'Academic – Faculty Designated (40 hrs)',
+};
+
+/**
+ * Does this employee's employment category match the computation module that is
+ * open? Uses the same rule as DTR Overall (resolveAttendanceModuleFromEmployment).
+ * @param categoryRow  row from GET /employment-category/:employeeNumber (or null)
+ * @param moduleType   'NON_TEACHING' | 'FACULTY_30HRS' | 'DESIGNATED_40HRS'
+ * @returns null when aligned or no category is assigned;
+ *   otherwise { expected, categoryLabel, message, auditNote }
+ */
+export function describeComputationMismatch(categoryRow, moduleType) {
+  if (!categoryRow || typeof categoryRow !== 'object') return null;
+  const categoryLabel =
+    categoryRow.parentGroup && categoryRow.typeName
+      ? `${categoryRow.parentGroup} | ${categoryRow.typeName}`
+      : categoryRow.categoryLabel || categoryRow.label || '';
+  const expected = resolveAttendanceModuleFromEmployment(categoryRow);
+  const here = COMPUTATION_NAMES[moduleType] || moduleType;
+
+  if (expected && expected !== moduleType) {
+    const there = COMPUTATION_NAMES[expected] || expected;
+    return {
+      expected,
+      categoryLabel,
+      message:
+        `Employment category is "${categoryLabel}" — DTR Overall computes this employee as ${there}, ` +
+        `not ${here}. Saving here will replace that computation.`,
+      auditNote: `Employment category "${categoryLabel}" uses ${there}, not ${here}`,
+    };
+  }
+  // Academic category without a 30 / 40 hours type: DTR Overall cannot pick a
+  // computation for it, and it is not Non-Academic either.
+  if (!expected && personnelScopeFromEmployment(categoryRow) === 'academic' && moduleType === 'NON_TEACHING') {
+    return {
+      expected: null,
+      categoryLabel,
+      message:
+        `Employment category is "${categoryLabel}" (Academic) — this employee is not Non-Academic. ` +
+        'Set the category to Academic 30 or 40 hours so DTR Overall uses the right computation.',
+      auditNote: `Employment category "${categoryLabel}" is Academic, not ${here}`,
+    };
+  }
+  return null;
+}
+
 /** Suspension personnel_scope for the current employment classification. */
 export function personnelScopeFromEmployment(categoryOrMeta) {
   const mod = resolveAttendanceModuleFromEmployment(categoryOrMeta);

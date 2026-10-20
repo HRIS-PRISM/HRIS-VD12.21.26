@@ -117,7 +117,7 @@ import {
   isHalfDayMorningByPunches,
   isHalfDayAfternoonByPunches,
 } from '../../utils/officialAttendanceFromDailyRows';
-import { resolveAttendanceModuleFromEmployment } from '../../utils/earningsEmpCatRules';
+import { resolveAttendanceModuleFromEmployment, describeComputationMismatch } from '../../utils/earningsEmpCatRules';
 import {
   ZERO_HM,
   formatDurationHhMm,
@@ -2175,7 +2175,7 @@ const AttendanceModuleFacultyDesignated = ({
   const [snackbarCountdown, setSnackbarCountdown] = useState(6);
   const showSnackbar = (message, severity = 'success') => {
     setSnackbar({ open: true, message, severity });
-    setSnackbarCountdown(6);
+    setSnackbarCountdown(severity === 'warning' ? 10 : 6);
   };
   const handleCloseSnackbar = () => setSnackbar((p) => ({ ...p, open: false }));
 
@@ -2546,7 +2546,13 @@ const AttendanceModuleFacultyDesignated = ({
   
   
   
-  const handleSubmit = async () => {
+  /**
+   * @param {{ auditView?: boolean }} [opts] auditView false for re-runs the user did not
+   *   ask for as a new view (live refresh) — no extra "Viewed" entry. From onClick it
+   *   receives an event, which still counts as a view.
+   */
+  const handleSubmit = async (opts) => {
+    const auditView = opts?.auditView !== false;
     if (submitInFlightRef.current) return;
     submitInFlightRef.current = true;
     localStorage.setItem('attendanceDesignatedEmployeeNumber', employeeNumber);
@@ -2564,7 +2570,7 @@ const AttendanceModuleFacultyDesignated = ({
         });
         setEmployeeBranch(branch);
       }
-      const [deviceRows, maps, attendanceRes] = await Promise.all([
+      const [deviceRows, maps, attendanceRes, empCategory] = await Promise.all([
         postAttendanceDevicePreflightNoSync({
           apiBaseUrl: API_BASE_URL,
           getAuthHeaders,
@@ -2583,6 +2589,15 @@ const AttendanceModuleFacultyDesignated = ({
           params: { personId: employeeNumber, startDate, endDate },
           ...getAuthHeaders(),
         }),
+        // Employment category — the same source DTR Overall uses to pick the computation
+        // (quiet=1: a background check, not a "Viewed Employment Category")
+        axios
+          .get(`${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${encodeURIComponent(employeeNumber)}`, {
+            ...getAuthHeaders(),
+            params: { quiet: 1 },
+          })
+          .then((r) => r.data || null)
+          .catch(() => null),
       ]);
 
       
@@ -2962,9 +2977,18 @@ const AttendanceModuleFacultyDesignated = ({
       );
       const totalLateLabel = formatDurationHhMm(totalLateSec);
 
-      logAttendanceModuleAction({
+      // DTR Overall computes late/undertime from the employment category. If that
+      // category points to another computation, saving here would overwrite it.
+      const categoryMismatch = describeComputationMismatch(empCategory, MODULE_TYPES.DESIGNATED_40HRS);
+      // Inside DTR Overall the hub already warned when this computation was opened
+
+      if (categoryMismatch && auditView && !embedded) showSnackbar(categoryMismatch.message, 'warning');
+
+      if (auditView) logAttendanceModuleAction({
         module: 'Attendance Module (Faculty Designated)',
-        auditButton: 'Search Records',
+        changesSummary: categoryMismatch?.auditNote || null,
+        auditButton: 'Viewed attendance computation',
+        auditEvent: 'module_view',
         targetEmployeeNumber: employeeNumber,
         targetEmployeeName: processedData[0]?.username || null,
         periodStart: startDate,
@@ -3584,7 +3608,8 @@ const AttendanceModuleFacultyDesignated = ({
   useAttendanceRealtimeRefresh(
     useCallback(() => {
       if (!employeeNumber || !startDate || !endDate) return;
-      handleSubmitRef.current();
+      // Live refresh after someone else's change — not a new view by this user
+      handleSubmitRef.current({ auditView: false });
     }, [employeeNumber, startDate, endDate]),
     {
       personId: employeeNumber,
@@ -4038,7 +4063,7 @@ const AttendanceModuleFacultyDesignated = ({
 
         <Snackbar
           open={snackbar.open}
-          autoHideDuration={4000}
+          autoHideDuration={snackbar.severity === 'warning' ? 10000 : 4000}
           onClose={handleCloseSnackbar}
           anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         >

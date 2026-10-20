@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
@@ -337,6 +338,7 @@ const SalaryGradeTable = () => {
     const a = document.createElement('a');
     a.href = url;
     a.download = `salary_grade_template_${templateYear}.csv`;
+    logDownloadAudit({ module: 'Salary Grade Table', item: `Salary Grade Template (${templateYear})`, format: 'CSV', fileName: a.download });
     a.click();
     URL.revokeObjectURL(url);
     setTemplateDialog(false);

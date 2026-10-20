@@ -694,19 +694,14 @@ export const AttendanceFilterCardBody = ({ children, scroll = false }) => (
 );
 
 /**
- * Keeps the filter's Search button in view: pinned to the bottom of the scrolling
- * filter panel (filterPanelScrollSx). Must be that panel's last direct child.
+ * Keeps the filter's Search button in view: a solid footer under the scrolling
+ * filter panel (filterPanelScrollSx). Place it as the panel's next sibling inside
+ * the filterSidebarCardSx card — not inside the scroll box — so nothing shows through.
  */
-export const AttendanceFilterStickyFooter = ({ children, sx = {} }) => (
+export const AttendanceFilterFooter = ({ children, sx = {} }) => (
   <Box
     sx={{
-      position: 'sticky',
-      bottom: 0,
-      zIndex: 2,
       flexShrink: 0,
-      mt: 'auto',
-      mx: -2,
-      mb: -1,
       px: 2,
       pt: 1.25,
       pb: 1.5,

@@ -66,6 +66,7 @@ export function aggregateAttendanceResultsForAbstract(attendanceResults, year, m
     let sumPaid = 0;
     let sumLeave = 0;
     let sumOrig = 0;
+    let borrowedHours = 0; // covered by borrowed credits (attendance_result.source_key BORROW:<id>); not charged to payroll
     const leaveSet = new Set();
     const typeSet = new Set();
     const statusSet = new Set();
@@ -76,6 +77,7 @@ export function aggregateAttendanceResultsForAbstract(attendanceResults, year, m
       sumPaid += toNum(r.paid_hours);
       sumLeave += toNum(r.leave_hours_used);
       sumOrig += toNum(r.original_hours);
+      if (String(r.source_key || "").startsWith("BORROW:")) borrowedHours += toNum(r.leave_hours_used);
       const lu = r.leave_used != null ? String(r.leave_used).trim() : "";
       if (lu) leaveSet.add(lu);
       const st = r.source_type != null ? String(r.source_type).trim() : "";
@@ -133,6 +135,7 @@ export function aggregateAttendanceResultsForAbstract(attendanceResults, year, m
       unpaidHours: sumUnpaid,
       originalHours: sumOrig,
       leaveHoursUsed: sumLeave,
+      borrowedHours,
       paidHoursTotal: sumPaid,
       resultStatus,
       createdAt: maxProcessedAt(allRows),

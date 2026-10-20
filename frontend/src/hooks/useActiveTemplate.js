@@ -1,3 +1,4 @@
+import { logDownloadAudit, fileFormatOf } from '../utils/auditOutput';
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import API_BASE_URL from '../apiConfig';
@@ -60,6 +61,7 @@ const useActiveTemplate = () => {
       const link = document.createElement('a');
       link.href = url;
       link.setAttribute('download', template.file_name);
+      logDownloadAudit({ module: 'PDS Templates', item: `PDS Template (${template.file_name})`, format: fileFormatOf(template.file_name), fileName: template.file_name });
       document.body.appendChild(link);
       link.click();
       link.remove();

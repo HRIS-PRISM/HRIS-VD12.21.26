@@ -325,6 +325,8 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const recaptchaRef = useRef(null);
   const [recaptchaToken, setRecaptchaToken] = useState("");
+  // Issued by /verify-reset-code; /reset-password only accepts it
+  const [fpResetToken, setFpResetToken] = useState("");
 
   const steps = ["Enter Email", "Verify Code", "New Password"];
 
@@ -369,7 +371,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
         body: JSON.stringify({ email: fpData.email, code: fpData.verificationCode }),
       });
       const data = await res.json();
-      if (res.ok) setFpStep(2);
+      if (res.ok) { setFpResetToken(data.resetToken || ""); setFpStep(2); }
       else setFpError(data.error || "Invalid verification code.");
     } catch { setFpError("Something went wrong. Please try again."); }
     finally { setFpLoading(false); }
@@ -386,7 +388,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       const res = await fetch(`${API_BASE_URL}/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: fpData.email, newPassword: fpData.newPassword, confirmPassword: fpData.confirmPassword }),
+        body: JSON.stringify({ email: fpData.email, resetToken: fpResetToken, newPassword: fpData.newPassword, confirmPassword: fpData.confirmPassword }),
       });
       const data = await res.json();
       if (res.ok) setShowSuccessModal(true);
@@ -728,6 +730,8 @@ const Login = () => {
   const [twoFactorError, setTwoFactorError] = useState("");
   const [success, setSuccess] = useState("");
   const [userEmail, setUserEmail] = useState("");
+  // Pending sign-in issued by /login after the password check; the OTP step needs it
+  const [challengeId, setChallengeId] = useState("");
   const [attempts, setAttempts] = useState(0);
   const [isLocked, setIsLocked] = useState(false);
   const [lockTimer, setLockTimer] = useState(0);
@@ -828,11 +832,6 @@ const Login = () => {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showIntro]);
-
-  const employeeNumberForRequests = useMemo(
-    () => resolvedEmployeeNumber || employeeNumber,
-    [resolvedEmployeeNumber, employeeNumber]
-  );
 
   const pin = useMemo(() => pinDigits.join(""), [pinDigits]);
 
@@ -977,23 +976,33 @@ const Login = () => {
     setResolvedEmployeeNumber("");
   };
 
-  const send2FACode = async (email, empNumber, options = {}) => {
-    const { isResend = false } = options;
+  /** Back to the password form — the server ended this sign-in attempt. */
+  const restartLogin = (message) => {
+    setShow2FA(false); setChallengeId(""); setAttempts(0); setIsLocked(false);
+    setPinDigits(Array(OTP_LENGTH).fill(""));
+    setFormData((prev) => ({ ...prev, password: "" }));
+    setErrorMessage(message || "Please log in again.");
+  };
+
+  const resend2FACode = async () => {
     setResendLoading(true);
     try {
       const res = await fetch(`${API_BASE_URL}/send-2fa-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, employeeNumber: empNumber }),
+        body: JSON.stringify({ challengeId }),
       });
       const data = await res.json();
       if (res.ok) {
         setSuccess("Verification code sent to your email.");
-        setCodeExpireTimer(OTP_RESEND_SECONDS);
-        if (isResend) setResendTimer(OTP_RESEND_SECONDS);
-        setAttempts(0); setIsLocked(false); setTwoFactorError("");
+        setCodeExpireTimer(data.codeExpiresIn || OTP_RESEND_SECONDS);
+        setResendTimer(OTP_RESEND_SECONDS);
+        setIsLocked(false); setTwoFactorError("");
         setPinDigits(Array(OTP_LENGTH).fill(""));
+      } else if (res.status === 400) {
+        restartLogin(data.error);
       } else {
+        if (data.retryAfter) setResendTimer(data.retryAfter);
         setTwoFactorError(data.error || "Failed to send code.");
       }
     } catch {
@@ -1060,33 +1069,24 @@ const Login = () => {
     if (isLocked) { setTwoFactorError(`Too many failed attempts. Wait ${formatTime(lockTimer)}.`); return; }
     setTwoFactorLoading(true);
     try {
+      // A correct code finishes the sign-in: the token comes back in this response
       const res = await fetch(`${API_BASE_URL}/verify-2fa-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: userEmail, code: pin }),
+        body: JSON.stringify({ challengeId, code: pin }),
       });
       const data = await res.json();
-      if (res.ok && data.verified) {
-        const loginRes = await fetch(`${API_BASE_URL}/complete-2fa-login`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: userEmail, employeeNumber: employeeNumberForRequests }),
-        });
-        const loginData = await loginRes.json();
-        if (loginRes.ok) handlePostLoginFlow(loginData);
-        else setTwoFactorError(loginData.error || "Login completion failed.");
+      if (res.ok && data.verified && data.token) {
+        setChallengeId("");
+        handlePostLoginFlow(data);
+      } else if (data.restart) {
+        restartLogin(data.error);
       } else {
-        const newAttempts = attempts + 1;
-        setAttempts(newAttempts);
-        if (newAttempts >= 3) {
-          setIsLocked(true); setLockTimer(60);
-          setTwoFactorError("Too many failed attempts. Locked for 1 min.");
-          setPinDigits(Array(OTP_LENGTH).fill(""));
-        } else {
-          setTwoFactorError(data.error || "Invalid verification code. Try again.");
-          setPinDigits(Array(OTP_LENGTH).fill(""));
-          setTimeout(() => pinInputRefs.current[0]?.focus(), 80);
-        }
+        // The server counts attempts; this only mirrors what it reports
+        if (typeof data.attemptsLeft === "number") setAttempts(5 - data.attemptsLeft);
+        setTwoFactorError(data.error || "Invalid verification code. Try again.");
+        setPinDigits(Array(OTP_LENGTH).fill(""));
+        setTimeout(() => pinInputRefs.current[0]?.focus(), 80);
       }
     } catch {
       setTwoFactorError("Verification failed. Please try again.");
@@ -1150,8 +1150,8 @@ const Login = () => {
 
   const attemptMessage = useMemo(() => {
     if (isLocked) return "Account locked";
-    if (attempts > 0 && attempts < 3) {
-      const remaining = 3 - attempts;
+    if (attempts > 0 && attempts < 5) {
+      const remaining = 5 - attempts;
       return `${remaining} attempt${remaining !== 1 ? "s" : ""} left`;
     }
     return "";
@@ -1172,61 +1172,28 @@ const Login = () => {
         body: JSON.stringify({ employeeNumber, password: formData.password }),
       });
       const data = await response.json();
-      if (response.ok) {
+      // The server decides whether a code is needed, counts failed attempts and locks accounts
+      if (response.ok && data.token) {
         setLoginAttempts(0); localStorage.removeItem("loginLockData");
-        const canonicalEmp = data.employeeNumber || employeeNumber;
-        setResolvedEmployeeNumber(canonicalEmp); setUserEmail(data.email);
-        try {
-          let globalMfaEnabled = true;
-          try {
-            const globalMfaResponse = await fetch(`${API_BASE_URL}/api/system-settings/global_mfa_enabled`);
-            if (globalMfaResponse.ok) {
-              const globalMfaData = await globalMfaResponse.json();
-              const globalRaw = globalMfaData.setting_value;
-              globalMfaEnabled = globalRaw === "true" || globalRaw === true || globalRaw === "1" || globalRaw === 1;
-            }
-          } catch {}
-          if (!globalMfaEnabled) {
-            const loginRes = await fetch(`${API_BASE_URL}/complete-2fa-login`, {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: data.email, employeeNumber: canonicalEmp }),
-            });
-            const loginData = await loginRes.json();
-            if (loginRes.ok) handlePostLoginFlow(loginData);
-            else setErrorMessage(loginData.error || "Login completion failed.");
-          } else {
-            const prefResponse = await fetch(`${API_BASE_URL}/api/user-preferences/${canonicalEmp}`);
-            let mfaEnabled = true;
-            if (prefResponse.ok) {
-              const prefData = await prefResponse.json();
-              mfaEnabled = !(prefData.enable_mfa === 0 || prefData.enable_mfa === false);
-            }
-            if (mfaEnabled) {
-              await send2FACode(data.email, canonicalEmp); setShow2FA(true);
-            } else {
-              const loginRes = await fetch(`${API_BASE_URL}/complete-2fa-login`, {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: data.email, employeeNumber: canonicalEmp }),
-              });
-              const loginData = await loginRes.json();
-              if (loginRes.ok) handlePostLoginFlow(loginData);
-              else setErrorMessage(loginData.error || "Login completion failed.");
-            }
-          }
-        } catch {
-          await send2FACode(data.email, canonicalEmp); setShow2FA(true);
-        }
+        handlePostLoginFlow(data);
+      } else if (response.ok && data.mfaRequired) {
+        setLoginAttempts(0); localStorage.removeItem("loginLockData");
+        setResolvedEmployeeNumber(employeeNumber);
+        setUserEmail(data.maskedEmail || "");
+        setChallengeId(data.challengeId);
+        setSuccess("Verification code sent to your email.");
+        setCodeExpireTimer(data.codeExpiresIn || OTP_RESEND_SECONDS);
+        setResendTimer(60);
+        setAttempts(0); setIsLocked(false); setTwoFactorError("");
+        setShow2FA(true);
+      } else if (response.status === 429 && data.retryAfter) {
+        // Too many tries from this computer: the countdown only mirrors the server's limit.
+        // (A locked account (423) is per employee, so the form stays usable for others.)
+        setIsLoginLocked(true); setLoginLockTimer(data.retryAfter);
+        localStorage.setItem("loginLockData", JSON.stringify({ lockUntil: Date.now() + data.retryAfter * 1000 }));
+        setErrorMessage(data.message || data.error || "Too many failed login attempts. Please wait and try again.");
       } else {
-        const newLoginAttempts = loginAttempts + 1;
-        setLoginAttempts(newLoginAttempts);
-        if (newLoginAttempts >= 3) {
-          setIsLoginLocked(true); setLoginLockTimer(2 * 60);
-          localStorage.setItem("loginLockData", JSON.stringify({ lockUntil: Date.now() + 2 * 60 * 1000 }));
-          setErrorMessage("Too many failed login attempts. Your account is locked for 2 minutes.");
-        } else {
-          const remaining = 3 - newLoginAttempts;
-          setErrorMessage(`${data.error || data.message || "Invalid credentials"}. ${remaining} attempt${remaining !== 1 ? "s" : ""} remaining.`);
-        }
+        setErrorMessage(data.message || data.error || "Invalid employee number or password");
       }
     } catch {
       setErrorMessage("Connection error. Please try again.");
@@ -1796,7 +1763,7 @@ const Login = () => {
                 <VerifiedUserOutlined sx={{ fontSize: 16 }} />
                 {twoFactorLoading ? "Verifying..." : "Verify code"}
               </Button>
-              <Button fullWidth variant="outlined" onClick={() => send2FACode(userEmail, employeeNumberForRequests, { isResend: true })} disabled={resendLoading || resendTimer > 0}
+              <Button fullWidth variant="outlined" onClick={resend2FACode} disabled={resendLoading || resendTimer > 0}
                 sx={{ py: 1.2, px: 1.5, borderRadius: "10px", textTransform: "none", borderColor: "rgba(128,0,32,0.3)", color: crimson, fontSize: 13, gap: 1, "&:hover": { borderColor: "rgba(128,0,32,0.3)", bgcolor: "rgba(128,0,32,0.05)" }, "&:disabled": { bgcolor: "rgba(128,0,32,0.04)", borderColor: "rgba(128,0,32,0.15)", color: "rgba(128,0,32,0.4)" } }}>
                 <AccessTimeIcon sx={{ fontSize: 14 }} />
                 {resendLoading ? "Sending..." : resendTimer > 0 ? "Resend available in" : "Resend code"}

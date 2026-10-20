@@ -1,6 +1,7 @@
   import React, { useEffect, useState, useCallback, useMemo } from "react";
   import axios from "axios";
   import API_BASE_URL from "../../../apiConfig";
+  import { BorrowedUndeductedSection } from "./BorrowedUndeductedSection";
   import {
     Box,
     Typography,
@@ -810,6 +811,9 @@
             Queue salary deductions for payroll from the <strong>Abstract</strong> tab.
           </Typography>
         </Box>
+
+        {/* ── Borrowed credits that are still owed (never charged to payroll) ── */}
+        <BorrowedUndeductedSection employeeNumber={employee?.employeeNumber || null} />
 
         {/* ── Error ── */}
         {error && (

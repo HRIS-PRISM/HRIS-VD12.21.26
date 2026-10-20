@@ -76,6 +76,7 @@ import {
   Assignment as PayrollAssignmentIcon,
   ViewStream as AbstractTabIcon,
   PlaylistAdd as PlaylistAddIcon,
+  HourglassTop as UndeductedTabIcon,
 } from "@mui/icons-material";
 import { LeaveInputColumn } from "./EARNINGS/LeaveEarnings";
 import { SCInputColumn } from "./EARNINGS/SCEarnings";
@@ -84,9 +85,11 @@ import { AttendanceSummary } from "./EARNINGS/AttendanceSummary";
 import { RecordsList, DeptBadge, EmpCatBadge } from "./EARNINGS/RecordsList";
 import EarningsApprovalDialog from "./EARNINGS/EarningsApprovalDialog";
 import { SalaryShortfallRegistry } from "./EARNINGS/SalaryShortfallRegistry";
+import { UndeductedBorrowed } from "./EARNINGS/UndeductedBorrowed";
 import { Abstract } from "./EARNINGS/Abstract";
 import { useEarningsRealtimeRefresh } from "./EARNINGS/useEarningsRealtimeRefresh";
 import { useRef } from "react";
+import { logModuleEmployeeSearch } from "../../utils/moduleEmployeeSearchAudit";
 import {
   getDeductionSourceBalanceDays,
   isDeductionSourceSufficient,
@@ -116,6 +119,7 @@ import { LeaveCreditsPanel } from "./EARNINGS/LeaveCreditsPanel";
 import { BalanceOverviewPanel } from "./EARNINGS/BalanceOverviewPanel";
 import { CategoryRulesPanel } from "./EARNINGS/CategoryRulesPanel";
 import { SidePanelTabs } from "./EARNINGS/SidePanelTabs";
+import { SummaryStatusDrawer } from "./EARNINGS/SummaryStatusDrawer";
 import {
   D,
   DeductionDialog,
@@ -2084,6 +2088,12 @@ const TABS = [
     icon: SalaryShortfallIcon,
   },
   {
+    id: "undeducted",
+    label: "Undeducted",
+    shortLabel: "Undeduct",
+    icon: UndeductedTabIcon,
+  },
+  {
     id: "abstract",
     label: "ABSTRACT",
     shortLabel: "ABS",
@@ -2092,7 +2102,7 @@ const TABS = [
 ];
 
 /** Tab index → view. The first two share the workspace layout (left column + side panel). */
-const TAB_VIEWS = ["deductions", "earnings", "shortfall", "abstract"];
+const TAB_VIEWS = ["deductions", "earnings", "shortfall", "undeducted", "abstract"];
 
 /** Pools shown on the Earnings tab; hidden when the employee's category does not earn them. */
 const EARN_POOLS = [
@@ -2642,6 +2652,14 @@ const EarningsManagement = () => {
   const autoOpenRef = useRef({ key: "", next: null });
 
   const handleMonthChange = useCallback((y, m) => {
+    setPeriodYear(y);
+    setPeriodMonth(m);
+  }, []);
+  /** Summary Status drawer: load the clicked employee for the month shown there. */
+  const handleSummaryStatusSelect = useCallback((emp, y, m) => {
+    setSelectedEmployee(emp);
+    setShowEmployeeAutocomplete(false);
+    setEmployeePickerOpen(false);
     setPeriodYear(y);
     setPeriodMonth(m);
   }, []);
@@ -3503,6 +3521,43 @@ const EarningsManagement = () => {
     }
   }, [payrollHandoffRecords, employees]);
 
+  // Audit what the user did, not every render: picking an employee is a search;
+  // moving to another month for the same employee is a view of that month.
+  // Paging through months logs only the month the user settles on.
+  const lastEarningsViewKeyRef = useRef("");
+  const lastEarningsViewEmpRef = useRef("");
+  useEffect(() => {
+    const en = String(selectedEmployee?.employeeNumber ?? "").trim();
+    if (!en) {
+      // Picking the same employee again after clearing is a new search
+      lastEarningsViewKeyRef.current = "";
+      lastEarningsViewEmpRef.current = "";
+      return;
+    }
+    if (!periodYear || !periodMonth) return;
+    const key = `${en}|${periodYear}|${periodMonth}`;
+    if (lastEarningsViewKeyRef.current === key) return;
+    const isSearch = lastEarningsViewEmpRef.current !== en;
+    const timer = setTimeout(() => {
+      lastEarningsViewKeyRef.current = key;
+      lastEarningsViewEmpRef.current = en;
+      const monthName = new Date(periodYear, periodMonth - 1, 1).toLocaleString("en-US", {
+        month: "long",
+      });
+      logModuleEmployeeSearch({
+        module: "Earnings Management",
+        action: isSearch ? "Searched employee" : "Viewed leave earnings",
+        targetEmployeeNumber: en,
+        targetName:
+          String(selectedEmployee?._displayName || "").trim() ||
+          buildDisplayName(selectedEmployee) ||
+          null,
+        periodLabel: `${monthName} ${periodYear}`,
+      });
+    }, isSearch ? 0 : 1500);
+    return () => clearTimeout(timer);
+  }, [selectedEmployee, periodYear, periodMonth]);
+
   const runPostRegularPayroll = useCallback(
     async (filteredRecords) => {
       const result = await postRegularPayrollSubmission(
@@ -3771,7 +3826,7 @@ const EarningsManagement = () => {
   };
 
   const toggleStep = (k) => setOpenStep((p) => (p === k ? null : k));
-  /** Tabs: 0 Deductions, 1 Earnings (shared workspace), 2 Salary Shortfall, 3 Abstract. */
+  /** Tabs: 0 Deductions, 1 Earnings (shared workspace), 2 Salary Shortfall, 3 Undeducted, 4 Abstract. */
   const activeTabIndex = Math.max(0, TAB_VIEWS.indexOf(view));
   const handleTabChange = (idx) => setView(TAB_VIEWS[idx]);
   const isWorkspace = view === "deductions" || view === "earnings";
@@ -4887,7 +4942,9 @@ const EarningsManagement = () => {
               }}
             >
               <Box sx={{ flex: 1, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column" }}>
-                {view === "abstract" ? (
+                {view === "undeducted" ? (
+                  <UndeductedBorrowed year={periodYear} month={periodMonth} />
+                ) : view === "abstract" ? (
                   <Abstract
                     employee={selectedEmployee}
                     year={periodYear}
@@ -4989,6 +5046,18 @@ const EarningsManagement = () => {
         {/* Conversion widget trigger */}
         <FloatingConversionWidget />
       </Box>
+
+      {/* Right-edge "Summary Status" tab — who has a saved Attendance Summary per month */}
+      <SummaryStatusDrawer
+        employees={employees}
+        nameLookup={approverNameLookup}
+        deptMap={deptMap}
+        empCatMap={empCatMap}
+        periodYear={periodYear}
+        periodMonth={periodMonth}
+        selectedEmployeeNumber={selectedEmployee?.employeeNumber}
+        onSelectEmployee={handleSummaryStatusSelect}
+      />
     </Box>
   );
 };

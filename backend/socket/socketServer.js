@@ -1,5 +1,7 @@
 const socketIO = require('socket.io');
 const jwt = require('jsonwebtoken');
+const { JWT_SECRET, VERIFY_OPTIONS } = require('../config/jwt');
+const { isSessionActive } = require('../utils/sessions');
 
 let io;
 
@@ -52,20 +54,24 @@ function initializeSocket(server) {
       return next(new Error('Authentication error: No token provided'));
     }
 
+    let decoded;
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret');
-      socket.userId = decoded.employeeNumber;
-      socket.userRole = decoded.role;
-      socket.username = decoded.username;
-
-      console.log(
-        `Socket authenticated: ${socket.userId} (${socket.userRole})`,
-      );
-      next();
+      decoded = jwt.verify(token, JWT_SECRET, VERIFY_OPTIONS);
     } catch (err) {
       console.error('Socket authentication failed:', err.message);
-      next(new Error('Invalid token'));
+      return next(new Error('Invalid token'));
     }
+    // Same rule as the API: the token's session must still be open
+    isSessionActive(token)
+      .then((active) => {
+        if (!active) return next(new Error('Session expired'));
+        socket.userId = decoded.employeeNumber;
+        socket.userRole = decoded.role;
+        socket.username = decoded.username;
+        console.log(`Socket authenticated: ${socket.userId} (${socket.userRole})`);
+        next();
+      })
+      .catch(() => next(new Error('Invalid token')));
   });
 
   // Connection handler

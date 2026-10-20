@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
@@ -44,6 +45,12 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
+import usePinnedColumns, {
+  PINNED_PAYROLL_HEADER_KEYS,
+} from '../../hooks/usePinnedColumns';
+
+// JO table order: Employee # and Name come before Department.
+const PINNED_JO_COLUMNS = ['checkbox', 'employeeNumber', 'name', 'department'];
 import SearchIcon from '@mui/icons-material/Search';
 import {
   Edit as EditIcon,
@@ -248,6 +255,7 @@ const ExcelTableCell = ({ children, ...props }) => (
 const PayrollJO = () => {
   const { settings } = useSystemSettings();
   const navigate = useNavigate();
+  const pin = usePinnedColumns(PINNED_JO_COLUMNS);
 
   const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo');
 
@@ -830,6 +838,7 @@ const PayrollJO = () => {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Payroll Data');
     XLSX.writeFile(workbook, 'JobOrder_Payroll.xlsx');
+    logDownloadAudit({ module: 'Payroll (Job Order)', item: 'Job Order Payroll', format: 'Excel', fileName: 'JobOrder_Payroll.xlsx' });
   };
 
   const handleChangePage = (event, newPage) => setPage(newPage);
@@ -1871,11 +1880,13 @@ const PayrollJO = () => {
                   <TableCell
                     padding="checkbox"
                     rowSpan={2}
+                    ref={pin.headerRef('checkbox')}
                     sx={{
                       borderBottom: `2px solid ${T.accentBorder}`,
                       py: 1.5,
                       px: 2,
                       bgcolor: alpha(T.accent, 0.03),
+                      ...pin.headerSx('checkbox'),
                     }}
                   >
                     <Checkbox
@@ -1966,10 +1977,13 @@ const PayrollJO = () => {
                     ['Days Covered', null],
                     ['No. of Days', null],
                     ['Official Time', null],
-                  ].map(([label]) => (
+                  ].map(([label]) => {
+                    const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
+                    return (
                     <TableCell
                       key={label}
                       rowSpan={2}
+                      ref={pinKey ? pin.headerRef(pinKey) : undefined}
                       sx={{
                         borderBottom: `2px solid ${T.accentBorder}`,
                         py: 1.2,
@@ -1982,11 +1996,13 @@ const PayrollJO = () => {
                         whiteSpace: 'nowrap',
                         bgcolor: alpha(T.accent, 0.03),
                         fontFamily: T.font,
+                        ...(pinKey && pin.headerSx(pinKey)),
                       }}
                     >
                       {label}
                     </TableCell>
-                  ))}
+                    );
+                  })}
                   <TableCell
                     align="center"
                     colSpan={2}
@@ -2156,6 +2172,8 @@ const PayrollJO = () => {
                         row.pagibigContribution,
                         row.philhealthContribution,
                       );
+                      const pinnedCellSx = (k) =>
+                        pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
                       return (
                         <TableRow
                           key={row.id}
@@ -2169,7 +2187,7 @@ const PayrollJO = () => {
                         >
                           <TableCell
                             padding="checkbox"
-                            sx={{ borderBottom: 'none', py: 1.5, px: 2 }}
+                            sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}
                           >
                             <Checkbox
                               size="small"
@@ -2202,12 +2220,13 @@ const PayrollJO = () => {
                               borderBottom: 'none',
                               fontFamily: 'monospace',
                               fontWeight: 600,
+                              ...pinnedCellSx('employeeNumber'),
                             }}
                           >
                             {row.employeeNumber || '—'}
                           </ExcelTableCell>
                           <ExcelTableCell
-                            sx={{ borderBottom: 'none', fontWeight: 600 }}
+                            sx={{ borderBottom: 'none', fontWeight: 600, ...pinnedCellSx('name') }}
                           >
                             {row.name || '—'}
                           </ExcelTableCell>
@@ -2219,7 +2238,7 @@ const PayrollJO = () => {
                               ? formatCurrency(row.ratePerDay)
                               : '—'}
                           </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
+                          <ExcelTableCell sx={{ borderBottom: 'none', ...pinnedCellSx('department') }}>
                             {row.department || '—'}
                           </ExcelTableCell>
                           <ExcelTableCell sx={{ borderBottom: 'none' }}>

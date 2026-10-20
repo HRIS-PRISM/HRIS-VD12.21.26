@@ -3,8 +3,10 @@ const express = require("express");
 const multer = require("multer");
 const router = express.Router();
 const authenticateToken = require("./authMiddleware");
+const { requireAdmin } = require("../middleware/auth");
 
 router.use(authenticateToken);
+router.use(requireAdmin);
 
 
 

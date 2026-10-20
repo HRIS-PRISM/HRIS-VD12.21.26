@@ -54,6 +54,9 @@ import SuccessfulOverlay from "../SuccessfulOverlay";
 import usePageAccess from "../../hooks/usePageAccess";
 import AccessDenied from "../AccessDenied";
 import { useSocket } from "../../contexts/SocketContext";
+import EmployeeTransactionHistory from "./EmployeeTransactionHistory";
+import HistoryTabBar from "./HistoryTabBar";
+import VoidPeriodModal from "./VoidPeriodModal";
 import {
   normalizeCtoPeriodKey,
   ctoRecordsForDisplay,
@@ -557,7 +560,7 @@ const ForwardedStatusChip = ({ forwardToLabel, size = "sm" }) => (
 const CtoPeriodHistoryPanel = ({
   history, unit, loading, isCurrentPeriod = false, periodRecord = null,
   isPeriodVoided = false, isPeriodLocked = false, onUndoSnapshot = null,
-  undoLoadingId = null, voidLoadingId = null, commuteLoadingId = null,
+  undoLoadingId = null, commuteLoadingId = null,
 }) => {
   const [previousRecordsOpen, setPreviousRecordsOpen] = useState(false);
   useEffect(() => { setPreviousRecordsOpen(false); }, [history?.period_year, history?.period_month, history?.employeeNumber]);
@@ -653,7 +656,7 @@ const CtoPeriodHistoryPanel = ({
                       {rowCanUndo && onUndoSnapshot && periodRecord ? (
                         <Tooltip title={undoTooltip(line)} placement="top">
                           <span>
-                            <IconButton size="small" disabled={isUndoLoading || !!voidLoadingId || !!commuteLoadingId}
+                            <IconButton size="small" disabled={isUndoLoading || !!commuteLoadingId}
                               onClick={() => onUndoSnapshot(periodRecord, line)}
                               sx={{ p: 0.5, color: T.text, border: `1px solid ${T.divider}`, borderRadius: "6px" }}>
                               {isUndoLoading ? <CircularProgress size={14} sx={{ color: T.muted }} /> : <UndoIcon sx={{ fontSize: 16 }} />}
@@ -705,7 +708,7 @@ const CtoPeriodHistoryPanel = ({
 };
 
 const CtoPeriodTableRow = ({
-  record, unit, isCurrent, rowIndex, onCommute, onVoidPeriod, onUndoEntry, commuteLoadingId, earningsList, voidLoadingId, undoLoadingId, chainRecords = [],
+  record, unit, isCurrent, rowIndex, onCommute, onUndoEntry, commuteLoadingId, earningsList, undoLoadingId, chainRecords = [], onVoidPeriod, voidLoadingId,
   expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, payrollLocked = false,
 }) => {
   const flow = computeCtoBalances(record, { earningsList, chainRecords });
@@ -761,18 +764,6 @@ const CtoPeriodTableRow = ({
           <CtoBalanceRowPlain>
             {isCurrent && !isVoided && !isActionLocked && (
               <Box sx={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 0.5, width: "100%", minWidth: 96 }}>
-                {onVoidPeriod && (
-                  <Tooltip title={payrollLocked ? PAYROLL_LOCK_TOOLTIP : "Void current period (ledger + earnings)"}>
-                    <span>
-                      <Button size="small" variant="outlined" disabled={voidLoadingId === record.id || payrollLocked}
-                        onClick={() => onVoidPeriod(record)}
-                        startIcon={voidLoadingId === record.id ? <CircularProgress size={12} sx={{ color: "#c62828" }} /> : <BlockIcon sx={{ fontSize: "14px !important" }} />}
-                        sx={{ textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins, py: 0.4, px: 1.5, minWidth: 96, width: "100%", borderColor: payrollLocked ? "rgba(21,101,192,0.35)" : "#c62828", color: payrollLocked ? "#1565c0" : "#c62828" }}>
-                        {voidLoadingId === record.id ? "…" : payrollLocked ? "In payroll" : "Void"}
-                      </Button>
-                    </span>
-                  </Tooltip>
-                )}
                 {remH > 0 && onCommute && (
                   <Tooltip title={payrollLocked ? PAYROLL_LOCK_TOOLTIP : COMMUTATION_COPY.purpose}>
                     <span>
@@ -781,6 +772,22 @@ const CtoPeriodTableRow = ({
                         startIcon={commuteLoadingId === record.id ? <CircularProgress size={12} sx={{ color: "#fff" }} /> : <CommutationIcon sx={{ fontSize: "14px !important" }} />}
                         sx={{ textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins, py: 0.4, px: 1.5, minWidth: 96, width: "100%", bgcolor: T.accent, color: "#fff" }}>
                         {commuteLoadingId === record.id ? "…" : payrollLocked ? "In payroll" : COMMUTATION_COPY.action}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                )}
+                {onVoidPeriod && (
+                  <Tooltip title={payrollLocked ? PAYROLL_LOCK_TOOLTIP : "Void this period. A reason is required; its earnings are voided with it and the history stays."}>
+                    <span>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={!!voidLoadingId || payrollLocked}
+                        onClick={() => onVoidPeriod(record)}
+                        startIcon={voidLoadingId === record.id ? <CircularProgress size={12} /> : <BlockIcon sx={{ fontSize: "14px !important" }} />}
+                        sx={{ textTransform: "none", fontSize: "0.72rem", fontWeight: 600, fontFamily: T.poppins, py: 0.4, px: 1.5, minWidth: 96, width: "100%", color: "#c62828", borderColor: "rgba(198,40,40,0.4)", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" }, "& .MuiButton-startIcon": { mr: 0.5 } }}
+                      >
+                        {voidLoadingId === record.id ? "…" : "Void period"}
                       </Button>
                     </span>
                   </Tooltip>
@@ -798,7 +805,7 @@ const CtoPeriodTableRow = ({
           <TableCell colSpan={CTO_BALANCE_COLUMNS.length} sx={{ py: 0, px: 2, bgcolor: "#fafbfc", borderBottom: `1px solid ${T.divider}` }}>
             <CtoPeriodHistoryPanel history={periodHistory} unit={unit} loading={historyLoading} isCurrentPeriod={isCurrent}
               periodRecord={record} isPeriodVoided={isVoided} isPeriodLocked={isActionLocked}
-              onUndoSnapshot={onUndoEntry} undoLoadingId={undoLoadingId} voidLoadingId={voidLoadingId} commuteLoadingId={commuteLoadingId} />
+              onUndoSnapshot={onUndoEntry} undoLoadingId={undoLoadingId} commuteLoadingId={commuteLoadingId} />
           </TableCell>
         </TableRow>
       )}
@@ -819,10 +826,15 @@ const groupCtoPreviousPeriodsByYear = (previousPeriods) => {
 
 const EmployeeCTOModal = ({
   open, onClose, employeeCTO, unit, setUnit, deptMap, empCatLabelMap, actionSuccess, error,
-  commuteLoadingId, voidLoadingId, undoLoadingId, onCommute, onVoidPeriod, onUndoEntry,
+  commuteLoadingId, undoLoadingId, onCommute, onUndoEntry, onVoidPeriod, voidLoadingId,
   onTogglePeriodExpand, periodHistoryCache = {}, historyLoadingKeys = {}, expandedPeriodKeys = {},
   earningsList = [], isPeriodLockedForPayroll = null,
 }) => {
+  // "Transaction History" tab: every logged change for this employee (instead of the balance table)
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  useEffect(() => { setShowHistory(false); }, [open, employeeCTO?.employeeNumber]);
+  useEffect(() => { setHistoryRefresh((n) => n + 1); }, [employeeCTO?.records]);
   if (!employeeCTO) return null;
   const deptCode = deptMap[employeeCTO.employeeNumber] || null;
   const empCat = empCatLabelMap[employeeCTO.employeeNumber] || null;
@@ -843,8 +855,8 @@ const EmployeeCTOModal = ({
   const periodRowProps = (record, isCurrent, rowIndex) => {
     const key = normalizeCtoPeriodKey(record);
     return {
-      record, unit, isCurrent, rowIndex, onCommute, onVoidPeriod, onUndoEntry,
-      commuteLoadingId, voidLoadingId, undoLoadingId, earningsList: empEarnings,
+      record, unit, isCurrent, rowIndex, onCommute, onUndoEntry, onVoidPeriod, voidLoadingId,
+      commuteLoadingId, undoLoadingId, earningsList: empEarnings,
       chainRecords: sortedRecords, expanded: !!expandedPeriodKeys[key],
       onToggleExpand: onTogglePeriodExpand, periodHistory: periodHistoryCache[key] || null,
       historyLoading: !!historyLoadingKeys[key],
@@ -874,6 +886,20 @@ const EmployeeCTOModal = ({
             </ToggleButtonGroup>
             <IconButton onClick={onClose} size="small" sx={{ color: T.muted, border: `1px solid ${T.divider}`, borderRadius: "6px" }}><Close sx={{ fontSize: 16 }} /></IconButton>
           </Box>
+          <HistoryTabBar showHistory={showHistory} setShowHistory={setShowHistory} mainLabel="CTO balance" />
+
+          {showHistory ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+              <EmployeeTransactionHistory
+                employeeNumber={employeeCTO.employeeNumber}
+                leaveTypes={[]}
+                employeeLeaveCodes={["CTO"]}
+                initialCode="CTO"
+                refreshKey={historyRefresh}
+                unit={unit}
+              />
+            </Box>
+          ) : (
           <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
             {sortedRecords.length === 0 ? (
               <Box sx={{ py: 8, textAlign: "center" }}><Typography sx={{ color: T.muted, fontSize: "0.85rem", fontFamily: T.poppins }}>No CTO records on file.</Typography></Box>
@@ -915,7 +941,9 @@ const EmployeeCTOModal = ({
               </>
             )}
           </Box>
-          {sortedRecords.length > 0 && (
+          )}
+
+          {!showHistory && sortedRecords.length > 0 && (
             <Box sx={{ px: 3, py: 1, borderTop: `1px solid ${T.divider}`, bgcolor: "#fafbfc", flexShrink: 0 }}>
               <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins }}>
                 Total remaining across all periods:{" "}
@@ -1361,12 +1389,15 @@ const CompensatoryTimeOff = () => {
   const [selectedEmployeeCTO,  setSelectedEmployeeCTO]  = useState(null);
   const [actionSuccess,        setActionSuccess]        = useState("");
   const [commuteLoadingId,     setCommuteLoadingId]     = useState(null);
-  const [voidLoadingId,        setVoidLoadingId]        = useState(null);
   const [undoLoadingId,        setUndoLoadingId]        = useState(null);
   const [periodHistoryCache,   setPeriodHistoryCache]   = useState({});
   const [expandedPeriodKeys,   setExpandedPeriodKeys]   = useState({});
   const [historyLoadingKeys,   setHistoryLoadingKeys]   = useState({});
   const [commutationWarning,   setCommutationWarning]   = useState(null);
+  // Void period: a reason is required (kept in the audit log and the transaction history)
+  const [voidTarget, setVoidTarget] = useState(null);
+  const [voidLoadingId, setVoidLoadingId] = useState(null);
+  const [voidError, setVoidError] = useState("");
   const [ctoEarnings,          setCtoEarnings]          = useState([]);
 
   const { socket } = useSocket();
@@ -1865,55 +1896,42 @@ const CompensatoryTimeOff = () => {
     }
   }, [commutationWarning, selectedEmployeeCTO]);
 
-  const handleCommute = handleOpenCommutationWarning;
+  const handleOpenVoidPeriod = (record) => {
+    if (!record?.id || record.voided_at || isCtoCommutedLocked(record)) return;
+    setError("");
+    setVoidError("");
+    setVoidTarget(record);
+  };
 
-  const handleVoidPeriod = async (record) => {
-    const latest = findLatestCtoForPeriod(ctoRecords, record.employeeNumber, record.period_year, record.period_month) || record;
-    if (!latest?.id) return;
-    const empDisplay = ctoRecords.filter((r) => String(r.employeeNumber) === String(latest.employeeNumber));
-    const currentCheck = assertCtoPeriodIsCurrentDisplay(latest, empDisplay);
-    if (!currentCheck.ok) {
-      setError(currentCheck.error || "Only the latest CTO period can be voided. Prior periods were superseded.");
-      return;
-    }
-    if (isPeriodLockedForPayroll(latest.employeeNumber, latest.period_year, latest.period_month)) {
-      setError(PAYROLL_LOCK_TOOLTIP);
-      return;
-    }
-    const label = periodLabel(latest.period_year, latest.period_month);
-    if (!window.confirm(`This will void the current period CTO ledger and all earnings for ${label}. Balances will be recalculated. This cannot be undone.`)) return;
-    setVoidLoadingId(latest.id);
+  const handleConfirmVoidPeriod = async (reason) => {
+    const record = voidTarget;
+    if (!record?.id) return;
+    setVoidLoadingId(record.id);
+    setVoidError("");
+    const headers = { Authorization: `Bearer ${localStorage.getItem("token")}` };
     try {
-      const token = localStorage.getItem("token");
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.delete(`${API_BASE_URL}/api/cto/cto/${latest.id}/void-period`, { headers });
-      clearPeriodHistoryCache(latest);
-      await Promise.all([fetchCTORecords(), fetchCtoEarnings()]);
+      await axios.delete(`${API_BASE_URL}/api/cto/cto/${record.id}/void-period`, { headers, data: { reason } });
+      setVoidTarget(null);
+      const [listRes] = await Promise.all([
+        axios.get(`${API_BASE_URL}/api/cto/cto`, { headers }),
+        fetchCtoEarnings(),
+      ]);
+      const fresh = Array.isArray(listRes.data) ? listRes.data : [];
+      setCTORecords(fresh);
       if (selectedEmployeeCTO) {
-        const ctoRes = await axios.get(`${API_BASE_URL}/api/cto/cto`, { headers });
-        const all = Array.isArray(ctoRes.data) ? ctoRes.data : [];
-        setCTORecords(all);
-        const fresh = refreshModalEmployeeRecords(all, selectedEmployeeCTO.employeeNumber);
-        await prefetchCurrentPeriodHistory(fresh, selectedEmployeeCTO.employeeNumber);
-        const empChain = all.filter((r) => String(r.employeeNumber) === String(selectedEmployeeCTO.employeeNumber));
-        const reopened = resolveCtoCurrentDisplayPeriod(ctoRecordsForDisplay(empChain));
-        if (reopened?.period_year != null) {
-          setPeriodYear(String(reopened.period_year));
-          setPeriodMonth(
-            reopened.period_month != null && String(reopened.period_month).trim() !== ""
-              ? String(reopened.period_month)
-              : "",
-          );
-        }
+        const empRecords = fresh.filter((r) => String(r.employeeNumber) === String(selectedEmployeeCTO.employeeNumber));
+        setSelectedEmployeeCTO({ ...selectedEmployeeCTO, records: empRecords, displayRecords: ctoRecordsForDisplay(empRecords) });
       }
-      setActionSuccess(`Voided CTO period ${label}.`);
+      setActionSuccess(`Voided ${periodLabel(record.period_year, record.period_month)}.`);
       setTimeout(() => setActionSuccess(""), 4000);
     } catch (err) {
-      setError("Void failed: " + (err.response?.data?.error || err.message));
+      setVoidError(err.response?.data?.error || err.message || "Could not void the period.");
     } finally {
       setVoidLoadingId(null);
     }
   };
+
+  const handleCommute = handleOpenCommutationWarning;
 
   const handleUndoEntry = async (record, snapshot = null) => {
     const targetId = snapshot?.id ?? record?.id;
@@ -2481,17 +2499,30 @@ if (accessLoading || pageLoading) {
             actionSuccess={actionSuccess}
             error={error}
             commuteLoadingId={commuteLoadingId}
-            voidLoadingId={voidLoadingId}
             undoLoadingId={undoLoadingId}
             earningsList={selectedEmployeeCTO ? (earningsByEmployee[selectedEmployeeCTO.employeeNumber] || []) : []}
             onCommute={handleCommute}
-            onVoidPeriod={handleVoidPeriod}
             onUndoEntry={handleUndoEntry}
+            onVoidPeriod={handleOpenVoidPeriod}
+            voidLoadingId={voidLoadingId}
             onTogglePeriodExpand={togglePeriodExpand}
             periodHistoryCache={periodHistoryCache}
             historyLoadingKeys={historyLoadingKeys}
             expandedPeriodKeys={expandedPeriodKeys}
             isPeriodLockedForPayroll={isPeriodLockedForPayroll}
+          />
+
+          <VoidPeriodModal
+            open={!!voidTarget}
+            onClose={() => { if (!voidLoadingId) { setVoidTarget(null); setVoidError(""); } }}
+            onConfirm={handleConfirmVoidPeriod}
+            loading={!!voidLoadingId}
+            error={voidError}
+            moduleLabel="CTO"
+            periodText={voidTarget ? periodLabel(voidTarget.period_year, voidTarget.period_month) : ""}
+            employeeName={selectedEmployeeCTO?.fullName || ""}
+            rollsBack={["This period's CTO balance","Its CTO earnings","Absences or tardiness they covered (they become uncovered again)"]}
+            stays={["The period record and its history, marked as Voided","Earlier and later periods"]}
           />
 
           <CtoCommutationWarningModal

@@ -1,3 +1,4 @@
+import { logDownloadAudit, logPrintAudit } from '../../utils/auditOutput';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -1156,6 +1157,7 @@ const AttendanceAdjustmentReports = () => {
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Adjustments');
       XLSX.writeFile(wb, buildReportFilename('AttendanceAdjustmentReport', 'xlsx'));
+      logDownloadAudit({ module: 'Attendance Adjustment Reports', item: 'Attendance Adjustment Report', format: 'Excel' });
       setExportMessage('Table report downloaded as XLSX.');
     } catch (err) {
       console.error('Table report export error:', err);
@@ -1211,6 +1213,7 @@ const AttendanceAdjustmentReports = () => {
       }
 
       pdf.save(buildReportFilename('AttendanceAdjustmentInsights', 'pdf'));
+      logDownloadAudit({ module: 'Attendance Adjustment Reports', item: 'Attendance Adjustment Insights', format: 'PDF' });
       setExportMessage('Insights report downloaded as PDF.');
     } catch (err) {
       console.error('Insights report export error:', err);
@@ -1255,6 +1258,7 @@ const AttendanceAdjustmentReports = () => {
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Not Using Device');
       XLSX.writeFile(wb, buildReportFilename('EmployeesNotUsingDevice', 'xlsx'));
+      logDownloadAudit({ module: 'Attendance Adjustment Reports', item: 'Employees Not Using Device', format: 'Excel', recordsCount: list.length });
       setExportMessage(`Exported ${list.length} employee${list.length === 1 ? '' : 's'} not using device.`);
     } catch (err) {
       console.error('Non-device users export error:', err);
@@ -1295,6 +1299,7 @@ const AttendanceAdjustmentReports = () => {
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Not in HRIS');
       XLSX.writeFile(wb, buildReportFilename('DeviceUsersNotInHRIS', 'xlsx'));
+      logDownloadAudit({ module: 'Attendance Adjustment Reports', item: 'Device Users Not in HRIS', format: 'Excel', recordsCount: list.length });
       setExportMessage(`Exported ${list.length} unregistered device user${list.length === 1 ? '' : 's'}.`);
     } catch (err) {
       console.error('Unregistered device users export error:', err);
@@ -1388,7 +1393,7 @@ const AttendanceAdjustmentReports = () => {
                   </IconButton>
                 </Tooltip>
                 <Tooltip title="Print Report">
-                  <IconButton size="small" onClick={() => window.print()} sx={{ bgcolor: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, color: T.accent, '&:hover': { bgcolor: alpha(T.accent, 0.14) } }}>
+                  <IconButton size="small" onClick={() => { logPrintAudit({ module: 'Attendance Adjustment Reports', item: 'Attendance Adjustment Report' }); window.print(); }} sx={{ bgcolor: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, color: T.accent, '&:hover': { bgcolor: alpha(T.accent, 0.14) } }}>
                     <PrintIcon sx={{ fontSize: 16 }} />
                   </IconButton>
                 </Tooltip>

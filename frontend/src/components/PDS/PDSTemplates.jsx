@@ -1,3 +1,4 @@
+import { logDownloadAudit, fileFormatOf } from '../../utils/auditOutput';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -355,6 +356,7 @@ const PDSTemplates = () => {
       const link = document.createElement('a');
       link.href  = url;
       link.setAttribute('download', fileName);
+      logDownloadAudit({ module: 'PDS Templates', item: `PDS Template (${fileName})`, format: fileFormatOf(fileName), fileName });
       document.body.appendChild(link);
       link.click();
       link.remove();

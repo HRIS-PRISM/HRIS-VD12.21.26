@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const { authenticateToken, requireAdmin, requireSuperAdmin, requireTechnical, requireSelfOrAdmin } = require('../middleware/auth');
+const { authenticateToken, requireAdmin, requireSuperAdmin, requireTechnical, requireSelfOrAdmin, logAudit } = require('../middleware/auth');
 const socketService = require('../socket/socketService');
 const {
   PAGE_ACCESS_ACTIVE_SQL,
@@ -74,6 +74,76 @@ function fetchUserRoleAndPage(pageId, employeeNumber, callback) {
     },
   );
 }
+
+// ── Page access audit ───────────────────────────────────────────────────────
+const isEnabledPrivilege = (p) => String(p ?? '') !== '0' && String(p ?? '') !== '';
+
+/** Expiry as people read it: 'Oct 20, 2026, 5:00 PM' (Manila), 'Permanent', or null when disabled. */
+const describeExpiry = (enabled, expiresAt) => {
+  if (!enabled) return null;
+  if (!expiresAt) return 'Permanent';
+  const d = new Date(expiresAt);
+  if (Number.isNaN(d.getTime())) return String(expiresAt);
+  return d.toLocaleString('en-US', {
+    timeZone: 'Asia/Manila',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
+/**
+ * One entry per page access change, worded by what it did:
+ *   "Enabled temporary access to the Daily Time Record page" + Access / Expires changes.
+ * `before` is null when the access row is new.
+ */
+const logPageAccessAudit = (req, { employeeNumber, pageId, before, after }) => {
+  db.query('SELECT page_name FROM pages WHERE id = ? LIMIT 1', [pageId], (err, rows) => {
+    const pageName = (!err && rows?.[0]?.page_name) || `page #${pageId}`;
+    const wasEnabled = before ? isEnabledPrivilege(before.page_privilege) : false;
+    const isEnabled = isEnabledPrivilege(after.page_privilege);
+    const oldExpiry = before ? describeExpiry(wasEnabled, before.expires_at) : null;
+    const newExpiry = describeExpiry(isEnabled, after.expires_at);
+    const kind = newExpiry === 'Permanent' ? 'permanent' : 'temporary';
+
+    let description;
+    if (isEnabled && !wasEnabled) description = `Enabled ${kind} access to the ${pageName} page`;
+    else if (!isEnabled && wasEnabled) description = `Disabled access to the ${pageName} page`;
+    else if (isEnabled && oldExpiry !== newExpiry) description = `Changed the access expiration of the ${pageName} page`;
+    else if (isEnabled) description = `Kept access to the ${pageName} page (no change)`;
+    else description = `Kept the ${pageName} page disabled (no change)`;
+
+    const changes = [];
+    if (!before || wasEnabled !== isEnabled) {
+      changes.push({
+        field: 'access',
+        label: 'Access',
+        old: before ? (wasEnabled ? 'Enabled' : 'Disabled') : null,
+        new: isEnabled ? 'Enabled' : 'Disabled',
+      });
+    }
+    if (oldExpiry !== newExpiry) {
+      changes.push({ field: 'expires_at', label: 'Expires', old: oldExpiry, new: newExpiry });
+    }
+
+    logAudit(
+      req.user,
+      before ? 'Updated page access' : 'Created page access',
+      'page_access',
+      pageId,
+      employeeNumber,
+      {
+        operation: before ? 'update' : 'create',
+        description,
+        page_id: Number(pageId) || pageId,
+        page_name: pageName,
+        changes,
+      },
+    );
+  });
+};
 
 // GET ALL PAGES
 router.get('/pages', authenticateToken, requireAdmin, async (req, res) => {
@@ -343,6 +413,13 @@ router.post('/page_access', authenticateToken, requireSuperAdmin, async (req, re
             return res.status(500).json({ error: 'Failed to create page access' });
           }
 
+          logPageAccessAudit(req, {
+            employeeNumber,
+            pageId: page_id,
+            before: null,
+            after: { page_privilege, expires_at: expiry.expiresAt },
+          });
+
           const pageQuery = 'SELECT * FROM pages WHERE id = ?';
           db.query(pageQuery, [page_id], (pageErr, pageResults) => {
             if (!pageErr && pageResults.length > 0) {
@@ -406,10 +483,21 @@ router.put('/page_access/:employeeNumber/:pageId', authenticateToken, requireSup
       : null;
 
     const query = `
-      UPDATE page_access 
+      UPDATE page_access
       SET page_privilege = ?, expires_at = ?
       WHERE employeeNumber = ? AND page_id = ?
     `;
+
+    // Read the current row first so the audit entry shows before → after
+    db.query(
+      'SELECT page_privilege, expires_at FROM page_access WHERE employeeNumber = ? AND page_id = ? LIMIT 1',
+      [employeeNumber, pageId],
+      (beforeErr, beforeRows) => {
+    if (beforeErr) {
+      console.error('Error reading page access:', beforeErr);
+      return res.status(500).json({ error: 'Failed to update page access' });
+    }
+    const before = beforeRows?.[0] || null;
 
     db.query(
       query,
@@ -422,6 +510,13 @@ router.put('/page_access/:employeeNumber/:pageId', authenticateToken, requireSup
         if (result.affectedRows === 0) {
           return res.status(404).json({ error: 'Page access record not found' });
         }
+
+        logPageAccessAudit(req, {
+          employeeNumber,
+          pageId,
+          before,
+          after: { page_privilege, expires_at: resolvedExpires },
+        });
 
         const pageQuery = 'SELECT * FROM pages WHERE id = ?';
         db.query(pageQuery, [pageId], (pageErr, pageResults) => {
@@ -440,6 +535,8 @@ router.put('/page_access/:employeeNumber/:pageId', authenticateToken, requireSup
         });
 
         res.status(200).json({ message: 'Page access updated successfully' });
+      },
+    );
       },
     );
   });

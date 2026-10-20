@@ -1,6 +1,7 @@
 // AutoLogoutProvider.jsx
 import React, { createContext, useEffect, useState, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { recordServerLogout } from './utils/auth';
 
 const AutoLogoutContext = createContext();
 
@@ -39,6 +40,7 @@ export default function AutoLogoutProvider({ children, expiryMinutes = 30 }) {
 
       if (remaining <= 0) {
         // Clear localStorage/sessionStorage or any auth tokens here
+        recordServerLogout('idle-timeout');
         localStorage.removeItem('token');
         navigate('/login', { replace: true });
       }

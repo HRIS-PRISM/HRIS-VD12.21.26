@@ -1,3 +1,4 @@
+import { logDownloadAudit } from '../../utils/auditOutput';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
@@ -203,6 +204,7 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
       const link = document.createElement('a');
       link.href = url;
       link.download = match ? match[1] : 'EARIST_Appendix33.xlsm';
+      logDownloadAudit({ module: 'Payroll', item: 'Appendix 33 Template', format: 'Excel', fileName: link.download });
       document.body.appendChild(link);
       link.click();
       link.remove();
