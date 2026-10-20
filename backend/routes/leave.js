@@ -3198,7 +3198,15 @@ const transitionLeaveRequest = async ({
         );
       }
       const profile = await leaveRules.fetchEmployeeProfile(employeeNumber);
-      leaveRules.assertChargeAllowed(leave_code, chargeCode, profile.categoryCode);
+      // HR may deliberately charge another balance than the CSC default (e.g. a force leave taken
+      // out of VL); that needs an explicit switch and a written reason, and is kept in the decision log.
+      const chargeSwitched =
+        isAdmin &&
+        decision_context?.charge_override === true &&
+        String(decision_context?.override_reason || '').trim() !== '';
+      if (!chargeSwitched) {
+        leaveRules.assertChargeAllowed(leave_code, chargeCode, profile.categoryCode);
+      }
       const { hoursPerDay } = await resolveHoursPerDay(employeeNumber, leave_date);
       const { delta, storedRate } = resolveDeductionHours({ deduction_hours, rate_decimal, hoursPerDay });
       const availableBefore = await getRemainingForChargeCode(employeeNumber, chargeCode);
