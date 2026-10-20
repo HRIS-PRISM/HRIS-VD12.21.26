@@ -3548,6 +3548,74 @@
     }
   });
 
+  // Every raw device punch of one Manila day (default: today) for the Facial Recognition
+  // Device page — one row per detection, with the device that recorded it.
+  router.post('/api/facial-live', authenticateToken, requireSupervisorModuleAccess(), async (req, res) => {
+    const requested = String(req.body?.date || '').slice(0, 10);
+    const date = isValidYmd(requested)
+      ? requested
+      : new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    // Optional whole-month scope ("YYYY-MM"); otherwise the single day above
+    const monthMatch = String(req.body?.month || '').match(/^(d{4})-(d{2})$/);
+    let rangeStart = date;
+    let rangeEnd = date;
+    if (monthMatch && Number(monthMatch[2]) >= 1 && Number(monthMatch[2]) <= 12) {
+      const lastDay = new Date(Date.UTC(Number(monthMatch[1]), Number(monthMatch[2]), 0)).getUTCDate();
+      rangeStart = `${monthMatch[1]}-${monthMatch[2]}-01`;
+      rangeEnd = `${monthMatch[1]}-${monthMatch[2]}-${String(lastDay).padStart(2, '0')}`;
+    }
+    const { startTimestamp, endTimestamp } = manilaDayRangeMs(rangeStart, rangeEnd);
+
+    const sql = `
+      SELECT
+        ari.PersonID AS employeeNumber,
+        COALESCE(
+          NULLIF(TRIM(CONCAT_WS(' ', p.firstName, p.middleName, p.lastName, p.nameExtension)), ''),
+          NULLIF(ari.PersonName, ''),
+          ari.PersonID
+        ) AS fullName,
+        COALESCE(da.code, '') AS department,
+        ari.AttendanceState AS state,
+        ari.AttendanceDateTime AS ms,
+        ari.DeviceName AS deviceName
+      FROM AttendanceRecordInfo ari
+      INNER JOIN users u
+        ON TRIM(CAST(u.employeeNumber AS CHAR)) = TRIM(CAST(ari.PersonID AS CHAR))
+      LEFT JOIN person_table p
+        ON TRIM(CAST(p.agencyEmployeeNum AS CHAR)) = TRIM(CAST(ari.PersonID AS CHAR))
+      LEFT JOIN (
+        SELECT employeeNumber, MAX(code) AS code
+        FROM department_assignment
+        GROUP BY employeeNumber
+      ) da
+        ON TRIM(CAST(da.employeeNumber AS CHAR)) = TRIM(CAST(ari.PersonID AS CHAR))
+      WHERE ari.AttendanceDateTime BETWEEN ? AND ?
+        AND ari.AttendanceState IN (1, 2, 3, 4, 5, 6)
+      ORDER BY ari.AttendanceDateTime DESC
+      LIMIT 60000
+    `;
+
+    try {
+      const rows = await new Promise((resolve, reject) => {
+        db.query(sql, [startTimestamp, endTimestamp], (err, result) => (err ? reject(err) : resolve(result || [])));
+      });
+      const events = rows.map((row) => ({
+        employeeNumber: String(row.employeeNumber),
+        fullName: row.fullName,
+        department: row.department || '',
+        state: Number(row.state),
+        ms: Number(row.ms),
+        time: formatTime(convertDeviceMillisToManila(row.ms)),
+        deviceName: row.deviceName || '',
+        date: new Date(Number(row.ms) + 8 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      }));
+      res.json({ date, month: monthMatch ? `${monthMatch[1]}-${monthMatch[2]}` : null, events, count: events.length });
+    } catch (err) {
+      console.error('facial-live error:', err);
+      res.status(500).json({ error: err.message || 'Database error' });
+    }
+  });
+
   // Auto-save and fetch attendance records
   router.post('/api/all-attendance', authenticateToken, requireSupervisorModuleAccess(), async (req, res) => {
     const { personID, startDate, endDate } = req.body;

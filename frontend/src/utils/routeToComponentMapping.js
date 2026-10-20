@@ -37,6 +37,7 @@ export const routeToComponentMap = {
   '/workexperience': 'workexperience',
   '/other-information': 'other-information',
   '/view_attendance': 'view-attendance',
+  '/facial_device': 'view-attendance',
   '/attendance_form': 'attendance-form',
   '/search_attendance': 'search-attendance',
   '/attendance_module': 'attendance-module',

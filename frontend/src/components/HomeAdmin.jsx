@@ -1769,9 +1769,7 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
     totalEmp > 0 ? Math.round((present / totalEmp) * 100) : 0;
 
   const openDeviceAttendance = () =>
-    navigate("/view_attendance", {
-      state: { activeTab: "device-list", viewMode: "multiple" },
-    });
+    navigate("/facial_device");
 
   const flagAsNew = useCallback((keys) => {
     if (!keys.length) return;
