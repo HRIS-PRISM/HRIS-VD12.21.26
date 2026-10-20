@@ -67,6 +67,7 @@ import Eligibility from "./components/DASHBOARD/Eligibility";
 import GraduateTable from "./components/DASHBOARD/GraduateStudies";
 
 import ViewAttendanceRecord from "./components/ATTENDANCE/AttendanceDevice";
+import FacialRecognitionDevice from "./components/ATTENDANCE/FacialRecognitionDevice";
 import AttendanceModification from "./components/ATTENDANCE/AttendanceModification";
 import AttendanceUserState from "./components/ATTENDANCE/AttendanceUserState";
 import DailyTimeRecord from "./components/ATTENDANCE/DailyTimeRecord";
@@ -1088,6 +1089,16 @@ function App() {
                   allowedRoles={["administrator", "superadmin", "technical"]}
                 >
                   <ViewAttendanceRecord />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/facial_device"
+              element={
+                <ProtectedRoute
+                  allowedRoles={["administrator", "superadmin", "technical"]}
+                >
+                  <FacialRecognitionDevice />
                 </ProtectedRoute>
               }
             />

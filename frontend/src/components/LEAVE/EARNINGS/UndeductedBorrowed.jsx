@@ -132,10 +132,10 @@ const LimitsDialog = ({ open, onClose, onSaved }) => {
 
   return (
     <Dialog open={open} onClose={() => !saving && onClose()} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ fontFamily: T.poppins, fontWeight: 600, fontSize: "1rem" }}>Borrow limits</DialogTitle>
+      <DialogTitle sx={{ fontFamily: T.poppins, fontWeight: 600, fontSize: "1rem" }}>Settlement limits</DialogTitle>
       <DialogContent>
         <Alert severity="warning" sx={{ mb: 1.5, fontSize: "0.72rem", fontFamily: T.poppins }}>
-          CSC leave rules treat an absence without credits as leave without pay and do not provide for advance leave. Get written agency approval before turning borrowing on. A limit of 0, or switching a type off, disables borrowing for it.
+          CSC leave rules treat an absence without credits as leave without pay and do not provide for advance leave. Get written agency approval before turning pending settlement on. A limit of 0, or switching a type off, disables it for that type.
         </Alert>
         {loading ? <CircularProgress size={18} /> : (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -215,7 +215,7 @@ const ConvertDialog = ({ borrow, year, month, onClose, onDone }) => {
       <DialogTitle sx={{ fontFamily: T.poppins, fontWeight: 600, fontSize: "1rem" }}>Convert to leave without pay</DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <Typography sx={{ fontSize: "0.78rem", fontFamily: T.poppins }}>
-          <b>{borrow.employee_name || borrow.employee_number}</b> · #{borrow.employee_number} · borrowed {borrow.leave_code} · owes <b>{h3(owed)} h</b>
+          <b>{borrow.employee_name || borrow.employee_number}</b> · #{borrow.employee_number} · pending {borrow.leave_code} · owes <b>{h3(owed)} h</b>
         </Typography>
         <TextField
           size="small"
@@ -341,26 +341,26 @@ export const UndeductedBorrowed = ({ year, month }) => {
     <Box sx={{ p: { xs: 1.5, sm: 2.5 }, display: "flex", flexDirection: "column", gap: 2, fontFamily: T.poppins }}>
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1.5, flexWrap: "wrap" }}>
         <Box>
-          <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: T.text, fontFamily: T.poppins }}>Undeducted borrowed credits</Typography>
+          <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: T.text, fontFamily: T.poppins }}>Pending Credits Settlement</Typography>
           <Typography sx={{ fontSize: "0.74rem", color: T.muted, fontFamily: T.poppins }}>
-            Employees who borrowed leave credits and have not repaid them yet. They repay automatically from their next earned credits of the same type, or HR converts the rest to leave without pay.
+            Employees with leave credits pending settlement. They are settled automatically from their next earned credits of the same type, or HR converts the rest to leave without pay.
           </Typography>
         </Box>
         <Box sx={{ display: "flex", gap: 1 }}>
           <Button variant="outlined" onClick={load} disabled={loading} sx={{ ...btnSx, borderColor: T.accent, color: T.accent }}>Refresh</Button>
-          <Button variant="outlined" onClick={() => setLimitsOpen(true)} sx={{ ...btnSx, borderColor: T.accent, color: T.accent }}>Borrow limits</Button>
+          <Button variant="outlined" onClick={() => setLimitsOpen(true)} sx={{ ...btnSx, borderColor: T.accent, color: T.accent }}>Settlement Limits</Button>
         </Box>
       </Box>
 
       <Box sx={{ display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))" } }}>
-        <Stat label="Employees who borrowed" value={stats.employees} tone="#2a5fa8" />
+        <Stat label="Employees with Pending Settlement" value={stats.employees} tone="#2a5fa8" />
         <Stat label="Total undeducted" value={`${h3(stats.owed)} h`} tone={T.warn} />
-        <Stat label="At borrow limit" value={stats.capped} sub="owe the most they could borrow" tone={T.bad} />
-        <Stat label="Oldest unsettled" value={`${stats.oldest} d`} sub="days since it was borrowed" tone="#5a4bb5" />
+        <Stat label="At Settlement Limit" value={stats.capped} sub="at the most they can have pending" tone={T.bad} />
+        <Stat label="Oldest unsettled" value={`${stats.oldest} d`} sub="days since it became pending" tone="#5a4bb5" />
       </Box>
 
       <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-        <TextField size="small" type="search" placeholder="Search name or employee no." value={query} onChange={(e) => setQuery(e.target.value)} inputProps={{ "aria-label": "Search borrowed credits" }} sx={{ minWidth: 240, "& .MuiInputBase-root": { fontFamily: T.poppins, fontSize: "0.78rem" } }} />
+        <TextField size="small" type="search" placeholder="Search name or employee no." value={query} onChange={(e) => setQuery(e.target.value)} inputProps={{ "aria-label": "Search pending credits settlement" }} sx={{ minWidth: 240, "& .MuiInputBase-root": { fontFamily: T.poppins, fontSize: "0.78rem" } }} />
         <Box role="group" aria-label="Credit type" sx={{ display: "flex", gap: 0.6, flexWrap: "wrap" }}>
           <Chip on={typeFilter === "all"} onClick={() => setTypeFilter("all")}>All types</Chip>
           {BORROW_CODES.map((c) => <Chip key={c} on={typeFilter === c} onClick={() => setTypeFilter(c)}>{c}</Chip>)}
@@ -375,13 +375,13 @@ export const UndeductedBorrowed = ({ year, month }) => {
         <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}><CircularProgress size={22} /></Box>
       ) : !shown.length ? (
         <Box sx={{ border: `1px dashed ${T.line}`, borderRadius: "12px", p: 3, textAlign: "center", color: T.muted, fontSize: "0.8rem", fontFamily: T.poppins }}>
-          {rows.length ? "No borrowed credits match the filters." : "Nobody has unsettled borrowed credits."}
+          {rows.length ? "No pending credits settlement matches the filters." : "Nobody has a pending credits settlement."}
         </Box>
       ) : (
         <Box sx={{ overflowX: "auto", border: `1px solid ${T.line}`, borderRadius: "12px" }}>
           <Box component="table" sx={{ width: "100%", minWidth: 860, borderCollapse: "collapse" }}>
             <Box component="thead"><Box component="tr">
-              <Th>Employee</Th><Th>Credit</Th><Th right>Borrowed</Th><Th right>Repaid</Th><Th right>Converted</Th><Th right>Undeducted</Th><Th>Limit used</Th><Th>Borrowed in</Th><Th>Actions</Th>
+              <Th>Employee</Th><Th>Credit</Th><Th right>Pending</Th><Th right>Settled</Th><Th right>Converted</Th><Th right>Outstanding</Th><Th>Limit used</Th><Th>Pending Since</Th><Th>Actions</Th>
             </Box></Box>
             <Box component="tbody">
               {shown.map((b) => {
@@ -418,7 +418,7 @@ export const UndeductedBorrowed = ({ year, month }) => {
                       <Box component="tr">
                         <Td colSpan={9}>
                           <Box sx={{ bgcolor: T.soft, borderRadius: "8px", p: 1.25, fontSize: "0.72rem", color: T.muted, lineHeight: 1.7 }}>
-                            Borrowed on <b>{String(b.created_at).slice(0, 16)}</b> by <b>{b.created_by}</b> for {b.entry_kind.toLowerCase().replace("_", "-")}
+                            Set pending on <b>{String(b.created_at).slice(0, 16)}</b> by <b>{b.created_by}</b> for {b.entry_kind.toLowerCase().replace("_", "-")}
                             {b.remarks ? <> · {b.remarks}</> : null}
                             <br />
                             Repayments:{" "}
@@ -447,7 +447,7 @@ export const UndeductedBorrowed = ({ year, month }) => {
         </Box>
       )}
 
-      <LimitsDialog open={limitsOpen} onClose={() => setLimitsOpen(false)} onSaved={() => setNotice("Borrow limits saved.")} />
+      <LimitsDialog open={limitsOpen} onClose={() => setLimitsOpen(false)} onSaved={() => setNotice("Settlement limits saved.")} />
       <ConvertDialog
         borrow={convertFor}
         year={year}
@@ -459,19 +459,19 @@ export const UndeductedBorrowed = ({ year, month }) => {
         }}
       />
       <ReasonDialog
-        title={voidFor ? "Void this borrow" : ""}
-        body={voidFor ? `Cancels the ${h3(voidFor.borrowed_hours)} h ${voidFor.leave_code} borrowed by ${voidFor.employee_name || voidFor.employee_number}. Repayments made so far are given back, and the covered absence is removed from attendance results so it can be processed again.` : ""}
-        confirmLabel="Void borrow"
+        title={voidFor ? "Void this pending settlement" : ""}
+        body={voidFor ? `Cancels the ${h3(voidFor.borrowed_hours)} h ${voidFor.leave_code} pending for ${voidFor.employee_name || voidFor.employee_number}. Settlements made so far are given back, and the covered absence is removed from attendance results so it can be processed again.` : ""}
+        confirmLabel="Void settlement"
         onClose={() => setVoidFor(null)}
         onConfirm={async (reason) => {
           await voidBorrow(voidFor.id, reason);
-          setNotice("Borrow voided.");
+          setNotice("Pending settlement voided.");
           load();
         }}
       />
       <ReasonDialog
         title={voidConv ? "Void conversion to LWP" : ""}
-        body={voidConv ? `Removes the ${h3(voidConv.hours)} h salary deduction and reopens that amount as borrowed credit.` : ""}
+        body={voidConv ? `Removes the ${h3(voidConv.hours)} h salary deduction and reopens that amount as pending credits settlement.` : ""}
         confirmLabel="Void conversion"
         onClose={() => setVoidConv(null)}
         onConfirm={async (reason) => {

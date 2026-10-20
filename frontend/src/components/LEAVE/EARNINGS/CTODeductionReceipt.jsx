@@ -544,7 +544,7 @@ const CTODeductionReceipt = ({
   const [tardinessSource, setTardinessSource] = useState("VL");
   const [sourceOrder, setSourceOrder] = useState(readStoredDeductOrder); // null = choose by hand, as before
   const [autoPickedKey, setAutoPickedKey] = useState("");
-  // "Use what the balance has left, then charge the rest to salary / borrowed credits" — per side, per confirm dialog
+  // "Use what the balance has left, then charge the rest to salary / pending credits settlement" — per side, per confirm dialog
   const [splitSides, setSplitSides] = useState({ absence: false, tardiness: false });
   const [deductionOptionsLoading, setDeductionOptionsLoading] = useState(false);
   const [assignmentMap, setAssignmentMap] = useState({});
@@ -970,7 +970,7 @@ const CTODeductionReceipt = ({
   const clearDeductOrder=()=>{storeDeductOrder(null);setSourceOrder(null);setAutoPickedKey("");};
 
   // A side the picked source cannot take in full (the test handleDeduct refuses on). HR can switch it to another
-  // source, or "use what is left" there and charge the rest to salary / borrowed credits (split).
+  // source, or "use what is left" there and charge the rest to salary / pending credits settlement (split).
   const absAvailDays=Math.max(0,toNum(getDeductionSourceBalanceDays(absenceSource,deductionCreditCtxAbsence)));
   const absBlockedNow=deductSource==="normal"&&remainingAbsence>1e-5&&remainingAbsenceForSalaryApply>1e-5&&String(absenceSource||"").toUpperCase()!=="SALARY_DEDUCTION"&&!absenceIsSkipped&&!canApplyAttendanceDeductionToCreditSource(absenceSource,remainingAbsence,deductionCreditCtxAbsence);
   const absSplitOn=splitSides.absence&&absBlockedNow;
@@ -1099,9 +1099,9 @@ const CTODeductionReceipt = ({
           await postBorrow({
             employeeNumber:employee.employeeNumber,leave_code:borrowChoice.code,hours:hrs,
             period_year:parseInt(year,10),period_month:parseInt(month,10),kind:absBorrowedN>1e-5?"ABSENCE":"TARDINESS",
-            remarks:`Borrowed ${borrowedNowDays.toFixed(3)}d ${borrowChoice.code} for ${absBorrowedN>1e-5?`absence ${absBorrowedN.toFixed(3)}d`:""}${absBorrowedN>1e-5&&tardBorrowedN>1e-5?" and ":""}${tardBorrowedN>1e-5?`tardiness ${tardBorrowedN.toFixed(3)}d`:""} for ${monthName(month)} ${year}`,
+            remarks:`Pending settlement ${borrowedNowDays.toFixed(3)}d ${borrowChoice.code} for ${absBorrowedN>1e-5?`absence ${absBorrowedN.toFixed(3)}d`:""}${absBorrowedN>1e-5&&tardBorrowedN>1e-5?" and ":""}${tardBorrowedN>1e-5?`tardiness ${tardBorrowedN.toFixed(3)}d`:""} for ${monthName(month)} ${year}`,
           });
-          borrowedDeductMsg=`Borrowed ${hrs.toFixed(3)} h of ${borrowChoice.code}. `;
+          borrowedDeductMsg=`${hrs.toFixed(3)} h of ${borrowChoice.code} set as pending settlement. `;
         }
         if(salaryAbsToPost>1e-5){
           if(absSalaryN>1e-5)await axios.post(`${API_BASE_URL}/api/leave-salary-shortfall`,{employeeNumber:employee.employeeNumber,periodYear:parseInt(year,10),periodMonth:parseInt(month,10),shortfallDays:absSalaryN,leaveCode:"ABSENCE",entryType:"ATTENDANCE_SALARY_DEDUCTION",remarks:`Attendance absence charged to salary: ${absSalaryN.toFixed(3)}d for ${monthName(month)} ${year}`},{headers});
@@ -1117,7 +1117,7 @@ const CTODeductionReceipt = ({
       if(onDeductSuccess)onDeductSuccess();
       setTimeout(()=>setDeductSuccess(""),5000);
     }catch(err){
-      setDeductError("Deduction failed: "+borrowErrorMessage(err)+(borrowedDeductMsg?` ${borrowedDeductMsg}was recorded; the rest was not. Check the Salary Shortfall tab before retrying.`:""));
+      setDeductError("Deduction failed: "+borrowErrorMessage(err)+(borrowedDeductMsg?` ${borrowedDeductMsg}The rest was not recorded. Check the Salary Shortfall tab before retrying.`:""));
     }finally{setDeducting(false);}
   };
 
@@ -1145,9 +1145,9 @@ const CTODeductionReceipt = ({
         await postBorrow({
           employeeNumber:employee.employeeNumber,leave_code:borrowChoice.code,hours:hrs,
           period_year:py,period_month:pm,kind:absBorrowed>1e-5?"ABSENCE":"TARDINESS",
-          remarks:`Borrowed ${borrowedDays.toFixed(3)}d ${borrowChoice.code} for ${absBorrowed>1e-5?`absence ${absBorrowed.toFixed(3)}d`:""}${absBorrowed>1e-5&&tardBorrowed>1e-5?" and ":""}${tardBorrowed>1e-5?`tardiness ${tardBorrowed.toFixed(3)}d`:""} for ${monthName(month)} ${year}`,
+          remarks:`Pending settlement ${borrowedDays.toFixed(3)}d ${borrowChoice.code} for ${absBorrowed>1e-5?`absence ${absBorrowed.toFixed(3)}d`:""}${absBorrowed>1e-5&&tardBorrowed>1e-5?" and ":""}${tardBorrowed>1e-5?`tardiness ${tardBorrowed.toFixed(3)}d`:""} for ${monthName(month)} ${year}`,
         });
-        borrowedMsg=`Borrowed ${hrs.toFixed(3)} h of ${borrowChoice.code}. `;
+        borrowedMsg=`${hrs.toFixed(3)} h of ${borrowChoice.code} set as pending settlement. `;
       }
       if(absSalary>1e-5)
         await axios.post(`${API_BASE_URL}/api/leave-salary-shortfall`,{employeeNumber:employee.employeeNumber,periodYear:py,periodMonth:pm,shortfallDays:absSalary,leaveCode:"ABSENCE",entryType:"ATTENDANCE_SALARY_DEDUCTION",remarks:`Attendance absence charged to salary: ${absSalary.toFixed(3)}d for ${monthName(month)} ${year}`},{headers});
@@ -1160,7 +1160,7 @@ const CTODeductionReceipt = ({
       if(onDeductSuccess)onDeductSuccess();
       setTimeout(()=>setDeductSuccess(""),5000);
     }catch(err){
-      const partial=borrowedMsg?` ${borrowedMsg}was recorded; the salary part was not. Check the Salary Shortfall tab before retrying.`:"";
+      const partial=borrowedMsg?` ${borrowedMsg}The salary part was not recorded. Check the Salary Shortfall tab before retrying.`:"";
       setSalaryOnlyModalError((borrowErrorMessage(err))+partial);
     }finally{setSalaryOnlySubmitting(false);}
   };
@@ -1404,7 +1404,7 @@ const CTODeductionReceipt = ({
                     ) : absenceSalaryFullyRecovered&&!absenceCoveredBySC&&!absenceFullyDeducted ? (
                       <Box sx={{ px:1.25,py:0.5,borderTop:"1.5px solid rgba(46,125,50,0.38)",bgcolor:"rgba(46,125,50,0.07)",display:"flex",alignItems:"center",gap:0.5,minHeight:26 }}>
                         <CheckIcon sx={{ fontSize:12,color:"#2e7d32",flexShrink:0 }} />
-                        <Typography noWrap sx={{ fontSize:"0.6rem",fontWeight:700,color:"#1b5e20",fontFamily:T.poppins,flex:1,minWidth:0 }}>{borrowedAbsenceDays>1e-9?(postedSalaryAbsenceDays>1e-9?`Borrowed ${borrowedAbsenceDays.toFixed(3)} d; rest charged to salary.`:"Covered by borrowed credits."):"Charged to salary."}</Typography>
+                        <Typography noWrap sx={{ fontSize:"0.6rem",fontWeight:700,color:"#1b5e20",fontFamily:T.poppins,flex:1,minWidth:0 }}>{borrowedAbsenceDays>1e-9?(postedSalaryAbsenceDays>1e-9?`Pending settlement ${borrowedAbsenceDays.toFixed(3)} d; rest charged to salary.`:"Covered by pending credits settlement."):"Charged to salary."}</Typography>
                       </Box>
                     ) : leftAbsLedgerBal!=null ? (
                       <BalanceFooter bal={leftAbsLedgerBal} label={leftAbsLedgerLabel} />
@@ -1469,7 +1469,7 @@ const CTODeductionReceipt = ({
                       <Box sx={{ px:1.25,py:0.5,borderTop:`1.5px solid ${tardinessApproved||tardinessSalaryFullyRecovered?"rgba(46,125,50,0.38)":"rgba(230,81,0,0.35)"}`,bgcolor:tardinessApproved||tardinessSalaryFullyRecovered?"rgba(46,125,50,0.07)":"rgba(230,81,0,0.07)",display:"flex",alignItems:"center",gap:0.5,minHeight:26 }}>
                         <CheckIcon sx={{ fontSize:12,color:tardinessApproved||tardinessSalaryFullyRecovered?"#2e7d32":"#e65100",flexShrink:0 }} />
                         <Typography noWrap sx={{ fontSize:"0.6rem",fontWeight:700,color:tardinessApproved||tardinessSalaryFullyRecovered?"#1b5e20":"#7a4a00",fontFamily:T.poppins,flex:1,minWidth:0 }}>
-                          {tardinessSalaryFullyRecovered?(borrowedTardinessDays>1e-9?(postedSalaryTardinessDays>1e-9?`Borrowed ${borrowedTardinessDays.toFixed(3)} d; rest charged to salary.`:"Covered by borrowed credits."):"Charged to salary."):tardinessApproved?"Fully deducted.":"Pending approval."}
+                          {tardinessSalaryFullyRecovered?(borrowedTardinessDays>1e-9?(postedSalaryTardinessDays>1e-9?`Pending settlement ${borrowedTardinessDays.toFixed(3)} d; rest charged to salary.`:"Covered by pending credits settlement."):"Charged to salary."):tardinessApproved?"Fully deducted.":"Pending approval."}
                         </Typography>
                       </Box>
                     ) : rightTardLedgerBal!=null ? (
@@ -1757,7 +1757,7 @@ const CTODeductionReceipt = ({
       // use what the balance has left, then the rest (borrowed credits or salary)
       const bal=poolBalanceDays(absenceSource);
       if(absSplitCovered>1e-5)cols.push({key:"abs",kind:"absence",label:`Absence · from ${humanizeDeductionCharge(absenceSource)}`,pool:humanizeDeductionCharge(absenceSource),amount:absSplitCovered,before:bal,after:Number((bal-absSplitCovered).toFixed(3))});
-      if(absSplitUncovered>1e-5)cols.push({key:"abs-rest",kind:"absence",label:"Absence · the rest",pool:borrowChoice?`Borrowed ${borrowChoice.code}`:"Salary",amount:absSplitUncovered,before:null,after:null});
+      if(absSplitUncovered>1e-5)cols.push({key:"abs-rest",kind:"absence",label:"Absence · the rest",pool:borrowChoice?`Pending ${borrowChoice.code}`:"Salary",amount:absSplitUncovered,before:null,after:null});
     }else if(willApplyAbsenceToSalary&&remainingAbsenceForSalaryApply>1e-5){
       cols.push({key:"abs",kind:"absence",pool:"Salary",amount:remainingAbsenceForSalaryApply,before:null,after:null});
     }
@@ -1766,7 +1766,7 @@ const CTODeductionReceipt = ({
     }else if(tardSplitOn){
       const bal=poolBalanceDays(tardinessSource)-(sameChargePool?absCreditDaysOnPool:0);
       if(tardSplitCovered>1e-5)cols.push({key:"tar",kind:"tardiness",label:`Tardiness · from ${humanizeDeductionCharge(tardinessSource)}`,pool:humanizeDeductionCharge(tardinessSource),amount:tardSplitCovered,before:Number(bal.toFixed(3)),after:Number((bal-tardSplitCovered).toFixed(3)),afterAbsence:sameChargePool&&absCreditDaysOnPool>0});
-      if(tardSplitUncovered>1e-5)cols.push({key:"tar-rest",kind:"tardiness",label:"Tardiness · the rest",pool:borrowChoice?`Borrowed ${borrowChoice.code}`:"Salary",amount:tardSplitUncovered,before:null,after:null});
+      if(tardSplitUncovered>1e-5)cols.push({key:"tar-rest",kind:"tardiness",label:"Tardiness · the rest",pool:borrowChoice?`Pending ${borrowChoice.code}`:"Salary",amount:tardSplitUncovered,before:null,after:null});
     }else if(willApplyTardinessToSalary&&remainingTardinessForSalaryApply>1e-5){
       cols.push({key:"tar",kind:"tardiness",pool:"Salary",amount:remainingTardinessForSalaryApply,before:null,after:null});
     }
@@ -1786,7 +1786,7 @@ const CTODeductionReceipt = ({
     .sort((a,b)=>(b.ok-a.ok)||(a.rank-b.rank));
   const chosenAbsCode=absenceIsSkipped||String(absenceSource||"").toUpperCase()==="SALARY_DEDUCTION"?"":String(absenceSource||"").toUpperCase();
   const SPLIT_VALUE="__SPLIT__";
-  const splitOption=(code,avail,rest)=>avail>1e-6?[{value:SPLIT_VALUE,label:`Use the ${avail.toFixed(3)} d ${humanizeDeductionCharge(code)} has left`,balanceText:`+ ${rest.toFixed(3)} d to borrow / salary`,ok:true}]:[];
+  const splitOption=(code,avail,rest)=>avail>1e-6?[{value:SPLIT_VALUE,label:`Use the ${avail.toFixed(3)} d ${humanizeDeductionCharge(code)} has left`,balanceText:`+ ${rest.toFixed(3)} d to pending settlement / salary`,ok:true}]:[];
   const absFixOptions=absBlockedInline?[...splitOption(absenceSource,absAvailDays,remainingAbsence-absAvailDays),...fixOptions(absenceOptionsUi,deductionCreditCtxAbsence,remainingAbsence,"",0,absenceSource)]:[];
   const tardFixOptions=tardBlockedInline?[...splitOption(tardinessSource,tardAvailDays,remainingTardiness-tardAvailDays),...fixOptions(tardinessOptionsUi,deductionCreditCtxTardiness,remainingTardiness,willApplyAbsence?chosenAbsCode:"",remainingAbsence,tardinessSource)]:[];
   // Days that end up on salary (or would, once HR switches a blocked side): the part borrowing can cover
@@ -1878,7 +1878,7 @@ const CTODeductionReceipt = ({
           <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>
             {c.label||(c.kind==="absence"?"Absence":"Tardiness")}
           </Typography>
-          <Typography sx={{ fontSize:"0.7rem",color:D.mute,fontFamily:D.font }}>{c.before==null?(String(c.pool).startsWith("Borrowed")?c.pool:"Salary"):"From "+c.pool}</Typography>
+          <Typography sx={{ fontSize:"0.7rem",color:D.mute,fontFamily:D.font }}>{c.before==null?(String(c.pool).startsWith("Pending")?c.pool:"Salary"):"From "+c.pool}</Typography>
         </Box>
         <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {c.amount.toFixed(3)} d</Typography>
       </Box>
@@ -1955,158 +1955,92 @@ const CTODeductionReceipt = ({
 
 
 {/* ══════════ SALARY-ONLY MODAL ══════════ */}
-<Dialog open={salaryOnlyModalOpen} onClose={()=>!salaryOnlySubmitting&&setSalaryOnlyModalOpen(false)} maxWidth={false}
-        PaperProps={{ sx:{ width:"100%",maxWidth:400,borderRadius:"16px",overflow:"hidden",border:"0.5px solid rgba(0,0,0,0.09)",boxShadow:"0 12px 48px rgba(0,0,0,0.2)" } }}>
+<DeductionDialog
+  open={salaryOnlyModalOpen}
+  onClose={()=>setSalaryOnlyModalOpen(false)}
+  busy={salaryOnlySubmitting}
+  width={880}
+  title={borrowingAll?"Confirm Pending Credits Settlement":borrowDays>1e-5?"Confirm Settlement and Salary Deduction":"Confirm Salary Deduction"}
+  subtitle={borrowDays>1e-5?"Pending Credits Settlement":"Salary Shortfall"}
+  footer={
+    <DialogFooter
+      onCancel={()=>setSalaryOnlyModalOpen(false)}
+      onConfirm={handleSalaryShortcutConfirm}
+      busy={salaryOnlySubmitting}
+      disabled={salaryModalTotalDays<=1e-5||!confirmDeductionAcknowledged}
+      confirmLabel={borrowingAll?"Confirm Settlement":borrowDays>1e-5?"Confirm Settlement and Deduction":"Confirm Salary Deduction"}
+    />
+  }
+>
+  <DSection>
+    <EmployeeStrip
+      name={employee?.fullName||employee?.employeeNumber||"Employee"}
+      meta={`#${employee?.employeeNumber||"—"}${empCatDisplay?` · ${empCatDisplay}`:""}`}
+      balanceLabel="Period"
+      balanceText={`${monthName(month)} ${year}`}
+      balanceColor={D.ink}
+    />
+  </DSection>
 
-        {/* Header */}
-        <Box sx={{ px:2.5,pt:2.25,pb:2,background:T.accent,display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:1.5 }}>
-          <Box sx={{ display:"flex",alignItems:"center",gap:1.25,minWidth:0 }}>
-            <Box sx={{ width:36,height:36,borderRadius:"50%",bgcolor:"rgba(255,255,255,0.18)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
-              <MoneyOffIcon sx={{ fontSize:17,color:"#fff" }} />
-            </Box>
-            <Box>
-              <Typography sx={{ fontSize:"0.6rem",color:"rgba(255,255,255,0.55)",fontWeight:400,letterSpacing:"0.08em",textTransform:"uppercase",fontFamily:T.poppins,mb:0.25 }}>Salary shortfall</Typography>
-              <Typography sx={{ fontFamily:T.poppins,fontWeight:500,fontSize:"1.05rem",color:"#fff",lineHeight:1.2 }}>{borrowingAll?"Confirm borrowed credits":"Confirm salary deduction"}</Typography>
-            </Box>
-          </Box>
-          <IconButton size="small" onClick={()=>!salaryOnlySubmitting&&setSalaryOnlyModalOpen(false)} disabled={salaryOnlySubmitting}
-            sx={{ color:"#fff",bgcolor:"rgba(255,255,255,0.12)",borderRadius:1,p:0.5,"&:hover":{bgcolor:"rgba(255,255,255,0.22)"} }}>
-            <Close sx={{ fontSize:14 }} />
-          </IconButton>
-        </Box>
+  <Box sx={{ display:"grid",gridTemplateColumns:{ xs:"1fr",md:"1fr 1.3fr" },borderBottom:"1px solid "+D.line }}>
+    <Box sx={{ px:"22px",py:"14px",borderRight:{ md:"1px solid "+D.line },borderBottom:{ xs:"1px solid "+D.line,md:"none" },display:"flex",flexDirection:"column" }}>
+      <Typography sx={{ fontSize:"0.78rem",fontWeight:600,color:D.mute,fontFamily:D.font,mb:1.1 }}>What Will Be Deducted</Typography>
+    <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,pb:0.9 }}>
+      <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>Charge to</Typography>
+      <Tag tone="bad">Salary</Tag>
+    </Box>
+    {salaryModalAbsenceDays>1e-5&&(
+      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:0.9,borderTop:"1px dashed "+D.line }}>
+        <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>Absence</Typography>
+        <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {salaryModalAbsenceDays.toFixed(3)} d</Typography>
+      </Box>
+    )}
+    {salaryModalTardinessDays>1e-5&&(
+      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:0.9,borderTop:"1px dashed "+D.line }}>
+        <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>Tardiness</Typography>
+        <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {salaryModalTardinessDays.toFixed(3)} d</Typography>
+      </Box>
+    )}
+      <Box sx={{ mt:"auto",pt:1.5 }}>
+      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,px:1.75,py:1.4,minHeight:68,borderRadius:"12px",bgcolor:D.soft }}>
+      <Box>
+        <Typography sx={{ fontSize:"0.78rem",fontWeight:600,color:D.mute,fontFamily:D.font }}>Total Deducted from Salary</Typography>
+        {borrowDays>1e-5&&(
+          <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font }}>{borrowDays.toFixed(3)} d borrowed instead</Typography>
+        )}
+      </Box>
+      <Typography sx={{ fontSize:"1.6rem",fontWeight:800,color:salaryAfterBorrowDays>1e-5?D.bad:D.ok,fontFamily:D.font,fontVariantNumeric:"tabular-nums",lineHeight:1 }}>{salaryAfterBorrowDays.toFixed(3)} d</Typography>
+    </Box>
+    <Typography sx={{ mt:1.25,fontSize:"0.76rem",color:D.mute,fontFamily:D.font,lineHeight:1.5,minHeight:"3em" }}>
+      {borrowDays>1e-5
+        ?"The pending part keeps this absence paid. No SC, CTO, or leave balance is reduced now; it is settled from the employee's next earnings of that credit."
+        :"Audit trail only — no SC, CTO, or leave balance will be reduced. Recorded as salary shortfall for payroll."}
+    </Typography>
+      </Box>
+    </Box>
+    <Box sx={{ px:"22px",py:"14px" }}>
+      <Typography sx={{ fontSize:"0.78rem",fontWeight:600,color:D.mute,fontFamily:D.font,mb:1.1 }}>How to Cover It</Typography>
+    <BorrowChoice
+      employeeNumber={employee?.employeeNumber}
+      year={parseInt(year,10)}
+      month={parseInt(month,10)}
+      totalDays={salaryModalTotalDays}
+      disabled={salaryOnlySubmitting}
+      onChange={setBorrowChoice}
+    />
+    </Box>
+  </Box>
 
-        <DialogContent sx={{ p:0 }}>
-          <Box sx={{ px:2,pt:1.75,pb:2,display:"flex",flexDirection:"column",gap:1.5 }}>
-
-            {/* Employee card */}
-            <Box sx={{ display:"flex",alignItems:"center",gap:1.25,bgcolor:"rgba(0,0,0,0.04)",borderRadius:"10px",border:"0.5px solid rgba(0,0,0,0.08)",px:1.5,py:1.25 }}>
-              <Avatar sx={{ width:36,height:36,bgcolor:T.accent,fontSize:"0.78rem",fontWeight:500,fontFamily:T.poppins,flexShrink:0 }}>
-                {(employee?.fullName||employee?.employeeNumber||"Employee").split(" ").filter(Boolean).slice(0,2).map((n)=>n[0]?.toUpperCase()).join("")}
-              </Avatar>
-              <Box sx={{ flex:1,minWidth:0 }}>
-                <Typography sx={{ fontSize:"0.875rem",fontWeight:500,color:T.text,fontFamily:T.poppins,lineHeight:1.2,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>
-                  {employee?.fullName||employee?.employeeNumber||"Employee"}
-                </Typography>
-                <Typography sx={{ fontSize:"0.72rem",color:T.faint,fontFamily:T.poppins,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis" }}>
-                  #{employee?.employeeNumber||"—"}{empCatDisplay?` · ${empCatDisplay}`:""}
-                </Typography>
-              </Box>
-              <Box sx={{ textAlign:"right",flexShrink:0 }}>
-                <Typography sx={{ fontSize:"0.65rem",color:T.faint,fontFamily:T.poppins,mb:0.25 }}>Period</Typography>
-                <Typography sx={{ fontSize:"0.8rem",fontWeight:500,color:T.text,fontFamily:T.poppins,lineHeight:1.15,textAlign:"right" }}>
-                  {monthName(month)}<br/>{year}
-                </Typography>
-              </Box>
-            </Box>
-
-            {/* ── TRANSACTION SUMMARY ── */}
-            <Box>
-              <Typography sx={{ fontSize:"0.6rem",fontWeight:500,color:T.faint,fontFamily:T.poppins,textTransform:"uppercase",letterSpacing:"0.07em",mb:0.75 }}>Transaction summary</Typography>
-              <Box sx={{ border:"0.5px solid rgba(0,0,0,0.1)",borderRadius:"10px",overflow:"hidden",bgcolor:"#fff" }}>
-
-                {/* Charge to */}
-                <Box sx={{ px:1.75,py:1.1,borderBottom:"0.5px solid rgba(0,0,0,0.08)",display:"flex",alignItems:"center",justifyContent:"space-between",gap:1 }}>
-                  <Box sx={{ display:"flex",alignItems:"center",gap:0.75 }}>
-                    <MoneyOffIcon sx={{ fontSize:16,color:T.faint }} />
-                    <Typography sx={{ fontSize:"0.8rem",color:T.muted,fontFamily:T.poppins }}>Charge to</Typography>
-                  </Box>
-                  <Box sx={{ bgcolor:"rgba(0,0,0,0.05)",border:"0.5px solid rgba(0,0,0,0.1)",borderRadius:"6px",px:1.25,py:0.25 }}>
-                    <Typography sx={{ fontSize:"0.78rem",fontWeight:700,color:T.text,fontFamily:T.poppins }}>Salary</Typography>
-                  </Box>
-                </Box>
-
-                {/* Absence line — only if applicable */}
-                {salaryModalAbsenceDays>1e-5&&(
-                  <Box sx={{ px:1.75,py:1.1,borderBottom:salaryModalTardinessDays>1e-5?"0.5px solid rgba(0,0,0,0.08)":"none",display:"flex",alignItems:"center",justifyContent:"space-between",gap:1 }}>
-                    <Box sx={{ display:"flex",alignItems:"center",gap:0.75 }}>
-                      <DeductIcon sx={{ fontSize:16,color:T.faint }} />
-                      <Typography sx={{ fontSize:"0.8rem",fontWeight:500,color:T.text,fontFamily:T.poppins }}>Absence</Typography>
-                    </Box>
-                    <Typography sx={{ fontSize:"0.875rem",fontWeight:500,color:"#c62828",fontFamily:T.poppins,flexShrink:0 }}>− {salaryModalAbsenceDays.toFixed(3)} d</Typography>
-                  </Box>
-                )}
-
-                {/* Tardiness line — only if applicable */}
-                {salaryModalTardinessDays>1e-5&&(
-                  <Box sx={{ px:1.75,py:1.1,display:"flex",alignItems:"center",justifyContent:"space-between",gap:1 }}>
-                    <Box sx={{ display:"flex",alignItems:"center",gap:0.75 }}>
-                      <DeductIcon sx={{ fontSize:16,color:T.faint }} />
-                      <Typography sx={{ fontSize:"0.8rem",fontWeight:500,color:T.text,fontFamily:T.poppins }}>Tardiness</Typography>
-                    </Box>
-                    <Typography sx={{ fontSize:"0.875rem",fontWeight:500,color:"#c62828",fontFamily:T.poppins,flexShrink:0 }}>− {salaryModalTardinessDays.toFixed(3)} d</Typography>
-                  </Box>
-                )}
-
-              </Box>
-            </Box>
-
-            {/* ── BORROW OR SALARY ── */}
-            <BorrowChoice
-              employeeNumber={employee?.employeeNumber}
-              year={parseInt(year,10)}
-              month={parseInt(month,10)}
-              totalDays={salaryModalTotalDays}
-              disabled={salaryOnlySubmitting}
-              onChange={setBorrowChoice}
-            />
-
-            {/* ── DASHED DIVIDER ── */}
-            <Box sx={{ display:"flex",alignItems:"center",gap:1 }}>
-              <Box sx={{ flex:1,borderTop:"1.5px dashed rgba(0,0,0,0.12)" }} />
-              <Box sx={{ width:22,height:22,borderRadius:"50%",bgcolor:"rgba(0,0,0,0.06)",border:"0.5px solid rgba(0,0,0,0.1)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
-                <Typography sx={{ fontSize:"0.65rem",color:T.faint,lineHeight:1 }}>✂</Typography>
-              </Box>
-              <Box sx={{ flex:1,borderTop:"1.5px dashed rgba(0,0,0,0.12)" }} />
-            </Box>
-
-            {/* ── TOTAL PILL ── */}
-            <Box sx={{ bgcolor:T.accent,borderRadius:"10px",px:1.75,py:1.5,display:"flex",alignItems:"center",justifyContent:"space-between",gap:1 }}>
-              <Box>
-                <Typography sx={{ fontSize:"0.6rem",color:"rgba(255,255,255,0.55)",fontFamily:T.poppins,textTransform:"uppercase",letterSpacing:"0.07em",mb:0.4 }}>Total to be deducted on salary</Typography>
-                <Typography sx={{ fontSize:"0.68rem",color:"rgba(255,255,255,0.6)",fontFamily:T.poppins }}>{salaryAfterBorrowDays.toFixed(3)} days · {(salaryAfterBorrowDays*(borrowChoice?.hoursPerDay||8)).toFixed(3)} hrs{borrowDays>1e-5?` · ${borrowDays.toFixed(3)} d borrowed`:""}</Typography>
-              </Box>
-              <Typography sx={{ fontSize:"1.5rem",fontWeight:500,color:"#fff",fontFamily:T.poppins,lineHeight:1 }}>{salaryAfterBorrowDays.toFixed(3)} d</Typography>
-            </Box>
-
-            {/* Note */}
-            <Box sx={{ bgcolor:"#FAEEDA",borderRadius:"8px",px:1.5,py:1.1,border:"0.5px solid #FAC775",display:"flex",gap:0.85,alignItems:"flex-start" }}>
-              <InfoOutlinedIcon sx={{ fontSize:15,color:"#633806",flexShrink:0,mt:"2px" }} />
-              <Typography sx={{ fontSize:"0.72rem",color:"#633806",fontFamily:T.poppins,lineHeight:1.5 }}>
-                {borrowDays>1e-5
-                  ?"The borrowed part keeps this absence paid. No SC, CTO, or leave balance is reduced now; it is repaid from the employee's next earnings of that credit."
-                  :"Audit trail only — no SC, CTO, or leave balance will be reduced. Recorded as salary shortfall for payroll."}
-              </Typography>
-            </Box>
-
-            {/* Acknowledge checkbox */}
-            <FormControlLabel
-              control={<Checkbox size="small" checked={confirmDeductionAcknowledged} onChange={(e)=>setConfirmDeductionAcknowledged(e.target.checked)} disabled={salaryOnlySubmitting} sx={{ py:0,color:T.accent,"&.Mui-checked":{color:T.accent} }} />}
-              label={<Typography sx={{ fontSize:"0.75rem",fontFamily:T.poppins,color:T.faint,lineHeight:1.5 }}>{borrowingAll?"I confirm that these credits will be borrowed and repaid from the employee's future earnings.":borrowDays>1e-5?"I confirm the borrowed credits above, and that the rest will be deducted from the employee's salary for this period.":"I confirm that this amount will be deducted from the employee's salary for this period."}</Typography>}
-              sx={{ alignItems:"flex-start",ml:0,mr:0,mb:0 }}
-            />
-
-            {salaryOnlyModalError&&(
-              <Alert severity="error" sx={{ py:0.5,fontSize:"0.65rem",borderRadius:1.25 }}>{salaryOnlyModalError}</Alert>
-            )}
-
-          </Box>
-        </DialogContent>
-
-        <DialogActions sx={{ display:"flex",justifyContent:"stretch",gap:1,px:2,pt:0,pb:2.5,bgcolor:"transparent" }}>
-          <Button size="medium" onClick={()=>!salaryOnlySubmitting&&setSalaryOnlyModalOpen(false)} disabled={salaryOnlySubmitting}
-            sx={{ flex:1,fontSize:"0.8rem",fontWeight:500,textTransform:"none",fontFamily:T.poppins,color:T.text,borderRadius:"8px",py:1.25,border:"0.5px solid rgba(0,0,0,0.12)",bgcolor:"transparent" }}>
-            Cancel
-          </Button>
-          <Button size="medium" variant="contained" onClick={handleSalaryShortcutConfirm}
-            disabled={salaryOnlySubmitting||salaryModalTotalDays<=1e-5||!confirmDeductionAcknowledged}
-            disableElevation
-            startIcon={salaryOnlySubmitting?<CircularProgress size={11} sx={{ color:"#fff" }} />:<SaveIcon sx={{ fontSize:"13px !important" }} />}
-            sx={{ flex:2,fontSize:"0.8rem",fontWeight:500,textTransform:"none",fontFamily:T.poppins,bgcolor:T.accent,borderRadius:"8px",py:1.25,boxShadow:"none","&:hover":{bgcolor:T.accentDark,boxShadow:"none"},"&.Mui-disabled":{bgcolor:"rgba(109,35,35,0.4)",color:"#fff"} }}>
-            {salaryOnlySubmitting?"Recording…":borrowingAll?"Confirm borrow":"Confirm salary deduction"}
-          </Button>
-        </DialogActions>
-
-      </Dialog>
+  <DSection last>
+    <ConfirmBlock
+      checked={confirmDeductionAcknowledged}
+      onChange={setConfirmDeductionAcknowledged}
+      disabled={salaryOnlySubmitting}
+      label={borrowingAll?"I confirm that these credits will be left pending and settled from the employee's future earnings.":borrowDays>1e-5?"I confirm the pending credits settlement above, and that the rest will be deducted from the employee's salary for this period.":"I confirm that this amount will be deducted from the employee's salary for this period."}
+    />
+    {salaryOnlyModalError&&<Alert severity="error" sx={{ mt:1.25,py:0.25,fontSize:"0.72rem",borderRadius:"10px" }}>{salaryOnlyModalError}</Alert>}
+  </DSection>
+</DeductionDialog>
     </>
   );
 };
