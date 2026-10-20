@@ -1385,10 +1385,10 @@ export function Abstract({
                         </Typography>
                       </Box>
                       {toNum(merged.borrowedHours) > 0 && (
-                        <Tooltip title="Covered by borrowed credits. Not charged to payroll; repaid from the employee's next earnings or converted to leave without pay.">
+                        <Tooltip title="Covered by pending credits settlement. Not charged to payroll; settled from the employee's next earnings or converted to leave without pay.">
                           <Box sx={{ display: "inline-flex", alignItems: "center", px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: "#fbefd8", border: "1px solid #efd39b" }}>
                             <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#a8680f", fontFamily: T.poppins, whiteSpace: "nowrap" }}>
-                              Borrowed {toNum(merged.borrowedHours).toFixed(3)} h
+                              Pending {toNum(merged.borrowedHours).toFixed(3)} h
                             </Typography>
                           </Box>
                         </Tooltip>
@@ -1404,7 +1404,7 @@ export function Abstract({
                       </Typography>
                     </Box>
 
-                    <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and borrowed credits for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
+                    <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and pending credits settlements for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
                       <span onClick={(e) => e.stopPropagation()}>
                         <IconButton
                           size="small"

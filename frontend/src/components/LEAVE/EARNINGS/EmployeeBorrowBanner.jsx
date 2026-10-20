@@ -28,9 +28,9 @@ export const EmployeeBorrowBanner = ({ employeeNumber, refreshKey = 0 }) => {
   if (!open.length) return null;
   return (
     <Alert severity="warning" sx={{ borderRadius: "10px", mb: 1, py: 0.25 }}>
-      <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, fontFamily: poppins }}>Borrowed credits outstanding</Typography>
+      <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, fontFamily: poppins }}>Pending credits settlement</Typography>
       <Typography sx={{ fontSize: "0.72rem", fontFamily: poppins, lineHeight: 1.5 }}>
-        {open.map((b) => `${b.leave_code}: ${r3(toNum(b.outstanding_hours)).toFixed(3)} h`).join(" · ")}. Repaid automatically from the next earned credits of the same type; that type cannot be borrowed again until it is settled.
+        {open.map((b) => `${b.leave_code}: ${r3(toNum(b.outstanding_hours)).toFixed(3)} h`).join(" · ")}. Settled automatically from the next earned credits of the same type; that type cannot be set as pending again until it is settled.
       </Typography>
     </Alert>
   );

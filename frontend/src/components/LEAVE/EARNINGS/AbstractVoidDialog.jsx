@@ -226,18 +226,18 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
             )}
           </Item>
           {salaryOnly && (
-            <Item tone="keep">The days become uncovered again, so they can be deducted again from credits, borrowed credits or salary</Item>
+            <Item tone="keep">The days become uncovered again, so they can be deducted again from credits, pending credits settlement or salary</Item>
           )}
           {!salaryOnly && <Item tone="undo">
             {preview.loading ? (
-              <>Borrowed credits of the selected balances: checking…</>
+              <>Pending credits settlement of the selected balances: checking…</>
             ) : preview.borrows.length ? (
               <>
-                <b>Borrowed credits ({[...new Set(preview.borrows.map((b) => b.leave_code))].join(", ")}): {preview.borrows.length} borrow{preview.borrows.length === 1 ? "" : "s"}, {fmtHours(borrowHours)} unpaid</b>.
+                <b>Pending credits settlement ({[...new Set(preview.borrows.map((b) => b.leave_code))].join(", ")}): {preview.borrows.length} {preview.borrows.length === 1 ? "entry" : "entries"}, {fmtHours(borrowHours)} unsettled</b>.
                 Repayments are given back and the absences and tardiness they covered are removed.
               </>
             ) : (
-              <>Borrowed credits: none for the selected balances in {target.year}</>
+              <>Pending credits settlement: none for the selected balances in {target.year}</>
             )}
           </Item>}
         </Alert>
@@ -257,7 +257,7 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
 
         <Box sx={{ mt: 1.5, p: 1.25, borderRadius: "8px", bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
           <Typography sx={{ fontSize: "0.74rem", color: T.muted, fontFamily: T.font, lineHeight: 1.45 }}>
-            The balance returns to what was assigned, less what was actually taken. The rolled-back absences and tardiness can be deducted again in Earnings Management, from credits, borrowed credits or salary.
+            The balance returns to what was assigned, less what was actually taken. The rolled-back absences and tardiness can be deducted again in Earnings Management, from credits, pending credits settlement or salary.
           </Typography>
         </Box>
 
@@ -283,7 +283,7 @@ export default function AbstractVoidDialog({ open, target, onClose, onDone }) {
             <Typography sx={{ fontSize: "0.8rem", color: T.text, fontFamily: T.font, lineHeight: 1.45 }}>
               {salaryOnly
                 ? "I understand that this salary deduction will be voided and taken off payroll, and I want to continue."
-                : `I understand that all deductions, earnings, salary deductions and borrowed credits for ${selectedLabel} in ${target.year} will be rolled back, and I want to continue.`}
+                : `I understand that all deductions, earnings, salary deductions and pending credits settlements for ${selectedLabel} in ${target.year} will be rolled back, and I want to continue.`}
             </Typography>
           }
         />

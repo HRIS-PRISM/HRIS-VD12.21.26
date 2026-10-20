@@ -38,7 +38,7 @@ export const BorrowedUndeductedSection = ({ employeeNumber = null, refreshKey = 
   return (
     <Box sx={{ mx: 2.5, mt: 1.25, border: `1px solid ${T.warnLine}`, bgcolor: T.warnBg, borderRadius: "10px", px: 1.5, py: 1 }}>
       <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.warn, fontFamily: T.poppins }}>
-        Borrowed · undeducted — {rows.length} {rows.length === 1 ? "entry" : "entries"}, {r3(total).toFixed(3)} h still owed
+        Pending Credits Settlement — {rows.length} {rows.length === 1 ? "entry" : "entries"}, {r3(total).toFixed(3)} h still pending
       </Typography>
       <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, mb: 0.6 }}>
         These absences are paid for now. They never reach payroll unless HR converts them to leave without pay.
@@ -47,12 +47,12 @@ export const BorrowedUndeductedSection = ({ employeeNumber = null, refreshKey = 
         {rows.slice(0, 8).map((b) => (
           <Box component="li" key={b.id} sx={{ fontSize: "0.72rem", color: T.text, fontFamily: T.poppins }}>
             <b>{b.employee_name || b.employee_number}</b> {employeeNumber ? "" : `(#${b.employee_number}) `}· {b.leave_code} · owes{" "}
-            <b>{r3(b.outstanding_hours).toFixed(3)} h</b> of {r3(b.borrowed_hours).toFixed(3)} h · borrowed {MONTHS[(toNum(b.period_month) || 1) - 1]} {b.period_year}
+            <b>{r3(b.outstanding_hours).toFixed(3)} h</b> of {r3(b.borrowed_hours).toFixed(3)} h · pending since {MONTHS[(toNum(b.period_month) || 1) - 1]} {b.period_year}
           </Box>
         ))}
         {rows.length > 8 ? (
           <Box component="li" sx={{ fontSize: "0.72rem", color: T.faint, fontFamily: T.poppins }}>
-            and {rows.length - 8} more — see the Undeducted tab
+            and {rows.length - 8} more — see the Pending Credits Settlement tab
           </Box>
         ) : null}
       </Box>

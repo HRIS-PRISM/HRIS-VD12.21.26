@@ -45,7 +45,7 @@ const ENTRY_LABELS = {
   TARDINESS_DEDUCTION: 'Tardiness deduction',
   LEAVE_EARNING: 'Earned leave credit',
   LEAVE_REQUEST: 'Approved leave request deduction',
-  BORROW_REPAYMENT: 'Borrowed credit repayment',
+  BORROW_REPAYMENT: 'Pending credits settled',
   LEGACY_OPENING: 'Opening balance',
   ABSENT: 'Absence deduction',
 };

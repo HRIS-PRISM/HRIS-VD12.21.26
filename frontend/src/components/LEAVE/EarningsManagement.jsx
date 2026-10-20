@@ -2089,8 +2089,8 @@ const TABS = [
   },
   {
     id: "undeducted",
-    label: "Undeducted",
-    shortLabel: "Undeduct",
+    label: "Pending Credits Settlement",
+    shortLabel: "Pending",
     icon: UndeductedTabIcon,
   },
   {

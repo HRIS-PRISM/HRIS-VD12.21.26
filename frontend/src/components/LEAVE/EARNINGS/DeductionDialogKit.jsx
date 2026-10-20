@@ -9,8 +9,8 @@ import { Close } from "@mui/icons-material";
  * Presentation only — callers keep their own state and submit logic.
  */
 export const D = {
-  brand: "#7a1f2b",
-  brand2: "#a52f40",
+  brand: "#6d2323",
+  brand2: "#8b3a3a",
   ink: "#23191b",
   mute: "#857779",
   line: "#eadfe0",
@@ -67,7 +67,7 @@ export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = f
       },
     }}
   >
-    <Box sx={{ background: `linear-gradient(135deg,#5e1420,${D.brand2})`, color: "#fff", px: "22px", py: "16px", display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+    <Box sx={{ background: `linear-gradient(135deg,#5a1d1d,${D.brand})`, color: "#fff", px: "22px", py: "16px", display: "flex", alignItems: "flex-start", gap: 1.5 }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography sx={{ fontSize: "1.05rem", fontWeight: 700, fontFamily: D.font, lineHeight: 1.3 }}>{title}</Typography>
         {subtitle && <Typography sx={{ fontSize: "0.78rem", opacity: 0.8, fontFamily: D.font }}>{subtitle}</Typography>}
