@@ -68,7 +68,8 @@ const sumAppliedEarningsForAssignment = async (conn, assignment) => {
  * so the cache never keeps a stale used_hours):
  *   used_hours      = SUM(-hours_delta) excluding commutation
  *   total_hours     = allocated_hours - used_hours
- *   remaining_hours = total_hours + applied approved earnings for period
+ *   remaining_hours = allocated_hours - used_hours + applied approved earnings (never below 0)
+ *   (usage beyond the opening balance comes out of earnings, so total_hours alone is not enough)
  */
 const refreshLeaveAssignmentCacheFromLedger = async (conn, leaveAssignmentId) => {
   const id = parseInt(leaveAssignmentId, 10);
@@ -106,7 +107,7 @@ const refreshLeaveAssignmentCacheFromLedger = async (conn, leaveAssignmentId) =>
     : Math.max(0, parseDbHours(assignment.used_hours));
   const total = Math.max(0, alloc - used);
   const earned = await sumAppliedEarningsForAssignment(conn, assignment);
-  const remaining = Math.max(0, total + earned);
+  const remaining = Math.max(0, alloc - used + earned);
 
   await q(
     conn,

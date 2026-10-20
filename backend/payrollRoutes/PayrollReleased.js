@@ -1,8 +1,51 @@
 const db = require("../db");
 const express = require('express');
 const router = express.Router();
-const { notifyPayrollChanged } = require('../socket/socketService');
+const { notifyPayrollChanged, notifyMultipleUsers } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, isAdminRole } = require('../middleware/auth');
+const { insertNotificationsBulk } = require('../utils/bulkNotifications');
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
+// "2026-10-01" + "2026-10-15" -> "October 1–15, 2026"
+function formatPayPeriod(startDate, endDate) {
+  const parse = (v) => {
+    const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? { y: +m[1], mo: +m[2] - 1, d: +m[3] } : null;
+  };
+  const s = parse(startDate);
+  const e = parse(endDate);
+  if (!s) return 'this pay period';
+  if (!e) return `${MONTHS[s.mo]} ${s.d}, ${s.y}`;
+  if (s.y === e.y && s.mo === e.mo) return `${MONTHS[s.mo]} ${s.d}–${e.d}, ${s.y}`;
+  if (s.y === e.y) return `${MONTHS[s.mo]} ${s.d} – ${MONTHS[e.mo]} ${e.d}, ${s.y}`;
+  return `${MONTHS[s.mo]} ${s.d}, ${s.y} – ${MONTHS[e.mo]} ${e.d}, ${e.y}`;
+}
+
+// One payslip notification per released employee, grouped by pay period so
+// each group shares a description. Failures are logged, never block the release.
+function notifyPayslipsReleased(records) {
+  const byPeriod = new Map();
+  for (const r of records) {
+    const key = `${r.startDate}|${r.endDate}`;
+    if (!byPeriod.has(key)) byPeriod.set(key, { startDate: r.startDate, endDate: r.endDate, employees: [] });
+    byPeriod.get(key).employees.push(r.employeeNumber);
+  }
+  for (const { startDate, endDate, employees } of byPeriod.values()) {
+    const description = `Your payslip for ${formatPayPeriod(startDate, endDate)} has been released. Click to view your payslip.`;
+    insertNotificationsBulk(employees, { description, type: 'payslip', link: '/payslip' })
+      .then(({ employeeNumbers }) => {
+        if (employeeNumbers.length > 0) {
+          notifyMultipleUsers(employeeNumbers, 'notificationCreated', {
+            notification_type: 'payslip',
+            description,
+          });
+        }
+      })
+      .catch((e) => console.error('Payslip release notifications failed:', e.message));
+  }
+}
 
 
 
@@ -42,9 +85,24 @@ router.get('/released-payroll-detailed', authenticateToken, (req, res) => {
   const query = `
     SELECT
       pr.*,
-      COALESCE(ec.employmentCategory, -1) AS employmentCategory
+      COALESCE(ec.employmentCategory, -1) AS employmentCategory,
+      -- Job Order rows come from a payroll_processing row with rendered hours (rh);
+      -- the payslip shows them the JO layout instead of the remittance breakdown.
+      CASE WHEN pr.rh > 0 OR EXISTS (
+        SELECT 1 FROM payroll_processing p
+        WHERE p.employeeNumber = pr.employeeNumber
+          AND p.startDate = pr.startDate
+          AND p.endDate = pr.endDate
+          AND p.rh IS NOT NULL AND p.rh != ''
+      ) THEN 1 ELSE 0 END AS isJobOrder,
+      -- Name parts for the payslip's "SURNAME, FIRSTNAME M." display.
+      pt.lastName AS personLastName,
+      pt.firstName AS personFirstName,
+      pt.middleName AS personMiddleName,
+      pt.nameExtension AS personNameExtension
     FROM payroll_released pr
     LEFT JOIN employment_category ec ON CAST(pr.employeeNumber AS CHAR) = CAST(ec.employeeNumber AS CHAR)
+    LEFT JOIN person_table pt ON pt.agencyEmployeeNum = pr.employeeNumber
     ${employeeClause}
     ORDER BY pr.dateReleased DESC
   `;
@@ -64,7 +122,8 @@ router.get('/released-payroll-detailed', authenticateToken, (req, res) => {
       const fallbackQuery = `
         SELECT
           pr.*,
-          -1 AS employmentCategory
+          -1 AS employmentCategory,
+          CASE WHEN pr.rh > 0 THEN 1 ELSE 0 END AS isJobOrder
         FROM payroll_released pr
         ${employeeClause}
         ORDER BY pr.dateReleased DESC
@@ -233,6 +292,7 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           record.increment,
           record.gsisSalaryLoan,
           record.gsisPolicyLoan,
+          record.gfal,
           record.gsisArrears,
           record.cpl,
           record.mpl,
@@ -247,6 +307,9 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           record.landbankSalaryLoan,
           record.earistCreditCoop,
           record.feu,
+          record.rel,
+          record.gsl,
+          record.gbk,
           record.PhilHealthContribution,
           record.department,
           record.rh,
@@ -261,9 +324,9 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
           abs, h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
           totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
           pay1stCompute, pay2ndCompute, rtIns, ec, increment, gsisSalaryLoan,
-          gsisPolicyLoan, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
+          gsisPolicyLoan, gfal, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
           pagibigFundCont, pagibig2, multiPurpLoan, position, liquidatingCash,
-          landbankSalaryLoan, earistCreditCoop, feu, PhilHealthContribution, department, rh, sss, releasedBy
+          landbankSalaryLoan, earistCreditCoop, feu, rel, gsl, gbk, PhilHealthContribution, department, rh, sss, releasedBy
         ) VALUES ?
       `;
 
@@ -309,6 +372,8 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
             releasedCount: result.affectedRows,
             payrollIds,
           });
+
+          notifyPayslipsReleased(recordsToRelease);
 
 
           // IMPORTANT: Don't delete from payroll_processed - just copy to payroll_released

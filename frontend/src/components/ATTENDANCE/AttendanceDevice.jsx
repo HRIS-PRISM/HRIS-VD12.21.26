@@ -105,6 +105,8 @@ import {
   ATTENDANCE_COMPACT_PAGE_SX,
   attendanceMainPanelHeightSx,
   useAttendanceCompactPage,
+  filterPanelScrollSx,
+  AttendanceFilterStickyFooter,
 } from './attendanceFilterLayout';
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
 import AttendancePunchStatusSidebar from './AttendancePunchStatusSidebar';
@@ -2555,17 +2557,7 @@ const goToComputationModule = async (selectedComputationType) => {
 
   // ─── Left panel content — compact, no scroll ──────────────────────────
   const renderLeftPanel = () => (
-    <Box
-      sx={{
-        px: 2,
-        py: 1,
-        flexGrow: 1,
-        overflow: 'hidden', // NO scroll
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 0,
-      }}
-    >
+    <Box sx={filterPanelScrollSx}>
       {/* View Mode toggle */}
       <FormSectionLabel icon={People}>View Mode</FormSectionLabel>
       <Box sx={{ display: 'flex', gap: '4px', mb: 1.25 }}>
@@ -2783,27 +2775,6 @@ const goToComputationModule = async (selectedComputationType) => {
       {/* ── Single mode extras ── */}
       {viewMode === 'single' && (
         <Box>
-          <Button
-            variant="contained"
-            fullWidth
-            onClick={handleSingleSearch}
-            startIcon={<Search sx={{ fontSize: '14px !important' }} />}
-            sx={{
-              borderRadius: '6px',
-              textTransform: 'none',
-              fontWeight: 600,
-              fontSize: '0.74rem',
-              py: 0.6,
-              mb: 0.75,
-              bgcolor: T.accent,
-              color: '#fff',
-              boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-              '&:hover': { bgcolor: T.accentDark },
-            }}
-          >
-            Fetch Records
-          </Button>
-
           {/* Record summary — compact */}
           <Box sx={{ px: 1.25, py: 1, borderRadius: 1.5, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
             <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: '0.07em', textTransform: 'uppercase', color: alpha(T.accent, 0.65), mb: 0.3, lineHeight: 1 }}>
@@ -2826,6 +2797,30 @@ const goToComputationModule = async (selectedComputationType) => {
           </Box>
         </Box>
       )}
+
+      {viewMode === 'single' && (
+        <AttendanceFilterStickyFooter>
+          <Button
+            variant="contained"
+            fullWidth
+            onClick={handleSingleSearch}
+            startIcon={<Search sx={{ fontSize: '14px !important' }} />}
+            sx={{
+              borderRadius: '6px',
+              textTransform: 'none',
+              fontWeight: 600,
+              fontSize: '0.74rem',
+              py: 0.6,
+              bgcolor: T.accent,
+              color: '#fff',
+              boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
+              '&:hover': { bgcolor: T.accentDark },
+            }}
+          >
+            Fetch Records
+          </Button>
+        </AttendanceFilterStickyFooter>
+      )}
     </Box>
   );
 
@@ -2838,7 +2833,7 @@ const goToComputationModule = async (selectedComputationType) => {
         {/* Snackbar */}
         <Snackbar
           open={snackbar.open}
-          autoHideDuration={5000}
+          autoHideDuration={4000}
           onClose={handleCloseSnackbar}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         >

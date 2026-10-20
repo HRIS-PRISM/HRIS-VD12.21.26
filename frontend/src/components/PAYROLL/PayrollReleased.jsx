@@ -1590,7 +1590,7 @@ const PayrollReleased = () => {
               '&:disabled': { bgcolor: alpha(T.accent, 0.25), color: alpha('#fff', 0.5) },
             }}
           >
-            Distribute Payslips{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
+            Distribute Payslips via Emails{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
           </AccentButton>
         </Box>
 

@@ -51,7 +51,8 @@ import {
   AttendanceFilterSectionLabel,
   AttendanceFilterDateControls,
   AttendanceFilterSummaryBox,
-  filterPanelBoxSx,
+  filterPanelScrollSx,
+  AttendanceFilterStickyFooter,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
@@ -1927,7 +1928,7 @@ const AllAttendanceRecord = () => {
 
   // ─── Left panel ────────────────────────────────────────────────────────
   const renderLeftPanel = () => (
-    <Box sx={filterPanelBoxSx}>
+    <Box sx={filterPanelScrollSx}>
       <AttendanceEmployeeSearchSection selected={Boolean(displayEmployee)}>
         <AttendanceEmployeeSearchField
           searchApi="remittance"
@@ -1973,27 +1974,6 @@ const AllAttendanceRecord = () => {
         onQuickDate={handleQuickDateSelect}
       />
 
-      <AccentButton
-          variant="contained"
-          fullWidth
-          onClick={handleSearch}
-          startIcon={<Search sx={{ fontSize: "14px !important" }} />}
-          sx={{
-            borderRadius: "6px",
-            textTransform: "none",
-            fontWeight: 600,
-            fontSize: "0.74rem",
-            py: 0.6,
-            mb: 0.75,
-            bgcolor: T.accent,
-            color: "#fff",
-            boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-            "&:hover": { bgcolor: T.accentDark },
-          }}
-        >
-          Fetch Records
-        </AccentButton>
-
         <AttendanceFilterSummaryBox
           title="Record Summary"
           primary={
@@ -2036,6 +2016,28 @@ const AllAttendanceRecord = () => {
             </Typography>
           )}
         </Box>
+
+      <AttendanceFilterStickyFooter>
+        <AccentButton
+          variant="contained"
+          fullWidth
+          onClick={handleSearch}
+          startIcon={<Search sx={{ fontSize: "14px !important" }} />}
+          sx={{
+            borderRadius: "6px",
+            textTransform: "none",
+            fontWeight: 600,
+            fontSize: "0.74rem",
+            py: 0.6,
+            bgcolor: T.accent,
+            color: "#fff",
+            boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
+            "&:hover": { bgcolor: T.accentDark },
+          }}
+        >
+          Fetch Records
+        </AccentButton>
+      </AttendanceFilterStickyFooter>
     </Box>
   );
 

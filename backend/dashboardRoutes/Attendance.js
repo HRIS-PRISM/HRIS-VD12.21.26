@@ -295,6 +295,22 @@
     LEFT JOIN person_table modu_p
       ON modu.employeeNumber = modu_p.agencyEmployeeNum`;
 
+  /**
+   * Fill Leave: attendancerecord.leave_fill only stores the leave_request id (plus the
+   * pre-fill times), so the chip's leave type and charge come from that request.
+   */
+  const LEAVE_FILL_SELECT = `
+    lrf.leave_code AS leave_fill_code,
+    ltf.leave_description AS leave_fill_description,
+    lrf.deduction_charge_to AS leave_fill_charge_to`;
+
+  const LEAVE_FILL_JOINS = `
+    LEFT JOIN leave_request lrf
+      ON ar.leave_fill IS NOT NULL
+      AND lrf.id = CAST(JSON_UNQUOTE(JSON_EXTRACT(ar.leave_fill, '$.leave_request_id')) AS UNSIGNED)
+    LEFT JOIN leave_table ltf
+      ON TRIM(ltf.leave_code) = TRIM(lrf.leave_code)`;
+
   // Helper function to get day of week
   const getDayOfWeek = (dateString) => {
     const date = new Date(dateString);
@@ -1090,7 +1106,8 @@
         ar.date,
         DAYNAME(ar.date) AS Day,
         ar.timeIN, ar.breaktimeIN, ar.breaktimeOUT, ar.timeOUT,
-        ar.remarks, ar.autofill_remarks,
+        ar.remarks, ar.autofill_remarks, ar.leave_fill, ar.leave_fill_void_reason,
+        ${LEAVE_FILL_SELECT},
         ar.manually_modified, ar.modified_at, ar.modified_by,
         ${MODIFIER_NAME_SELECT},
         ar.specialType, ar.specialTimeIN, ar.specialTimeOUT,
@@ -1121,6 +1138,7 @@
         GROUP BY PersonID, attDate
       ) ari_daily ON ari_daily.PersonID = ar.personID AND ari_daily.attDate = ar.date             
       ${MODIFIER_NAME_JOINS}
+      ${LEAVE_FILL_JOINS}
       LEFT JOIN officialtime ot ON DAYNAME(ar.date) = ot.day
         AND ar.personID = ot.employeeID
         AND ar.date BETWEEN ot.startDate AND ot.endDate
@@ -2429,9 +2447,13 @@
         daily_late_undertime,
         computation_module_type,
         half_day_review,
+        editRemarks,
       } = req.body;
 
       const { id } = req.params;
+      // Only Attendance Summary's manual Edit sends a remark; module re-saves leave the last one in place.
+      const remark = String(editRemarks ?? '').trim().slice(0, 1000) || null;
+      const editorNumber = remark ? (req.user?.employeeNumber || null) : null;
 
       const dailyJson =
         daily_late_undertime != null
@@ -2476,7 +2498,10 @@
         absentDates = ?, halfDayDates = ?,
         daily_late_undertime = COALESCE(?, daily_late_undertime),
         computation_module_type = COALESCE(?, computation_module_type),
-        half_day_review = COALESCE(?, half_day_review)
+        half_day_review = COALESCE(?, half_day_review),
+        edit_remarks = COALESCE(?, edit_remarks),
+        edited_by = IF(? IS NULL, edited_by, ?),
+        edited_at = IF(? IS NULL, edited_at, NOW())
         WHERE id = ?
       `;
 
@@ -2501,6 +2526,9 @@
               dailyJson,
               computation_module_type ?? null,
               reviewJson,
+              remark,
+              remark, editorNumber,
+              remark,
               id,
             ],
             (error, results) => {
@@ -2514,6 +2542,7 @@
                 'AttendanceSummary',
                 `${startDate} to ${endDate}`,
                 personID,
+                remark ? { remarks: remark } : null,
               );
               notifyAttendanceChanged('overall-updated', {
                 scope: 'overall_attendance_record',
@@ -3704,7 +3733,8 @@
         DAYNAME(ds.cal_date)                   AS Day,
         ar.id          AS recordId,
         ar.timeIN, ar.breaktimeIN, ar.breaktimeOUT, ar.timeOUT,
-        ar.remarks, ar.autofill_remarks,
+        ar.remarks, ar.autofill_remarks, ar.leave_fill, ar.leave_fill_void_reason,
+        ${LEAVE_FILL_SELECT},
         ar.manually_modified, ar.modified_at, ar.modified_by,
         ${MODIFIER_NAME_SELECT},
         ar.specialType, ar.specialTimeIN, ar.specialTimeOUT,
@@ -3718,6 +3748,7 @@
       LEFT JOIN person_table p   ON p.agencyEmployeeNum = ?
       LEFT JOIN attendancerecord ar ON ar.personID = ? AND ar.date = DATE_FORMAT(ds.cal_date, '%Y-%m-%d')
       ${MODIFIER_NAME_JOINS}
+      ${LEAVE_FILL_JOINS}
       LEFT JOIN officialtime ot
             ON ot.employeeID = ?
             AND ot.day        = DAYNAME(ds.cal_date)

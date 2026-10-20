@@ -361,33 +361,35 @@ function App() {
       // Nested under the Snackbar so it out-ranks per-page Alert `sx` colors
       // without touching inline (non-toast) Alerts.
       MuiSnackbar: {
-        defaultProps: { autoHideDuration: 3000 },
+        // Toasts never pause: no hover/blur pause, clicks pass through.
+        defaultProps: { autoHideDuration: 4000, disableWindowBlurListener: true },
         styleOverrides: {
           root: () => {
             const bg = systemSettings.primaryColor || "#6d2323";
             const fg = systemSettings.textColor || "#ffffff";
             return {
               zIndex: 9999,
-              // Dead center of the screen, clear of the fixed header/footer.
-              top: "50% !important",
-              bottom: "auto !important",
-              left: "50% !important",
-              right: "auto !important",
-              transform: "translate(-50%, -50%) !important",
-              maxWidth: "calc(100% - 32px)",
+              // Small corner toast: bottom-right, just above the fixed footer.
+              top: "auto !important",
+              bottom: "60px !important",
+              left: "auto !important",
+              right: "16px !important",
+              transform: "none !important",
+              maxWidth: "min(360px, calc(100% - 32px))",
+              pointerEvents: "none",
+              "& *": { pointerEvents: "none !important" },
               "& .MuiAlert-root": {
                 width: "auto",
-                minWidth: 280,
-                maxWidth: 480,
+                maxWidth: 360,
                 alignItems: "center",
-                padding: "6px 16px",
+                padding: "2px 12px",
                 borderRadius: 8,
                 border: "none",
                 backgroundColor: bg,
                 color: fg,
                 boxShadow: "0 6px 20px rgba(0,0,0,0.18)",
                 fontFamily: "Poppins, sans-serif",
-                fontSize: "13px",
+                fontSize: "12px",
                 fontWeight: 500,
                 lineHeight: 1.45,
               },
@@ -396,15 +398,16 @@ function App() {
                 marginRight: 10,
                 color: `${fg} !important`,
                 opacity: 1,
-                "& .MuiSvgIcon-root": { fontSize: 20 },
+                "& .MuiSvgIcon-root": { fontSize: 16 },
               },
               "& .MuiAlert-message": {
                 padding: "6px 0",
                 fontWeight: 500,
                 color: fg,
               },
-              // Toasts auto-dismiss; no close button.
+              // Toasts auto-dismiss; no close button or countdown chips.
               "& .MuiAlert-action": { display: "none" },
+              "& .MuiAlert-message .MuiChip-root": { display: "none" },
             };
           },
         },
@@ -577,6 +580,9 @@ function App() {
 
   const idleTimeoutRef = useRef(null);
   const logoutTimeoutRef = useRef(null);
+  // Mirrors idleWarningOpen so window listeners (stale closures) can read it.
+  const idleWarningOpenRef = useRef(false);
+  const logoutDeadlineRef = useRef(null);
 
   const IDLE_WARNING_TIME = 20 * 60 * 1000;
   const AUTO_LOGOUT_TIME = 30 * 60 * 1000;
@@ -589,6 +595,12 @@ function App() {
     "/forgot-password",
   ].includes(location.pathname);
 
+  const setIdleWarning = (open) => {
+    idleWarningOpenRef.current = open;
+    if (!open) logoutDeadlineRef.current = null;
+    setIdleWarningOpen(open);
+  };
+
   const clearTimers = () => {
     if (idleTimeoutRef.current) clearTimeout(idleTimeoutRef.current);
     if (logoutTimeoutRef.current) clearTimeout(logoutTimeoutRef.current);
@@ -598,9 +610,12 @@ function App() {
 
   const resetIdleTimer = () => {
     if (!isAuthenticatedPage) return;
+    // Once the warning is up, only "I'm still here" may extend the session.
+    if (idleWarningOpenRef.current) return;
     clearTimers();
     idleTimeoutRef.current = setTimeout(() => {
-      setIdleWarningOpen(true);
+      logoutDeadlineRef.current = Date.now() + COUNTDOWN_SECONDS * 1000;
+      setIdleWarning(true);
       logoutTimeoutRef.current = setTimeout(() => {
         handleAutoLogout();
       }, AUTO_LOGOUT_TIME - IDLE_WARNING_TIME);
@@ -610,14 +625,14 @@ function App() {
   const handleLogout = () => {
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
-    setIdleWarningOpen(false);
+    setIdleWarning(false);
     setSessionExpired(false);
     clearTimers();
     navigate("/");
   };
 
   const handleAutoLogout = () => {
-    setIdleWarningOpen(false);
+    setIdleWarning(false);
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
     clearTimers();
@@ -639,16 +654,23 @@ function App() {
   useEffect(() => {
     let interval;
     if (idleWarningOpen) {
-      setTimeLeft(COUNTDOWN_SECONDS);
-      interval = setInterval(() => {
-        setTimeLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(interval);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+      // Count down against a fixed deadline so background-tab throttling
+      // can't drift it, and log out as soon as it hits 0.
+      const tick = () => {
+        const deadline =
+          logoutDeadlineRef.current ?? Date.now() + COUNTDOWN_SECONDS * 1000;
+        const remaining = Math.max(
+          0,
+          Math.ceil((deadline - Date.now()) / 1000),
+        );
+        setTimeLeft(remaining);
+        if (remaining === 0) {
+          clearInterval(interval);
+          handleAutoLogout();
+        }
+      };
+      tick();
+      interval = setInterval(tick, 1000);
     } else {
       setTimeLeft(0);
     }
@@ -663,7 +685,7 @@ function App() {
 
   useEffect(() => {
     if (!isAuthenticatedPage) {
-      setIdleWarningOpen(false);
+      setIdleWarning(false);
       clearTimers();
       return;
     }
@@ -1927,7 +1949,7 @@ function App() {
             <Box
               component="button"
               onClick={() => {
-                setIdleWarningOpen(false);
+                setIdleWarning(false);
                 resetIdleTimer();
               }}
               sx={{

@@ -449,7 +449,7 @@ const AdminActionTrail = () => {
 
       <Snackbar
         open={!!toast}
-        autoHideDuration={3000}
+        autoHideDuration={4000}
         onClose={() => setToast(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >

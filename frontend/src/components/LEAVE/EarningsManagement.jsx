@@ -82,6 +82,7 @@ import { SCInputColumn } from "./EARNINGS/SCEarnings";
 import { CTOInputColumn } from "./EARNINGS/CTOEarnings";
 import { AttendanceSummary } from "./EARNINGS/AttendanceSummary";
 import { RecordsList, DeptBadge, EmpCatBadge } from "./EARNINGS/RecordsList";
+import EarningsApprovalDialog from "./EARNINGS/EarningsApprovalDialog";
 import { SalaryShortfallRegistry } from "./EARNINGS/SalaryShortfallRegistry";
 import { Abstract } from "./EARNINGS/Abstract";
 import { useEarningsRealtimeRefresh } from "./EARNINGS/useEarningsRealtimeRefresh";
@@ -2652,6 +2653,22 @@ const EarningsManagement = () => {
     () => setRecordsRefreshKey((k) => k + 1),
     [],
   );
+  /** Earnings just posted (pending) — approved right away in a modal so they are not forgotten. */
+  // { items, adjustment } — adjustment is set when the month was closed (post-as-adjustment step first).
+  const [approvalRequest, setApprovalRequest] = useState(null);
+  const handleEarningsPosted = useCallback(
+    (items) => setApprovalRequest(items?.length ? { items, adjustment: null } : null),
+    [],
+  );
+  const handleAdjustmentNeeded = useCallback(
+    (adjustment) => setApprovalRequest({ items: adjustment.alreadyPosted || [], adjustment }),
+    [],
+  );
+  const handleEarningsDecided = useCallback(() => {
+    setBalanceKey((k) => k + 1);
+    setRecordsRefreshKey((k) => k + 1);
+    setVlReceiptRefreshKey((k) => k + 1);
+  }, []);
 
   const fetchAttendance = useCallback(
     async (opts) => {
@@ -4787,10 +4804,14 @@ const EarningsManagement = () => {
                                 onBalanceChanged={handleBalanceChanged}
                                 refreshKey={balanceKey}
                                 onRecordsRefresh={handleRecordsRefresh}
+                                onPosted={handleEarningsPosted}
+                                onAdjustmentNeeded={handleAdjustmentNeeded}
+                                earnPools={EARN_POOLS.map((p, index) => ({ ...p, index })).filter((p) => p.index > 0 && !earnPoolLocked(p.index))}
+                                onSelectPool={setEarnPool}
                               />
                             )}
-                            {earnPool === 1 && <SCInputColumn {...sharedTabProps} onRecordsRefresh={handleRecordsRefresh} />}
-                            {earnPool === 2 && <CTOInputColumn {...sharedTabProps} onRecordsRefresh={handleRecordsRefresh} />}
+                            {earnPool === 1 && <SCInputColumn {...sharedTabProps} onRecordsRefresh={handleRecordsRefresh} onPosted={handleEarningsPosted} />}
+                            {earnPool === 2 && <CTOInputColumn {...sharedTabProps} onRecordsRefresh={handleRecordsRefresh} onPosted={handleEarningsPosted} />}
                           </Box>
                         </>
                       )}
@@ -4886,6 +4907,16 @@ const EarningsManagement = () => {
         </SectionCard>
       </Box>
 
+      <EarningsApprovalDialog
+        open={!!approvalRequest}
+        items={approvalRequest?.items || []}
+        adjustment={approvalRequest?.adjustment || null}
+        unit={unit}
+        periodLabel={`${monthName(periodMonth)} ${periodYear}`}
+        onClose={() => setApprovalRequest(null)}
+        onDecided={handleEarningsDecided}
+      />
+
       <DeductHalfDayVLModal
         open={vlHalfModalOpen}
         onClose={() => {
@@ -4920,7 +4951,7 @@ const EarningsManagement = () => {
 
       <Snackbar
         open={manualAbstractSnackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={4000}
         onClose={() =>
           setManualAbstractSnackbar((s) => ({ ...s, open: false }))
         }
@@ -4955,31 +4986,6 @@ const EarningsManagement = () => {
           gap: 1,
         }}
       >
-        {/* Submit to Payroll floating button */}
-        <Tooltip
-          title={
-            payrollRecordsForSubmit?.length
-              ? "Submit to Regular Payroll"
-              : "No payroll records ready"
-          }
-          placement="left"
-        >
-          <Box
-            sx={{
-              position: "fixed",
-              bottom: 60,
-              right: 10,
-              zIndex: 9999,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 1,
-            }}
-          >
-            <FloatingConversionWidget />
-          </Box>
-        </Tooltip>
-
         {/* Conversion widget trigger */}
         <FloatingConversionWidget />
       </Box>

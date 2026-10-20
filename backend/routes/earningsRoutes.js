@@ -9,6 +9,8 @@ const express = require("express");
     refreshLeaveAssignmentCacheFromLedger,
     voidCreditUsageBySource,
   } = require("../services/leaveCreditUsageService");
+  const { applyLateEarningCarry, reverseLateEarningCarry } = require("../services/lateEarningCarry");
+  const leaveRules = require("../services/leaveRequestRules");
   const attendanceWriter = require("../services/attendanceResultWriter");
   const {
     getServiceCreditRunningTotals,
@@ -2195,6 +2197,8 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       );
       // remaining = (allocated - ledger usage) + applied earnings, read inside this transaction.
       await refreshLeaveAssignmentCacheFromLedger(conn, matched.id);
+      // A later period already opened from this month's old balance: carry the credit into it.
+      await applyLateEarningCarry(conn, rec);
     } else {
       // Deduction entry: post it to the ledger once. A retry after a partial failure finds
       // the existing ledger line and only marks the earning approved.
@@ -2335,7 +2339,86 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
     });
   });
 
-  router.delete("/leave/:id", authenticateToken, requireAdmin, (req, res) => {
+  /**
+   * Rules for voiding an APPROVED earning (pending ones are just removed/rejected):
+   *  - a reason is required (stored in void_reason),
+   *  - not when the month is already in Payroll Processing,
+   *  - a positive earning cannot be voided once its credits are used (balance would drop below 0),
+   *  - not on a commuted leave period.
+   * Runs before the type's own delete handler; that handler does the reversal.
+   */
+  const EARNING_TABLES = { leave: "leave_earnings", sc: "sc_earnings", cto: "cto_earnings" };
+  const fmtDays = (h) => `${(toNum(h) / 8).toFixed(3)} d`;
+  const guardEarningVoid = (type) => async (req, res, next) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid earning id" });
+    try {
+      const rows = await new Promise((ok, no) =>
+        db.query(`SELECT * FROM ${EARNING_TABLES[type]} WHERE id = ?`, [id], (e, r) => (e ? no(e) : ok(r))),
+      );
+      const rec = rows?.[0];
+      if (!rec) return res.status(404).json({ error: "Not found" });
+      if (rec.earn_status !== "approved" || rec.voided_at || Number(rec.voided) === 1) return next();
+
+      const reason = String(req.body?.reason ?? req.query?.reason ?? "").trim();
+      if (!reason) return res.status(400).json({ error: "A reason is required to void an earning.", code: "REASON_REQUIRED" });
+
+      const ym = `${rec.period_year}-${String(parseInt(rec.period_month, 10) || 1).padStart(2, "0")}`;
+      const locked = await leaveRules.findPayrollLockedMonths(rec.employee_number, [`${ym}-01`]);
+      if (locked.length) {
+        return res.status(409).json({
+          error: `${locked.join(", ")} is already in Payroll Processing. Remove it there first, then void.`,
+          code: "PAYROLL_LOCKED",
+        });
+      }
+
+      const hrs = toNum(rec.earned_hours);
+      if (type === "leave") {
+        const period = await findPeriodAssignment({
+          employeeNumber: rec.employee_number,
+          leaveCode: rec.leave_code,
+          periodYear: rec.period_year,
+          periodMonth: rec.period_month ? parseInt(rec.period_month, 10) : null,
+        });
+        if (period && isCommutedLocked(period)) {
+          return res.status(409).json({ error: "This leave period is commuted; its earnings can no longer be voided.", code: "COMMUTED" });
+        }
+      }
+      if (hrs > 0) {
+        const remaining =
+          type === "leave"
+            ? await getLeaveRemainingHours(rec.employee_number, rec.leave_code)
+            : type === "cto"
+              ? await getCtoRemainingHoursTotal(rec.employee_number)
+              : await new Promise((ok) =>
+                  getServiceCreditRunningTotals(rec.employee_number, rec.sc_type || "non_commutative", (e, cur) =>
+                    ok(e ? 0 : toNum(cur?.remaining)),
+                  ),
+                );
+        if (remaining + 1e-6 < hrs) {
+          return res.status(409).json({
+            error: `Credits already used: only ${fmtDays(remaining)} left, but this earning added ${fmtDays(hrs)}. Voiding it would make the balance negative.`,
+            code: "CREDITS_USED",
+          });
+        }
+      }
+
+      // Kept even if the reversal below fails; the UI only shows it on voided rows.
+      await new Promise((ok, no) =>
+        db.query(
+          `UPDATE ${EARNING_TABLES[type]} SET void_reason = ?, voided_by = ? WHERE id = ?`,
+          [reason, req.user?.username || getActorEmployeeNumber(req) || null, id],
+          (e) => (e ? no(e) : ok()),
+        ),
+      );
+      next();
+    } catch (e) {
+      console.error(`[earnings] ${type} void guard:`, e.message);
+      res.status(500).json({ error: "Failed to check whether this earning can be voided", detail: e.message });
+    }
+  };
+
+  router.delete("/leave/:id", authenticateToken, requireAdmin, guardEarningVoid("leave"), (req, res) => {
     const { id } = req.params;
 
     db.query("SELECT * FROM leave_earnings WHERE id = ?", [id], (err, rows) => {
@@ -2391,6 +2474,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
             const assignmentIds = new Set(
               await voidCreditUsageBySource(conn, "LEAVE_EARNING", parseInt(id, 10)),
             );
+            await reverseLateEarningCarry(conn, rec);
             if (toNum(rec.earned_hours) >= 0) {
               const periodRow = await findPeriodAssignment({
                 employeeNumber: rec.employee_number,
@@ -3163,7 +3247,7 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
     });
   });
 
-  router.delete("/sc/:id", authenticateToken, requireAdmin, (req, res) => {
+  router.delete("/sc/:id", authenticateToken, requireAdmin, guardEarningVoid("sc"), (req, res) => {
     const { id } = req.params;
 
     db.query("SELECT * FROM sc_earnings WHERE id = ?", [id], (err, rows) => {
@@ -3950,7 +4034,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
     });
   });
 
-  router.delete("/cto/:id", authenticateToken, requireAdmin, (req, res) => {
+  router.delete("/cto/:id", authenticateToken, requireAdmin, guardEarningVoid("cto"), (req, res) => {
     const { id } = req.params;
 
     db.query("SELECT * FROM cto_earnings WHERE id = ?", [id], (err, rows) => {

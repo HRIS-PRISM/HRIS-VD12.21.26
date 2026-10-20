@@ -84,6 +84,20 @@ const ADMIN_TRAIL_INCLUDE = [
   'post',
   'generate',
   'send',
+  // Leave / earnings / commutation work that changes balances
+  'appl', // apply, applied
+  'deduct',
+  'void',
+  'cancel',
+  'commut',
+  'restor',
+  'roll back',
+  'rolled back',
+  'charge',
+  'fill',
+  'adjust',
+  'transfer',
+  'carr', // carry, carried
 ];
 
 function shouldTrailAdminAction(action, tableName = '') {
@@ -542,11 +556,13 @@ function logAudit(
     },
   );
 
-  if (actorRole && TRAILED_ADMIN_ROLES.includes(actorRole)) {
+  const writeTrail = (role) => {
+    if (!role || !TRAILED_ADMIN_ROLES.includes(role)) return;
     // Skip views/searches/loads — trail only consequential admin work
     if (!shouldTrailAdminAction(action, tableName)) {
       return;
     }
+    const actorRole = role;
 
     const trailQuery = `
       INSERT INTO admin_action_trail
@@ -584,6 +600,17 @@ function logAudit(
         });
       },
     );
+  };
+
+  // Most callers pass only { employeeNumber } (no role), which used to skip the trail entirely.
+  // Look the role up so admin work in Leave / Earnings / Commutation is trailed too.
+  if (actorRole) {
+    writeTrail(actorRole);
+  } else if (employeeNumber) {
+    db.query('SELECT role FROM users WHERE employeeNumber = ? LIMIT 1', [String(employeeNumber)], (roleErr, rows) => {
+      if (roleErr) return;
+      writeTrail(String(rows?.[0]?.role || '').toLowerCase());
+    });
   }
 }
 

@@ -23,8 +23,6 @@ import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import jsPDF from "jspdf";
-import html2canvas from "html2canvas";
 import axios from "axios";
 import LoadingOverlay from "../LoadingOverlay";
 import SuccessfulOverlay from "../SuccessfulOverlay";
@@ -32,6 +30,7 @@ import { useSystemSettings } from "../../hooks/useSystemSettings";
 import usePageAccess from "../../hooks/usePageAccess";
 import AccessDenied from "../AccessDenied";
 import usePayrollRealtimeRefresh from "../../hooks/usePayrollRealtimeRefresh";
+import { ThreeMonthPayslipDisplay, generatePayslipPDF, payslipFileName } from "./payslipTemplate";
 import {
   AttendanceFilterMonthHeader,
   AttendanceFilterMonthGrid,
@@ -365,51 +364,6 @@ const generateHash = (data) => {
   return Math.abs(hash).toString(16).toUpperCase();
 };
 
-// ─── Payslip layout sub-components ────────────────────────────────────────────
-const MoneyCell = ({ label, value }) => (
-  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", px: 3, py: 2, borderBottom: "1.5px solid #ddd" }}>
-    <Typography sx={{ fontSize: "18px", fontWeight: 700, color: "#333", fontFamily: '"Poppins",sans-serif' }}>{label}</Typography>
-    <Typography sx={{ fontSize: "20px", fontWeight: 900, color: "#111", fontFamily: '"Poppins",sans-serif', minWidth: "140px", textAlign: "right" }}>{value || "—"}</Typography>
-  </Box>
-);
-
-const DeductionRow = ({ items, isEven }) => (
-  <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", backgroundColor: isEven ? "#fdf6f6" : "#fff", borderBottom: "1.5px solid #c9a8a8" }}>
-    {items.map(([label, value], i) => (
-      <Box key={i} sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", px: 1.5, py: 0.5, borderRight: i < 2 ? "1.5px solid #c9a8a8" : "none", minHeight: "38px", gap: 0.5 }}>
-        <Typography sx={{ fontSize: "20px", color: "#1a1a1a", fontFamily: '"Poppins",sans-serif', fontWeight: 700, lineHeight: 1.1, flex: 1 }}>{label || ""}</Typography>
-        <Typography sx={{ fontSize: "20px", fontWeight: 900, color: value ? "#6d2323" : "#aaa", fontFamily: '"Poppins",sans-serif', minWidth: "100px", textAlign: "right", flexShrink: 0 }}>{value || "—"}</Typography>
-      </Box>
-    ))}
-  </Box>
-);
-
-const SummaryCard = ({ label, value, accent = false }) => (
-  <Box sx={{ flex: 1, borderRadius: 2, p: 1.5, background: accent ? "linear-gradient(135deg,#f5ede8 0%,#ede0d8 100%)" : "#fff", border: accent ? "2.5px solid #6d2323" : "2.5px solid #c9a8a8", boxShadow: accent ? "0 4px 16px rgba(109,35,35,0.25)" : "none", display: "flex", flexDirection: "column", gap: 0.8 }}>
-  <Typography sx={{ fontSize: "17px", fontWeight: 800, letterSpacing: "0.07em", textTransform: "uppercase", color: "#6d2323", fontFamily: '"Poppins",sans-serif' }}>{label}</Typography>
-  <Typography sx={{ fontSize: "34px", fontWeight: 900, color: accent ? "#6d2323" : "#1a1a1a", fontFamily: '"Poppins",sans-serif', lineHeight: 1.1, letterSpacing: "-0.01em" }}>{value || "—"}</Typography>
-</Box>
-);
-
-// ─── "No Data" placeholder for a month slot ───────────────────────────────────
-const NoDataSlip = ({ label }) => (
-  <Box sx={{
-    width: "920px",
-    minHeight: "600px",
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    bgcolor: "#fff",
-    border: "2.5px dashed rgba(109,35,35,0.2)",
-    borderRadius: "8px",
-    gap: 1.5,
-  }}>
-    <CalendarToday sx={{ fontSize: 48, color: alpha(T.accent, 0.18) }} />
-    <Typography sx={{ fontSize: "26px", fontWeight: 800, color: alpha(T.accent, 0.35), fontFamily: '"Poppins",sans-serif' }}>No Data</Typography>
-    <Typography sx={{ fontSize: "18px", color: alpha(T.accent, 0.25), fontFamily: '"Poppins",sans-serif' }}>{label}</Typography>
-  </Box>
-);
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -434,75 +388,6 @@ const useThreeMonthSlots = (anchorEmp, allPayroll, employeeNumber) => {
     });
   }, [anchorEmp, allPayroll, employeeNumber]);
 };
-
-// ─── 3-month side-by-side payslip display ─────────────────────────────────────
-const ThreeMonthPayslipDisplay = ({ slots, renderPayslipPreview, PayslipInstitutionHeader, hrisLogo }) => (
-  <Box sx={{
-    bgcolor: "#e8e0e0",
-    p: 2,
-    minHeight: "100%",
-    display: "flex",
-    flexDirection: "row",
-    gap: 1.5,
-    alignItems: "flex-start",
-    justifyContent: "center",
-    minWidth: "max-content",
-    width: "100%",
-  }}>
-    {slots.map((slot, idx) => (
-      <Box key={idx} sx={{ display: "flex", flexDirection: "column", gap: 0.75, flexShrink: 0 }}>
-        {/* Month label badge */}
-        <Box sx={{
-          display: "flex", alignItems: "center", justifyContent: "center", gap: 0.75,
-          px: 1.5, py: 0.5, borderRadius: "6px",
-          bgcolor: idx === 0 ? T.accent : alpha(T.accent, 0.12),
-          border: `1px solid ${idx === 0 ? T.accent : T.accentBorder}`,
-          alignSelf: "flex-start",
-        }}>
-          <Typography sx={{
-            fontSize: "0.72rem", fontWeight: 800, letterSpacing: "0.06em",
-            color: idx === 0 ? "#fff" : T.accent,
-            textTransform: "uppercase",
-          }}>
-            {idx === 0 ? "● " : ""}{slot.label}
-            {idx === 0 ? " (Selected)" : idx === 1 ? " — 1 month prior" : " — 2 months prior"}
-          </Typography>
-        </Box>
-
-        {/* The payslip paper or no-data placeholder */}
-        <Paper
-          elevation={idx === 0 ? 4 : 2}
-          sx={{
-            zoom: 0.38,
-            width: "920px",
-            p: 1.5,
-            borderRadius: "8px",
-            bgcolor: "#fff",
-            fontFamily: '"Poppins",sans-serif',
-            position: "relative",
-            boxSizing: "border-box",
-            border: idx === 0 ? `2px solid ${T.accent}` : "2px solid transparent",
-            transition: "box-shadow 0.2s ease",
-          }}
-        >
-          {slot.payroll ? (
-            <>
-              {hrisLogo && (
-                <Box component="img" src={hrisLogo} alt="Watermark" sx={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", opacity: 0.08, width: "70%", pointerEvents: "none", userSelect: "none", zIndex: 2, mixBlendMode: "multiply" }} />
-              )}
-              <PayslipInstitutionHeader />
-              <Box sx={{ position: "relative", zIndex: 1 }}>
-                {renderPayslipPreview(slot.payroll)}
-              </Box>
-            </>
-          ) : (
-            <NoDataSlip label={slot.label} />
-          )}
-        </Paper>
-      </Box>
-    ))}
-  </Box>
-);
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 const PayslipDistribution = forwardRef(({ employee }, ref) => {
@@ -675,12 +560,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
 
   const openPayslipModal = (emp) => setPayslipModal({ open: true, emp });
 
-  const formatCurrency = (v) => { const n = parseFloat(v); return !isNaN(n) && n !== 0 ? `₱${n.toLocaleString()}` : ""; };
   const formatRenderedDays = (v) => { const h = Number(v); if (!isNaN(h) && h > 0) { const d = Math.floor(h / 8), r = h % 8; return `${d} days${r > 0 ? ` & ${r} hrs` : ""}`; } return ""; };
-  const getSurname = (name) => { if (!name) return "EARIST"; const p = name.trim().split(" "); return p[p.length - 1] || "EARIST"; };
-  const formatPeriod = (sd) => { if (!sd) return "Unknown"; const d = new Date(sd); return `${d.toLocaleString("en-US", { month: "long" })}_${d.getFullYear()}`; };
-  const formatAbs = (v) => formatCurrency(v) || "Deducted from VL";
-  const computeNetPay = (emp) => { const n = (parseFloat(emp.netSalary) || 0) - (parseFloat(emp.totalDeductions) || 0); return n !== 0 ? `₱${n.toLocaleString()}` : "—"; };
   const formatDateRange = (emp) => {
     if (!emp?.startDate || !emp?.endDate) return "";
     const s = new Date(emp.startDate), e = new Date(emp.endDate);
@@ -705,55 +585,13 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
   };
 
   // ── HTML payslip builder ───────────────────────────────────────────────────
-  const buildPayslipHTML = (emp, logoSrc, hrisLogoSrc) => {
-    const fc = (v) => { const n = parseFloat(v); return !isNaN(n) && n !== 0 ? `&#8369;${n.toLocaleString()}` : ""; };
-    const fcAbs = (v) => fc(v) || "Deducted from VL";
-    const frd = (v) => { const h = Number(v); if (!isNaN(h) && h > 0) { const d = Math.floor(h / 8), r = h % 8; return `${d} days${r > 0 ? ` & ${r} hrs` : ""}`; } return ""; };
-    const period = (() => { if (!emp.startDate || !emp.endDate) return "&mdash;"; const s = new Date(emp.startDate), e = new Date(emp.endDate); return `${s.toLocaleString("en-US", { month: "long" }).toUpperCase()} ${s.getDate()}&ndash;${e.getDate()} ${e.getFullYear()}`; })();
-    const isJO = (emp.employmentCategory ?? -1) === 0;
-    const netPayCalc = (() => { const n = (parseFloat(emp.netSalary) || 0) - (parseFloat(emp.totalDeductions) || 0); return n !== 0 ? `&#8369;${n.toLocaleString()}` : "&mdash;"; })();
-    const headerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,#6d2323 0%,#a31d1d 100%);border-radius:6px;padding:20px 28px;margin-bottom:18px;box-shadow:0 4px 20px rgba(109,35,35,0.3);">${logoSrc ? `<img src="${logoSrc}" style="width:88px;height:88px;border-radius:50%;object-fit:cover;margin-left:8px;flex-shrink:0;" crossorigin="anonymous"/>` : `<div style="width:88px;height:88px;border-radius:50%;background:rgba(255,255,255,0.15);border:2px solid rgba(255,255,255,0.3);margin-left:8px;flex-shrink:0;"></div>`}<div style="flex:1;text-align:center;color:white;padding:0 16px;"><div style="font-style:italic;font-size:18px;opacity:0.9;font-family:Poppins,sans-serif;">Republic of the Philippines</div><div style="font-weight:900;font-size:22px;line-height:1.4;font-family:Poppins,sans-serif;letter-spacing:0.02em;margin-top:4px;">${institutionName}</div><div style="font-size:17px;opacity:0.85;font-family:Poppins,sans-serif;margin-top:4px;">${institutionAddress}</div></div>${hrisLogoSrc ? `<img src="${hrisLogoSrc}" style="width:100px;height:100px;border-radius:50%;object-fit:cover;flex-shrink:0;" crossorigin="anonymous"/>` : `<div style="width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,0.15);border:2px solid rgba(255,255,255,0.3);flex-shrink:0;"></div>`}</div>`;
-    const secHead = (t) => `<div style="background:#6D2323;color:white;padding:8px 16px;"><span style="font-weight:800;font-size:20px;letter-spacing:0.07em;font-family:Poppins,sans-serif;">${t}</span></div>`;
-    const infoCell = (lbl, content, br = false, bb = false, fw = false) => `<div style="padding:12px 16px;${br ? "border-right:2px solid #e0c8c8;" : ""}${bb ? "border-bottom:2px solid #e0c8c8;" : ""}min-height:60px;${fw ? "grid-column:1/-1;" : ""}"><div style="font-size:18px;font-weight:800;letter-spacing:0.06em;color:#6d2323;margin-bottom:4px;font-family:Poppins,sans-serif;text-transform:uppercase;">${lbl}</div>${content}</div>`;
-    const summaryCards = (netSal, totalDed, netPay) => `<div style="display:flex;gap:12px;margin-bottom:24px;">${[["Net Salary", netSal, false], ["Total Deductions", totalDed, false], ["Net Pay", netPay, true]].map(([lbl, val, acc]) => `<div style="flex:1;border-radius:8px;padding:12px;background:${acc ? "linear-gradient(135deg,#f5ede8 0%,#ede0d8 100%)" : "#fff"};border:${acc ? "2.5px solid #6d2323" : "2.5px solid #c9a8a8"};${acc ? "box-shadow:0 4px 16px rgba(109,35,35,0.25);" : ""}"><div style="font-size:17px;font-weight:800;letter-spacing:0.07em;text-transform:uppercase;color:#6d2323;font-family:Poppins,sans-serif;">${lbl}</div><div style="font-size:34px;font-weight:900;color:${acc ? "#6d2323" : "#1a1a1a"};font-family:Poppins,sans-serif;line-height:1.1;">${val || "&mdash;"}</div></div>`).join("")}</div>`;
-    const footer = `<div style="margin-top:40px;padding-top:24px;text-align:center;"><div style="font-size:18px;color:#555;margin-bottom:8px;font-family:Poppins,sans-serif;letter-spacing:0.08em;text-transform:uppercase;font-weight:700;">Certified Correct</div><div style="font-size:24px;font-weight:900;color:#1a1a1a;font-family:Poppins,sans-serif;">${certifierName}</div><div style="font-size:20px;color:#444;font-family:Poppins,sans-serif;font-weight:600;margin-top:4px;">${certifierPosition}</div></div>`;
-    let bodyHTML = "";
-    if (isJO) {
-      bodyHTML = `<div style="border:2.5px solid #6d2323;border-radius:6px;margin-bottom:16px;overflow:hidden;">${secHead("EMPLOYEE INFORMATION")}<div style="display:grid;grid-template-columns:1fr 1fr;">${infoCell("Employee Number", `<div style="font-size:26px;color:#c0392b;font-weight:900;font-family:Poppins,sans-serif;">${emp.employeeNumber ? parseFloat(emp.employeeNumber) : "&mdash;"}</div>`, true, true)}${infoCell("Name", `<div style="font-size:26px;color:#c0392b;font-weight:900;font-family:Poppins,sans-serif;">${emp.name || "&mdash;"}</div>`, false, true)}${infoCell("Period", `<div style="font-size:21px;font-weight:700;color:#1a1a1a;font-family:Poppins,sans-serif;">${period}</div>`, true, false)}${infoCell("Rendered Days", `<div style="font-size:21px;font-weight:700;color:#1a1a1a;font-family:Poppins,sans-serif;">${frd(emp.rh) || "&mdash;"}</div>`, false, false)}</div></div><div style="border:2.5px solid #6d2323;border-radius:6px;margin-bottom:16px;overflow:hidden;">${secHead("DEDUCTIONS")}${[["SSS", fc(emp.sss)], ["Pag-IBIG", fc(emp.pagibigFundCont)]].map(([lbl, val]) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1.5px solid #ddd;"><span style="font-size:18px;font-weight:700;color:#333;font-family:Poppins,sans-serif;">${lbl}</span><span style="font-size:20px;font-weight:900;color:#111;font-family:Poppins,sans-serif;min-width:140px;text-align:right;">${val || "&mdash;"}</span></div>`).join("")}</div>${summaryCards(fc(emp.netSalary), fc(emp.totalDeductions), netPayCalc)}${footer}`;
-    } else {
-      const rows = [
-        [["Withholding Tax", fc(emp.withholdingTax)], ["GSIS Salary Loan", fc(emp.gsisSalaryLoan)], ["Life & Retirement", fc(emp.personalLifeRetIns)]],
-        [["PhilHealth", fc(emp.PhilHealthContribution)], ["GSIS Policy Loan", fc(emp.gsisPolicyLoan)], ["PhilHealth Diff", fc(emp.philhealthDiff)]],
-        [["Pag-IBIG", fc(emp.pagibigFundCont)], ["GSIS Housing Loan", fc(emp.gsisHousingLoan)], ["Pag-IBIG 2", fc(emp.pagibig2)]],
-        [["SSS", fc(emp.sss)], ["GSIS Arrears", fc(emp.gsisArrears)], ["LBP Loan", fc(emp.lbpLoan)]],
-        [["ECC", fc(emp.ecc)], ["GFAL", fc(emp.gfal)], ["MTSLAI", fc(emp.mtslai)]],
-        [["To Be Refunded", fc(emp.toBeRefunded)], ["CPL", fc(emp.cpl)], ["ESLAI", fc(emp.eslai)]],
-        [["FEU", fc(emp.feu)], ["MPL", fc(emp.mpl)], ["ABS", fcAbs(emp.abs)]],
-        [["", ""], ["MPL Lite", fc(emp.mplLite)], ["ELA", fc(emp.ela)]],
-      ];
-      bodyHTML = `<div style="border:2.5px solid #6d2323;border-radius:6px;margin-bottom:16px;overflow:hidden;">${secHead("EMPLOYEE INFORMATION")}<div style="display:grid;grid-template-columns:1fr 1fr;">${infoCell("Period", `<div style="font-size:21px;font-weight:700;color:#1a1a1a;font-family:Poppins,sans-serif;">${period}</div>`, true, true)}${infoCell("Employee Number", `<div style="font-size:26px;color:#c0392b;font-weight:900;font-family:Poppins,sans-serif;">${emp.employeeNumber ? parseFloat(emp.employeeNumber) : "&mdash;"}</div>`, false, true)}${infoCell("Name", `<div style="font-size:26px;color:#c0392b;font-weight:900;font-family:Poppins,sans-serif;">${emp.name || "&mdash;"}</div>`, false, false, true)}</div></div><div style="border:2.5px solid #6d2323;border-radius:6px;margin-bottom:16px;overflow:hidden;">${secHead("DEDUCTIONS BREAKDOWN")}<div style="display:grid;grid-template-columns:repeat(3,1fr);background:#f5eaea;border-bottom:2px solid #c9a8a8;">${["Government & Tax", "GSIS Loans", "Other Deductions"].map((h, i) => `<div style="font-size:18px;font-weight:800;color:#6d2323;letter-spacing:0.06em;text-transform:uppercase;padding:8px 16px;font-family:Poppins,sans-serif;${i < 2 ? "border-right:2px solid #c9a8a8;" : ""}">${h}</div>`).join("")}</div>${rows.map((row, ri) => `<div style="display:grid;grid-template-columns:repeat(3,1fr);background:${ri % 2 === 0 ? "#fdf6f6" : "#fff"};border-bottom:1.5px solid #c9a8a8;">${row.map(([lbl, val], ci) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 12px;${ci < 2 ? "border-right:1.5px solid #c9a8a8;" : ""}min-height:38px;gap:4px;"><span style="font-size:20px;color:#1a1a1a;font-family:Poppins,sans-serif;font-weight:700;flex:1;">${lbl || ""}</span><span style="font-size:20px;font-weight:900;color:${val ? "#6d2323" : "#aaa"};font-family:Poppins,sans-serif;min-width:100px;text-align:right;">${val || "&mdash;"}</span></div>`).join("")}</div>`).join("")}</div>${summaryCards(fc(emp.netSalary), fc(emp.totalDeductions), netPayCalc)}<div style="border:2.5px solid #6d2323;border-radius:6px;margin-bottom:16px;overflow:hidden;">${secHead("PAYMENT BREAKDOWN")}<div style="display:grid;grid-template-columns:1fr 1fr;">${[["1ST QUINCENA", fc(emp.pay1st)], ["2ND QUINCENA", fc(emp.pay2nd)]].map(([lbl, val], i) => `<div style="padding:16px;${i === 0 ? "border-right:2px solid #e0c8c8;" : ""}min-height:70px;"><div style="font-size:18px;font-weight:800;color:#6d2323;letter-spacing:0.1em;text-transform:uppercase;font-family:Poppins,sans-serif;margin-bottom:4px;">${lbl}</div><div style="font-size:26px;font-weight:900;color:#1a1a1a;font-family:Poppins,sans-serif;line-height:1.1;">${val || "&mdash;"}</div></div>`).join("")}</div></div>${footer}`;
-    }
-    return `<div style="font-family:Poppins,sans-serif;background:#fff;width:1100px;padding:24px 24px 32px;box-sizing:border-box;position:relative;"><div style="position:relative;z-index:1;">${headerHTML}${bodyHTML}</div>${hrisLogoSrc ? `<img data-watermark="1" src="${hrisLogoSrc}" crossorigin="anonymous" style="position:absolute;left:50%;width:70%;opacity:0.08;pointer-events:none;z-index:2;mix-blend-mode:multiply;top:50%;transform:translate(-50%,-50%);"/>` : ""}</div>`;
-  };
+  const slipOpts = { institutionLogo, hrisLogo, institutionName, institutionAddress, certifierName, certifierPosition };
 
   const generate3MonthPDF = async (emp) => {
     const s = new Date(emp.startDate);
     const monthsToGet = [0, 1, 2].map((i) => { const d = new Date(s.getFullYear(), s.getMonth() - i, 1); return { month: d.getMonth(), year: d.getFullYear(), label: d.toLocaleString("en-US", { month: "long", year: "numeric" }) }; });
     const records = monthsToGet.map(({ month, year, label }) => ({ label, payroll: allPayroll.find((p) => p.employeeNumber === emp.employeeNumber && new Date(p.startDate).getMonth() === month && new Date(p.startDate).getFullYear() === year) }));
-    const containers = records.map((_, i) => { const div = document.createElement("div"); div.style.cssText = `position:absolute;left:${-9999 - i * 1200}px;top:-9999px;width:1100px;background:#fff;`; document.body.appendChild(div); return div; });
-    records.forEach(({ payroll, label }, i) => { containers[i].innerHTML = payroll ? buildPayslipHTML(payroll, institutionLogo, hrisLogo) : `<div style="width:1100px;height:1700px;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;"><div style="font-size:28px;font-weight:bold;color:#6D2323;font-family:Poppins,sans-serif;">No Data</div><div style="font-size:20px;color:#6D2323;font-family:Poppins,sans-serif;margin-top:8px;">for ${label}</div></div>`; });
-    await new Promise((r) => requestAnimationFrame(r));
-    containers.forEach((container) => { const root = container.firstElementChild; if (!root) return; const totalH = root.scrollHeight || root.offsetHeight; const wm = root.querySelector('img[data-watermark="1"]'); if (wm) { const wmH = wm.naturalHeight && wm.naturalWidth ? (wm.offsetWidth || 770) * (wm.naturalHeight / wm.naturalWidth) : 400; wm.style.transform = "none"; wm.style.top = `${totalH / 2 - wmH / 2}px`; wm.style.left = `${(1100 - (wm.offsetWidth || 770)) / 2}px`; } });
-    const images = await Promise.all(containers.map((container) => { const root = container.firstElementChild || container; const h = root.scrollHeight || root.offsetHeight || 1700; return html2canvas(root, { scale: 1.0, useCORS: true, allowTaint: true, logging: false, backgroundColor: "#ffffff", imageTimeout: 15000, windowWidth: 1100, windowHeight: h, height: h, foreignObjectRendering: false }).then((c) => c.toDataURL("image/jpeg", 0.82)); }));
-    containers.forEach((c) => document.body.removeChild(c));
-    const pdf = new jsPDF("l", "in", "a4");
-    const cw = 3.5, ch = 6, gap = 0.2;
-    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
-    const tw = cw * 3 + gap * 2;
-    const yo = (ph - ch) / 2;
-    const pos = [(pw - tw) / 2, (pw - tw) / 2 + cw + gap, (pw - tw) / 2 + (cw + gap) * 2];
-    images.forEach((img, i) => pdf.addImage(img, "JPEG", pos[i], yo, cw, ch));
-    return pdf;
+    return generatePayslipPDF(records, slipOpts);
   };
 
   // ── Action handlers ────────────────────────────────────────────────────────
@@ -762,7 +600,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
     setModalSending(true);
     try {
       const pdf = await generate3MonthPDF(payslipModal.emp);
-      pdf.save(`${getSurname(payslipModal.emp.name)}_${formatPeriod(payslipModal.emp.startDate)}.pdf`);
+      pdf.save(payslipFileName(payslipModal.emp));
       try { await axios.post(`${API_BASE_URL}/PayrollReleasedRoute/log-print`, { employeeNumber: payslipModal.emp.employeeNumber }, getAuthHeaders()); } catch (e) { console.error(e); }
     } catch { showError("Download Failed", "Failed to generate PDF. Please try again."); } finally { setModalSending(false); }
   };
@@ -773,7 +611,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
     try {
       const emp = payslipModal.emp;
       const pdf = await generate3MonthPDF(emp);
-      const filename = `${getSurname(emp.name)}_${formatPeriod(emp.startDate)}.pdf`;
+      const filename = payslipFileName(emp);
       const blob = pdf.output("blob");
       const fd = new FormData();
       fd.append("pdf", blob, filename); fd.append("name", emp.name); fd.append("employeeNumber", emp.employeeNumber);
@@ -788,7 +626,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
     setIndivSending(true);
     try {
       const pdf = await generate3MonthPDF(displayEmployee);
-      pdf.save(`${getSurname(displayEmployee.name)}_${formatPeriod(displayEmployee.startDate)}.pdf`);
+      pdf.save(payslipFileName(displayEmployee));
       try { await axios.post(`${API_BASE_URL}/PayrollReleasedRoute/log-print`, { employeeNumber: displayEmployee.employeeNumber }, getAuthHeaders()); } catch (e) { console.error(e); }
     } catch { showError("Download Failed", "Failed to generate PDF. Please try again."); } finally { setIndivSending(false); }
   };
@@ -798,7 +636,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
     setIndivSending(true);
     try {
       const pdf = await generate3MonthPDF(displayEmployee);
-      const filename = `${getSurname(displayEmployee.name)}_${formatPeriod(displayEmployee.startDate)}.pdf`;
+      const filename = payslipFileName(displayEmployee);
       const blob = pdf.output("blob");
       const fd = new FormData();
       fd.append("pdf", blob, filename); fd.append("name", displayEmployee.name); fd.append("employeeNumber", displayEmployee.employeeNumber);
@@ -829,7 +667,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
           for (let bi = 0; bi < batches.length; bi++) {
             setLoadingMessage(`Processing batch ${bi + 1}/${batches.length}…`);
             const results = await Promise.all(batches[bi].map(async (emp) => { const pdf = await generate3MonthPDF(emp); return { blob: pdf.output("blob"), emp }; }));
-            results.forEach(({ blob, emp }) => { fd.append("pdfs", blob, `${getSurname(emp.name)}_${formatPeriod(emp.startDate)}.pdf`); meta.push({ name: emp.name, employeeNumber: emp.employeeNumber }); });
+            results.forEach(({ blob, emp }) => { fd.append("pdfs", blob, payslipFileName(emp)); meta.push({ name: emp.name, employeeNumber: emp.employeeNumber }); });
           }
           fd.append("payslips", JSON.stringify(meta));
           await axios.post(`${API_BASE_URL}/SendPayslipRoute/send-bulk`, fd, { ...getAuthHeaders(), headers: { ...getAuthHeaders().headers, "Content-Type": "multipart/form-data" } });
@@ -839,101 +677,6 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
       },
     });
   };
-
-  // ── Payslip preview renderer (single slip) ─────────────────────────────────
-  const renderPayslipPreview = (emp) => {
-    const isJO = (emp.employmentCategory ?? -1) === 0;
-    const period = formatDateRange(emp);
-    const SecHead = ({ title, icon }) => (
-      <Box sx={{ backgroundColor: "#6D2323", color: "white", px: 2, py: 0.8, display: "flex", alignItems: "center", gap: 1.2 }}>
-        {icon}
-        <Typography sx={{ fontWeight: 800, fontSize: "20px", letterSpacing: "0.07em", fontFamily: '"Poppins",sans-serif' }}>{title}</Typography>
-      </Box>
-    );
-    if (isJO) return (
-      <>
-        <Box sx={{ border: "2.5px solid #6d2323", borderRadius: "6px", mb: 2, overflow: "hidden" }}>
-          <SecHead title="EMPLOYEE INFORMATION" />
-          <Grid container>
-            {[["EMPLOYEE NUMBER", <Typography sx={{ fontSize: "26px", color: "#c0392b", fontWeight: 900, fontFamily: '"Poppins",sans-serif' }}>{emp.employeeNumber ? `${parseFloat(emp.employeeNumber)}` : "—"}</Typography>], ["NAME", <Typography sx={{ fontSize: "26px", color: "#c0392b", fontWeight: 900, fontFamily: '"Poppins",sans-serif' }}>{emp.name || "—"}</Typography>], ["PERIOD", <Typography sx={{ fontSize: "21px", fontWeight: 700, color: "#1a1a1a", fontFamily: '"Poppins",sans-serif' }}>{period}</Typography>], ["RENDERED DAYS", <Typography sx={{ fontSize: "21px", fontWeight: 700, color: "#1a1a1a", fontFamily: '"Poppins",sans-serif' }}>{formatRenderedDays(emp.rh) || "—"}</Typography>]].map(([label, content], i) => (
-              <Grid item xs={12} md={6} key={i}>
-                <Box sx={{ p: 1.5, borderRight: i % 2 === 0 ? "2px solid #e0c8c8" : "none", borderBottom: i < 2 ? "2px solid #e0c8c8" : "none", minHeight: "60px" }}>
-                  <Typography sx={{ fontSize: "18px", fontWeight: 800, letterSpacing: "0.06em", color: "#6d2323", mb: 0.5, fontFamily: '"Poppins",sans-serif', textTransform: "uppercase" }}>{label}</Typography>
-                  {content}
-                </Box>
-              </Grid>
-            ))}
-          </Grid>
-        </Box>
-        <Box sx={{ border: "2.5px solid #6d2323", borderRadius: "6px", mb: 2, overflow: "hidden" }}>
-          <SecHead title="DEDUCTIONS" icon={<RemoveCircleOutlineIcon sx={{ fontSize: 22 }} />} />
-          <MoneyCell label="SSS" value={formatCurrency(emp.sss)} />
-          <MoneyCell label="Pag-IBIG" value={formatCurrency(emp.pagibigFundCont)} />
-        </Box>
-        <Box sx={{ display: "flex", gap: 1.5, mb: 3 }}><SummaryCard label="Net Salary" value={formatCurrency(emp.netSalary)} /><SummaryCard label="Total Deductions" value={formatCurrency(emp.totalDeductions)} /><SummaryCard label="Net Pay" value={computeNetPay(emp)} accent /></Box>
-        <Box sx={{ borderTop: "2.5px solid #e0c8c8", mt: 5, pt: 4, textAlign: "center" }}>
-          <Typography sx={{ fontSize: "18px", color: "#555", mb: 1.5, fontFamily: '"Poppins",sans-serif', letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 700 }}>Certified Correct</Typography>
-          <Typography sx={{ fontSize: "24px", fontWeight: 900, color: "#1a1a1a", fontFamily: '"Poppins",sans-serif' }}>{certifierName}</Typography>
-          <Typography sx={{ fontSize: "20px", color: "#444", fontFamily: '"Poppins",sans-serif', fontWeight: 600, mt: 0.5 }}>{certifierPosition}</Typography>
-        </Box>
-      </>
-    );
-    return (
-      <>
-        <Box sx={{ border: "2.5px solid #6d2323", borderRadius: "6px", mb: 2, overflow: "hidden" }}>
-          <SecHead title="EMPLOYEE INFORMATION" />
-          <Grid container>
-            {[["PERIOD", <Typography sx={{ fontSize: "21px", fontWeight: 700, color: "#1a1a1a", fontFamily: '"Poppins",sans-serif' }}>{period}</Typography>], ["EMPLOYEE NUMBER", <Typography sx={{ fontSize: "26px", color: "#c0392b", fontWeight: 900, fontFamily: '"Poppins",sans-serif' }}>{emp.employeeNumber ? `${parseFloat(emp.employeeNumber)}` : "—"}</Typography>], ["NAME", <Typography sx={{ fontSize: "26px", color: "#c0392b", fontWeight: 900, fontFamily: '"Poppins",sans-serif' }}>{emp.name || "—"}</Typography>]].map(([label, content], i) => (
-              <Grid item xs={12} md={i === 2 ? 12 : 6} key={i}>
-                <Box sx={{ p: 2, borderRight: i === 0 ? "2px solid #e0c8c8" : "none", borderBottom: i < 2 ? "2px solid #e0c8c8" : "none", minHeight: "70px" }}>
-                  <Typography sx={{ fontSize: "18px", fontWeight: 800, letterSpacing: "0.06em", color: "#6d2323", mb: 0.5, fontFamily: '"Poppins",sans-serif', textTransform: "uppercase" }}>{label}</Typography>
-                  {content}
-                </Box>
-              </Grid>
-            ))}
-          </Grid>
-        </Box>
-        <Box sx={{ border: "2.5px solid #6d2323", borderRadius: "6px", mb: 2, overflow: "hidden" }}>
-          <SecHead title="DEDUCTIONS BREAKDOWN" />
-          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", backgroundColor: "#f5eaea", borderBottom: "2px solid #c9a8a8" }}>
-            {["Government & Tax", "GSIS Loans", "Other Deductions"].map((h, i) => (
-              <Typography key={i} sx={{ fontSize: "18px", fontWeight: 800, color: "#6d2323", letterSpacing: "0.06em", textTransform: "uppercase", px: 2, py: 1, fontFamily: '"Poppins",sans-serif', borderRight: i < 2 ? "2px solid #c9a8a8" : "none" }}>{h}</Typography>
-            ))}
-          </Box>
-          {[[["Withholding Tax", formatCurrency(emp.withholdingTax)], ["GSIS Salary Loan", formatCurrency(emp.gsisSalaryLoan)], ["Life & Retirement", formatCurrency(emp.personalLifeRetIns)]], [["PhilHealth", formatCurrency(emp.PhilHealthContribution)], ["GSIS Policy Loan", formatCurrency(emp.gsisPolicyLoan)], ["PhilHealth Diff", formatCurrency(emp.philhealthDiff)]], [["Pag-IBIG", formatCurrency(emp.pagibigFundCont)], ["GSIS Housing Loan", formatCurrency(emp.gsisHousingLoan)], ["Pag-IBIG 2", formatCurrency(emp.pagibig2)]], [["SSS", formatCurrency(emp.sss)], ["GSIS Arrears", formatCurrency(emp.gsisArrears)], ["LBP Loan", formatCurrency(emp.lbpLoan)]], [["ECC", formatCurrency(emp.ecc)], ["GFAL", formatCurrency(emp.gfal)], ["MTSLAI", formatCurrency(emp.mtslai)]], [["To Be Refunded", formatCurrency(emp.toBeRefunded)], ["CPL", formatCurrency(emp.cpl)], ["ESLAI", formatCurrency(emp.eslai)]], [["FEU", formatCurrency(emp.feu)], ["MPL", formatCurrency(emp.mpl)], ["ABS", formatAbs(emp.abs)]], [["", ""], ["MPL Lite", formatCurrency(emp.mplLite)], ["ELA", formatCurrency(emp.ela)]]].map((row, i) => <DeductionRow key={i} items={row} isEven={i % 2 === 0} />)}
-        </Box>
-        <Box sx={{ display: "flex", gap: 1.5, mb: 3 }}><SummaryCard label="Net Salary" value={formatCurrency(emp.netSalary)} /><SummaryCard label="Total Deductions" value={formatCurrency(emp.totalDeductions)} /><SummaryCard label="Net Pay" value={computeNetPay(emp)} accent /></Box>
-        <Box sx={{ border: "2.5px solid #6d2323", borderRadius: "6px", mb: 2, overflow: "hidden" }}>
-          <SecHead title="PAYMENT BREAKDOWN" />
-          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)" }}>
-            {[["1ST QUINCENA", formatCurrency(emp.pay1st)], ["2ND QUINCENA", formatCurrency(emp.pay2nd)]].map(([label, value], i) => (
-              <Box key={i} sx={{ p: 2, borderRight: i === 0 ? "2px solid #e0c8c8" : "none", minHeight: "70px" }}>
-                <Typography sx={{ fontSize: "18px", fontWeight: 800, color: "#6d2323", letterSpacing: "0.1em", textTransform: "uppercase", fontFamily: '"Poppins",sans-serif', mb: 0.5 }}>{label}</Typography>
-                <Typography sx={{ fontSize: "26px", fontWeight: 900, color: "#1a1a1a", fontFamily: '"Poppins",sans-serif', lineHeight: 1.1 }}>{value || "—"}</Typography>
-              </Box>
-            ))}
-          </Box>
-        </Box>
-        <Box sx={{ mt: 0.75, pt: 0.5, pb: 0.5, textAlign: "center" }}>
-          <Typography sx={{ fontSize: "16px", color: "#555", mb: 0.5, fontFamily: '"Poppins",sans-serif', letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 700 }}>Certified Correct</Typography>
-          <Typography sx={{ fontSize: "22px", fontWeight: 900, color: "#1a1a1a", fontFamily: '"Poppins",sans-serif', lineHeight: 1.05 }}>{certifierName}</Typography>
-          <Typography sx={{ fontSize: "18px", color: "#444", fontFamily: '"Poppins",sans-serif', fontWeight: 600, mt: 0.25, lineHeight: 1.05 }}>{certifierPosition}</Typography>
-        </Box>
-      </>
-    );
-  };
-
-  const PayslipInstitutionHeader = () => (
-    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 2.5, background: "linear-gradient(135deg,#6d2323 0%,#a31d1d 100%)", borderRadius: "6px", p: "20px 28px", boxShadow: "0 4px 20px rgba(109,35,35,0.3)" }}>
-      {institutionLogo ? <img src={institutionLogo} alt="Logo" style={{ width: 88, height: 88, borderRadius: "50%", objectFit: "cover", marginLeft: 8 }} /> : <Box sx={{ width: 88, height: 88, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.15)", border: "2px solid rgba(255,255,255,0.3)", marginLeft: 8, flexShrink: 0 }} />}
-      <Box textAlign="center" flex={1} sx={{ color: "white", px: 2 }}>
-        <Typography sx={{ fontStyle: "italic", fontSize: "18px", opacity: 0.9, fontFamily: '"Poppins",sans-serif' }}>Republic of the Philippines</Typography>
-        <Typography sx={{ fontWeight: 900, fontSize: "22px", lineHeight: 1.4, fontFamily: '"Poppins",sans-serif', letterSpacing: "0.02em", mt: 0.5 }}>{institutionName}</Typography>
-        <Typography sx={{ fontSize: "17px", opacity: 0.85, fontFamily: '"Poppins",sans-serif', mt: 0.3 }}>{institutionAddress}</Typography>
-      </Box>
-      {hrisLogo ? <img src={hrisLogo} alt="HRIS Logo" style={{ width: 100, height: 100, borderRadius: "50%", objectFit: "cover" }} /> : <Box sx={{ width: 100, height: 100, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.15)", border: "2px solid rgba(255,255,255,0.3)", flexShrink: 0 }} />}
-    </Box>
-  );
 
   // ── 3-month slots for Individual view ─────────────────────────────────────
   const indivThreeMonthSlots = useThreeMonthSlots(displayEmployee, allPayroll, selectedIndivEmployee?.employeeNumber);
@@ -1312,9 +1055,7 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
                         <Box>
                           <ThreeMonthPayslipDisplay
                             slots={indivThreeMonthSlots}
-                            renderPayslipPreview={renderPayslipPreview}
-                            PayslipInstitutionHeader={PayslipInstitutionHeader}
-                            hrisLogo={hrisLogo}
+                            slipOpts={slipOpts}
                           />
                         </Box>
                       </Fade>
@@ -1374,14 +1115,12 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
 
                   {/* 3-month payslip preview inside modal */}
                   <Box sx={{
-                    overflowY: "auto", overflowX: "auto", flex: "0 1 auto", minHeight: 0, maxHeight: "72vh", bgcolor: "#e8e0e0",
+                    overflowY: "auto", overflowX: "auto", flex: "0 0 auto", height: "72vh", bgcolor: "#faf7f7",
                     "&::-webkit-scrollbar": { width: 6, height: 6 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 },
                   }}>
                     <ThreeMonthPayslipDisplay
                       slots={modalThreeMonthSlots}
-                      renderPayslipPreview={renderPayslipPreview}
-                      PayslipInstitutionHeader={PayslipInstitutionHeader}
-                      hrisLogo={hrisLogo}
+                      slipOpts={slipOpts}
                     />
                   </Box>
 

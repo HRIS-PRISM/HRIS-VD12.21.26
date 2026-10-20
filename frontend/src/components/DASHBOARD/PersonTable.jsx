@@ -3499,7 +3499,7 @@ const PersonTable = () => {
           {/* Snackbar */}
           <Snackbar
             open={snackbar.open}
-            autoHideDuration={3000}
+            autoHideDuration={4000}
             onClose={() => setSnackbar({ ...snackbar, open: false })}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
           >

@@ -6390,6 +6390,7 @@ const PayrollProcess = () => {
               </Typography>
             </Alert>
             <Box
+              onClick={() => setConfirmChecked((p) => !p)}
               sx={{
                 p: 2.5,
                 bgcolor: T.accentFaint,
@@ -6400,11 +6401,14 @@ const PayrollProcess = () => {
                 alignItems: 'flex-start',
                 gap: 2,
                 transition: 'all 0.2s ease',
+                cursor: 'pointer',
+                userSelect: 'none',
               }}
             >
               <Checkbox
                 checked={confirmChecked}
                 onChange={(e) => setConfirmChecked(e.target.checked)}
+                onClick={(e) => e.stopPropagation()}
                 sx={{
                   color: T.accentBorder,
                   '&.Mui-checked': { color: T.accent },

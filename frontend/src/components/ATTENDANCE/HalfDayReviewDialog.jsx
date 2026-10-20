@@ -5,12 +5,13 @@ import {
   Typography,
   TextField,
   IconButton,
-  Tooltip,
-  Chip,
-  Alert,
   alpha,
 } from '@mui/material';
-import { Close as CloseIcon } from '@mui/icons-material';
+import {
+  Close as CloseIcon,
+  InfoOutlined as InfoOutlinedIcon,
+  KeyboardReturn as KeyboardReturnIcon,
+} from '@mui/icons-material';
 import {
   HALF_DAY_STATUS,
   DEDUCTION_SOURCE,
@@ -21,72 +22,37 @@ import {
   getSuggestedHalfDayRenderedTotal,
   parseHrDurationToHhMmSs,
 } from '../../utils/halfDayReview';
+import AttendanceDateTile from './AttendanceDateTile';
 
 /* ── tiny helpers ─────────────────────────────────────────────────── */
+const MONO = "'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace";
+const INK = '#1f1a2e';
+const MUTED = '#6b6b78';
+const FAINT = '#a3a3b0';
+const LINE = 'rgba(0,0,0,0.08)';
+
 const isEmpty = (v) => String(v ?? '').trim() === '';
 
-const MonoChip = ({ value, label, color = '#6d2323', bg = 'rgba(109,35,35,0.07)', border = 'rgba(109,35,35,0.18)' }) => (
-  <Box sx={{
-    display: 'inline-flex', alignItems: 'center', gap: 0.5,
-    px: 0.9, py: 0.25, borderRadius: '5px',
-    bgcolor: bg, border: `1px solid ${border}`,
-  }}>
-    {label && (
-      <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color, letterSpacing: '.04em', textTransform: 'uppercase' }}>
-        {label}:
-      </Typography>
-    )}
-    <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color, fontFamily: 'monospace', letterSpacing: '.03em' }}>
-      {value}
-    </Typography>
-  </Box>
-);
+const toSec = (t) => {
+  if (!t || t === '00:00:00') return 0;
+  const p = String(t).split(':').map(Number);
+  return (p[0] || 0) * 3600 + (p[1] || 0) * 60 + (p[2] || 0);
+};
 
-const InputField = ({ label, required, value, onChange, placeholder, hint, hintChip, hintChipColor, hintChipBg, hintChipBorder, accentColor, accentBorder, multiline, minRows }) => (
-  <Box>
-    <Typography sx={{
-      fontSize: '0.68rem', fontWeight: 700, letterSpacing: '.07em',
-      textTransform: 'uppercase', color: accentColor, mb: 0.6,
-      display: 'flex', alignItems: 'center', gap: 0.4,
-    }}>
-      {label}
-      {required && <Box component="span" sx={{ color: '#d32f2f', fontSize: '0.8rem', lineHeight: 1 }}>*</Box>}
-    </Typography>
-    <TextField
-      size="small"
-      fullWidth
-      value={value}
-      onChange={onChange}
-      placeholder={placeholder}
-      multiline={multiline}
-      minRows={minRows}
-      inputProps={{ style: { fontFamily: !multiline ? 'monospace' : 'inherit', fontSize: '0.85rem', letterSpacing: !multiline ? '.04em' : 0 } }}
-      sx={{
-        '& .MuiOutlinedInput-root': {
-          borderRadius: '8px', fontSize: '0.85rem', bgcolor: '#fff',
-          '& fieldset': { borderColor: accentBorder },
-          '&:hover fieldset': { borderColor: accentColor },
-          '&.Mui-focused fieldset': { borderColor: accentColor, borderWidth: '1.5px' },
-        },
-      }}
-    />
-    {(hint || hintChip) && (
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.6, flexWrap: 'wrap' }}>
-        {hint && <Typography sx={{ fontSize: '0.68rem', color: '#aaa' }}>{hint}</Typography>}
-        {hintChip && (
-          <MonoChip value={hintChip} color={hintChipColor} bg={hintChipBg} border={hintChipBorder} />
-        )}
-      </Box>
-    )}
-  </Box>
-);
+const fromSec = (total) => {
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
 
-/* ── day-of-week helper ───────────────────────────────────────────── */
-const getDayName = (dateStr) => {
-  if (!dateStr) return '';
-  try {
-    return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' });
-  } catch { return ''; }
+const normDuration = (v) => (String(v ?? '').trim() ? parseHrDurationToHhMmSs(String(v).trim()) : null);
+
+/* ── date helpers ─────────────────────────────────────────────────── */
+const parseDate = (dateStr) => {
+  if (!dateStr) return null;
+  const d = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
 };
 
 /* ── punch display helper ─────────────────────────────────────────── */
@@ -95,65 +61,180 @@ const punchVal = (v) => {
   return String(v).trim();
 };
 
+/* ── colours per mode ─────────────────────────────────────────────── */
+const PALETTES = {
+  approve: {
+    accent: '#6a3fd0',
+    accentDark: '#5230b0',
+    faint: 'rgba(106,63,208,0.06)',
+    soft: 'rgba(106,63,208,0.10)',
+    border: 'rgba(106,63,208,0.22)',
+    headerBg: '#f5f1fe',
+    ink: '#2b1a5c',
+  },
+  reject: {
+    accent: '#6d2323',
+    accentDark: '#5a1d1d',
+    faint: 'rgba(109,35,35,0.05)',
+    soft: 'rgba(109,35,35,0.09)',
+    border: 'rgba(109,35,35,0.20)',
+    headerBg: '#fbf4f4',
+    ink: '#3d1414',
+  },
+};
+
+/* ── pieces ───────────────────────────────────────────────────────── */
+const SectionTitle = ({ children, tag, right }) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+    <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: INK }}>{children}</Typography>
+    {tag && (
+      <Box sx={{
+        px: 0.75, py: 0.15, borderRadius: '4px', border: `1px solid ${LINE}`,
+        fontSize: '0.56rem', fontWeight: 700, letterSpacing: '.08em', color: MUTED, fontFamily: MONO,
+      }}>
+        {tag}
+      </Box>
+    )}
+    {right && <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 0.75 }}>{right}</Box>}
+  </Box>
+);
+
+const MissingPill = () => (
+  <Box component="span" sx={{
+    display: 'inline-block', px: 0.9, py: 0.2, borderRadius: '5px',
+    bgcolor: 'rgba(211,47,47,0.08)', color: '#c62828', fontSize: '0.66rem', fontWeight: 700,
+  }}>
+    Missing
+  </Box>
+);
+
+/** Official vs device punch, one row each — mirrors the table so HR sees exactly what was detected. */
+const AttendanceGrid = ({ official, punches, C }) => {
+  const cols = ['Time IN', 'Break IN', 'Break OUT', 'Time OUT'];
+  const cellSx = { px: 1.25, py: 1, fontFamily: MONO, fontSize: '0.74rem', whiteSpace: 'nowrap' };
+  return (
+    <Box sx={{ border: `1px solid ${LINE}`, borderRadius: '10px', overflowX: 'auto' }}>
+      <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', minWidth: 460 }}>
+        <thead>
+          <tr>
+            <Box component="th" sx={{ ...cellSx, width: 120 }} />
+            {cols.map((c) => (
+              <Box component="th" key={c} sx={{
+                ...cellSx, textAlign: 'left', fontFamily: 'inherit', fontSize: '0.6rem',
+                fontWeight: 700, letterSpacing: '.07em', textTransform: 'uppercase', color: FAINT,
+              }}>
+                {c}
+              </Box>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <Box component="tr" sx={{ borderTop: `1px solid ${LINE}` }}>
+            <Box component="td" sx={{ ...cellSx, fontFamily: 'inherit' }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                <Box sx={{ width: 7, height: 7, borderRadius: '2px', bgcolor: alpha(C.accent, 0.25) }} />
+                <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: INK }}>Official</Typography>
+              </Box>
+            </Box>
+            {official.map((v, i) => (
+              <Box component="td" key={cols[i]} sx={{ ...cellSx, color: v ? INK : FAINT }}>{v || '—'}</Box>
+            ))}
+          </Box>
+          <Box component="tr" sx={{ borderTop: `1px solid ${LINE}`, bgcolor: C.faint }}>
+            <Box component="td" sx={{ ...cellSx, fontFamily: 'inherit' }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: C.accent }} />
+                <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: C.accent }}>Device punch</Typography>
+              </Box>
+            </Box>
+            {punches.map((p, i) => (
+              <Box component="td" key={cols[i]} sx={{ ...cellSx, fontWeight: 700, color: p.value ? INK : FAINT }}>
+                {p.value || (p.required ? <MissingPill /> : '—')}
+              </Box>
+            ))}
+          </Box>
+        </tbody>
+      </Box>
+    </Box>
+  );
+};
+
+const FieldLabel = ({ children, required }) => (
+  <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: INK, mb: 0.6 }}>
+    {children}
+    {required && <Box component="span" sx={{ color: '#d32f2f', ml: 0.3 }}>*</Box>}
+  </Typography>
+);
+
+const inputSx = (C) => ({
+  '& .MuiOutlinedInput-root': {
+    borderRadius: '9px', bgcolor: '#fff', height: 44,
+    '& fieldset': { borderColor: 'rgba(0,0,0,0.14)' },
+    '&:hover fieldset': { borderColor: C.border },
+    '&.Mui-focused fieldset': { borderColor: C.accent, borderWidth: '1.5px' },
+  },
+});
+
+/** Duration input + suggestion card; clicking the chip fills the input. */
+const SuggestionField = ({ label, required, value, onChange, suggestion, suggestionHint, onApply, C }) => (
+  <Box>
+    <FieldLabel required={required}>{label}</FieldLabel>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1.35fr' }, gap: 1 }}>
+      <TextField
+        size="small"
+        fullWidth
+        value={value}
+        onChange={onChange}
+        placeholder="HH:MM:SS"
+        inputProps={{ style: { fontFamily: MONO, fontSize: '0.86rem', letterSpacing: '.04em' } }}
+        sx={inputSx(C)}
+      />
+      <Box sx={{
+        display: 'flex', alignItems: 'center', gap: 1, pl: 1.25, pr: 0.5, minHeight: 44,
+        borderRadius: '9px', bgcolor: C.soft,
+      }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: C.ink, lineHeight: 1.25 }}>Suggestion:</Typography>
+          <Typography sx={{ fontSize: '0.6rem', color: MUTED, lineHeight: 1.3 }}>{suggestionHint}</Typography>
+        </Box>
+        <Box
+          component="button"
+          type="button"
+          onClick={onApply}
+          sx={{
+            display: 'inline-flex', alignItems: 'center', gap: 0.6, flexShrink: 0,
+            height: 34, px: 1.25, border: 'none', borderRadius: '7px',
+            bgcolor: C.accent, color: '#fff', cursor: 'pointer',
+            fontFamily: MONO, fontSize: '0.78rem', fontWeight: 700,
+            boxShadow: `0 2px 6px ${alpha(C.accent, 0.3)}`,
+            transition: 'background-color 0.15s',
+            '&:hover': { bgcolor: C.accentDark },
+          }}
+        >
+          {suggestion}
+          <KeyboardReturnIcon sx={{ fontSize: 13 }} />
+        </Box>
+      </Box>
+    </Box>
+  </Box>
+);
+
+const InfoNote = ({ children, C }) => (
+  <Box sx={{
+    display: 'flex', alignItems: 'flex-start', gap: 1, px: 1.5, py: 1.25,
+    borderRadius: '10px', bgcolor: C.soft,
+  }}>
+    <InfoOutlinedIcon sx={{ fontSize: 17, color: C.accent, mt: 0.1, flexShrink: 0 }} />
+    <Typography sx={{ fontSize: '0.76rem', color: C.ink, lineHeight: 1.55 }}>{children}</Typography>
+  </Box>
+);
+
 /* ════════════════════════════════════════════════════════════════════
    MAIN COMPONENT
    ════════════════════════════════════════════════════════════════════ */
-export default function HalfDayReviewDialog({ open, mode, row, moduleType, themeT, onClose, onConfirm }) {
-  const T = themeT;
+export default function HalfDayReviewDialog({ open, mode, row, moduleType, onClose, onConfirm }) {
   const isApprove = mode === 'approve';
-
-  /* colours per mode */
-  const C = isApprove
-    ? {
-        accent: '#5a2d9a',
-        accentDark: '#3d1d6e',
-        accentFaint: 'rgba(90,45,154,0.07)',
-        accentBorder: 'rgba(90,45,154,0.22)',
-        accentMid: '#7c5ab8',
-        headerBg: 'linear-gradient(135deg,#f8f5ff 0%,#ede8ff 100%)',
-        iconBg: 'rgba(90,45,154,0.12)',
-        iconBorder: 'rgba(90,45,154,0.22)',
-        badgeBg: 'rgba(90,45,154,0.10)',
-        badgeColor: '#5a2d9a',
-        badgeBorder: 'rgba(90,45,154,0.22)',
-        monoColor: '#5a2d9a',
-        monoBg: 'rgba(90,45,154,0.07)',
-        monoBorder: 'rgba(90,45,154,0.18)',
-        closeBg: 'rgba(90,45,154,0.10)',
-        closeColor: '#5a2d9a',
-        btnBg: '#5a2d9a',
-        btnHover: '#3d1d6e',
-        divider: 'rgba(90,45,154,0.10)',
-        sectionColor: '#7c5ab8',
-        renderedBg: 'rgba(27,94,32,0.08)',
-        renderedBorder: 'rgba(27,94,32,0.25)',
-        renderedColor: '#1b5e20',
-      }
-    : {
-        accent: '#6d2323',
-        accentDark: '#5a1d1d',
-        accentFaint: 'rgba(109,35,35,0.06)',
-        accentBorder: 'rgba(109,35,35,0.22)',
-        accentMid: '#8B4545',
-        headerBg: 'linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)',
-        iconBg: 'rgba(109,35,35,0.12)',
-        iconBorder: 'rgba(109,35,35,0.18)',
-        badgeBg: 'rgba(109,35,35,0.10)',
-        badgeColor: '#6d2323',
-        badgeBorder: 'rgba(109,35,35,0.22)',
-        monoColor: '#6d2323',
-        monoBg: 'rgba(109,35,35,0.07)',
-        monoBorder: 'rgba(109,35,35,0.18)',
-        closeBg: 'rgba(109,35,35,0.10)',
-        closeColor: '#6d2323',
-        btnBg: '#6d2323',
-        btnHover: '#5a1d1d',
-        divider: 'rgba(109,35,35,0.10)',
-        sectionColor: '#8B4545',
-        renderedBg: 'rgba(27,94,32,0.08)',
-        renderedBorder: 'rgba(27,94,32,0.25)',
-        renderedColor: '#1b5e20',
-      };
+  const C = isApprove ? PALETTES.approve : PALETTES.reject;
 
   /* derived from row */
   const suggested = row ? computeSuggestedTardinessFromPunches(row, moduleType) : {};
@@ -164,29 +245,16 @@ export default function HalfDayReviewDialog({ open, mode, row, moduleType, theme
   const timeOUT = row ? punchVal(row.timeOUT) : null;
   const showMorningField = Boolean(timeIN);
   const showAfternoonField = Boolean(timeOUT);
-  const dayName = row ? getDayName(row.date) : '';
+  const parsedDate = parseDate(row?.date);
+  const dayName = parsedDate ? parsedDate.toLocaleDateString('en-US', { weekday: 'long' }) : '';
   const detectedSide =
     timeIN && timeOUT
-      ? 'Shortfall vs official schedule'
+      ? 'Shortfall vs schedule'
       : timeIN && !timeOUT
         ? 'Time IN only'
         : !timeIN && timeOUT
           ? 'Time OUT only'
           : 'No punches';
-
-  const applyRenderedSuggestion = () => {
-    setRenderedTouched(true);
-    if (showMorningField) {
-      setRenderedMorning(officialHalfSuggestion);
-    } else {
-      setRenderedMorning('');
-    }
-    if (showAfternoonField) {
-      setRenderedAfternoon(officialHalfSuggestion);
-    } else {
-      setRenderedAfternoon('');
-    }
-  };
 
   /* state */
   const [renderedMorning, setRenderedMorning] = useState('');
@@ -206,26 +274,22 @@ export default function HalfDayReviewDialog({ open, mode, row, moduleType, theme
     setNote('');
   }, [open, row, moduleType]);
 
-  /* approve: compute max per-segment from row */
+  /* approve: per-segment fallback when the official half suggestion is unavailable */
   const maxAM = row?.formattedFacultyMaxRenderedTimeAM || '00:00:00';
   const maxPM = row?.formattedFacultyMaxRenderedTimePM || '00:00:00';
+  const hasHalfSuggestion = officialHalfSuggestion !== '00:00:00';
+  const suggestionHint = hasHalfSuggestion ? 'Click to auto-fill · ½ of AM+PM official' : 'Click to auto-fill · max for this half';
 
   /* total rendered preview */
   const totalRenderedPreview = useMemo(() => {
-    const toSec = (t) => {
-      if (!t || t === '00:00:00') return 0;
-      const p = String(t).split(':').map(Number);
-      return (p[0] || 0) * 3600 + (p[1] || 0) * 60 + (p[2] || 0);
-    };
-    const normAM = renderedMorning.trim() ? parseHrDurationToHhMmSs(renderedMorning.trim()) : null;
-    const normPM = renderedAfternoon.trim() ? parseHrDurationToHhMmSs(renderedAfternoon.trim()) : null;
-    const total = toSec(normAM) + toSec(normPM);
-    if (total === 0) return null;
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = total % 60;
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    const total = toSec(normDuration(renderedMorning)) + toSec(normDuration(renderedAfternoon));
+    return total === 0 ? null : fromSec(total);
   }, [renderedMorning, renderedAfternoon]);
+
+  const maxSec = toSec(maxOfficialTotal);
+  const renderedPct = totalRenderedPreview && maxSec > 0
+    ? Math.min(100, (toSec(totalRenderedPreview) / maxSec) * 100)
+    : 0;
 
   /* guards */
   const canConfirmApprove =
@@ -233,6 +297,7 @@ export default function HalfDayReviewDialog({ open, mode, row, moduleType, theme
     ((showMorningField && !isEmpty(renderedMorning)) ||
       (showAfternoonField && !isEmpty(renderedAfternoon)));
   const canConfirmReject = hrTardinessTouched && !isEmpty(hrTardinessTotal);
+  const canConfirm = isApprove ? canConfirmApprove : canConfirmReject;
 
   /* submit */
   const handleConfirm = () => {
@@ -240,12 +305,9 @@ export default function HalfDayReviewDialog({ open, mode, row, moduleType, theme
     const date = String(row.date).slice(0, 10);
     if (isApprove) {
       if (!canConfirmApprove) return;
-      const normAM = renderedMorning.trim() ? parseHrDurationToHhMmSs(renderedMorning.trim()) : null;
-      const normPM = renderedAfternoon.trim() ? parseHrDurationToHhMmSs(renderedAfternoon.trim()) : null;
-      const toSec = (t) => { if (!t) return 0; const p = t.split(':').map(Number); return p[0]*3600+p[1]*60+(p[2]||0); };
-      const totalSec = toSec(normAM) + toSec(normPM);
-      const h = Math.floor(totalSec/3600), m2 = Math.floor((totalSec%3600)/60), s2 = totalSec%60;
-      const trimmed = `${String(h).padStart(2,'0')}:${String(m2).padStart(2,'0')}:${String(s2).padStart(2,'0')}`;
+      const normAM = normDuration(renderedMorning);
+      const normPM = normDuration(renderedAfternoon);
+      const trimmed = fromSec(toSec(normAM) + toSec(normPM));
       onConfirm({
         date,
         status: HALF_DAY_STATUS.APPROVED,
@@ -280,6 +342,16 @@ export default function HalfDayReviewDialog({ open, mode, row, moduleType, theme
 
   if (!row) return null;
 
+  const official = officialSchedule?.hasSchedule
+    ? [officialSchedule.officialTimeIN, officialSchedule.officialBreaktimeIN, officialSchedule.officialBreaktimeOUT, officialSchedule.officialTimeOUT]
+    : [null, null, null, null];
+  const punches = [
+    { value: timeIN, required: true },
+    { value: punchVal(row.breaktimeIN) },
+    { value: punchVal(row.breaktimeOUT) },
+    { value: timeOUT, required: true },
+  ];
+
   return (
     <Dialog
       open={open}
@@ -288,364 +360,213 @@ export default function HalfDayReviewDialog({ open, mode, row, moduleType, theme
       fullWidth
       PaperProps={{
         sx: {
-          borderRadius: '14px',
+          borderRadius: '16px',
           overflow: 'hidden',
-          border: '0.5px solid rgba(0,0,0,0.10)',
           bgcolor: '#fff',
-          boxShadow: '0 8px 40px rgba(0,0,0,0.13)',
+          boxShadow: '0 12px 44px rgba(0,0,0,0.16)',
         },
       }}
     >
       {/* ── HEADER ── */}
-      <Box sx={{ px: 2.5, pt: 2.5, pb: 2, background: C.headerBg, position: 'relative' }}>
+      <Box sx={{
+        px: 2.5, py: 2.25, bgcolor: C.headerBg, borderBottom: `1px solid ${C.border}`,
+        display: 'flex', alignItems: 'center', gap: 1.75,
+      }}>
+        <AttendanceDateTile date={row.date} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Typography sx={{ fontSize: '1.05rem', fontWeight: 800, color: INK, lineHeight: 1.25 }}>
+              {isApprove ? 'Confirm half day' : 'Not a half day'}
+            </Typography>
+            <Box sx={{
+              display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.3,
+              borderRadius: '999px', bgcolor: C.accent,
+            }}>
+              <Box sx={{ width: 5, height: 5, borderRadius: '50%', bgcolor: alpha('#fff', 0.85) }} />
+              <Typography sx={{ fontSize: '0.58rem', fontWeight: 800, color: '#fff', letterSpacing: '.08em' }}>
+                {isApprove ? 'APPROVE' : 'DENY'}
+              </Typography>
+            </Box>
+          </Box>
+          <Typography sx={{ fontSize: '0.74rem', color: MUTED, fontFamily: MONO, mt: 0.4 }}>
+            {String(row.date).slice(0, 10)}{dayName ? ` · ${dayName}` : ''}
+          </Typography>
+        </Box>
         <IconButton
           size="small"
           onClick={onClose}
           sx={{
-            position: 'absolute', top: 12, right: 12,
-            width: 26, height: 26, borderRadius: '50%',
-            bgcolor: C.closeBg, color: C.closeColor,
-            '&:hover': { bgcolor: alpha(C.accent, 0.18) },
+            alignSelf: 'flex-start', width: 32, height: 32,
+            bgcolor: '#fff', color: MUTED, border: `1px solid ${LINE}`,
+            '&:hover': { bgcolor: '#fff', color: INK, borderColor: 'rgba(0,0,0,0.18)' },
           }}
         >
-          <CloseIcon sx={{ fontSize: 14 }} />
+          <CloseIcon sx={{ fontSize: 15 }} />
         </IconButton>
-
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          {/* icon circle */}
-          <Box sx={{
-            width: 44, height: 44, borderRadius: '50%', flexShrink: 0,
-            bgcolor: C.iconBg, border: `1px solid ${C.iconBorder}`,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            {isApprove ? (
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <rect x="3" y="3" width="14" height="14" rx="3" stroke={C.accent} strokeWidth="1.8" />
-                <polyline points="6.5,10 9,12.5 14,7" stroke={C.accent} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-              </svg>
-            ) : (
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <line x1="4" y1="4" x2="16" y2="16" stroke={C.accent} strokeWidth="2" strokeLinecap="round" />
-                <line x1="16" y1="4" x2="4" y2="16" stroke={C.accent} strokeWidth="2" strokeLinecap="round" />
-              </svg>
-            )}
-          </Box>
-
-          <Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.4 }}>
-              <Typography sx={{ fontSize: '1rem', fontWeight: 800, color: C.accent, lineHeight: 1.2 }}>
-                {isApprove ? 'Confirm half day' : 'Not a half day'}
-              </Typography>
-              <Box sx={{
-                display: 'inline-flex', alignItems: 'center', px: 1, py: 0.25,
-                borderRadius: '20px', bgcolor: C.badgeBg, border: `1px solid ${C.badgeBorder}`,
-              }}>
-                <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: C.badgeColor, letterSpacing: '.06em', textTransform: 'uppercase' }}>
-                  {isApprove ? 'Approve' : 'Reject'}
-                </Typography>
-              </Box>
-            </Box>
-            <Typography sx={{ fontSize: '0.75rem', color: C.accentMid, fontWeight: 600, fontFamily: 'monospace' }}>
-              {row.date}{dayName ? ` · ${dayName}` : ''}
-            </Typography>
-          </Box>
-        </Box>
       </Box>
 
       {/* ── BODY ── */}
-      <Box sx={{ px: 2.5, pt: 2, pb: 0 }}>
-
-        {/* punch info row — both modes */}
-        <Box sx={{
-          display: 'flex', alignItems: 'stretch', gap: 0,
-          bgcolor: C.accentFaint, border: `1px solid ${C.accentBorder}`,
-          borderRadius: '9px', overflow: 'hidden', mb: 2,
-        }}>
-          {[
-            { label: 'Punch IN', val: timeIN },
-            { label: 'Punch OUT', val: timeOUT },
-            isApprove
-              ? { label: 'Detected', val: detectedSide, isTag: true }
-              : { label: 'Suggested tardiness', val: suggested.suggestedTardinessRegular || '00:00:00', isRed: true },
-          ].map((item, i, arr) => (
-            <Box
-              key={item.label}
-              sx={{
-                flex: 1, px: 1.25, py: 1,
-                borderRight: i < arr.length - 1 ? `1px solid ${C.accentBorder}` : 'none',
-                display: 'flex', flexDirection: 'column', gap: 0.3,
-              }}
-            >
-              <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: '#999', letterSpacing: '.05em', textTransform: 'uppercase' }}>
-                {item.label}
-              </Typography>
-              {item.isTag ? (
-                <Box sx={{
-                  display: 'inline-flex', alignItems: 'center', px: 0.75, py: 0.2,
-                  borderRadius: '4px', bgcolor: C.badgeBg, border: `1px solid ${C.badgeBorder}`,
-                  width: 'fit-content',
-                }}>
-                  <Typography sx={{ fontSize: '0.7rem', fontWeight: 700, color: C.accent }}>
-                    {item.val}
-                  </Typography>
-                </Box>
-              ) : (
-                <Typography sx={{
-                  fontSize: '0.78rem', fontWeight: 700, fontFamily: 'monospace',
-                  color: item.val ? (item.isRed ? '#b71c1c' : '#1a1a1a') : '#aaa',
-                }}>
-                  {item.val || '— missing'}
-                </Typography>
-              )}
-            </Box>
-          ))}
-        </Box>
-
-        {/* official schedule — single row */}
-        {officialSchedule?.hasSchedule && (
-          <Box sx={{
-            display: 'flex',
-            alignItems: 'stretch',
-            bgcolor: 'rgba(27,94,32,0.05)',
-            border: '1px solid rgba(27,94,32,0.22)',
-            borderRadius: '9px',
-            overflow: 'hidden',
-            mb: 2,
-          }}>
-            {[
-              { label: 'Official IN', val: officialSchedule.officialTimeIN },
-              { label: 'Break IN', val: officialSchedule.officialBreaktimeIN },
-              { label: 'Break OUT', val: officialSchedule.officialBreaktimeOUT },
-              { label: 'Official OUT', val: officialSchedule.officialTimeOUT },
-            ].map((item, i, arr) => (
-              <Box
-                key={item.label}
-                sx={{
-                  flex: 1,
-                  px: 1.25,
-                  py: 1,
-                  borderRight: i < arr.length - 1 ? '1px solid rgba(27,94,32,0.15)' : 'none',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 0.3,
-                  justifyContent: 'center',
-                }}
-              >
-                <Typography sx={{ fontSize: '0.58rem', fontWeight: 700, color: '#2e7d32', letterSpacing: '.04em', textTransform: 'uppercase' }}>
-                  {item.label}
-                </Typography>
-                <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, fontFamily: 'monospace', color: item.val ? '#1a1a1a' : '#aaa' }}>
-                  {item.val || '—'}
-                </Typography>
+      <Box sx={{ px: 2.5, pt: 2.25, pb: 2.5 }}>
+        {/* attendance */}
+        <SectionTitle
+          right={(
+            <>
+              <Typography sx={{ fontSize: '0.68rem', color: MUTED }}>Detected</Typography>
+              <Box sx={{ px: 1, py: 0.3, borderRadius: '999px', bgcolor: C.soft, fontSize: '0.66rem', fontWeight: 700, color: C.accent }}>
+                {detectedSide}
               </Box>
-            ))}
-          </Box>
-        )}
+            </>
+          )}
+        >
+          Attendance
+        </SectionTitle>
+        <AttendanceGrid official={official} punches={punches} C={C} />
 
-        {/* description */}
-        <Typography sx={{ fontSize: '0.8rem', color: '#6b6b6b', lineHeight: 1.7, mb: isApprove ? 1.25 : 2 }}>
-          {isApprove
-            ? 'Enter rendered hours worked. The deficiency will be deducted in Earnings Management (leave credits).'
-            : <>This day will <Box component="strong" sx={{ color: C.accent }}>not</Box> be counted as a half day. Enter total tardiness to add to Late Total (no leave credit deduction).</>}
-        </Typography>
+        <Box sx={{ borderTop: `1px solid ${LINE}`, my: 2.25 }} />
 
-        {isApprove && (
-          <Alert
-            severity="info"
-            sx={{
-              mb: 2,
-              py: 0.75,
-              fontSize: '0.78rem',
-              lineHeight: 1.55,
-              borderRadius: '8px',
-              bgcolor: 'rgba(90,45,154,0.06)',
-              color: '#3d1d6e',
-              border: '1px solid rgba(90,45,154,0.22)',
-              '& .MuiAlert-icon': { color: '#5a2d9a' },
-            }}
-          >
-            <strong>Tardiness will not be included</strong> in Total Tardiness, Late Total, or the DTR late column for this day.
-          </Alert>
-        )}
+        {isApprove ? (
+          <>
+            <SectionTitle tag="HR OVERRIDE">Rendered time</SectionTitle>
+            <Typography sx={{ fontSize: '0.78rem', color: MUTED, lineHeight: 1.55, mt: -0.5, mb: 1.75 }}>
+              Enter rendered hours worked. The deficiency will be deducted in Earnings Management (leave credits).
+            </Typography>
 
-        {/* ── APPROVE fields ── */}
-        {isApprove && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
-            <Box sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 1,
-              pb: 0.6,
-              borderBottom: `1px solid ${C.divider}`,
-            }}>
-              <Typography sx={{
-                fontSize: '0.65rem', fontWeight: 700, letterSpacing: '.07em',
-                textTransform: 'uppercase', color: C.sectionColor,
-              }}>
-                Rendered time (HR override)
-              </Typography>
-              <button
-                type="button"
-                onClick={applyRenderedSuggestion}
-                style={{
-                  background: '#5a2d9a',
-                  border: 'none',
-                  borderRadius: '6px',
-                  padding: '4px 10px',
-                  fontSize: '0.68rem',
-                  fontWeight: 700,
-                  color: '#fff',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                Use suggestion ({officialHalfSuggestion})
-              </button>
-            </Box>
-
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: showMorningField && showAfternoonField ? '1fr 1fr' : '1fr',
-                gap: 1.5,
-              }}
-            >
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
               {showMorningField && (
-                <InputField
-                  label="AM Rendered"
+                <SuggestionField
+                  label="AM rendered"
                   value={renderedMorning}
                   onChange={(e) => { setRenderedTouched(true); setRenderedMorning(e.target.value); }}
-                  placeholder="HH:MM:SS"
-                  hint={officialHalfSuggestion !== '00:00:00' ? 'Suggestion (½ of AM+PM official):' : 'Max:'}
-                  hintChip={officialHalfSuggestion || maxAM}
-                  hintChipColor={C.monoColor}
-                  hintChipBg={C.monoBg}
-                  hintChipBorder={C.monoBorder}
-                  accentColor={C.accent}
-                  accentBorder={C.accentBorder}
+                  suggestion={hasHalfSuggestion ? officialHalfSuggestion : maxAM}
+                  suggestionHint={suggestionHint}
+                  onApply={() => { setRenderedTouched(true); setRenderedMorning(hasHalfSuggestion ? officialHalfSuggestion : maxAM); }}
+                  C={C}
                 />
               )}
               {showAfternoonField && (
-                <InputField
-                  label="PM Rendered"
+                <SuggestionField
+                  label="PM rendered"
                   value={renderedAfternoon}
                   onChange={(e) => { setRenderedTouched(true); setRenderedAfternoon(e.target.value); }}
-                  placeholder="HH:MM:SS"
-                  hint={officialHalfSuggestion !== '00:00:00' ? 'Suggestion (½ of AM+PM official):' : 'Max:'}
-                  hintChip={officialHalfSuggestion || maxPM}
-                  hintChipColor={C.monoColor}
-                  hintChipBg={C.monoBg}
-                  hintChipBorder={C.monoBorder}
-                  accentColor={C.accent}
-                  accentBorder={C.accentBorder}
+                  suggestion={hasHalfSuggestion ? officialHalfSuggestion : maxPM}
+                  suggestionHint={suggestionHint}
+                  onApply={() => { setRenderedTouched(true); setRenderedAfternoon(hasHalfSuggestion ? officialHalfSuggestion : maxPM); }}
+                  C={C}
                 />
               )}
-            </Box>
 
-            {/* total rendered summary */}
-            <Box sx={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              px: 1.5, py: 1, borderRadius: '8px',
-              bgcolor: totalRenderedPreview ? C.renderedBg : 'rgba(0,0,0,0.03)',
-              border: `1px solid ${totalRenderedPreview ? C.renderedBorder : 'rgba(0,0,0,0.08)'}`,
-            }}>
-              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, color: totalRenderedPreview ? C.renderedColor : '#aaa' }}>
-                Total rendered
-              </Typography>
-              <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, fontFamily: 'monospace', color: totalRenderedPreview ? C.renderedColor : '#ccc' }}>
-                {totalRenderedPreview || '—'}
-              </Typography>
-            </Box>
-            {totalRenderedPreview && (
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-                <Typography sx={{ fontSize: '0.68rem', color: '#888' }}>
-                  Earnings shortfall (reference only):
-                </Typography>
-                <MonoChip
-                  value={computeTardinessFromMaxAndRendered(maxOfficialTotal, totalRenderedPreview)}
-                  color={C.monoColor}
-                  bg={C.monoBg}
-                  border={C.monoBorder}
-                />
+              {/* total rendered summary */}
+              <Box sx={{ border: `1px solid ${LINE}`, borderRadius: '10px', px: 1.75, pt: 1.5, pb: 1.25 }}>
+                <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>
+                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: INK }}>Total rendered</Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75 }}>
+                    <Typography sx={{ fontSize: '1rem', fontWeight: 800, fontFamily: MONO, color: totalRenderedPreview ? INK : FAINT, letterSpacing: '.04em' }}>
+                      {totalRenderedPreview || '--:--:--'}
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.66rem', color: FAINT, fontFamily: MONO }}>of {maxOfficialTotal}</Typography>
+                  </Box>
+                </Box>
+                <Box sx={{ mt: 1.1, height: 5, borderRadius: 3, bgcolor: 'rgba(0,0,0,0.06)', overflow: 'hidden' }}>
+                  <Box sx={{ width: `${renderedPct}%`, height: '100%', bgcolor: C.accent, borderRadius: 3, transition: 'width 0.25s' }} />
+                </Box>
+                <Box sx={{ borderTop: `1px solid ${LINE}`, mt: 1.25, pt: 1, display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                  <Typography sx={{ fontSize: '0.68rem', color: MUTED }}>Deficiency → leave credits</Typography>
+                  <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, fontFamily: MONO, color: totalRenderedPreview ? C.accent : FAINT }}>
+                    {totalRenderedPreview ? computeTardinessFromMaxAndRendered(maxOfficialTotal, totalRenderedPreview) : '–'}
+                  </Typography>
+                </Box>
               </Box>
-            )}
-          </Box>
-        )}
 
-        {/* ── REJECT fields ── */}
-        {!isApprove && (
-          <InputField
-            label="Total tardiness (HR)"
-            required
-            value={hrTardinessTotal}
-            onChange={(e) => { setHrTardinessTouched(true); setHrTardinessTotal(e.target.value); }}
-            placeholder="HH:MM:SS"
-            hint="Reference from punches:"
-            hintChip={suggested.suggestedTardinessRegular || '00:00:00'}
-            hintChipColor={C.monoColor}
-            hintChipBg={C.monoBg}
-            hintChipBorder={C.monoBorder}
-            accentColor={C.accent}
-            accentBorder={C.accentBorder}
-          />
+              <InfoNote C={C}>
+                <strong>Tardiness will not be included</strong> in Total Tardiness, Late Total, or the DTR late column for this day.
+              </InfoNote>
+            </Box>
+          </>
+        ) : (
+          <>
+            <SectionTitle tag="HR OVERRIDE">Total tardiness</SectionTitle>
+            <Typography sx={{ fontSize: '0.78rem', color: MUTED, lineHeight: 1.55, mt: -0.5, mb: 1.75 }}>
+              This day will <Box component="strong" sx={{ color: C.accent }}>not</Box> be counted as a half day. Enter total tardiness to add to Late Total.
+            </Typography>
+
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+              <SuggestionField
+                label="Total tardiness"
+                required
+                value={hrTardinessTotal}
+                onChange={(e) => { setHrTardinessTouched(true); setHrTardinessTotal(e.target.value); }}
+                suggestion={suggested.suggestedTardinessRegular || '00:00:00'}
+                suggestionHint="Click to auto-fill · computed from punches"
+                onApply={() => { setHrTardinessTouched(true); setHrTardinessTotal(suggested.suggestedTardinessRegular || '00:00:00'); }}
+                C={C}
+              />
+              <InfoNote C={C}>
+                <strong>No leave credit deduction.</strong> The tardiness above is added to Late Total for this day.
+              </InfoNote>
+            </Box>
+          </>
         )}
 
         {/* ── note ── */}
-        <Box sx={{ mt: 2 }}>
-          <InputField
-            label="Note"
+        <Box sx={{ mt: 2.25 }}>
+          <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: INK, mb: 0.6 }}>
+            Note <Box component="span" sx={{ fontWeight: 500, color: FAINT }}>· optional</Box>
+          </Typography>
+          <TextField
+            fullWidth
+            multiline
+            minRows={2}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Add a note for this decision…"
-            accentColor="#aaa"
-            accentBorder="rgba(0,0,0,0.15)"
-            multiline
-            minRows={2}
+            sx={{
+              '& .MuiOutlinedInput-root': {
+                borderRadius: '9px', fontSize: '0.82rem', bgcolor: '#fff',
+                '& fieldset': { borderColor: 'rgba(0,0,0,0.14)' },
+                '&:hover fieldset': { borderColor: C.border },
+                '&.Mui-focused fieldset': { borderColor: C.accent, borderWidth: '1.5px' },
+              },
+            }}
           />
         </Box>
       </Box>
 
       {/* ── FOOTER ── */}
       <Box sx={{
-        px: 2.5, py: 1.75, mt: 2,
-        display: 'flex', justifyContent: 'flex-end', gap: 1,
-        borderTop: '1px solid rgba(0,0,0,0.07)',
+        px: 2.5, py: 1.75,
+        display: 'flex', justifyContent: 'flex-end', gap: 1.25,
+        borderTop: `1px solid ${LINE}`,
       }}>
-        <button
+        <Box
+          component="button"
+          type="button"
           onClick={onClose}
-          style={{
-            background: 'transparent', border: '1px solid rgba(0,0,0,0.15)',
-            borderRadius: '8px', padding: '8px 18px', fontSize: '0.82rem',
-            fontWeight: 700, color: '#888', cursor: 'pointer', fontFamily: 'inherit',
+          sx={{
+            height: 40, px: 2.5, borderRadius: '9px', bgcolor: '#fff',
+            border: '1px solid rgba(0,0,0,0.15)', color: INK,
+            fontFamily: 'inherit', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer',
+            '&:hover': { bgcolor: 'rgba(0,0,0,0.03)' },
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(0,0,0,0.04)'; }}
-          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
         >
           Cancel
-        </button>
-        <button
+        </Box>
+        <Box
+          component="button"
+          type="button"
           onClick={handleConfirm}
-          disabled={isApprove ? !canConfirmApprove : !canConfirmReject}
-          style={{
-            background: (isApprove ? !canConfirmApprove : !canConfirmReject) ? '#ccc' : C.btnBg,
-            border: 'none', borderRadius: '8px', padding: '8px 22px',
-            fontSize: '0.82rem', fontWeight: 700, color: '#fff',
-            cursor: (isApprove ? !canConfirmApprove : !canConfirmReject) ? 'not-allowed' : 'pointer',
-            fontFamily: 'inherit', transition: 'background 0.15s',
-          }}
-          onMouseEnter={(e) => {
-            if (isApprove ? canConfirmApprove : canConfirmReject)
-              e.currentTarget.style.background = C.btnHover;
-          }}
-          onMouseLeave={(e) => {
-            if (isApprove ? canConfirmApprove : canConfirmReject)
-              e.currentTarget.style.background = C.btnBg;
+          disabled={!canConfirm}
+          sx={{
+            height: 40, px: 2.75, borderRadius: '9px', border: 'none',
+            bgcolor: canConfirm ? C.accent : alpha(C.accent, 0.12),
+            color: canConfirm ? '#fff' : alpha(C.accent, 0.45),
+            fontFamily: 'inherit', fontSize: '0.82rem', fontWeight: 700,
+            cursor: canConfirm ? 'pointer' : 'not-allowed',
+            transition: 'background-color 0.15s',
+            '&:hover': canConfirm ? { bgcolor: C.accentDark } : {},
           }}
         >
           {isApprove ? 'Confirm half day' : 'Mark as not half day'}
-        </button>
+        </Box>
       </Box>
     </Dialog>
   );

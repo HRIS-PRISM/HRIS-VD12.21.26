@@ -449,8 +449,11 @@ const PayrollProcessed = () => {
   const fetchFinalizedPayroll = async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
-      const allData = Array.isArray(res.data) ? res.data : [];
-      
+      // Job Order records have their own page (PayrollProcessedJO).
+      const allData = (Array.isArray(res.data) ? res.data : []).filter(
+        (record) => Number(record.isJobOrder) !== 1,
+      );
+
       // Filter by employment category if selected
       let filteredByEmpCat = allData;
       if (selectedEmpCat) {
@@ -707,10 +710,7 @@ const PayrollProcessed = () => {
     } catch (error) {
       console.error('Error deleting payroll data:', error);
       setOverlayLoading(false);
-      const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
-      const regularData = (Array.isArray(res.data) ? res.data : []).filter((item) => REGULAR_CATEGORIES.includes(item.employmentCategory));
-      setFinalizedData(regularData);
-      setFilteredFinalizedData(regularData);
+      fetchFinalizedPayroll();
       alert('Failed to delete record. Please try again.');
     }
   };
@@ -1353,7 +1353,7 @@ const PayrollProcessed = () => {
                   <TableCell padding="checkbox" sx={{ borderBottom: `2px solid ${T.accentBorder}`, bgcolor: alpha(T.accent, 0.03), py: 1.5, px: 2, height: 80 }}>
                     <Checkbox
                       size="small"
-                      sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent }, '&.MuiCheckbox-indeterminate': { color: T.accent }, p: 0 }}
+                      sx={{ color: '#fff', '&.Mui-checked': { color: '#fff' }, '&.MuiCheckbox-indeterminate': { color: '#fff' }, p: 0 }}
                       indeterminate={(() => {
                         const currentPageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
                         const selectableIds = currentPageRows.filter((row) => !releasedIdSet.has(getRecordKey(row))).map((row) => row.id);
@@ -1846,16 +1846,20 @@ const PayrollProcessed = () => {
         <AccentButton variant="outlined" onClick={() => (window.location.href = '/payroll-released')} size="large" startIcon={<BusinessCenterIcon sx={{ fontSize: '16px !important' }} />} sx={{ borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}>
           View Released Payroll
         </AccentButton>
-        <AccentButton
-          variant="contained"
-          startIcon={<PublishIcon sx={{ fontSize: '16px !important' }} />}
-          onClick={initiateRelease}
-          disabled={selectedRows.length === 0}
-          size="large"
-          sx={{ bgcolor: T.accent, color: '#fff', boxShadow: `0 2px 10px ${alpha(T.accent, 0.3)}`, '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: alpha(T.accent, 0.3), color: alpha('#fff', 0.5) } }}
-        >
-          Release Selected ({selectedRows.length})
-        </AccentButton>
+        <Tooltip title="Releasing publishes the payslips across the system. Employees are notified and can view them on their Payslip page." arrow>
+          <span>
+            <AccentButton
+              variant="contained"
+              startIcon={<PublishIcon sx={{ fontSize: '16px !important' }} />}
+              onClick={initiateRelease}
+              disabled={selectedRows.length === 0}
+              size="large"
+              sx={{ bgcolor: T.accent, color: '#fff', boxShadow: `0 2px 10px ${alpha(T.accent, 0.3)}`, '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: alpha(T.accent, 0.3), color: alpha('#fff', 0.5) } }}
+            >
+              Release Selected ({selectedRows.length})
+            </AccentButton>
+          </span>
+        </Tooltip>
       </Box>
 
       {/* ── Delete Confirm Modal ── */}
@@ -1988,7 +1992,7 @@ const PayrollProcessed = () => {
           <Box sx={{ p: 3 }}>
             <Alert severity="info" sx={{ mb: 2.5, borderRadius: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, '& .MuiAlert-icon': { color: T.accent } }}>
               <Typography sx={{ fontWeight: 600, fontSize: '0.875rem', mb: 0.25, fontFamily: T.font }}>Release {selectedRows.length} Payroll Record{selectedRows.length > 1 ? 's' : ''}</Typography>
-              <Typography sx={{ fontSize: '0.78rem', color: T.muted, fontFamily: T.font }}>Records will be moved to <strong>Payroll Released</strong> and will no longer be editable.</Typography>
+              <Typography sx={{ fontSize: '0.78rem', color: T.muted, fontFamily: T.font }}>Records will be moved to <strong>Payroll Released</strong> and will no longer be editable. Their payslips will be released across the system, and each employee will be notified.</Typography>
             </Alert>
             {releaseLoading && <Box sx={{ mt: 2, mb: 2.5, height: '4px', width: '100%', borderRadius: '2px', background: `linear-gradient(90deg, ${T.accent}, ${T.accentMid}, ${T.accent})`, backgroundSize: '200% 100%', animation: 'pulseLine 1.5s linear infinite' }} />}
             <Box display="flex" justifyContent="flex-end" gap={1.25}>
@@ -2174,7 +2178,7 @@ const PayrollProcessed = () => {
       <LoadingOverlay open={overlayLoading || releaseLoading} message={releaseLoading ? 'Releasing...' : 'Processing...'} />
       <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
 
-      <Snackbar open={snackbarOpen} autoHideDuration={5000} onClose={() => setSnackbarOpen(false)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+      <Snackbar open={snackbarOpen} autoHideDuration={4000} onClose={() => setSnackbarOpen(false)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
         <Alert
           onClose={() => setSnackbarOpen(false)}
           severity={snackbarSeverity}

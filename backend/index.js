@@ -268,6 +268,19 @@ db.query('ALTER TABLE audit_log ADD COLUMN details_json LONGTEXT NULL', (err) =>
   }
 });
 
+// Attendance Summary edits require a remark (see migrations/add_overall_edit_remarks.sql)
+[
+  'ALTER TABLE overall_attendance_record ADD COLUMN edit_remarks TEXT NULL',
+  'ALTER TABLE overall_attendance_record ADD COLUMN edited_by VARCHAR(64) NULL',
+  'ALTER TABLE overall_attendance_record ADD COLUMN edited_at DATETIME NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') {
+      console.error('Overall attendance edit remarks migration:', err.message);
+    }
+  });
+});
+
 // Ensure auth_sessions table exists
 const ensureAuthSessionsTableSQL = `
   CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -655,7 +668,30 @@ db.query(ensureAttendanceComputationViewStateSQL, (err) => {
 const ensureAttendanceRecordRemarksColumns = [
   `ALTER TABLE attendancerecord ADD COLUMN remarks TEXT NULL COMMENT 'Manual adjustment remarks for this day'`,
   `ALTER TABLE attendancerecord ADD COLUMN autofill_remarks TEXT NULL COMMENT 'Auto-filled adjustment remarks'`,
+  // Fill Leave (Attendance Modification): JSON with the leave type, the HR-approved
+  // leave_request it created, the deduction, and the row as it was before the fill
+  // (restored on Void). See routes/leave.js "Attendance Fill Leave".
+  `ALTER TABLE attendancerecord ADD COLUMN leave_fill LONGTEXT NULL COMMENT 'Fill Leave: leave type, deduction and pre-fill snapshot (JSON)'`,
+  `ALTER TABLE attendancerecord ADD COLUMN leave_fill_void_reason TEXT NULL COMMENT 'Fill Leave: reason the last leave fill on this day was voided'`,
 ];
+// Late leave earning carried into later periods (services/lateEarningCarry.js).
+db.query(
+  `ALTER TABLE leave_earnings ADD COLUMN late_carry TEXT NULL COMMENT 'Late earning: later leave_assignment ids it was carried into (JSON)'`,
+  (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') console.error('leave_earnings.late_carry ensure:', err.message);
+  },
+);
+// Earnings void: who voided it and why (routes/earningsRoutes.js guardEarningVoid).
+['leave_earnings', 'sc_earnings', 'cto_earnings'].forEach((table) => {
+  [
+    `ALTER TABLE ${table} ADD COLUMN void_reason TEXT NULL COMMENT 'Reason given when the approved earning was voided'`,
+    `ALTER TABLE ${table} ADD COLUMN voided_by VARCHAR(100) NULL COMMENT 'Who voided the earning'`,
+  ].forEach((sql) => {
+    db.query(sql, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table} void columns ensure:`, err.message);
+    });
+  });
+});
 ensureAttendanceRecordRemarksColumns.forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME') {

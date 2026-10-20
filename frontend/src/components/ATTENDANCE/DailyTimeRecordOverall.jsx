@@ -91,6 +91,7 @@ import {
   AttendanceFilterToggleRow,
   applyQuickDateRange,
   filterPanelScrollSx,
+  AttendanceFilterStickyFooter,
   filterSidebarCardSx,
   attendanceMainPanelHeightSx,
   ATTENDANCE_COMPACT_PAGE_SX,
@@ -1663,11 +1664,16 @@ const DailyTimeRecordFaculty = ({
     return computationModuleTypeByEmployee[key] || null;
   }, [personID, computedLateByEmployee, computationModuleTypeByEmployee]);
 
+  // Period shown on the DTR (e.g. 1–15 picked under Print Period) — the Compute & Save
+  // drawer and the saved summary follow it instead of the whole searched month.
+  const dtrPeriodStart = printRangeStart || startDate;
+  const dtrPeriodEnd = printRangeEnd || endDate;
+
   const hubDrawerInitialContext = useMemo(
     () => ({
       employeeNumber: personID || '',
-      startDate: startDate || '',
-      endDate: endDate || '',
+      startDate: dtrPeriodStart || '',
+      endDate: dtrPeriodEnd || '',
       selectedYear,
       selectedMonth,
       fullName: employeeName || selectedEmployee?.fullName || '',
@@ -1681,8 +1687,8 @@ const DailyTimeRecordFaculty = ({
     }),
     [
       personID,
-      startDate,
-      endDate,
+      dtrPeriodStart,
+      dtrPeriodEnd,
       selectedYear,
       selectedMonth,
       employeeName,
@@ -4116,7 +4122,7 @@ const DailyTimeRecordFaculty = ({
         className="table-wrapper"
         style={{ position: 'relative', width: '100%', maxWidth: '100%', minWidth: 0 }}
       >
-        <DtrFitPreview>
+        <DtrFitPreview enlargeable>
           <DTRTemplate
             {...buildDtrTemplateProps(
               user.records,
@@ -5098,22 +5104,6 @@ const DailyTimeRecordFaculty = ({
             <Typography sx={{ fontSize: '0.64rem', color: T.muted, mt: 0.5, lineHeight: 1.35 }}>
               Only these employees are loaded. Pick the month and filters, then click Search.
             </Typography>
-            <AccentButton
-              variant="contained"
-              fullWidth
-              onClick={handleBatchSearch}
-              disabled={loadingAllUsers || !startDate || !endDate}
-              startIcon={<SearchOutlined sx={{ fontSize: '16px !important' }} />}
-              sx={{
-                mt: 1.25,
-                bgcolor: T.accent,
-                color: '#fff',
-                boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
-                '&:hover': { bgcolor: T.accentDark },
-              }}
-            >
-              Search
-            </AccentButton>
             {/* {batchSearchPending && !loadingAllUsers && startDate && endDate && (
               <Typography sx={{ fontSize: '0.66rem', color: T.accent, fontWeight: 600, mt: 0.5, lineHeight: 1.35 }}>
                 {allUsersDTR.length
@@ -5168,9 +5158,25 @@ const DailyTimeRecordFaculty = ({
         </Box>
       )} */}
 
-      {/* Individual-only: employee number field */}
-      {viewMode === 'single' && (
-        <Box sx={{ mt: 2.5 }}>
+      {/* Search stays pinned to the panel's bottom edge so it never needs scrolling to. */}
+      <AttendanceFilterStickyFooter>
+        {viewMode === 'multiple' ? (
+          <AccentButton
+            variant="contained"
+            fullWidth
+            onClick={handleBatchSearch}
+            disabled={loadingAllUsers || !startDate || !endDate}
+            startIcon={<SearchOutlined sx={{ fontSize: '16px !important' }} />}
+            sx={{
+              bgcolor: T.accent,
+              color: '#fff',
+              boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
+              '&:hover': { bgcolor: T.accentDark },
+            }}
+          >
+            Search
+          </AccentButton>
+        ) : (
           <AccentButton
             variant="contained"
             fullWidth
@@ -5206,8 +5212,8 @@ const DailyTimeRecordFaculty = ({
           >
             Search
           </AccentButton>
-        </Box>
-      )}
+        )}
+      </AttendanceFilterStickyFooter>
     </Box>
   );
 
@@ -5223,7 +5229,7 @@ const DailyTimeRecordFaculty = ({
       {renderDtrOptionsMenu()}
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={5000}
+        autoHideDuration={4000}
         onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
@@ -5776,7 +5782,7 @@ const DailyTimeRecordFaculty = ({
                                         minWidth: 0,
                                       }}
                                     >
-                                      <DtrFitPreview>
+                                      <DtrFitPreview enlargeable>
                                         {renderDTRTablePair(
                                           records,
                                           employeeName,
@@ -5804,8 +5810,8 @@ const DailyTimeRecordFaculty = ({
                           <DtrSavedSummaryPanel
                             key={summaryRefreshKey}
                             personID={personID}
-                            startDate={startDate}
-                            endDate={endDate}
+                            startDate={dtrPeriodStart}
+                            endDate={dtrPeriodEnd}
                           />
                         )}
 

@@ -964,7 +964,7 @@ const SystemSetting = () => {
         </Dialog>
 
         {/* ── Snackbar ── */}
-        <Snackbar open={snackbar.open} autoHideDuration={6000} onClose={() => setSnackbar((p) => ({ ...p, open: false }))} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+        <Snackbar open={snackbar.open} autoHideDuration={4000} onClose={() => setSnackbar((p) => ({ ...p, open: false }))} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
           <Alert onClose={() => setSnackbar((p) => ({ ...p, open: false }))} severity={snackbar.severity}
             sx={{ width: '100%', borderRadius: 2, fontWeight: 500, fontSize: '0.78rem' }}
             icon={snackbar.severity === 'success' ? <CheckCircle /> : <ErrorIcon />}>
