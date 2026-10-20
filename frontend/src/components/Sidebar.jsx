@@ -60,6 +60,7 @@ import {
   Description as DescriptionIcon,
   AccessTime as AccessTimeIcon,
   Devices as DevicesIcon,
+  Sensors as SensorsIcon,
   Person as PersonAddIcon,
   AppRegistration,
   EditCalendar,
@@ -309,6 +310,7 @@ const Sidebar = ({
   const attendanceManagementItems = [
     "my-attendance",
     "view_attendance",
+    "facial_device",
     "attendance_form",
     "search_attendance",
     "daily_time_record_faculty",
@@ -578,6 +580,8 @@ const Sidebar = ({
       setSelectedItem("other-information");
     } else if (currentPath === "/view_attendance") {
       setSelectedItem("view_attendance");
+    } else if (currentPath === "/facial_device") {
+      setSelectedItem("facial_device");
     } else if (currentPath === "/attendance_form") {
       setSelectedItem("attendance_form");
     } else if (currentPath === "/search_attendance") {
@@ -2942,6 +2946,61 @@ const Sidebar = ({
                         </ListItemIcon>
                         <ListItemText
                           primary="Device Record"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+
+                      {/* FACIAL LIVE */}
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/facial_device"
+                        onClick={() => handleItemClick("facial_device")}
+                        sx={{
+                          bgcolor:
+                            selectedItem === "facial_device"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          color:
+                            selectedItem === "facial_device"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+
+                          "& .MuiListItemIcon-root": {
+                            color:
+                              selectedItem === "facial_device"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          "& .MuiListItemText-primary": {
+                            color:
+                              selectedItem === "facial_device"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+
+                          borderTopRightRadius:
+                            selectedItem === "facial_device" ? "15px" : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "facial_device" ? "15px" : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <SensorsIcon />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Facial Live"
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
