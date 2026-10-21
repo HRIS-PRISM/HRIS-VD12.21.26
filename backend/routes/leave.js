@@ -3486,6 +3486,9 @@ const getLeaveDescription = (code) =>
 /** Logs, decision record and DTR sync after a committed transition. Never throws. */
 const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode, decision_context }) => {
   const { requestId, employeeNumber, leave_code, leave_date, newStatus } = result;
+  // "via Daily Time Record (Overall)": which screen the decision was made from
+  const sourceLabel = String(decision_context?.audit_source || "").trim().slice(0, 80);
+  const withSource = (text) => (sourceLabel && text ? `${String(text).replace(/\.$/, "")} via ${sourceLabel}.` : text);
   try {
     const [empName, actorName, leaveDesc] = await Promise.all([
       getEmployeeFullName(employeeNumber),
@@ -3534,8 +3537,11 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         overrideReason,
       });
       const chargeDesc = await getLeaveDescription(chargeCode);
-      const txMsg = `${actorDisplay} deducted ${delta} hrs from ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (${mode === "bulk" ? "HR bulk approval" : "HR approval"}).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, delta)}`;
+      const auditSource = String(decision_context?.audit_source || "").trim().slice(0, 80);
+      const viaSuffix = auditSource ? ` via ${auditSource}` : "";
+      const txMsg = `${actorDisplay} deducted ${delta} hrs from ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (${mode === "bulk" ? "HR bulk approval" : "HR approval"}${viaSuffix}).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, delta)}`;
       await insertTransactionLog(employeeNumber, txMsg, actorEmployeeNumber, {
+        ...(auditSource ? { audit_source: auditSource } : {}),
         audit_action: mode === "bulk" ? "HR leave bulk approval deduction" : "HR leave approval deduction",
         transaction_message: txMsg,
         leave_request_id: requestId,
@@ -3569,7 +3575,7 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         }
         const { chargeCode, restored, availableBefore, availableAfter } = result;
         const chargeDesc = await getLeaveDescription(chargeCode);
-        const txMsg = `${actorDisplay} restored ${restored} hrs to ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (reversal).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, -restored)}`;
+        const txMsg = `${withSource(`${actorDisplay} restored ${restored} hrs to ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (reversal).`)}${formatBalanceUpdatedSuffix(availableBefore, availableAfter, -restored)}`;
         await insertTransactionLog(employeeNumber, txMsg, actorEmployeeNumber, {
           audit_action: "HR leave approval reversal",
           transaction_message: txMsg,
@@ -3590,7 +3596,7 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
           leaveDesc,
           leaveDates: leave_date,
         });
-      if (message) await insertTransactionLog(employeeNumber, message, actorEmployeeNumber);
+      if (message) await insertTransactionLog(employeeNumber, withSource(message), actorEmployeeNumber);
     }
 
     // A status change is an UPDATE; the description says which decision it was:
@@ -3639,9 +3645,10 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       employeeNumber,
       {
         operation: "update",
-        description: decisionText,
+        description: sourceLabel ? `${decisionText} via ${sourceLabel}` : decisionText,
         leave_code,
         leave_date: leave_date ? String(leave_date).slice(0, 10) : null,
+        ...(decision_context?.audit_source ? { source: String(decision_context.audit_source).slice(0, 80) } : {}),
         changes: transitionChanges,
       },
     );
