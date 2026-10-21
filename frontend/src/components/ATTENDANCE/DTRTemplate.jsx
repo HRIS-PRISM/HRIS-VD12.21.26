@@ -1233,7 +1233,7 @@ export default function DTRTemplate({
    * tinted amber with a "PENDING LEAVE" tag. Display only — punches, late/undertime and
    * the absent logic are untouched. Print / PDF never pass `pendingLeaves`.
    */
-  const decoratePendingLeaveRows = (rows) => {
+  const decoratePendingLeaveRows = (rows, styleObj) => {
     if (!Array.isArray(pendingLeaves) || pendingLeaves.length === 0) return rows;
     return rows.map((row, i) => {
       if (!React.isValidElement(row) || row.type !== 'tr') return row;
@@ -1257,51 +1257,84 @@ export default function DTRTemplate({
         String(req.status) === '1'
           ? 'Supervisor approved, waiting for HR'
           : 'Waiting for approval';
+      const code = String(req.leave_code || '').trim().toUpperCase();
+      const desc = String(req.leave_description || '').trim();
+      // "PENDING LEAVE - SICK LEAVE (SL)"
+      const label = `PENDING LEAVE - ${
+        desc ? `${desc.toUpperCase()}${code ? ` (${code})` : ''}` : code || 'LEAVE'
+      }`;
+      const tint = 'rgba(249,168,37,0.30)';
+      // Diagonal hatching (////) so pending reads differently from approved / calendar rows.
+      const hatch =
+        'repeating-linear-gradient(135deg, rgba(249,168,37,0.55) 0, rgba(249,168,37,0.55) 2px, rgba(249,168,37,0.12) 2px, rgba(249,168,37,0.12) 7px)';
+      const record = records.find((r) => toPhCalendarYmd(r?.date) === ymd);
+      const timeFields = isSpecialDtr
+        ? {
+            timeIN: record?.specialTimeIN,
+            breaktimeIN: null,
+            breaktimeOUT: null,
+            timeOUT: record?.specialTimeOUT,
+          }
+        : {
+            timeIN: record?.timeIN,
+            breaktimeIN: record?.breaktimeIN,
+            breaktimeOUT: record?.breaktimeOUT,
+            timeOUT: record?.timeOUT,
+          };
+      // No punches: one banner across the row, same look as ABSENT / HOLIDAY.
+      if (!hasDtrPunches(timeFields)) {
+        return (
+          <tr
+            key={row.key}
+            className="dtr-day-row dtr-pending-leave"
+            title={`Pending leave: ${stage}`}
+          >
+            <td
+              style={{
+                ...styleObj,
+                backgroundColor: tint,
+                backgroundImage: hatch,
+                boxShadow: 'inset 4px 0 0 #f9a825',
+                position: 'relative',
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
+            >
+              <div style={{ fontSize: '10px' }}>{dayNum}</div>
+            </td>
+            <td
+              colSpan={6}
+              style={{
+                ...styleObj,
+                backgroundColor: tint,
+                backgroundImage: hatch,
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
+            >
+              <span style={dtrWmSpanStyle}>{label}</span>
+            </td>
+          </tr>
+        );
+      }
+      // Rows with punches keep their times clear: just tint and a tooltip naming the pending leave.
       const cells = React.Children.toArray(row.props.children).map((cell, ci) => {
         if (!React.isValidElement(cell) || cell.type !== 'td') return cell;
         const style = {
           ...cell.props.style,
-          backgroundColor: 'rgba(249,168,37,0.30)',
+          backgroundColor: tint,
+          backgroundImage: hatch,
           ...(ci === 0 ? { boxShadow: 'inset 4px 0 0 #f9a825' } : null),
-          ...(ci === 1 ? { position: 'relative' } : null),
         };
-        const tag =
-          ci === 1 ? (
-            <span
-              key="pending-leave-tag"
-              className="no-print dtr-pending-leave-tag"
-              style={{
-                position: 'absolute',
-                top: 1,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 3,
-                padding: '0 5px',
-                borderRadius: 3,
-                background: '#f9a825',
-                color: '#3e2723',
-                fontSize: 8,
-                fontWeight: 700,
-                lineHeight: '11px',
-                whiteSpace: 'nowrap',
-                pointerEvents: 'none',
-              }}
-            >
-              PENDING LEAVE · {String(req.leave_code || '').toUpperCase()}
-            </span>
-          ) : null;
-        return React.cloneElement(
-          cell,
-          { style },
-          ...React.Children.toArray(cell.props.children),
-          tag,
-        );
+        return React.cloneElement(cell, { style });
       });
       return React.cloneElement(
         row,
         {
           className: `${row.props.className || ''} dtr-pending-leave no-print-fill`.trim(),
-          title: `Pending leave (${req.leave_code || 'leave'}): ${stage}`,
+          title: `${label}\n${stage}`,
         },
         cells,
       );
@@ -1309,7 +1342,10 @@ export default function DTRTemplate({
   };
 
   const renderTableRows = (styleObj, rowKeyPrefix, totals = null) =>
-    decoratePendingLeaveRows(renderTableRowsBase(styleObj, rowKeyPrefix, totals));
+    decoratePendingLeaveRows(
+      renderTableRowsBase(styleObj, rowKeyPrefix, totals),
+      styleObj,
+    );
 
   // `totals.minutes` collects the late + undertime shown on each day row.
   const renderTableRowsBase = (styleObj, rowKeyPrefix, totals = null) =>

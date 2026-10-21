@@ -24,7 +24,7 @@ const CELL_NOTES = {
   },
   tardiness: {
     approved: 'Half day shortfall · in Overall, not Late Total',
-    suggested: 'Punch tardiness · in Late Total until confirmed',
+    suggested: 'Punch tardiness · not in Late Total until confirmed',
     rejected: 'Included in Late Total',
   },
 };

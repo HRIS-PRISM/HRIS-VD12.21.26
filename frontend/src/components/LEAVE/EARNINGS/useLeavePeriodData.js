@@ -88,6 +88,38 @@ export const currentTotalsByCode = (rows, earningsList = []) => {
   return out;
 };
 
+/**
+ * Month-by-month rows for a credit pool without an annual assignment (SC / CTO), built from its
+ * approved earnings: only months with activity get a row; each starts from the running balance
+ * before it. Same row shape as normalizeAssignmentPeriods, so the Monthly panel treats it alike.
+ */
+export const buildCreditPeriods = (code, earnings = []) => {
+  const byKey = new Map();
+  for (const e of Array.isArray(earnings) ? earnings : []) {
+    if (e?.voided_at || Number(e?.voided) === 1) continue;
+    const st = String(e?.earn_status || "pending").toLowerCase();
+    if (!["approved", "accepted", "posted"].includes(st)) continue;
+    const year = parseInt(e.period_year, 10) || 0;
+    const month = parseInt(e.period_month, 10) || 0;
+    if (!year || !month) continue;
+    const h = toNum(e.earned_hours);
+    const isDeduction = String(e.entry_type || "").toUpperCase() === "DEDUCTION" || h < 0;
+    const key = periodKeyOf(year, month);
+    const row = byKey.get(key) || { year, month, used: 0, earned: 0 };
+    if (isDeduction) row.used += Math.abs(h);
+    else row.earned += h;
+    byKey.set(key, row);
+  }
+  let running = 0;
+  return [...byKey.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([key, r]) => {
+      const before = running;
+      running = before + r.earned - r.used;
+      return { id: `${code}-${key}`, code, year: r.year, month: r.month, key, commuted: false, carried: 0, allocated: before, used: r.used, total: before - r.used, earned: r.earned, remaining: running };
+    });
+};
+
 /** Periods for one leave code, oldest first. */
 export const periodsFor = (periods, code) => periods.filter((p) => p.code === code);
 
@@ -119,6 +151,8 @@ export function useLeavePeriodData(employeeNumber, refreshKey = 0) {
     currentTotals: {},
     sc: { hasRows: false, remainingHours: 0 },
     cto: { hasRows: false, remainingHours: 0 },
+    /** SC / CTO month-by-month rows (see buildCreditPeriods) */
+    creditPeriods: [],
   });
 
   // Only the newest request may update state: switching employees while a slower
@@ -135,12 +169,14 @@ export function useLeavePeriodData(employeeNumber, refreshKey = 0) {
     }
     setState((s) => ({ ...s, loading: true, error: "" }));
     const headers = { Authorization: `Bearer ${localStorage.getItem("token")}` };
-    const [asg, earn, types, sc, cto] = await Promise.allSettled([
+    const [asg, earn, types, sc, cto, scAll, ctoAll] = await Promise.allSettled([
       axios.get(`${API_BASE_URL}/leaveRoute/leave_assignment/employee/${emp}`, { headers }),
       axios.get(`${API_BASE_URL}/api/earnings/leave/${emp}?all=true`, { headers }),
       axios.get(`${API_BASE_URL}/leaveRoute/leave_table`, { headers }),
       axios.get(`${API_BASE_URL}/api/earnings/sc/${emp}/balance`, { headers }),
       axios.get(`${API_BASE_URL}/api/earnings/cto/${emp}/balance`, { headers }),
+      axios.get(`${API_BASE_URL}/api/earnings/sc/${emp}?all=true`, { headers }),
+      axios.get(`${API_BASE_URL}/api/earnings/cto/${emp}?all=true`, { headers }),
     ]);
     if (requestId !== requestIdRef.current) return; // a newer load has started — drop this result
     const earningsList =
@@ -159,6 +195,10 @@ export function useLeavePeriodData(employeeNumber, refreshKey = 0) {
       periods: asg.status === "fulfilled" ? normalizeAssignmentPeriods(asg.value.data, earningsList) : [],
       currentTotals: asg.status === "fulfilled" ? currentTotalsByCode(asg.value.data, earningsList) : {},
       leaveTypes,
+      creditPeriods: [
+        ...buildCreditPeriods("SC", scAll.status === "fulfilled" ? [...(scAll.value.data?.earnings || []), ...(scAll.value.data?.ledger_sc_deductions || [])] : []),
+        ...buildCreditPeriods("CTO", ctoAll.status === "fulfilled" ? [...(ctoAll.value.data?.earnings || []), ...(ctoAll.value.data?.ledger_cto_deductions || [])] : []),
+      ],
       sc: {
         hasRows: sc.status === "fulfilled" && (sc.value.data?.balances || []).length > 0,
         remainingHours: sc.status === "fulfilled" ? toNum(sc.value.data?.totalRemaining) : 0,

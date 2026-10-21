@@ -1932,6 +1932,13 @@ const DailyTimeRecordFaculty = ({
         }
       }
       await Promise.allSettled(jobs);
+      // Schedule / punch / leave edits change the late & undertime inputs. The
+      // auto-compute only runs once per employee+period, so force a recompute
+      // here — otherwise the DTR keeps stale totals until a full page reload.
+      if (dtrType === 'regular') {
+        await applyLateFromEmploymentCategory(personID, { force: true });
+        setSummaryRefreshKey((k) => k + 1);
+      }
     },
     [
       personID,
@@ -1940,6 +1947,7 @@ const DailyTimeRecordFaculty = ({
       dtrType,
       fetchOfficialTimes,
       loadComputedLateForEmployee,
+      applyLateFromEmploymentCategory,
     ],
   );
 

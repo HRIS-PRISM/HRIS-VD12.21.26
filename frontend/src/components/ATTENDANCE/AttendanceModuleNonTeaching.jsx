@@ -588,6 +588,12 @@ const computeNonTeachingMinuteBuckets = (rows, reviewByDate, calendarMaps, tardO
       return;
     }
 
+    // Half day still awaiting HR review: the DTR leaves Late / U-time blank
+    // for it, so Late Total and Overall Tardiness must not count it either.
+    if (isHalfDayPendingHrReview(row, reviewByDate, MODULE_TYPES.NON_TEACHING, calendarMaps)) {
+      return;
+    }
+
     const ov = tardOverrides?.[row?.date] || tardOverrides?.[d];
     let punchLate;
     if (ov && ((ov.morning != null && String(ov.morning).trim() !== '') || (ov.afternoon != null && String(ov.afternoon).trim() !== ''))) {
@@ -1104,7 +1110,13 @@ const FloatingTotalsBar = ({ totals, visible, onSave, saving, startDate, endDate
     },
     { label: 'Late Total',        value: displayDurationHhMm(totals.lateTotalTime), style: T.tardiness, accent: true },
     { label: 'Overall Rendered',  value: displayDurationHhMm(totals.overallRendered), style: T.rendered,  accent: true },
-    { label: 'Overall Tardiness', value: formatTardinessAsDaysHours(totals.overallTardiness || ZERO_HM), subtitle: `${displayDurationHhMm(totals.overallTardiness)} · Absent + Half + Late`, style: T.tardiness, accent: true },
+    { label: 'Overall Tardiness', value: formatTardinessAsDaysHours(totals.overallTardiness || ZERO_HM), subtitle: [
+      Number(totals.absentDays) > 0 ? `${Number(totals.absentDays)}d Absent` : null,
+      Number(totals.halfDays) > 0 ? `${Number(totals.halfDays)} HD` : null,
+      formatTardinessAsDaysHours(totals.lateTotalTime || ZERO_HM) !== '0m'
+        ? `${formatTardinessAsDaysHours(totals.lateTotalTime)} Late`
+        : null,
+    ].filter(Boolean).join(' · ') || 'No absent / half day / late', style: T.tardiness, accent: true },
     { label: 'AM Rendered',       value: displayDurationHhMm(totals.morningRendered) },
     { label: 'AM Tardiness',      value: displayDurationHhMm(totals.morningTardiness) },
     { label: 'PM Rendered',       value: displayDurationHhMm(totals.afternoonRendered) },

@@ -1081,6 +1081,22 @@ const EarningRow = ({
     }
   };
 
+  const why = (tag || parts.length > 0 || isCrossMonth) && (
+        <Typography component="div" sx={{ m: 0, mt: 1, fontSize: "0.74rem", color: "#333", lineHeight: 1.5, fontFamily: T.poppins }}>
+          {tag && (
+            <Box component="span" sx={{ display: "inline-block", fontSize: "0.6rem", fontWeight: 700, borderRadius: "6px", px: "7px", py: "1px", mr: 0.75, bgcolor: "rgba(109,35,35,0.06)", border: "1px solid rgba(109,35,35,0.14)", color: T.accent, verticalAlign: "1px" }}>
+              {tag}
+            </Box>
+          )}
+          {parts.join(" · ")}
+          {isCrossMonth && (
+            <Box sx={{ mt: 0.25, color: "#666", fontSize: "0.7rem" }}>
+              Covers <b>{monthName(record._covers_month)}</b>, recorded in <b>{monthName(record._posted_period_month)} {record.period_year}</b>
+            </Box>
+          )}
+        </Typography>
+      );
+
   const smallBtn = {
     textTransform: "none",
     fontFamily: T.poppins,
@@ -1101,7 +1117,7 @@ const EarningRow = ({
         border: `1px solid ${T.divider}`,
         borderLeft: `4px solid ${k.edge}`,
         borderRadius: "12px",
-        p: "12px 14px 10px",
+        p: "10px 12px 8px",
         mb: 1.25,
         animation: "emFadeUp 0.25s ease",
         fontFamily: T.poppins,
@@ -1116,9 +1132,6 @@ const EarningRow = ({
           <Typography sx={{ m: 0, fontSize: "0.84rem", fontWeight: 700, lineHeight: 1.3, fontFamily: T.poppins, color: kind === "void" ? T.faint : T.text }}>
             {title}
           </Typography>
-          <Typography sx={{ mt: "2px", fontSize: "0.72rem", color: kind === "void" ? T.faint : "#666", fontWeight: 500, fontFamily: T.poppins }}>
-            For <Box component="b" sx={{ color: kind === "void" ? T.faint : T.text, fontWeight: 700 }}>{forMonth}</Box>
-          </Typography>
         </Box>
         <Box sx={{ textAlign: "right", flexShrink: 0 }}>
           <Box sx={{ whiteSpace: "nowrap" }}>
@@ -1127,37 +1140,29 @@ const EarningRow = ({
             </Box>
             <Box component="span" sx={{ fontSize: "0.66rem", fontWeight: 600, color: "#666", ml: "2px" }}>{amountUnit}</Box>
           </Box>
-          <Box component="span" sx={{ display: "inline-block", mt: "5px", fontSize: "0.62rem", fontWeight: 800, borderRadius: 99, px: "9px", py: "2px", border: `1px solid ${pill.border}`, color: pill.color, bgcolor: pill.bg }}>
-            {pill.label}
-          </Box>
         </Box>
       </Box>
 
-      {/* Why this record exists */}
-      {(tag || parts.length > 0 || isCrossMonth) && (
-        <Typography component="div" sx={{ m: 0, mt: 1.1, ml: "44px", fontSize: "0.74rem", color: "#333", lineHeight: 1.5, fontFamily: T.poppins }}>
-          {tag && (
-            <Box component="span" sx={{ display: "inline-block", fontSize: "0.6rem", fontWeight: 700, borderRadius: "6px", px: "7px", py: "1px", mr: 0.75, bgcolor: "rgba(109,35,35,0.06)", border: "1px solid rgba(109,35,35,0.14)", color: T.accent, verticalAlign: "1px" }}>
-              {tag}
-            </Box>
-          )}
-          {parts.join(" · ")}
-          {isCrossMonth && (
-            <Box sx={{ mt: 0.25, color: "#666", fontSize: "0.7rem" }}>
-              Covers <b>{monthName(record._covers_month)}</b>, recorded in <b>{monthName(record._posted_period_month)} {record.period_year}</b>
-            </Box>
-          )}
+      <Box sx={{ mt: "2px", ml: "44px", display: "flex", alignItems: "center", gap: 0.9, flexWrap: "wrap" }}>
+        <Typography component="span" sx={{ fontSize: "0.72rem", color: kind === "void" ? T.faint : "#666", fontWeight: 500, fontFamily: T.poppins }}>
+          For <Box component="b" sx={{ color: kind === "void" ? T.faint : T.text, fontWeight: 700 }}>{forMonth}</Box>
         </Typography>
-      )}
+        <Box component="span" sx={{ fontSize: "0.62rem", fontWeight: 800, borderRadius: 99, px: "9px", py: "1px", border: `1px solid ${pill.border}`, color: pill.color, bgcolor: pill.bg }}>
+          {pill.label}
+        </Box>
+      </Box>
+
+      {/* Why this record exists: inline when there is no History to open, otherwise inside it */}
+      {!canHistory && why}
 
       {/* Footer: who / when · actions */}
-      <Box sx={{ mt: 1.25, pt: 1, borderTop: `1px solid ${T.divider}`, display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-        <Box sx={{ flex: 1, minWidth: 150, fontSize: "0.66rem", color: "#666", lineHeight: 1.45, fontFamily: T.poppins }}>
+      <Box sx={{ mt: 0.9, pt: 0.7, borderTop: `1px solid ${T.divider}`, display: "flex", alignItems: "center", gap: 1 }}>
+        <Box sx={{ flex: "1 1 0", minWidth: 0, fontSize: "0.66rem", color: "#666", lineHeight: 1.45, fontFamily: T.poppins }}>
           {whoLead}
-          {whoName && <> <Box component="b" sx={{ color: T.text, fontWeight: 600 }}>{whoName}</Box></>}
-          {whoSub && <><br />{whoSub}</>}
+          {whoName && <> <Box component="b" sx={{ color: T.text, fontWeight: 600, overflowWrap: "anywhere" }}>{whoName}</Box></>}
+          {whoSub && <> · {whoSub}</>}
         </Box>
-        <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+        <Box sx={{ display: "flex", gap: 0.5, alignItems: "center", ml: "auto" }}>
           {canVoid && (payrollLocked ? (
             <Tooltip title={PAYROLL_LOCK_TOOLTIP} placement="top">
               <Box component="span" sx={{ fontSize: "0.64rem", fontWeight: 700, color: "#1565c0", bgcolor: "rgba(21,101,192,0.08)", border: "1px solid rgba(21,101,192,0.22)", borderRadius: "7px", px: 1, py: 0.4, cursor: "default" }}>
@@ -1208,7 +1213,10 @@ const EarningRow = ({
         {history.loading ? (
           <Box sx={{ py: 1.25, pl: 1 }}><CircularProgress size={14} sx={{ color: T.accent }} /></Box>
         ) : (
-          <HistoryTimeline steps={history.steps} />
+          <>
+            {why}
+            <HistoryTimeline steps={history.steps} />
+          </>
         )}
       </Collapse>
     </Box>
