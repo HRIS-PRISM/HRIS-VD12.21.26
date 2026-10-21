@@ -60,7 +60,7 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
     if (!hasAccess) {
       return res.status(403).json({
         error:
-          'Unauthorized: only superadmin/technical or administrators with page access can view audit logs',
+          'Unauthorized: only superadmin or administrators with page access can view audit logs',
       });
     }
 
@@ -206,7 +206,7 @@ router.delete('/audit-logs/:id', authenticateToken, async (req, res) => {
     if (!hasAccess) {
       return res.status(403).json({
         error:
-          'Unauthorized: only superadmin/technical or administrators with page access can delete audit logs',
+          'Unauthorized: only superadmin or administrators with page access can delete audit logs',
       });
     }
 

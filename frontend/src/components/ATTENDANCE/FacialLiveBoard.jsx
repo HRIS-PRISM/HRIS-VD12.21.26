@@ -75,6 +75,8 @@ const POPPINS = '"Poppins", sans-serif';
 const CARD_SHADOW = ['0 1px 2px rgba(15,23,42,0.04)', '0 4px 12px rgba(15,23,42,0.06)', '0 14px 28px rgba(15,23,42,0.07)'].join(', ');
 
 const CUTOFF_MIN = 8 * 60; // 8:00 AM
+// A Time In this far before the official time-in is flagged "For Review" (Off-Schedule Time-In)
+const EARLY_CONFLICT_MIN = 120;
 
 // AttendanceState → punch type (same mapping as the device attendance list)
 const PUNCH_TYPES = [
@@ -106,6 +108,12 @@ const clockMin = (secs) => {
   const h = Math.floor(secs / 3600);
   const m = Math.floor((secs % 3600) / 60);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+const durationLabel = (secs) => {
+  const mins = Math.floor(secs / 60);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return [h && `${h} hr${h > 1 ? 's' : ''}`, m && `${m} min`].filter(Boolean).join(' ') || '0 min';
 };
 const initials = (name) =>
   String(name || '?')
@@ -307,7 +315,11 @@ const buildPeople = (events, expectedFor, byDate = false) => {
     else if (isLate) status = 'late';
     const lateMin = isLate ? Math.floor(arrival / 60) - expectedMin : 0;
     const last = Object.values(p.punches).reduce((b, e) => (!b || e.ms > b.ms ? e : b), null);
-    const row = { ...p, arrival, status, isLate, lateMin, last, official };
+    // Off-Schedule Time-In: detected only, the punch itself is never changed or removed
+    const timeInSecs = get('timeIn')?.secs ?? null;
+    const earlyBySecs = timeInSecs != null ? expectedMin * 60 - timeInSecs : 0;
+    const earlyConflict = earlyBySecs > EARLY_CONFLICT_MIN * 60;
+    const row = { ...p, arrival, status, isLate, lateMin, last, official, expectedMin, earlyBySecs, earlyConflict };
     PUNCH_TYPES.forEach((t) => {
       row[t.field] = get(t.field)?.time || '';
     });
@@ -347,6 +359,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState(null);
+  const [earlyTab, setEarlyTab] = useState('birds');
 
   const events = useMemo(() => normalizeEvents(rawEvents, departmentMap), [rawEvents, departmentMap]);
   const monthEvents = useMemo(() => normalizeEvents(rawMonthEvents, departmentMap), [rawMonthEvents, departmentMap]);
@@ -409,12 +422,20 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const latest = events.reduce((best, e) => (!best || e.ms > best.ms ? e : best), null);
   const rate = roster.length ? Math.round((people.length / roster.length) * 100) : 0;
 
+  // Conflicting early punches stay visible but don't compete for the ranking
   const earlyBirds = useMemo(
     () =>
       people
-        .filter((p) => p.timeIn)
+        .filter((p) => p.timeIn && !p.earlyConflict)
         .sort((a, b) => toSecs(a.timeIn) - toSecs(b.timeIn))
         .slice(0, 10),
+    [people],
+  );
+  const earlyConflicts = useMemo(
+    () =>
+      people
+        .filter((p) => p.timeIn && p.earlyConflict)
+        .sort((a, b) => b.earlyBySecs - a.earlyBySecs),
     [people],
   );
 
@@ -792,10 +813,32 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
 
         {/* Early birds */}
         <Panel title="Early Birds · First Time-Ins" icon={<EmojiEvents />} sx={{ flex: { xl: '0 0 340px' }, width: { xs: '100%', xl: 340 }, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          {earlyBirds.length === 0 ? (
+          <Box sx={{ display: 'flex', borderBottom: `1px solid ${T.divider}`, flexShrink: 0 }}>
+            {[
+              { key: 'birds', label: 'Early Birds', count: earlyBirds.length, color: T.accent },
+              { key: 'review', label: 'For Review', count: earlyConflicts.length, color: T.orange },
+            ].map((t) => {
+              const active = earlyTab === t.key;
+              return (
+                <Box
+                  key={t.key}
+                  onClick={() => setEarlyTab(t.key)}
+                  sx={{ flex: 1, py: 0.9, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, cursor: 'pointer', userSelect: 'none', color: active ? t.color : T.muted, borderBottom: `2px solid ${active ? t.color : 'transparent'}`, '&:hover': { bgcolor: T.accentFaint } }}
+                >
+                  <Typography sx={{ fontSize: '0.75rem', fontWeight: active ? 700 : 500, color: 'inherit', lineHeight: 1 }}>{t.label}</Typography>
+                  <Box sx={{ minWidth: 20, px: 0.75, borderRadius: '99px', textAlign: 'center', fontSize: '0.6rem', fontWeight: 700, lineHeight: 1.7, bgcolor: alpha(t.color, active ? 0.14 : 0.07) }}>{t.count}</Box>
+                </Box>
+              );
+            })}
+          </Box>
+          {earlyTab === 'birds' && earlyBirds.length === 0 ? (
             <Typography sx={{ p: 3, fontSize: '0.78rem', color: T.faint, textAlign: 'center' }}>No time-ins yet</Typography>
+          ) : earlyTab === 'review' && earlyConflicts.length === 0 ? (
+            <Typography sx={{ p: 3, fontSize: '0.78rem', color: T.faint, textAlign: 'center' }}>No off-schedule time-ins</Typography>
           ) : (
             <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 1.5 }}>
+              {earlyTab === 'birds' && (
+              <>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 1.5, mb: 1, borderRadius: '12px', border: `1px solid ${alpha(T.gold, 0.35)}`, bgcolor: alpha(T.gold, 0.08) }}>
                 <Box sx={{ width: 44, height: 44, borderRadius: '50%', bgcolor: alpha(T.gold, 0.22), color: T.gold, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <EmojiEvents sx={{ fontSize: 24 }} />
@@ -810,7 +853,9 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                   </Typography>
                 </Box>
               </Box>
-              {earlyBirds.slice(1).map((p, i) => {
+              </>
+              )}
+              {earlyTab === 'birds' && earlyBirds.slice(1).map((p, i) => {
                 const medal = ['#b0b0b0', '#b87333'][i];
                 return (
                   <Box key={p.employeeNumber} sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 0.75, py: 1.25, borderBottom: i < earlyBirds.length - 2 ? `1px solid ${T.divider}` : 'none' }}>
@@ -826,6 +871,46 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                   </Box>
                 );
               })}
+
+              {earlyTab === 'review' && (
+                <Box>
+                  <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: 0.6, color: T.orange, mb: 0.75 }}>
+                    OFF-SCHEDULE TIME-IN · NOT RANKED AS EARLY BIRDS
+                  </Typography>
+                  {earlyConflicts.map((p) => (
+                    <Box key={p.employeeNumber} sx={{ p: 1.25, mb: 1, borderRadius: '12px', border: `1px solid ${alpha(T.orange, 0.4)}`, bgcolor: alpha(T.orange, 0.06) }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.75 }}>
+                        <Box sx={{ width: 32, height: 32, borderRadius: '50%', bgcolor: alpha(T.orange, 0.15), color: T.orange, fontSize: '0.68rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {initials(p.fullName)}
+                        </Box>
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                          <Typography noWrap sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.text }}>{p.fullName}</Typography>
+                          <Typography noWrap sx={{ fontSize: '0.68rem', color: T.faint }}>
+                            {p.department || 'Unassigned'} · ID {p.employeeNumber}
+                            {p.timeInDevice ? ` · ${p.timeInDevice}` : ''}
+                          </Typography>
+                        </Box>
+                        <Box component="span" sx={{ px: 1, py: 0.2, borderRadius: 6, fontSize: '0.6rem', fontWeight: 800, color: T.orange, bgcolor: alpha(T.orange, 0.14), whiteSpace: 'nowrap' }}>
+                          For Review
+                        </Box>
+                      </Box>
+                      <Box sx={{ display: 'flex', gap: 2 }}>
+                        <Box>
+                          <Typography sx={{ fontSize: '0.58rem', fontWeight: 700, color: T.muted }}>Official Time In{p.official ? '' : ' (default)'}</Typography>
+                          <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text }}>{clockMin(p.expectedMin * 60)}</Typography>
+                        </Box>
+                        <Box>
+                          <Typography sx={{ fontSize: '0.58rem', fontWeight: 700, color: T.muted }}>Biometric Time In</Typography>
+                          <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.orange }}>{p.timeIn}</Typography>
+                        </Box>
+                      </Box>
+                      <Typography sx={{ fontSize: '0.66rem', color: T.muted, mt: 0.5 }}>
+                        {durationLabel(p.earlyBySecs)} earlier than the official start of duty. Record kept as-is.
+                      </Typography>
+                    </Box>
+                  ))}
+                </Box>
+              )}
             </Box>
           )}
         </Panel>

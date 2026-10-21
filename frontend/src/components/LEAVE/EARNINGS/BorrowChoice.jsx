@@ -7,7 +7,7 @@ import { D } from "./DeductionDialogKit";
 const ORDER = ["VL", "SC", "CTO", "SL"];
 
 /** Both modes keep the panel this tall so the dialog does not grow or shrink when the choice changes. */
-const PANEL_MIN_H = 150;
+const PANEL_MIN_H = 120;
 
 const fieldSx = {
   "& .MuiInputBase-root": { fontFamily: D.font, fontSize: "0.82rem", bgcolor: "#fff", borderRadius: "10px" },
@@ -172,9 +172,6 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
-      <Typography sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font, lineHeight: 1.4 }}>
-        Choose how this amount is covered: deducted from salary, or left pending and settled from future earnings.
-      </Typography>
       <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", gap: 1 }}>
         <Seg on={mode === "salary"} disabled={disabled} onClick={() => setMode("salary")} desc="Deducted from Payroll">Salary</Seg>
         <Seg on={mode === "borrow"} disabled={disabled || !options.length} onClick={() => setMode("borrow")} desc="Settled from Next Earnings">Pending Credits Settlement</Seg>
@@ -197,9 +194,6 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
               will be deducted from the employee&apos;s salary for this period once you confirm.
             </Typography>
           </Box>
-          <Typography sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font, lineHeight: 1.5, mt: "auto" }}>
-            To cover part or all of it with leave credits instead, choose Pending Credits Settlement above.
-          </Typography>
         </Box>
       )}
 

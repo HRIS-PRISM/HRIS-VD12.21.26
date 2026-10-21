@@ -958,7 +958,13 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
       { label: 'Half Days',           value: String(Number.isFinite(Number(totals.halfDays))   ? Number(totals.halfDays)   : 0), subtitle: totals.halfDayShortfallTime || ZERO_HM, style: T.halfDay, accent: true },
       { label: 'Late Total',          value: totals.lateTotalTime || ZERO_HM,                                             style: T.tardiness, accent: true },
       { label: 'Overall Rendered',    value: totals.regularRendered  || ZERO_HM,                                              style: T.rendered,  accent: true },
-      { label: 'Overall Tardiness',   value: formatTardinessAsDaysHours(totals.overallTardiness || ZERO_HM), subtitle: `${totals.overallTardiness || ZERO_HM} · Absent + Half + Late`, style: T.tardiness, accent: true },
+      { label: 'Overall Tardiness',   value: formatTardinessAsDaysHours(totals.overallTardiness || ZERO_HM), subtitle: [
+      Number(totals.absentDays) > 0 ? `${Number(totals.absentDays)}d Absent` : null,
+      Number(totals.halfDays) > 0 ? `${Number(totals.halfDays)} HD` : null,
+      formatTardinessAsDaysHours(totals.lateTotalTime || ZERO_HM) !== '0m'
+        ? `${formatTardinessAsDaysHours(totals.lateTotalTime)} Late`
+        : null,
+    ].filter(Boolean).join(' · ') || 'No absent / half day / late', style: T.tardiness, accent: true },
       { label: 'HN Rendered',         value: totals.hnRendered       || ZERO_HM },
       { label: 'HN Tardiness',        value: totals.hnTardiness      || ZERO_HM },
       { label: 'SC Rendered',         value: totals.scRendered       || ZERO_HM },

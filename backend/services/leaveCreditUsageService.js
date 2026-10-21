@@ -95,9 +95,10 @@ const refreshLeaveAssignmentCacheFromLedger = async (conn, leaveAssignmentId) =>
     `SELECT COUNT(*) AS line_count, COALESCE(SUM(CASE WHEN voided_at IS NULL THEN -hours_delta ELSE 0 END), 0) AS u
      FROM leave_credit_usage
      WHERE leave_assignment_id = ?
+       AND employee_number = ? AND TRIM(leave_code) = TRIM(?)
        AND LOWER(source_type) <> 'commutation'
      LOCK IN SHARE MODE`,
-    [id],
+    [id, assignment.employeeNumber, assignment.leave_code],
   );
   // A period that has never had a ledger line predates the ledger: keep its stored
   // used_hours instead of resetting it to 0 (which would inflate the balance).
@@ -184,17 +185,21 @@ const fetchLedgerSumForAssignment = async (conn, leaveAssignmentId) => {
   if (!Number.isFinite(id)) return { activeLines: 0, usedFromLedger: 0 };
   const cntRows = await q(
     conn,
-    `SELECT COUNT(*) AS c FROM leave_credit_usage
-     WHERE leave_assignment_id = ? AND voided_at IS NULL
-       AND LOWER(source_type) <> 'commutation'`,
+    `SELECT COUNT(*) AS c FROM leave_credit_usage lcu
+     JOIN leave_assignment la ON la.id = lcu.leave_assignment_id
+       AND la.employeeNumber = lcu.employee_number AND TRIM(la.leave_code) = TRIM(lcu.leave_code)
+     WHERE lcu.leave_assignment_id = ? AND lcu.voided_at IS NULL
+       AND LOWER(lcu.source_type) <> 'commutation'`,
     [id],
   );
   const sumRows = await q(
     conn,
-    `SELECT COALESCE(SUM(-hours_delta), 0) AS u
-     FROM leave_credit_usage
-     WHERE leave_assignment_id = ? AND voided_at IS NULL
-       AND LOWER(source_type) <> 'commutation'`,
+    `SELECT COALESCE(SUM(-lcu.hours_delta), 0) AS u
+     FROM leave_credit_usage lcu
+     JOIN leave_assignment la ON la.id = lcu.leave_assignment_id
+       AND la.employeeNumber = lcu.employee_number AND TRIM(la.leave_code) = TRIM(lcu.leave_code)
+     WHERE lcu.leave_assignment_id = ? AND lcu.voided_at IS NULL
+       AND LOWER(lcu.source_type) <> 'commutation'`,
     [id],
   );
   return {

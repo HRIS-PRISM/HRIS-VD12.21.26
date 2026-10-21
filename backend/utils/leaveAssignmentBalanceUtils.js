@@ -936,8 +936,9 @@ const loadLeavePeriodHistoryAsync = async (
       db,
       `SELECT * FROM leave_credit_usage
        WHERE leave_assignment_id IN (${assignIds.map(() => "?").join(",")})
+         AND employee_number = ? AND TRIM(leave_code) = TRIM(?)
        ORDER BY created_at ASC, id ASC`,
-      assignIds,
+      [...assignIds, emp, lc],
     );
   }
 

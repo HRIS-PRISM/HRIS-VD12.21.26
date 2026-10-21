@@ -406,8 +406,10 @@ router.post('/leave_commutation/commute/:assignmentId', authenticateToken, requi
 
     // 2. Compute effective remaining (base + any prior usage transactions)
     const usageRows = await query(
-      'SELECT * FROM leave_credit_usage WHERE leave_assignment_id = ? AND voided_at IS NULL',
-      [asgn.id],
+      `SELECT * FROM leave_credit_usage
+       WHERE leave_assignment_id = ? AND employee_number = ? AND TRIM(leave_code) = TRIM(?)
+         AND voided_at IS NULL`,
+      [asgn.id, asgn.employeeNumber, asgn.leave_code],
     );
     const priorDelta     = usageRows.reduce((s, u) => s + parseDbHours(u.hours_delta), 0);
     const remainingHours = Math.max(0, parseDbHours(asgn.remaining_hours) + priorDelta);

@@ -29,7 +29,6 @@ import {
   FormControl,
   Fade,
   Divider,
-  TablePagination,
   CircularProgress,
   Tooltip,
   InputAdornment,
@@ -62,16 +61,15 @@ import {
   Edit as EditIcon,
   Delete as DeleteIcon,
   Save as SaveIcon,
+  SwapHoriz as SwapHorizIcon,
+  InfoOutlined as InfoOutlinedIcon,
   Business as BusinessIcon,
-  ViewList as ViewListIcon,
-  ViewModule as ViewModuleIcon,
   CheckBox as CheckBoxIcon,
   CheckBoxOutlineBlank as CheckBoxOutlineBlankIcon,
   DoneAll as DoneAllIcon,
   ThumbDown as ThumbDownIcon,
   HistoryToggleOff,
   Schedule as ScheduleIcon,
-  TableRows as TableRowsIcon,
   Refresh as RefreshIcon,
   TableChart as TableChartIcon,
   Warning as WarningIcon,
@@ -88,6 +86,9 @@ import {
   ArrowForward as ArrowForwardIcon,
   Male as MaleIcon,
   Female as FemaleIcon,
+  FormatListBulleted as FormatListBulletedIcon,
+  Reorder as LinesIcon,
+  GridView as GridViewIcon,
 } from '@mui/icons-material';
 import { DeptBadge, EmpCatBadge } from './EARNINGS/RecordsList';
 
@@ -126,16 +127,16 @@ const TX_LOGS_PER_PAGE = 5;
 
 // ─── Styled primitives ─────────────────────────────────────────────────────────
 const SectionCard = styled(Card)({
-  borderRadius: 12,
-  boxShadow: '0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)',
-  border: '0.5px solid rgba(0,0,0,0.09)',
+  borderRadius: 16,
+  boxShadow: '0 1px 3px rgba(109,35,35,0.06)',
+  border: '1px solid rgba(109,35,35,0.32)',
   overflow: 'hidden',
   background: T.surface,
 });
 
 const FieldInput = styled(TextField)({
   '& .MuiOutlinedInput-root': {
-    borderRadius: 8,
+    borderRadius: 10,
     fontSize: '0.875rem',
     backgroundColor: '#fff',
     '& fieldset': { borderColor: T.accentBorder },
@@ -255,7 +256,7 @@ const allStatusOptions = [
 ];
 
 const selectSx = {
-  borderRadius: '8px',
+  borderRadius: '10px',
   fontSize: '0.875rem',
   bgcolor: '#fff',
   '& .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder },
@@ -273,10 +274,10 @@ const StatusPill = ({ status }) => {
       icon={<Icon style={{ fontSize: 11, color: opt.color }} />}
       label={opt.short}
       sx={{
-        height: 20, fontSize: '0.7rem', fontWeight: 600,
+        height: 22, fontSize: '0.7rem', fontWeight: 600,
         bgcolor: opt.bg, color: opt.color,
-        border: `1px solid ${alpha(opt.color, 0.25)}`, borderRadius: '4px',
-        '& .MuiChip-icon': { ml: '4px' },
+        border: `1px solid ${alpha(opt.color, 0.45)}`, borderRadius: '6px',
+        '& .MuiChip-icon': { ml: '5px' },
       }}
     />
   );
@@ -286,78 +287,45 @@ const StatusPill = ({ status }) => {
 const ConfirmModal = ({
   open, onClose, onConfirm, title, message,
   confirmLabel = 'Confirm',
-  confirmColor = T.accent, confirmHoverColor = T.accentDark,
-  icon: Icon = HelpOutlineIcon, iconColor = T.accent, iconBg = T.accentFaint,
+  confirmColor = T.accent, confirmHoverColor = T.accentDark, // eslint-disable-line no-unused-vars
+  icon: Icon = HelpOutlineIcon, iconColor = T.accent, iconBg = T.accentFaint, // eslint-disable-line no-unused-vars
   loading = false,
 }) => (
   <Modal open={open} onClose={onClose} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1400 }}>
     <Fade in={open}>
-      <Box sx={{ width: '100%', maxWidth: 420, borderRadius: 3, overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.22)', bgcolor: T.surface, display: 'flex', flexDirection: 'column' }}>
-        <Box sx={{ px: 3.5, py: 2.5, background: T.headerGrad, display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', overflow: 'hidden' }}>
-          <Box sx={{ position: 'absolute', top: -40, right: -30, width: 140, height: 140, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.04)' }} />
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, position: 'relative', zIndex: 1 }}>
-            <Box sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Icon sx={{ fontSize: 17, color: '#fff' }} />
-            </Box>
-            <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.93rem' }}>{title}</Typography>
-          </Box>
-          <IconButton onClick={onClose} size="small" sx={{ color: 'rgba(255,255,255,0.75)', position: 'relative', zIndex: 1, '&:hover': { bgcolor: 'rgba(255,255,255,0.12)' } }}>
-            <Close sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Box>
-        <Box sx={{ px: 3.5, py: 3 }}>
-          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2 }}>
-            <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: iconBg, border: `1px solid ${alpha(iconColor, 0.2)}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, mt: 0.25 }}>
-              <Icon sx={{ fontSize: 18, color: iconColor }} />
-            </Box>
-            <Typography sx={{ fontSize: '0.875rem', color: T.text, lineHeight: 1.65, pt: 0.5 }}>{message}</Typography>
+      <Box sx={{ ...modalPaperSx, maxWidth: 440 }}>
+        <ModalHeader icon={Icon} title={title} tone={iconColor} onClose={loading ? undefined : onClose} />
+        <Box sx={{ p: 2, bgcolor: LR.panelBg }}>
+          <Box sx={{ px: 2, py: 1.5, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${LR.cardLine}`, borderLeft: `3px solid ${iconColor}` }}>
+            <Typography sx={{ fontSize: '0.82rem', color: T.text, lineHeight: 1.65, whiteSpace: 'pre-line' }}>{message}</Typography>
           </Box>
         </Box>
-        <Box sx={{ px: 3.5, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: '#f9f9f9', display: 'flex', justifyContent: 'flex-end', gap: 1.25 }}>
-          <AccentButton onClick={onClose} variant="outlined" sx={{ fontSize: '0.8rem', borderColor: T.accentBorder, color: T.muted, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent } }}>
-            Cancel
-          </AccentButton>
-          <AccentButton onClick={onConfirm} variant="contained" disabled={loading}
-            startIcon={loading ? <CircularProgress size={12} sx={{ color: '#fff' }} /> : null}
-            sx={{ fontSize: '0.8rem', bgcolor: confirmColor, color: '#fff', boxShadow: `0 2px 10px ${alpha(confirmColor, 0.32)}`, '&:hover': { bgcolor: confirmHoverColor }, '&:disabled': { bgcolor: '#ddd' } }}>
+        <ModalFooter>
+          <ModalGhostBtn onClick={onClose} disabled={loading}>Cancel</ModalGhostBtn>
+          <ModalPrimaryBtn onClick={onConfirm} disabled={loading} color={confirmColor}
+            icon={loading ? <CircularProgress size={14} sx={{ color: 'inherit' }} /> : null}>
             {loading ? 'Processing…' : confirmLabel}
-          </AccentButton>
-        </Box>
+          </ModalPrimaryBtn>
+        </ModalFooter>
       </Box>
     </Fade>
   </Modal>
 );
 
 // ─── Error Modal ───────────────────────────────────────────────────────────────
-const ErrorModal = ({ open, onClose, title, message, icon: Icon = ErrorOutlineIcon, iconColor = '#C62828', iconBg = '#FFEBEE' }) => (
+const ErrorModal = ({ open, onClose, title, message, icon: Icon = ErrorOutlineIcon, iconColor = '#C62828', iconBg = '#FFEBEE' }) => ( // eslint-disable-line no-unused-vars
   <Modal open={open} onClose={onClose} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1500 }}>
     <Fade in={open}>
-      <Box sx={{ width: '100%', maxWidth: 420, borderRadius: 3, overflow: 'hidden', boxShadow: '0 24px 64px rgba(0,0,0,0.22)', bgcolor: T.surface, display: 'flex', flexDirection: 'column' }}>
-        <Box sx={{ px: 3.5, py: 2.5, background: `linear-gradient(180deg,${iconColor} 0%,${alpha(iconColor, 0.82)} 100%)`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', overflow: 'hidden' }}>
-          <Box sx={{ position: 'absolute', top: -40, right: -30, width: 140, height: 140, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.05)' }} />
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, position: 'relative', zIndex: 1 }}>
-            <Box sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.18)', border: '1px solid rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Icon sx={{ fontSize: 17, color: '#fff' }} />
-            </Box>
-            <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.93rem' }}>{title}</Typography>
-          </Box>
-          <IconButton onClick={onClose} size="small" sx={{ color: 'rgba(255,255,255,0.75)', position: 'relative', zIndex: 1, '&:hover': { bgcolor: 'rgba(255,255,255,0.12)' } }}>
-            <Close sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Box>
-        <Box sx={{ px: 3.5, py: 3 }}>
-          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2 }}>
-            <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: iconBg, border: `1px solid ${alpha(iconColor, 0.2)}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, mt: 0.25 }}>
-              <Icon sx={{ fontSize: 18, color: iconColor }} />
-            </Box>
-            <Typography sx={{ fontSize: '0.875rem', color: T.text, lineHeight: 1.65, pt: 0.5 }}>{message}</Typography>
+      <Box sx={{ ...modalPaperSx, maxWidth: 440 }}>
+        <ModalHeader icon={Icon} title={title} tone={iconColor} onClose={onClose} />
+        <Box sx={{ p: 2, bgcolor: LR.panelBg }}>
+          <Box sx={{ px: 2, py: 1.5, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${LR.cardLine}`, borderLeft: `3px solid ${iconColor}` }}>
+            <Typography sx={{ fontSize: '0.82rem', color: T.text, lineHeight: 1.65, whiteSpace: 'pre-line' }}>{message}</Typography>
           </Box>
         </Box>
-        <Box sx={{ px: 3.5, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: '#f9f9f9', display: 'flex', justifyContent: 'flex-end' }}>
-          <AccentButton onClick={onClose} variant="contained" sx={{ fontSize: '0.8rem', bgcolor: iconColor, color: '#fff', boxShadow: `0 2px 10px ${alpha(iconColor, 0.3)}`, '&:hover': { bgcolor: alpha(iconColor, 0.85) } }}>
-            Understood
-          </AccentButton>
-        </Box>
+        <ModalFooter>
+          <ModalPrimaryBtn onClick={onClose} color={iconColor}>Understood</ModalPrimaryBtn>
+        </ModalFooter>
       </Box>
     </Fade>
   </Modal>
@@ -366,12 +334,31 @@ const ErrorModal = ({ open, onClose, title, message, icon: Icon = ErrorOutlineIc
 // ─── Section label ─────────────────────────────────────────────────────────────
 const FormSectionLabel = ({ icon: Icon, children }) => (
   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1.5 }}>
-    <Icon sx={{ fontSize: 12, color: alpha(T.accent, 0.45) }} />
-    <Typography sx={{ fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: alpha(T.accent, 0.45) }}>
+    <Icon sx={{ fontSize: 12, color: '#8c8c8c' }} />
+    <Typography sx={{ fontSize: '0.66rem', fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: '#8c8c8c' }}>
       {children}
     </Typography>
   </Box>
 );
+
+const txLogDate = (log) => {
+  const raw = log?.created_at || log?.createdAt || log?.timestamp;
+  if (!raw) return null;
+  const d = new Date(String(raw).replace(' ', 'T'));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+const toYmd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Transaction-history chips group the detailed log kinds
+const TX_GROUPS = [
+  { value: 'all',      label: 'All' },
+  { value: 'filed',    label: 'Filed',    kinds: ['submitted', 'pending'] },
+  { value: 'approved', label: 'Approved', kinds: ['supervisor_approved', 'hr_approved', 'approved'] },
+  { value: 'denied',   label: 'Denied',   kinds: ['denied'] },
+  { value: 'edited',   label: 'Edited',   kinds: ['updated'] },
+  { value: 'other',    label: 'Other',    kinds: ['cancelled', 'deleted', 'voided', 'reversal', 'created', 'activity'] },
+];
+const txGroupOf = (kind) => TX_GROUPS.find((g) => g.kinds?.includes(kind))?.value || 'other';
 
 const getLogTimeLabel = (log) => {
   const loggedAt = log.created_at || log.createdAt || log.timestamp;
@@ -557,7 +544,7 @@ const HrDeductionAppliedCard = ({ request, leaveTypes, chargeTypeDesc }) => {
     : null;
 
   return (
-    <Box sx={{ borderRadius: 2.5, border: '0.5px solid rgba(0,0,0,0.1)', overflow: 'hidden', bgcolor: '#fff' }}>
+    <Box sx={{ borderRadius: '10px', border: '1px solid rgba(0,0,0,0.07)', overflow: 'hidden', bgcolor: '#fff' }}>
       <Box
         sx={{
           px: 1.5,
@@ -697,63 +684,169 @@ const HrDeductionAppliedCard = ({ request, leaveTypes, chargeTypeDesc }) => {
 
 // ─── Leave Request Details: shared look (matches the Review modal) ─────────────
 const LR = {
-  sub: '#F6F7F9',
+  sub: '#f8f0f0',
   line: 'rgba(0,0,0,0.09)',
-  warnBg: '#FFF1D6',
-  warnInk: '#8a5a00',
-  bad: '#B3261E',
+  warnBg: '#FFF4E0',
+  warnInk: '#8A5300',
+  bad: '#C62828',
+  good: '#1F7A6A',
   infoBg: '#EDF2FB',
   infoInk: '#24507F',
+  // Attendance Modification look: pink panel, white cards, deep-maroon titles
+  panelBg: '#f8f0f0',
+  tile: '#f3e4e4',
+  title: '#3d1414',
+  cardLine: 'rgba(0,0,0,0.07)',
+  font: "'Poppins', sans-serif",
 };
 const balanceTone = (code) => {
   const c = String(code || '').toUpperCase();
   if (c === 'VL') return '#1F5FA8';
-  if (c === 'SL') return '#1F7A6A';
-  if (c === 'SC') return '#1565C0';
-  if (c === 'CTO') return '#1B5E20';
+  if (c === 'SL') return '#B23A3A';
+  if (c === 'SPL') return '#7B4FA0';
+  if (c === 'FL') return '#B26A00';
+  if (c === 'SC') return '#5A6B1F';
+  if (c === 'CTO') return '#1F7A6A';
   return T.accent;
 };
-const SectionTitle = ({ children, right = null }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.1 }}>
-    <Typography sx={{ fontSize: '0.9rem', fontWeight: 700, color: T.text }}>{children}</Typography>
+
+// Modal shell shared by every dialog on this page (same vibe as Attendance Modification).
+const modalPaperSx = {
+  outline: 'none',
+  width: '100%',
+  borderRadius: '16px',
+  overflow: 'hidden',
+  border: '1px solid rgba(0,0,0,0.08)',
+  boxShadow: '0 24px 64px -16px rgba(40,10,10,0.32), 0 4px 12px rgba(0,0,0,0.06)',
+  bgcolor: T.surface,
+  display: 'flex',
+  flexDirection: 'column',
+  fontFamily: LR.font,
+  '& .MuiTypography-root': { fontFamily: 'inherit' },
+  '& .MuiButton-root, & .MuiInputBase-root, & .MuiInputLabel-root, & .MuiFormHelperText-root': { fontFamily: 'inherit' },
+};
+
+/** White header with a pink icon tile, maroon title and an optional subtitle / right slot. */
+const ModalHeader = ({ icon: Icon, title, subtitle, onClose, right = null, tone = null }) => (
+  <Box sx={{ px: 3, py: 2, bgcolor: '#fff', borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1.5, flexShrink: 0 }}>
+    <Box sx={{ width: 42, height: 42, borderRadius: '12px', bgcolor: tone ? alpha(tone, 0.1) : LR.tile, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <Icon sx={{ fontSize: 21, color: tone || T.accent }} />
+    </Box>
+    <Box sx={{ minWidth: 0, flex: 1 }}>
+      <Typography sx={{ fontSize: '1.02rem', fontWeight: 800, color: LR.title, lineHeight: 1.25 }}>{title}</Typography>
+      {subtitle && (
+        <Box sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.accentMid, mt: 0.2, display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>{subtitle}</Box>
+      )}
+    </Box>
     {right}
+    {onClose && (
+      <IconButton onClick={onClose} aria-label="Close" sx={{ width: 34, height: 34, borderRadius: '10px', color: T.muted, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}>
+        <Close sx={{ fontSize: 19 }} />
+      </IconButton>
+    )}
   </Box>
 );
-const InfoCell = ({ label, children, wide = false }) => (
-  <Box sx={{ gridColumn: wide ? '1 / -1' : 'auto', bgcolor: LR.sub, borderRadius: 2, px: 1.6, py: 1.2, minWidth: 0 }}>
-    <Typography sx={{ fontSize: '0.72rem', color: T.muted, mb: 0.3 }}>{label}</Typography>
-    <Typography component="div" sx={{ fontSize: '0.86rem', fontWeight: 600, color: T.text }}>{children}</Typography>
-  </Box>
-);
-const CodeTag = ({ code, color = T.accent }) => (
-  <Typography component="span" sx={{ display: 'inline-block', fontSize: '0.68rem', fontWeight: 800, color, bgcolor: alpha(color, 0.1), borderRadius: 1, px: 0.75, py: 0.1, mr: 0.75, verticalAlign: 'middle', lineHeight: 1.5 }}>
-    {code}
-  </Typography>
-);
-/** Big balance card (used for the balances this request can be charged to). */
-const BalanceHero = ({ balance, missing = false }) => {
-  const color = balanceTone(balance.code);
-  const days = Number(balance.totalDays);
+
+const modalBtnSx = {
+  minHeight: 38, px: 2.25, borderRadius: '10px', cursor: 'pointer',
+  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75,
+  fontSize: '0.8rem', fontWeight: 700, fontFamily: LR.font, whiteSpace: 'nowrap', textTransform: 'none',
+  transition: 'background-color 0.15s, border-color 0.15s, box-shadow 0.15s',
+  '&:disabled': { bgcolor: '#f1f1f1', color: '#a6a6a6', borderColor: '#e0e0e0', boxShadow: 'none', cursor: 'not-allowed' },
+};
+
+/** Solid maroon (or any `color`) — fills the footer next to a ghost button. */
+const ModalPrimaryBtn = ({ children, onClick, disabled, color = T.accent, icon = null, grow = true }) => {
+  const dark = color === T.accent ? T.accentDark : alpha(color, 0.85);
   return (
-    <Box sx={{ border: `1px solid ${LR.line}`, borderTop: `3px solid ${missing ? '#c9c9c9' : color}`, borderRadius: 2.5, px: 1.6, pt: 1.2, pb: 1.3, minWidth: 0 }}>
-      <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 500 }} noWrap>
-        {balance.description} ({balance.code})
-      </Typography>
-      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.6 }}>
-        <Typography sx={{ fontSize: '1.55rem', fontWeight: 700, color: missing ? T.faint : color, letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums' }}>
-          {(Number.isFinite(days) ? days : 0).toFixed(3)}
-        </Typography>
-        <Typography sx={{ fontSize: '0.74rem', color: T.muted }}>days</Typography>
-      </Box>
-      {missing && <Typography sx={{ fontSize: '0.68rem', color: T.faint }}>No balance assigned</Typography>}
+    <Box component="button" type="button" onClick={onClick} disabled={disabled}
+      sx={{ ...modalBtnSx, flex: grow ? 1 : 'none', bgcolor: color, color: '#fff', border: `1.5px solid ${color}`, boxShadow: `0 2px 6px ${alpha(color, 0.32)}`,
+        '&:hover:not(:disabled)': { bgcolor: dark, borderColor: dark, boxShadow: `0 3px 10px ${alpha(color, 0.38)}` } }}>
+      {icon}{children}
     </Box>
   );
 };
 
+/** Outlined Cancel / Close. */
+const ModalGhostBtn = ({ children, onClick, disabled, color = T.accent, icon = null }) => (
+  <Box component="button" type="button" onClick={onClick} disabled={disabled}
+    sx={{ ...modalBtnSx, bgcolor: '#fff', color, border: `1.5px solid ${alpha(color, 0.55)}`, boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+      '&:hover:not(:disabled)': { bgcolor: alpha(color, 0.06), borderColor: color } }}>
+    {icon}{children}
+  </Box>
+);
+
+const ModalFooter = ({ children }) => (
+  <Box sx={{ px: 3, py: 1.75, bgcolor: '#fff', borderTop: `1px solid ${T.divider}`, display: 'flex', gap: 1.5, flexShrink: 0 }}>{children}</Box>
+);
+
+/** White card with a numbered header — one card per job (read-only details vs. the inputs). */
+const StepCard = ({ step, title, right = null, children, sx = {} }) => (
+  <Box sx={{ bgcolor: '#fff', border: `1px solid ${LR.cardLine}`, borderRadius: '12px', overflow: 'hidden', minWidth: 0, display: 'flex', flexDirection: 'column', ...sx }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1.25, borderBottom: `1px solid ${T.divider}` }}>
+      <Box sx={{ width: 22, height: 22, borderRadius: '50%', bgcolor: T.accent, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.66rem', fontWeight: 800, flexShrink: 0 }}>
+        {step}
+      </Box>
+      <Typography sx={{ fontSize: '0.86rem', fontWeight: 800, color: LR.title, flex: 1, minWidth: 0 }}>{title}</Typography>
+      {right}
+    </Box>
+    <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</Box>
+  </Box>
+);
+
+/** Small pill (e.g. "HR approved on confirm", "Default"). */
+const MiniChip = ({ children, color = LR.good }) => (
+  <Typography component="span" sx={{ fontSize: '0.62rem', fontWeight: 700, color, bgcolor: alpha(color, 0.1), borderRadius: 5, px: 0.9, py: 0.15, whiteSpace: 'nowrap' }}>
+    {children}
+  </Typography>
+);
+
+/** Small caps label above a group inside a StepCard. */
+const SectionTitle = ({ children, right = null }) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.75 }}>
+    <Typography sx={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: T.muted }}>{children}</Typography>
+    {right}
+  </Box>
+);
+
+/** Label → value row in the read-only details list. */
+const InfoCell = ({ label, children, wide = false }) => (
+  <Box sx={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: '118px minmax(0, 1fr)', gap: 1, alignItems: 'center', py: 0.7, borderBottom: `1px dashed ${T.divider}`, '&:last-of-type': { borderBottom: 'none' } }}>
+    <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>{label}</Typography>
+    <Typography component="div" sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, display: 'flex', alignItems: 'center', minWidth: 0, flexWrap: wide ? 'wrap' : 'nowrap' }}>{children}</Typography>
+  </Box>
+);
+const CodeTag = ({ code, color = T.accent }) => (
+  <Typography component="span" sx={{ display: 'inline-block', fontSize: '0.66rem', fontWeight: 800, color, bgcolor: alpha(color, 0.1), borderRadius: 1, px: 0.7, py: 0.05, mr: 0.75, verticalAlign: 'middle', lineHeight: 1.5, flexShrink: 0 }}>
+    {code}
+  </Typography>
+);
+/** Balance card (used for the balances this request can be charged to). */
+const BalanceHero = ({ balance, missing = false }) => {
+  const color = balanceTone(balance.code);
+  const days = Number(balance.totalDays);
+  return (
+    <Box sx={{ bgcolor: LR.panelBg, borderRadius: '10px', borderLeft: `3px solid ${missing ? '#c9c9c9' : color}`, px: 1.5, py: 1.1, minWidth: 0 }}>
+      <Typography sx={{ fontSize: '0.7rem', color: T.muted, fontWeight: 600 }} noWrap>
+        {balance.description} ({balance.code})
+      </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.6 }}>
+        <Typography sx={{ fontSize: '1.4rem', fontWeight: 800, color: missing ? T.faint : color, letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums' }}>
+          {(Number.isFinite(days) ? days : 0).toFixed(3)}
+        </Typography>
+        <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>days</Typography>
+      </Box>
+      {missing && <Typography sx={{ fontSize: '0.66rem', color: T.faint }}>No balance assigned</Typography>}
+    </Box>
+  );
+};
+
+const smallBtnSx = { textTransform: 'none', fontSize: '0.72rem', fontWeight: 700, minWidth: 0, px: 1.25, py: 0.3, lineHeight: 1.5, borderRadius: '8px', color: T.accent, bgcolor: '#fff', border: `1px solid ${alpha(T.accent, 0.45)}`, boxShadow: '0 1px 2px rgba(0,0,0,0.08)', '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent }, '&.Mui-disabled': { color: '#a6a6a6', borderColor: '#e0e0e0', bgcolor: '#f1f1f1', boxShadow: 'none' } };
+
 // ─── HR Deduction Panel ────────────────────────────────────────────────────────
 // Automatic by default: charge-to, hours per day and the total come from the server
 // suggestion (employee's official time + CSC charge rules). "Override" unlocks the fields.
-const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCodes = null }) => {
+const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCodes = null, canSwitch = false }) => {
   const isBulk = modal.mode === 'bulk';
   const hoursPerDay = parseFloat(modal.hoursInput) || 0;
   const duration = Array.isArray(modal.pendingRequest?.leave_date)
@@ -768,11 +861,14 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
   const afterDays       = parseFloat((currentDays - totalDays).toFixed(3));
   const isInsufficient  = totalHours > (selectedBalance?.totalHours || 0) + 1e-9;
 
+  const suggestedChargeCode = String(modal.suggestion?.recommended_charge_to || '').toUpperCase();
   const suggestedRate  = parseFloat(modal.suggestion?.recommended_rate_decimal);
   const suggestedHours = parseFloat(modal.suggestion?.recommended_hours);
   const rateChanged    = Number.isFinite(suggestedRate)  && Number.isFinite(parseFloat(modal.rateDecimal))  && Math.abs(suggestedRate  - parseFloat(modal.rateDecimal))  > 0.0001;
   const hoursChanged   = Number.isFinite(suggestedHours) && Number.isFinite(parseFloat(modal.hoursInput)) && Math.abs(suggestedHours - parseFloat(modal.hoursInput)) > 0.0001;
+  const chargeChanged  = Boolean(modal.chargeSwitchOpen) && Boolean(suggestedChargeCode) && String(modal.chargeTo || '').toUpperCase() !== suggestedChargeCode;
   const isOverride = rateChanged || hoursChanged;
+  const needsReason = isOverride || chargeChanged;
   const overrideOpen = Boolean(modal.overrideOpen) || isOverride;
 
   const suggestedCharge = String(modal.suggestion?.recommended_charge_to || '').toUpperCase();
@@ -795,30 +891,63 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
   const autoChip = (
     <Typography component="span" sx={{ fontSize: '0.64rem', fontWeight: 700, color: '#1F7A6A', bgcolor: alpha('#1F7A6A', 0.1), borderRadius: 5, px: 0.9, py: 0.15 }}>Auto</Typography>
   );
+  const fixedChip = (
+    <Typography component="span" sx={{ fontSize: '0.64rem', fontWeight: 700, color: T.muted, bgcolor: alpha(T.muted, 0.1), borderRadius: 5, px: 0.9, py: 0.15 }}>Fixed</Typography>
+  );
   const overrideChip = (
     <Typography component="span" sx={{ fontSize: '0.64rem', fontWeight: 700, color: LR.warnInk, bgcolor: LR.warnBg, borderRadius: 5, px: 0.9, py: 0.15 }}>Override</Typography>
   );
+
+  const reasonField = needsReason ? (
+    <Box>
+      <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.text, mb: 0.5 }}>
+        Override reason <Box component="span" sx={{ color: '#c62828' }}>*</Box>
+        <Box component="span" sx={{ fontWeight: 400, color: T.muted, ml: 0.5 }}>
+          {chargeChanged ? '(required — charged to a different balance than the default)' : '(required — values differ from the computed ones)'}
+        </Box>
+      </Typography>
+      <TextField fullWidth size="small" multiline minRows={2}
+        value={modal.overrideReason} disabled={disabled}
+        onChange={(e) => setModal((p) => ({ ...p, overrideReason: e.target.value }))}
+        placeholder={chargeChanged ? 'State why this balance is being charged.' : 'State why the computed hours are being changed.'}
+        sx={fieldSx}
+      />
+    </Box>
+  ) : null;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       {/* Charge to */}
       <Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.6 }}>
-          <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text }}>Charge to</Typography>
-          {!isBulk && balances.length > 0 && (chargeIsAuto ? autoChip : overrideChip)}
+          <Typography sx={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: T.muted }}>Charge to</Typography>
+          {!isBulk && balances.length > 0 && (chargeIsAuto ? (modal.chargeSwitchOpen || balances.length > 1 ? autoChip : fixedChip) : overrideChip)}
+          {!isBulk && canSwitch && (
+            <Button size="small" disabled={disabled}
+              onClick={() => setModal((p) => ({
+                ...p,
+                chargeSwitchOpen: !p.chargeSwitchOpen,
+                // closing the switch goes back to the suggested charge
+                chargeTo: p.chargeSwitchOpen ? (p.suggestion?.recommended_charge_to || p.chargeTo) : p.chargeTo,
+              }))}
+              startIcon={<SwapHorizIcon sx={{ fontSize: '16px !important' }} />}
+              sx={{ ...smallBtnSx, ml: 'auto', py: 0.45, px: 1.5, fontSize: '0.74rem', bgcolor: modal.chargeSwitchOpen ? '#fff' : T.accentFaint, borderColor: alpha(T.accent, 0.55), '& .MuiButton-startIcon': { mr: 0.5, ml: 0 } }}>
+              {modal.chargeSwitchOpen ? 'Use default balance' : 'Change balance'}
+            </Button>
+          )}
         </Box>
         {isBulk ? (
-          <Box sx={{ bgcolor: LR.sub, borderRadius: 2, px: 1.5, py: 1.1 }}>
+          <Box sx={{ bgcolor: LR.sub, borderRadius: '10px', px: 1.5, py: 1.1 }}>
             <Typography sx={{ fontSize: '0.8rem', color: T.text }}>Each request is charged to its own leave type (SL may use VL when SL runs out).</Typography>
           </Box>
         ) : balances.length === 0 ? (
-          <Box sx={{ bgcolor: LR.warnBg, borderRadius: 2, px: 1.5, py: 1.1 }}>
+          <Box sx={{ bgcolor: LR.warnBg, borderRadius: '10px', px: 1.5, py: 1.1 }}>
             <Typography sx={{ fontSize: '0.8rem', color: LR.warnInk }}>
               No {allowedChargeCodes?.length ? allowedChargeCodes.join(' / ') : chargeCode} balance to charge. Deny the request, or assign credits first.
             </Typography>
           </Box>
         ) : balances.length === 1 ? (
-          <Box sx={{ display: 'flex', alignItems: 'center', bgcolor: LR.sub, borderRadius: 2, px: 1.5, py: 1.05 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', bgcolor: LR.sub, borderRadius: '10px', px: 1.5, py: 1.05 }}>
             <CodeTag code={selectedBalance.code} color={balanceTone(selectedBalance.code)} />
             <Typography sx={{ fontSize: '0.86rem', color: T.text, fontWeight: 600 }}>{selectedBalance.description}</Typography>
             <Typography sx={{ fontSize: '0.78rem', color: T.muted, ml: 'auto' }}>{currentDays.toFixed(3)}d available</Typography>
@@ -829,7 +958,7 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
               value={selectedBalance?.code || ''}
               disabled={disabled}
               onChange={(e) => setModal((p) => ({ ...p, chargeTo: e.target.value }))}
-              sx={{ ...selectSx, borderRadius: 2 }}
+              sx={{ ...selectSx, borderRadius: '8px' }}
               renderValue={(v) => {
                 const b = balances.find((x) => x.code === v);
                 if (!b) return <Typography sx={{ fontSize: '0.875rem', color: T.faint }}>Select balance…</Typography>;
@@ -869,22 +998,26 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
       <Box>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.6 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text }}>Deduction per day</Typography>
+            <Typography sx={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: T.muted }}>Hours deducted per day</Typography>
             {isOverride ? overrideChip : autoChip}
           </Box>
           {overrideOpen ? (
-            <Button size="small" disabled={disabled} onClick={resetToSuggestion} sx={{ textTransform: 'none', fontSize: '0.74rem', fontWeight: 600, color: T.accent, minWidth: 0, px: 1 }}>
-              Use computed values
+            <Button size="small" disabled={disabled} onClick={resetToSuggestion}
+              startIcon={<RefreshIcon sx={{ fontSize: '15px !important' }} />}
+              sx={{ ...smallBtnSx, py: 0.45, px: 1.5, fontSize: '0.74rem', '& .MuiButton-startIcon': { mr: 0.5, ml: 0 } }}>
+              Use computed deduction
             </Button>
           ) : (
-            <Button size="small" disabled={disabled} onClick={() => setModal((p) => ({ ...p, overrideOpen: true }))} sx={{ textTransform: 'none', fontSize: '0.74rem', fontWeight: 600, color: T.accent, minWidth: 0, px: 1 }}>
-              Override
+            <Button size="small" disabled={disabled} onClick={() => setModal((p) => ({ ...p, overrideOpen: true }))}
+              startIcon={<EditIcon sx={{ fontSize: '15px !important' }} />}
+              sx={{ ...smallBtnSx, py: 0.45, px: 1.5, fontSize: '0.74rem', bgcolor: T.accentFaint, borderColor: alpha(T.accent, 0.55), '& .MuiButton-startIcon': { mr: 0.5, ml: 0 } }}>
+              Edit deduction
             </Button>
           )}
         </Box>
 
         {!overrideOpen ? (
-          <Box sx={{ bgcolor: LR.sub, borderRadius: 2, px: 1.6, py: 1.2, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+          <Box sx={{ bgcolor: LR.sub, borderRadius: '10px', px: 1.5, py: 1.1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
             <Box>
               <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>Hours per day</Typography>
               <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: T.text }}>{hoursPerDay.toFixed(2)} h</Typography>
@@ -946,26 +1079,15 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
                 />
               </Box>
             </Box>
-            {isOverride && (
-              <Box>
-                <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.text, mb: 0.5 }}>
-                  Override reason <Box component="span" sx={{ color: '#c62828' }}>*</Box>
-                  <Box component="span" sx={{ fontWeight: 400, color: T.muted, ml: 0.5 }}>(required — values differ from the computed ones)</Box>
-                </Typography>
-                <TextField fullWidth size="small" multiline minRows={2}
-                  value={modal.overrideReason} disabled={disabled}
-                  onChange={(e) => setModal((p) => ({ ...p, overrideReason: e.target.value }))}
-                  placeholder="State why the computed hours are being changed."
-                  sx={fieldSx}
-                />
-              </Box>
-            )}
+            {reasonField}
           </Box>
         )}
       </Box>
 
+      {!overrideOpen && reasonField}
+
       {!isBulk && isInsufficient && (
-        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, px: 1.5, py: 1.2, borderRadius: 2, bgcolor: LR.warnBg }}>
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, px: 1.5, py: 1.1, borderRadius: '10px', bgcolor: LR.warnBg }}>
           <WarningIcon sx={{ fontSize: 16, color: LR.warnInk, flexShrink: 0, mt: 0.1 }} />
           <Typography sx={{ fontSize: '0.78rem', color: LR.warnInk, lineHeight: 1.55 }}>
             Insufficient {chargeCode} balance. Needs <strong>{totalDays.toFixed(3)}d</strong> but only <strong>{currentDays.toFixed(3)}d</strong> available.
@@ -977,7 +1099,7 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
       {!isBulk && (
         <Box>
           <SectionTitle>Balance after deduction</SectionTitle>
-          <Box sx={{ border: `1px solid ${LR.line}`, borderRadius: 2.5, overflow: 'hidden' }}>
+          <Box sx={{ border: `1px solid ${LR.cardLine}`, borderRadius: '10px', overflow: 'hidden' }}>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.75, py: 1.1 }}>
               <Typography sx={{ fontSize: '0.82rem', color: T.text }}>Current balance <Box component="span" sx={{ color: T.muted }}>({chargeCode})</Box></Typography>
               <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: T.text, fontVariantNumeric: 'tabular-nums' }}>{currentDays.toFixed(3)}d</Typography>
@@ -990,7 +1112,7 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
               <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: LR.bad, fontVariantNumeric: 'tabular-nums' }}>−{totalDays.toFixed(3)}d</Typography>
             </Box>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 1.75, py: 1.2, borderTop: `1px solid ${LR.line}`, bgcolor: isInsufficient ? LR.warnBg : alpha('#1F7A6A', 0.07) }}>
-              <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: T.text }}>Balance after approval</Typography>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: T.text }}>Balance after approval</Typography>
               <Typography sx={{ fontSize: '0.9rem', fontWeight: 700, color: isInsufficient ? LR.bad : '#1F7A6A', fontVariantNumeric: 'tabular-nums' }}>{afterDays.toFixed(3)}d</Typography>
             </Box>
           </Box>
@@ -1185,7 +1307,10 @@ const ViewModal = ({
   // CSC MC 41 s.1998: a request is charged to its own leave type; SL may fall back to VL
   // (Sec. 56). The server sends the allowed codes (30-hour faculty may also use SC).
   const allowedCharge = Array.isArray(hrApproveModal.allowedChargeCodes) ? hrApproveModal.allowedChargeCodes.map((c) => String(c).toUpperCase()) : null;
-  const hrBalancesForPanel = allowedCharge ? allBalances.filter((b) => allowedCharge.includes(String(b.code).toUpperCase())) : allBalances;
+  const allowedBalances    = allowedCharge ? allBalances.filter((b) => allowedCharge.includes(String(b.code).toUpperCase())) : allBalances;
+  // "Switch" lets HR charge any balance the employee has, not only the CSC default(s).
+  const canSwitchCharge     = allBalances.length > allowedBalances.length;
+  const hrBalancesForPanel  = hrApproveModal.chargeSwitchOpen && canSwitchCharge ? allBalances : allowedBalances;
   const pickedChargeTo     = hrApproveModal.chargeTo || hrApproveModal.suggestion?.recommended_charge_to || '';
   const defaultChargeTo    = hrBalancesForPanel.some((b) => b.code === pickedChargeTo) ? pickedChargeTo : hrBalancesForPanel[0]?.code || pickedChargeTo;
   const hrModalWithCharge  = { ...hrApproveModal, chargeTo: defaultChargeTo };
@@ -1221,233 +1346,232 @@ const ViewModal = ({
 
   const scrollSx = { '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: LR.line, borderRadius: 2 } };
 
+  const confirmDays = (hoursForConfirm / 8);
+  const confirmCharge = selectedForConfirm || hrBalancesForPanel[0] || null;
+  const confirmLeaveDate = leaveDates.length ? formatDate(leaveDates[0]) : 'This date';
+
   return (
     <Modal open={open} onClose={onClose} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
       <Fade in={open}>
-        <Box sx={{ outline: 'none', width: '100%', maxWidth: 960, maxHeight: '92vh', borderRadius: 4, overflow: 'hidden', boxShadow: '0 24px 60px -20px rgba(20,32,43,.35)', bgcolor: T.surface, display: 'flex', flexDirection: 'column' }}>
-          {/* Header */}
-          <Box sx={{ px: 3.25, py: 2.5, display: 'flex', alignItems: 'center', gap: 1.75, borderBottom: `1px solid ${LR.line}`, flexShrink: 0 }}>
-            <Box sx={{ width: 42, height: 42, borderRadius: 2.5, bgcolor: T.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <EventNote sx={{ fontSize: 20, color: '#fff' }} />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontWeight: 700, fontSize: '1.1rem', color: T.text, lineHeight: 1.25 }}>Leave Request Details</Typography>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.25, flexWrap: 'wrap' }}>
-                <Typography sx={{ fontSize: '0.84rem', color: T.muted }}>#{request.employeeNumber} • {empName}</Typography>
+        <Box sx={{ ...modalPaperSx, maxWidth: 960, maxHeight: '92vh' }}>
+          <ModalHeader
+            icon={EventNote}
+            title={isHrApprovalFlow ? `HR Approval · ${leaveType?.leave_description || request.leave_code}` : 'Leave Request Details'}
+            subtitle={(
+              <>
+                <span>#{request.employeeNumber} • {empName}</span>
                 <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4, px: 1, py: 0.1, borderRadius: 5, bgcolor: alpha(currentOpt.color, 0.12) }}>
                   <CurrentIcon sx={{ fontSize: 11, color: currentOpt.color }} />
-                  <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: currentOpt.color }}>{currentOpt.short}</Typography>
+                  <Typography sx={{ fontSize: '0.7rem', fontWeight: 700, color: currentOpt.color }}>{currentOpt.short}</Typography>
                 </Box>
-              </Box>
-            </Box>
-            <IconButton onClick={onClose} size="small" sx={{ ml: 'auto', color: T.muted }}>
-              <Close sx={{ fontSize: 19 }} />
-            </IconButton>
-          </Box>
+              </>
+            )}
+            onClose={onClose}
+          />
 
-          {/* Two-column body */}
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, flexGrow: 1, overflow: 'auto', minHeight: 0 }}>
-            {/* LEFT: balances + request info + status */}
-            <Box sx={{ px: 3.25, py: 2.75, overflowY: { md: 'auto' }, display: 'flex', flexDirection: 'column', gap: 2.5, borderRight: { md: `1px solid ${LR.line}` }, ...scrollSx }}>
-              {isHrApprovedLocked ? (
-                <Box>
-                  <SectionTitle>Status</SectionTitle>
-                  <Box sx={{ p: 1.75, borderRadius: 2, bgcolor: alpha('#2E7D32', 0.07), display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
-                    <LockIcon sx={{ fontSize: 17, color: '#2E7D32', mt: 0.15 }} />
-                    <Box>
-                      <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: '#2E7D32' }}>{lockedMessages['2']?.title}</Typography>
-                      <Typography sx={{ fontSize: '0.78rem', color: T.muted, lineHeight: 1.55 }}>{lockedMessages['2']?.body}</Typography>
+          {/* Two-card body */}
+          <Box sx={{ flexGrow: 1, overflow: 'auto', minHeight: 0, p: 2, bgcolor: LR.panelBg, ...scrollSx }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5, alignItems: 'stretch' }}>
+              {/* ① LEFT: request details, balances, status */}
+              <StepCard step={1} title="Request details" right={isHrApprovalFlow ? <MiniChip>HR approved on confirm</MiniChip> : null}>
+                {isHrApprovedLocked ? (
+                  <Box>
+                    <SectionTitle>Status</SectionTitle>
+                    <Box sx={{ p: 1.75, borderRadius: '10px', bgcolor: alpha('#2E7D32', 0.07), display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
+                      <LockIcon sx={{ fontSize: 17, color: '#2E7D32', mt: 0.15 }} />
+                      <Box>
+                        <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: '#2E7D32' }}>{lockedMessages['2']?.title}</Typography>
+                        <Typography sx={{ fontSize: '0.76rem', color: T.muted, lineHeight: 1.55 }}>{lockedMessages['2']?.body}</Typography>
+                      </Box>
                     </Box>
                   </Box>
-                </Box>
-              ) : (
-                <Box>
-                  <SectionTitle>Leave balances</SectionTitle>
-                  {balancesLoading ? (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
-                      <CircularProgress size={14} sx={{ color: T.accent }} />
-                      <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>Loading balances…</Typography>
-                    </Box>
-                  ) : (
-                    <>
-                      <Box sx={{ display: 'grid', gridTemplateColumns: heroBalances.length === 1 ? '1fr 1fr' : 'repeat(2, 1fr)', gap: 1.25 }}>
-                        {heroBalances.map(({ balance, missing }) => (
-                          <BalanceHero key={balance.code} balance={balance} missing={missing} />
-                        ))}
+                ) : (
+                  <Box>
+                    <SectionTitle>Leave balances</SectionTitle>
+                    {balancesLoading ? (
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
+                        <CircularProgress size={14} sx={{ color: T.accent }} />
+                        <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>Loading balances…</Typography>
                       </Box>
-                      {otherBalances.length > 0 && (
-                        <>
-                          <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 1.4, mb: 0.6 }}>Other balances</Typography>
-                          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 0.65 }}>
-                            {otherBalances.map((b) => (
-                              <LeaveBalanceCard key={b.code} balance={b} isActive={false} />
-                            ))}
-                          </Box>
-                        </>
-                      )}
-                    </>
-                  )}
-                  <Typography sx={{ fontSize: '0.76rem', color: T.muted, mt: 1 }}>
-                    Balances shown are current remaining. Deduction applied on HR approval.
-                  </Typography>
-                </Box>
-              )}
-
-              <Box>
-                <SectionTitle>Request info</SectionTitle>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
-                  {!isHrApprovedLocked && (
-                    <InfoCell label="Employee" wide>#{request.employeeNumber} · {empName}</InfoCell>
-                  )}
-                  <InfoCell label="Leave type" wide={isHrApprovedLocked}>
-                    <CodeTag code={request.leave_code} />{leaveType?.leave_description || request.leave_code}
-                  </InfoCell>
-                  {!isHrApprovedLocked && <InfoCell label="Duration">{leaveDates.length} day(s)</InfoCell>}
-                  <InfoCell label={leaveDates.length === 1 ? 'Leave date' : 'Leave dates'} wide>
-                    {leaveDates.length === 1 ? (
-                      formatDate(leaveDates[0])
                     ) : (
-                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6, mt: 0.25 }}>
-                        {leaveDates.map((d) => (
-                          <Box key={d} sx={{ px: 0.9, py: 0.2, borderRadius: 1, bgcolor: alpha(T.accent, 0.08) }}>
-                            <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.accent }}>{formatDate(d)}</Typography>
-                          </Box>
+                      <>
+                        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1 }}>
+                          {heroBalances.map(({ balance, missing }) => (
+                            <BalanceHero key={balance.code} balance={balance} missing={missing} />
+                          ))}
+                        </Box>
+                        {otherBalances.length > 0 && (
+                          <>
+                            <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 1.4, mb: 0.6 }}>Other balances</Typography>
+                            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 0.65 }}>
+                              {otherBalances.map((b) => (
+                                <LeaveBalanceCard key={b.code} balance={b} isActive={false} />
+                              ))}
+                            </Box>
+                          </>
+                        )}
+                      </>
+                    )}
+                    <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 1 }}>
+                      Balances shown are current remaining. Deduction applied on HR approval.
+                    </Typography>
+                  </Box>
+                )}
+
+                <Box>
+                  <SectionTitle>Request info</SectionTitle>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr' }}>
+                    {!isHrApprovedLocked && (
+                      <InfoCell label="Employee">#{request.employeeNumber} · {empName}</InfoCell>
+                    )}
+                    <InfoCell label="Leave type">
+                      <CodeTag code={request.leave_code} />{leaveType?.leave_description || request.leave_code}
+                    </InfoCell>
+                    {!isHrApprovedLocked && <InfoCell label="Duration">{leaveDates.length} day{leaveDates.length !== 1 ? 's' : ''}</InfoCell>}
+                    <InfoCell label={leaveDates.length === 1 ? 'Leave date' : 'Leave dates'} wide>
+                      {leaveDates.length === 1 ? (
+                        formatDate(leaveDates[0])
+                      ) : (
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6 }}>
+                          {leaveDates.map((d) => (
+                            <Box key={d} sx={{ px: 0.9, py: 0.2, borderRadius: 1, bgcolor: alpha(T.accent, 0.08) }}>
+                              <Typography sx={{ fontSize: '0.72rem', fontWeight: 600, color: T.accent }}>{formatDate(d)}</Typography>
+                            </Box>
+                          ))}
+                        </Box>
+                      )}
+                    </InfoCell>
+                    <InfoCell label="Employment type">{hrApproveModal.employmentTypeName || '—'}</InfoCell>
+                    {!isHrApprovedLocked && <InfoCell label="Filed on">{filedLabel}</InfoCell>}
+                  </Box>
+                </Box>
+
+                {isLocked && !isHrApprovedLocked ? (
+                  <Box>
+                    <SectionTitle>Status</SectionTitle>
+                    <Box sx={{ p: 1.75, borderRadius: '10px', bgcolor: alpha(lockedMessages[String(request.status)]?.color || '#757575', 0.07), display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
+                      <LockIcon sx={{ fontSize: 17, color: lockedMessages[String(request.status)]?.color || '#757575', mt: 0.15 }} />
+                      <Box>
+                        <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: lockedMessages[String(request.status)]?.color || '#757575' }}>
+                          {lockedMessages[String(request.status)]?.title}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.76rem', color: T.muted, lineHeight: 1.55 }}>
+                          {lockedMessages[String(request.status)]?.body}
+                        </Typography>
+                      </Box>
+                    </Box>
+                  </Box>
+                ) : !isLocked ? (
+                  <Box>
+                    <SectionTitle>Status</SectionTitle>
+                    <Box sx={{ px: 1.5, py: 1.1, borderRadius: '10px', bgcolor: LR.panelBg, mb: 1.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+                      <Typography sx={{ fontSize: '0.76rem', color: T.muted }}>Current status</Typography>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                        <CurrentIcon sx={{ fontSize: 16, color: currentOpt.color, flexShrink: 0 }} />
+                        <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: currentOpt.color, textAlign: 'right' }}>{currentOpt.label}</Typography>
+                      </Box>
+                    </Box>
+                    <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.text, mb: 0.6 }}>Update status</Typography>
+                    <FormControl fullWidth size="small">
+                      <Select value={localStatus} onChange={(e) => setLocalStatus(e.target.value)} sx={{ ...selectSx, borderRadius: '8px' }}
+                        MenuProps={{ PaperProps: { sx: { borderRadius: '12px', mt: 0.5, boxShadow: '0 12px 32px -8px rgba(40,10,10,0.25), 0 2px 6px rgba(0,0,0,0.06)' } } }}
+                        renderValue={(v) => {
+                          const opt = allStatusOptions.find((o) => o.value === v);
+                          const Icon = opt?.icon;
+                          return (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              {Icon && <Icon sx={{ fontSize: 15, color: opt.color }} />}
+                              <Typography sx={{ fontWeight: 600, color: opt?.color, fontSize: '0.85rem' }}>{opt?.label}</Typography>
+                            </Box>
+                          );
+                        }}>
+                        {statusOptions.map((o) => (
+                          <MenuItem key={o.value} value={o.value} sx={{ py: 1, mx: 0.5, borderRadius: '8px', '&.Mui-selected': { bgcolor: T.accentFaint } }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: o.color }} />
+                              <Typography sx={{ fontSize: '0.85rem' }}>{o.label}</Typography>
+                            </Box>
+                          </MenuItem>
                         ))}
+                      </Select>
+                    </FormControl>
+                  </Box>
+                ) : null}
+              </StepCard>
+
+              {/* ② RIGHT: applied deduction, approval panel, or empty state */}
+              <StepCard step={2} title={isHrApprovedLocked ? 'HR deduction applied' : 'Deduction'}>
+                {isHrApprovedLocked ? (
+                  <>
+                    {hasDeductionRecord ? (
+                      <HrDeductionAppliedCard request={request} leaveTypes={leaveTypes} chargeTypeDesc={chargeTypeDesc} />
+                    ) : (
+                      <Box sx={{ p: 2, borderRadius: '10px', border: `1px dashed ${LR.line}`, bgcolor: LR.panelBg }}>
+                        <Typography sx={{ fontSize: '0.78rem', color: T.muted, lineHeight: 1.55 }}>HR approved with no deduction record stored on this request.</Typography>
                       </Box>
                     )}
-                  </InfoCell>
-                  {!isHrApprovedLocked && <InfoCell label="Filed on">{filedLabel}</InfoCell>}
-                  <InfoCell label="Employment type" wide={isHrApprovedLocked}>{hrApproveModal.employmentTypeName || '—'}</InfoCell>
-                </Box>
-              </Box>
-
-              {isLocked && !isHrApprovedLocked ? (
-                <Box>
-                  <SectionTitle>Status</SectionTitle>
-                  <Box sx={{ p: 1.75, borderRadius: 2, bgcolor: alpha(lockedMessages[String(request.status)]?.color || '#757575', 0.07), display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
-                    <LockIcon sx={{ fontSize: 17, color: lockedMessages[String(request.status)]?.color || '#757575', mt: 0.15 }} />
-                    <Box>
-                      <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: lockedMessages[String(request.status)]?.color || '#757575' }}>
-                        {lockedMessages[String(request.status)]?.title}
-                      </Typography>
-                      <Typography sx={{ fontSize: '0.78rem', color: T.muted, lineHeight: 1.55 }}>
-                        {lockedMessages[String(request.status)]?.body}
-                      </Typography>
-                    </Box>
-                  </Box>
-                </Box>
-              ) : !isLocked ? (
-                <Box>
-                  <SectionTitle>Status</SectionTitle>
-                  <Box sx={{ px: 1.75, py: 1.3, borderRadius: 2, bgcolor: LR.infoBg, mb: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-                    <Typography sx={{ fontSize: '0.8rem', color: T.muted }}>Current status</Typography>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-                      <CurrentIcon sx={{ fontSize: 16, color: currentOpt.color, flexShrink: 0 }} />
-                      <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: LR.infoInk, textAlign: 'right' }}>{currentOpt.label}</Typography>
-                    </Box>
-                  </Box>
-                  <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text, mb: 0.6 }}>Update status</Typography>
-                  <FormControl fullWidth size="small">
-                    <Select value={localStatus} onChange={(e) => setLocalStatus(e.target.value)} sx={{ ...selectSx, borderRadius: 2 }}
-                      renderValue={(v) => {
-                        const opt = allStatusOptions.find((o) => o.value === v);
-                        const Icon = opt?.icon;
-                        return (
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            {Icon && <Icon sx={{ fontSize: 15, color: opt.color }} />}
-                            <Typography sx={{ fontWeight: 600, color: opt?.color, fontSize: '0.875rem' }}>{opt?.label}</Typography>
-                          </Box>
-                        );
-                      }}>
-                      {statusOptions.map((o) => (
-                        <MenuItem key={o.value} value={o.value} sx={{ py: 1.1 }}>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: o.color }} />
-                            <Typography sx={{ fontSize: '0.875rem' }}>{o.label}</Typography>
-                          </Box>
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                </Box>
-              ) : null}
-            </Box>
-
-            {/* RIGHT: applied deduction, approval panel, or empty state */}
-            <Box sx={{ px: 3.25, py: 2.75, overflowY: { md: 'auto' }, display: 'flex', flexDirection: 'column', gap: 2, bgcolor: isHrApprovedLocked ? '#fafafa' : 'transparent', ...scrollSx }}>
-              {isHrApprovedLocked ? (
-                <>
-                  <SectionTitle>HR deduction applied</SectionTitle>
-                  {hasDeductionRecord ? (
-                    <HrDeductionAppliedCard request={request} leaveTypes={leaveTypes} chargeTypeDesc={chargeTypeDesc} />
-                  ) : (
-                    <Box sx={{ p: 2, borderRadius: 2, border: `1px dashed ${LR.line}`, bgcolor: '#fff' }}>
-                      <Typography sx={{ fontSize: '0.8rem', color: T.muted, lineHeight: 1.55 }}>HR approved with no deduction record stored on this request.</Typography>
-                    </Box>
-                  )}
-                  <Typography sx={{ fontSize: '0.78rem', color: T.faint, textAlign: 'center', mt: 'auto', py: 2 }}>
-                    No further actions available. This record is locked.
-                  </Typography>
-                </>
-              ) : isHrApprovalFlow ? (
-                <>
-                  <Box>
-                    <SectionTitle>Set deduction</SectionTitle>
-                    <Box sx={{ px: 1.75, py: 1.4, borderRadius: 2, bgcolor: alpha('#1F7A6A', 0.08) }}>
-                      <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: '#14493D', mb: 0.25 }}>HR Approval — deduction computed automatically</Typography>
-                      <Typography sx={{ fontSize: '0.78rem', color: '#14493D', lineHeight: 1.5 }}>
-                        Charge, hours per day and the total come from the employee's official time and the CSC charge rules. Use Override only when they need to change.
-                      </Typography>
-                    </Box>
-                  </Box>
-                  {hrApproveModal.loadingContext ? (
+                    <Typography sx={{ fontSize: '0.74rem', color: T.faint, textAlign: 'center', mt: 'auto' }}>
+                      No further actions available. This record is locked.
+                    </Typography>
+                  </>
+                ) : isHrApprovalFlow ? (
+                  hrApproveModal.loadingContext ? (
                     <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexGrow: 1, py: 6 }}>
                       <CircularProgress size={28} sx={{ color: T.accent }} />
                     </Box>
                   ) : (
-                    <HrDeductionPanel modal={hrModalWithCharge} setModal={setHrApproveModal} disabled={hrApproveModal.loading} balances={hrBalancesForPanel} allowedChargeCodes={allowedCharge} />
-                  )}
-                </>
-              ) : (
-                <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexGrow: 1, textAlign: 'center', gap: 1.5, px: 3, py: 4 }}>
-                  <Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: LR.sub, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <LockIcon sx={{ fontSize: 24, color: T.faint }} />
+                    <HrDeductionPanel modal={hrModalWithCharge} setModal={setHrApproveModal} disabled={hrApproveModal.loading} balances={hrBalancesForPanel} allowedChargeCodes={allowedCharge} canSwitch={canSwitchCharge} />
+                  )
+                ) : (
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexGrow: 1, textAlign: 'center', gap: 1.5, px: 3, py: 4 }}>
+                    <Box sx={{ width: 56, height: 56, borderRadius: '16px', bgcolor: LR.tile, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <LockIcon sx={{ fontSize: 24, color: T.accentMid }} />
+                    </Box>
+                    <Box>
+                      <Typography sx={{ fontSize: '0.88rem', fontWeight: 800, color: LR.title, mb: 0.5 }}>No deduction required</Typography>
+                      <Typography sx={{ fontSize: '0.78rem', color: T.muted, lineHeight: 1.6 }}>
+                        Set the status to{' '}
+                        <Box component="span" sx={{ fontWeight: 700, color: '#2E7D32' }}>HR Approved</Box>
+                        {' '}on the left to set the leave deduction.
+                      </Typography>
+                    </Box>
                   </Box>
-                  <Box>
-                    <Typography sx={{ fontSize: '0.9rem', fontWeight: 700, color: T.muted, mb: 0.5 }}>No deduction required</Typography>
-                    <Typography sx={{ fontSize: '0.8rem', color: T.faint, lineHeight: 1.6 }}>
-                      Set the status to{' '}
-                      <Box component="span" sx={{ fontWeight: 700, color: '#2E7D32' }}>HR Approved</Box>
-                      {' '}on the left to set the leave deduction.
-                    </Typography>
-                  </Box>
-                </Box>
-              )}
+                )}
+              </StepCard>
             </Box>
+
+            {/* Final check — right above the confirm button */}
+            {isHrApprovalFlow && !hrApproveModal.loadingContext && (
+              <Box sx={{ mt: 1.5, px: 2, py: 1.25, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, borderLeft: `3px solid ${T.accent}`, display: 'flex', gap: 1.25, alignItems: 'flex-start' }}>
+                <InfoOutlinedIcon sx={{ fontSize: 17, color: T.accent, mt: 0.2, flexShrink: 0 }} />
+                <Typography sx={{ fontSize: '0.78rem', color: T.text, lineHeight: 1.6 }}>
+                  Are you sure? <strong>{confirmDays.toFixed(3)} d</strong> will be deducted from{' '}
+                  <strong>{confirmCharge ? `${confirmCharge.description} (${confirmCharge.code})` : (leaveType?.leave_description || request.leave_code)}</strong>
+                  {' '}and <strong>{confirmLeaveDate}</strong> will be approved by HR. Only this request is affected.
+                </Typography>
+              </Box>
+            )}
           </Box>
 
           {/* Footer */}
-          <Box sx={{ px: 3.25, py: 2, borderTop: `1px solid ${LR.line}`, display: 'flex', justifyContent: 'flex-end', gap: 1.25, flexShrink: 0 }}>
-            <Button onClick={onClose} variant="outlined"
-              sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.85rem', borderRadius: 2.5, px: 2.5, color: T.text, borderColor: LR.line, '&:hover': { borderColor: T.accent, bgcolor: T.accentFaint } }}>
-              Close
-            </Button>
+          <ModalFooter>
+            <ModalGhostBtn onClick={onClose}>{isLocked ? 'Close' : 'Cancel'}</ModalGhostBtn>
             {!isLocked && (
-              <Button
+              <ModalPrimaryBtn
                 onClick={() => (isHrApprovalFlow ? onConfirmHrApprove() : onStatusUpdate(request, localStatus))}
                 disabled={!statusChanged || statusUpdating || confirmBlocked || (isHrApprovalFlow && (hrApproveModal.loadingContext || hrApproveModal.loading))}
-                variant="contained"
-                disableElevation
-                startIcon={
+                icon={
                   statusUpdating || (isHrApprovalFlow && hrApproveModal.loading)
-                    ? <CircularProgress size={13} sx={{ color: '#fff' }} />
-                    : isHrApprovalFlow ? <DoneAllIcon sx={{ fontSize: '15px !important' }} /> : <SaveIcon sx={{ fontSize: '15px !important' }} />
+                    ? <CircularProgress size={14} sx={{ color: 'inherit' }} />
+                    : isHrApprovalFlow ? <CheckCircle sx={{ fontSize: 15 }} /> : <SaveIcon sx={{ fontSize: 15 }} />
                 }
-                sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.85rem', borderRadius: 2.5, px: 2.5, bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: '#ddd', color: '#999' } }}>
-                {statusUpdating || (isHrApprovalFlow && hrApproveModal.loading) ? 'Saving…' : isHrApprovalFlow ? 'Confirm HR approval' : 'Save Status'}
-              </Button>
+              >
+                {statusUpdating || (isHrApprovalFlow && hrApproveModal.loading)
+                  ? 'Saving…'
+                  : isHrApprovalFlow ? `Confirm & deduct ${confirmDays.toFixed(3)} d` : 'Save Status'}
+              </ModalPrimaryBtn>
             )}
-          </Box>
+          </ModalFooter>
         </Box>
       </Fade>
     </Modal>
@@ -1623,6 +1747,225 @@ const TransactionLogsSurface = ({
   );
 };
 
+// ─── Shared list chrome: pager + filter pills ──────────────────────────────────
+const PageButtons = ({ page, totalPages, onChange }) => {
+  const win = 5;
+  const end = Math.min(totalPages, Math.max(1, page - Math.floor(win / 2)) + win - 1);
+  const start = Math.max(1, end - win + 1);
+  const nums = [];
+  for (let n = start; n <= end; n += 1) nums.push(n);
+  const navSx = { width: 28, height: 28, borderRadius: '8px', color: T.muted, '&:hover': { bgcolor: T.accentFaint }, '&.Mui-disabled': { color: '#c9c9c9' } };
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+      <IconButton size="small" disabled={page <= 1} onClick={() => onChange(page - 1)} sx={navSx}><NavigateBefore sx={{ fontSize: 18 }} /></IconButton>
+      {nums.map((n) => (
+        <Box key={n} component="button" type="button" onClick={() => onChange(n)}
+          sx={{ minWidth: 28, height: 28, px: 0.5, borderRadius: '8px', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.76rem', fontWeight: 700,
+            border: `1px solid ${n === page ? T.accent : 'transparent'}`, bgcolor: n === page ? T.accent : 'transparent', color: n === page ? '#fff' : T.text,
+            '&:hover': { bgcolor: n === page ? T.accentDark : T.accentFaint } }}>
+          {n}
+        </Box>
+      ))}
+      <IconButton size="small" disabled={page >= totalPages} onClick={() => onChange(page + 1)} sx={navSx}><NavigateNext sx={{ fontSize: 18 }} /></IconButton>
+    </Box>
+  );
+};
+
+const PagerFooter = ({ from, to, total, noun, rowsPerPage, rowOptions, onRowsPerPage, page, totalPages, onPage, note = '' }) => (
+  <Box sx={{ px: 2.5, py: 1.25, borderTop: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap', flexShrink: 0 }}>
+    <Typography sx={{ fontSize: '0.74rem', color: T.muted }}>
+      Showing <Box component="span" sx={{ fontWeight: 700, color: T.accentMid }}>{from}–{to}</Box> of <Box component="span" sx={{ fontWeight: 700, color: T.accentMid }}>{total}</Box> {noun}{note}
+    </Typography>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography sx={{ fontSize: '0.74rem', color: T.muted }}>Rows per page</Typography>
+        <Box component="select" value={rowsPerPage} onChange={(e) => onRowsPerPage(Number(e.target.value))}
+          sx={{ height: 28, px: 0.75, borderRadius: '8px', border: `1px solid ${T.accentBorder}`, bgcolor: '#fff', fontSize: '0.78rem', fontWeight: 700, fontFamily: 'inherit', color: T.text, cursor: 'pointer', outline: 'none' }}>
+          {rowOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+        </Box>
+      </Box>
+      <PageButtons page={page} totalPages={totalPages} onChange={onPage} />
+    </Box>
+  </Box>
+);
+
+const FilterPill = ({ active, onClick, children, count = null }) => (
+  <Box component="button" type="button" onClick={onClick}
+    sx={{ height: 32, px: 1.75, borderRadius: 999, cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.76rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 0.75, whiteSpace: 'nowrap',
+      bgcolor: active ? T.accent : '#fbf3f3', color: active ? '#fff' : T.text, border: `1px solid ${active ? T.accent : T.accentBorder}`, transition: 'all 0.15s',
+      '&:hover': { bgcolor: active ? T.accentDark : T.accentHover } }}>
+    {children}
+    {count !== null && <Box component="span" sx={{ fontSize: '0.7rem', fontWeight: 600, color: active ? 'rgba(255,255,255,0.8)' : T.faint }}>{count}</Box>}
+  </Box>
+);
+
+const FieldLabel = ({ children }) => (
+  <Typography sx={{ fontSize: '0.64rem', color: T.muted, mb: 0.25, ml: 0.25, lineHeight: 1.2 }}>{children}</Typography>
+);
+
+// ─── Transaction History tab (timeline) ────────────────────────────────────────
+const TransactionHistoryTab = ({
+  logs, totalCount, counts, loading, error,
+  employeeNames, leaveTypes,
+  page, setPage, perPage, setPerPage,
+  searchTerm, setSearchTerm, actionFilter, setActionFilter,
+  leaveFilter, setLeaveFilter, dateFilter, setDateFilter,
+  kindMap, getTxKind, renderTxSentence,
+  headerSlot, emptyTitle, emptyText,
+}) => {
+  const total = logs.length;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const paginated = logs.slice((page - 1) * perPage, page * perPage);
+  const leaveOptions = ['all', ...new Set(leaveTypes.map((lt) => normalizeLeaveCategory(lt)))];
+
+  // Group the visible page by calendar day (newest first, as the log arrives)
+  const groups = [];
+  paginated.forEach((log) => {
+    const d = txLogDate(log);
+    const key = d ? toYmd(d) : 'unknown';
+    let g = groups[groups.length - 1];
+    if (!g || g.key !== key) { g = { key, date: d, items: [] }; groups.push(g); }
+    g.items.push(log);
+  });
+  const dayHeading = (d) => {
+    if (!d) return { lead: 'UNDATED', rest: '' };
+    const now = new Date();
+    const diff = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    const lead = diff === 0 ? 'TODAY' : diff === 1 ? 'YESTERDAY' : d.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
+    return { lead, rest: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) };
+  };
+  const clearAll = () => { setSearchTerm(''); setActionFilter('all'); setLeaveFilter('all'); setDateFilter(''); };
+
+  return (
+    <SectionCard sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <Box sx={{ px: 2.5, py: 2, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.divider}`, display: 'flex', flexDirection: 'column', gap: 1.5, flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          <Box sx={{ width: 30, height: 30, borderRadius: '8px', bgcolor: LR.tile, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <FormatListBulletedIcon sx={{ fontSize: 16, color: T.accent }} />
+          </Box>
+          <Typography sx={{ fontSize: '0.95rem', fontWeight: 700, color: LR.title }}>Transaction history</Typography>
+        </Box>
+        <Typography sx={{ fontSize: '0.74rem', color: T.muted, mt: -0.5 }}>
+          Every change to a leave request, newest first. Approved and denied requests are locked after the last step.
+        </Typography>
+
+        {headerSlot}
+
+        <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, flexWrap: 'wrap' }}>
+          {TX_GROUPS.filter((g) => g.value === 'all' || g.value !== 'other' || counts[g.value] > 0).map((g) => (
+            <FilterPill key={g.value} active={actionFilter === g.value} onClick={() => setActionFilter(g.value)} count={counts[g.value] ?? 0}>{g.label}</FilterPill>
+          ))}
+          <Box sx={{ flex: 1 }} />
+          <FormControl size="small" sx={{ minWidth: 130 }}>
+            <Select value={leaveFilter} onChange={(e) => setLeaveFilter(e.target.value)} displayEmpty sx={{ ...selectSx, fontSize: '0.78rem', fontWeight: 600 }}>
+              {leaveOptions.map((c) => <MenuItem key={c} value={c}>{c === 'all' ? 'All types' : c}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <Box>
+            <FieldLabel>Transaction date</FieldLabel>
+            <FieldInput type="date" size="small" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} sx={{ minWidth: 150, '& input': { fontSize: '0.78rem' } }} />
+          </Box>
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <FieldInput size="small" fullWidth placeholder="Search by name, employee ID or reference no.…" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 15, color: T.muted }} /></InputAdornment> }} />
+          <Button onClick={clearAll} startIcon={<FilterAltIcon sx={{ fontSize: '14px !important' }} />}
+            sx={{ height: 40, px: 2, borderRadius: '10px', textTransform: 'none', fontSize: '0.78rem', fontWeight: 700, color: T.text, bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, flexShrink: 0, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}>
+            Clear
+          </Button>
+        </Box>
+      </Box>
+
+      <Box sx={{ px: 2.5, py: 2, overflowY: 'auto', flexGrow: 1, minHeight: 0, '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+        {loading ? (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            {[...Array(4)].map((_, i) => (
+              <Box key={i} sx={{ p: 2, borderRadius: '12px', border: `1px solid ${T.accentBorder}`, animation: 'blink 1.6s ease-in-out infinite', animationDelay: `${i * 0.1}s` }}>
+                <Bone w={140} h={14} sx={{ mb: 1 }} /><Bone w="70%" h={11} />
+              </Box>
+            ))}
+          </Box>
+        ) : error ? (
+          <Alert severity="error" sx={{ borderRadius: 2 }}>{error}</Alert>
+        ) : total === 0 ? (
+          <Box sx={{ py: 8, textAlign: 'center' }}>
+            <Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
+              <HistoryToggleOff sx={{ fontSize: 26, color: alpha(T.accent, 0.35) }} />
+            </Box>
+            <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.text, mb: 0.5 }}>{totalCount === 0 ? (emptyTitle || 'No activity yet.') : 'No transactions match your filters'}</Typography>
+            <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>{totalCount === 0 ? (emptyText || 'Actions on leave requests will appear here.') : 'Try a different filter or search term.'}</Typography>
+          </Box>
+        ) : (
+          groups.map((g) => {
+            const { lead, rest } = dayHeading(g.date);
+            return (
+              <Box key={g.key} sx={{ mb: 1 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5 }}>
+                  <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.08em', color: T.accentMid }}>{lead}</Typography>
+                  {rest && <Typography sx={{ fontSize: '0.7rem', color: T.muted }}>{rest} · {g.items.length} {g.items.length === 1 ? 'entry' : 'entries'}</Typography>}
+                  <Box sx={{ flex: 1, height: '1px', bgcolor: T.divider }} />
+                </Box>
+                {g.items.map((log, idx) => {
+                  const kind = getTxKind(log);
+                  const { label, color, Icon } = kindMap[kind] || kindMap.activity;
+                  const d = txLogDate(log);
+                  const timeLabel = d ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
+                  const leaveType = getLogLeaveType(log, leaveTypes);
+                  const empNum = log.employee_id || log.employeeNumber;
+                  const empName = empNum ? employeeNames[empNum] : null;
+                  const actor = String(log.message || '').match(/^(.+?)\s+\([^)]+\)\s/)?.[1] || null;
+                  const actorInitials = actor ? actor.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() : '';
+                  const isLast = idx === g.items.length - 1;
+                  return (
+                    <Box key={`log-${log.id}`} sx={{ display: 'flex', gap: 1.5 }}>
+                      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 30, flexShrink: 0 }}>
+                        <Box sx={{ width: 30, height: 30, borderRadius: '50%', border: `1px solid ${alpha(color, 0.35)}`, bgcolor: alpha(color, 0.06), color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <Icon sx={{ fontSize: 15 }} />
+                        </Box>
+                        {!isLast && <Box sx={{ flex: 1, width: '1px', bgcolor: T.accentBorder, my: 0.5 }} />}
+                      </Box>
+                      <Box sx={{ flex: 1, minWidth: 0, mb: isLast ? 0 : 1.5, px: 2, py: 1.5, bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, borderRadius: '12px' }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                          <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: T.text }}>{label}</Typography>
+                          {timeLabel && <Typography sx={{ fontSize: '0.7rem', color: T.muted, flexShrink: 0 }}>{timeLabel}</Typography>}
+                        </Box>
+                        {(empNum || leaveType) && (
+                          <Typography sx={{ fontSize: '0.74rem', color: T.muted, mt: 0.25, mb: 0.75 }}>
+                            {empName && empName !== 'Unknown' && <Box component="span" sx={{ fontWeight: 700, color: T.text }}>{empName}</Box>}
+                            {empNum && <> · {empNum}</>}
+                            {leaveType && <> · {leaveType.leave_description || leaveType.leave_code}</>}
+                          </Typography>
+                        )}
+                        {renderTxSentence(log)}
+                        <Box sx={{ mt: 1, pt: 0.9, borderTop: `1px dashed ${T.divider}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                          {actor ? (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                              <Avatar sx={{ width: 18, height: 18, fontSize: '0.5rem', fontWeight: 800, bgcolor: T.accentFaint, color: T.accent }}>{actorInitials}</Avatar>
+                              <Typography noWrap sx={{ fontSize: '0.68rem', color: T.muted }}>by {actor}</Typography>
+                            </Box>
+                          ) : <Box />}
+                          <Typography sx={{ fontSize: '0.62rem', fontFamily: 'monospace', color: T.muted, bgcolor: 'rgba(0,0,0,0.05)', px: 0.75, py: 0.15, borderRadius: '4px', flexShrink: 0 }}>#{log.id}</Typography>
+                        </Box>
+                      </Box>
+                    </Box>
+                  );
+                })}
+              </Box>
+            );
+          })
+        )}
+      </Box>
+
+      {total > 0 && !loading && !error && (
+        <PagerFooter from={(page - 1) * perPage + 1} to={Math.min(page * perPage, total)} total={total} noun="transactions"
+          rowsPerPage={perPage} rowOptions={[5, 8, 16, 32]} onRowsPerPage={(n) => { setPerPage(n); setPage(1); }}
+          page={page} totalPages={totalPages} onPage={setPage} />
+      )}
+    </SectionCard>
+  );
+};
+
 const buildDisplayName = (e) => {
   const last = (e?.lastName || '').trim();
   const first = (e?.firstName || '').trim();
@@ -1755,7 +2098,23 @@ const EmployeeProfileCard = ({ employee, deptMap = {}, empCatMap = {}, sexMap = 
 };
 
 // ─── Main component ────────────────────────────────────────────────────────────
-const LeaveRequest = () => {
+/** Add-request form: the left column on the page, a centred modal inside the DTR panel. */
+const AddFormShell = ({ embedded, open, onClose, children }) => (embedded ? (
+  <Modal open={open} onClose={onClose} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
+    <Box sx={{ width: '100%', maxWidth: 560, outline: 'none' }}>{children}</Box>
+  </Modal>
+) : (
+  <Grid item xs={12} lg={4}>{children}</Grid>
+));
+
+/**
+ * @param {{ embedded?: boolean, auditSource?: string|null, initialContext?: object|null,
+ *   onClose?: () => void, onChanged?: () => void }} props
+ * embedded: rendered inside the DTR hub drawer (records list + approval only, no page chrome).
+ * auditSource: the page approvals were made from; stored on the transaction log and audit trail.
+ * onChanged: called after a status change / deduction so the host can refresh.
+ */
+const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = null, onClose, onChanged } = {}) => {
   const { hasAccess, loading: accessLoading } = usePageAccess('leave-request');
   const { socket, connected } = useSocket();
   const refreshRef = useRef(null);
@@ -1768,10 +2127,24 @@ const LeaveRequest = () => {
   const [deptMap,          setDeptMap]          = useState({});
   const [empCatMap,        setEmpCatMap]        = useState({});
   const [sexMap,           setSexMap]           = useState({});
-  const [newRequest,       setNewRequest]       = useState({ employeeNumber: '', leave_code: '', leave_date: '', status: '0' });
+  const [newRequest,       setNewRequest]       = useState({ employeeNumber: String(initialContext?.employeeNumber || ''), leave_code: '', leave_date: '', status: '0' });
   const [viewRequest,      setViewRequest]      = useState(null);
   const [statusUpdating,   setStatusUpdating]   = useState(false);
   const [searchTerm,       setSearchTerm]       = useState('');
+  // Embedded in the DTR: records are scoped to that employee and DTR period; HR can widen either.
+  const ctxEmployee   = String(initialContext?.employeeNumber || '').trim();
+  const ctxStart      = String(initialContext?.startDate || '').slice(0, 10);
+  const ctxEnd        = String(initialContext?.endDate || '').slice(0, 10);
+  const [periodOnly,   setPeriodOnly]   = useState(true);
+  const [employeeOnly, setEmployeeOnly] = useState(true);
+  const [addOpen,      setAddOpen]      = useState(false);
+  const periodScoped   = embedded && Boolean(ctxStart && ctxEnd) && periodOnly;
+  const employeeScoped = embedded && Boolean(ctxEmployee) && employeeOnly;
+  const periodLabel = useMemo(() => {
+    if (!ctxStart) return '';
+    const d = new Date(`${ctxStart}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }, [ctxStart]);
   const deferredSearch                          = useDeferredValue(searchTerm);
   const [loading,          setLoading]          = useState(false);
   const [pageLoading,      setPageLoading]      = useState(true);
@@ -1803,14 +2176,12 @@ const LeaveRequest = () => {
 
   // "Transaction History" tab: every logged change for ONE employee (including deletions)
   const [rightTab,    setRightTab]    = useState('records'); // 'records' | 'history'
-  const [histEmp,     setHistEmp]     = useState('');
-  const [histLogs,    setHistLogs]    = useState([]);
-  const [histLoading, setHistLoading] = useState(false);
-  const [histError,   setHistError]   = useState('');
   const [histPage,    setHistPage]    = useState(1);
   const [histSearch,  setHistSearch]  = useState('');
   const [histAction,  setHistAction]  = useState('all');
   const [histLeave,   setHistLeave]   = useState('all');
+  const [histDate,    setHistDate]    = useState('');
+  const [histPerPage, setHistPerPage] = useState(8);
 
   const [errorModal,   setErrorModal]   = useState({ open: false, title: '', message: '', iconColor: '#C62828', iconBg: '#FFEBEE', icon: ErrorOutlineIcon });
   const [confirmModal, setConfirmModal] = useState({ open: false, title: '', message: '', confirmLabel: 'Confirm', confirmColor: T.accent, confirmHoverColor: T.accentDark, icon: HelpOutlineIcon, iconColor: T.accent, iconBg: T.accentFaint, loading: false, onConfirm: () => {} });
@@ -1827,7 +2198,7 @@ const LeaveRequest = () => {
   const closeConfirm = () => setConfirmModal((p) => ({ ...p, open: false, loading: false }));
 
   const closeHrApproveModal = () => {
-    setHrApproveModal((p) => ({ ...p, open: false, loading: false, loadingContext: false, whDayType: '8hr', hours8: [], hours6: [], minutes: [], suggestion: null, overrideReason: '', chargeTo: '', pendingRequest: null, pendingBulkIds: [] }));
+    setHrApproveModal((p) => ({ ...p, open: false, loading: false, loadingContext: false, whDayType: '8hr', hours8: [], hours6: [], minutes: [], suggestion: null, overrideReason: '', chargeTo: '', chargeSwitchOpen: false, pendingRequest: null, pendingBulkIds: [] }));
   };
 
   const hrViewLoadSeq = useRef(0);
@@ -1866,13 +2237,13 @@ const LeaveRequest = () => {
     setHrApproveModal((p) => {
       if (p.open && p.mode === 'bulk') return p;
       hrViewLoadSeq.current += 1;
-      return { ...p, loadingContext: false, pendingRequest: null, suggestion: null, overrideReason: '', rateDecimal: '1', hoursInput: '8', chargeTo: '' };
+      return { ...p, loadingContext: false, pendingRequest: null, suggestion: null, overrideReason: '', rateDecimal: '1', hoursInput: '8', chargeTo: '', chargeSwitchOpen: false };
     });
   }, []);
 
   const loadHrDeductionForViewModal = useCallback(async (req) => {
     const n = ++hrViewLoadSeq.current;
-    setHrApproveModal((p) => ({ ...p, open: false, mode: 'single', loadingContext: true, pendingRequest: { ...req }, pendingBulkIds: [] }));
+    setHrApproveModal((p) => ({ ...p, open: false, mode: 'single', loadingContext: true, chargeSwitchOpen: false, pendingRequest: { ...req }, pendingBulkIds: [] }));
     try {
       const patch = await loadHrApproveModalData(req.employeeNumber, req.leave_code, req.leave_date);
       if (hrViewLoadSeq.current !== n) return;
@@ -2066,12 +2437,14 @@ const LeaveRequest = () => {
 
   const submitNewRequest = async (payload) => {
     await axios.post(`${API_BASE_URL}/leaveRoute/leave_request`, payload, getAuthHeaders());
-    setNewRequest({ employeeNumber: '', leave_code: '', leave_date: '', status: '0' });
+    setNewRequest({ employeeNumber: embedded ? ctxEmployee : '', leave_code: '', leave_date: '', status: '0' });
     setSelectedDates([]);
+    setAddOpen(false);
     setSuccessAction('adding');
     setSuccessOpen(true);
     setTimeout(() => setSuccessOpen(false), 2000);
     fetchAll();
+    onChanged?.();
   };
 
   const confirmNonWorkingOverride = async () => {
@@ -2128,10 +2501,13 @@ const LeaveRequest = () => {
         setConfirmModal((p) => ({ ...p, loading: true }));
         setStatusUpdating(true);
         try {
-          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/${req.id}`, { employeeNumber: req.employeeNumber, leave_code: req.leave_code, leave_date: req.leave_date, status: Number(newStatus) }, getAuthHeaders());
+          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/${req.id}`, {
+            employeeNumber: req.employeeNumber, leave_code: req.leave_code, leave_date: req.leave_date, status: Number(newStatus),
+            ...(auditSource ? { decision_context: { audit_source: auditSource } } : {}),
+          }, getAuthHeaders());
           setViewRequest(null);
           setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-          fetchAll();
+          fetchAll(); onChanged?.();
         } catch (e) { showError('Update Failed', e.response?.data?.error || 'Could not update status. Please try again.'); }
         finally { setStatusUpdating(false); closeConfirm(); }
       },
@@ -2150,17 +2526,22 @@ const LeaveRequest = () => {
     const isOverride =
       (Number.isFinite(suggestedRate)  && Number.isFinite(rateDec) && Math.abs(suggestedRate  - rateDec) > 0.0001) ||
       (Number.isFinite(suggestedHours) && Number.isFinite(hoursN)  && Math.abs(suggestedHours - hoursN)  > 0.0001);
-    if (isOverride && !String(hrApproveModal.overrideReason || '').trim()) {
+    const suggestedCharge = String(hrApproveModal.suggestion?.recommended_charge_to || '').toUpperCase();
+    const chargeOverride  = hrApproveModal.mode !== 'bulk' && Boolean(hrApproveModal.chargeSwitchOpen) &&
+      Boolean(suggestedCharge) && String(hrApproveModal.chargeTo || '').toUpperCase() !== suggestedCharge;
+    if ((isOverride || chargeOverride) && !String(hrApproveModal.overrideReason || '').trim()) {
       showError('Override reason required', 'Please provide an override reason when changing the suggested deduction.');
       return;
     }
     const isBulk = hrApproveModal.mode === 'bulk';
     const decisionContext = {
-      decision: isOverride ? 'overridden' : 'accepted',
+      decision: isOverride || chargeOverride ? 'overridden' : 'accepted',
+      charge_override: chargeOverride,
       override_reason: String(hrApproveModal.overrideReason || '').trim() || null,
       // Bulk rows can be different leave types: each row gets its own suggestion and charge on the server.
       system_recommendation: isBulk ? null : hrApproveModal.suggestion || null,
       charge_to: isBulk ? null : hrApproveModal.chargeTo || null,
+      ...(auditSource ? { audit_source: auditSource } : {}),
     };
     setHrApproveModal((p) => ({ ...p, loading: true }));
     try {
@@ -2172,7 +2553,7 @@ const LeaveRequest = () => {
           decision_context: decisionContext,
         }, getAuthHeaders());
         setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-        setSelectedRequests([]); setSelectMode(false); fetchAll(); closeHrApproveModal();
+        setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.(); closeHrApproveModal();
       } else {
         const base = hrApproveModal.pendingRequest;
         if (!base) { closeHrApproveModal(); return; }
@@ -2184,7 +2565,7 @@ const LeaveRequest = () => {
           decision_context: decisionContext,
         }, getAuthHeaders());
         setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-        fetchAll(); setViewRequest(null); closeHrApproveModal();
+        fetchAll(); onChanged?.(); setViewRequest(null); closeHrApproveModal();
       }
     } catch (e) {
       showError('HR Approval Failed', e.response?.data?.error || e.response?.data?.message || e.message);
@@ -2218,9 +2599,12 @@ const LeaveRequest = () => {
       onConfirm: async () => {
         setBulkLoading(true); setConfirmModal((p) => ({ ...p, loading: true }));
         try {
-          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/bulk-update`, { ids: selectedRequests, status: newStatus }, getAuthHeaders());
+          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/bulk-update`, {
+            ids: selectedRequests, status: newStatus,
+            ...(auditSource ? { decision_context: { audit_source: auditSource } } : {}),
+          }, getAuthHeaders());
           setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-          setSelectedRequests([]); setSelectMode(false); fetchAll();
+          setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.();
         } catch (e) { showError('Bulk Update Failed', 'Error updating requests: ' + (e.response?.data?.error || e.message)); }
         finally { setBulkLoading(false); closeConfirm(); }
       },
@@ -2262,35 +2646,28 @@ const LeaveRequest = () => {
   useEffect(() => { if (txModalOpen || txPanelOpen) fetchTxLogs(); }, [txModalOpen, txPanelOpen]); // eslint-disable-line
   useEffect(() => { setAuditPage(1); }, [txSearchTerm, txActionFilter, txLeaveFilter]);
 
-  // One employee's history: GET /leave_request/transactions/:employeeNumber (self or admin only)
-  const fetchHistory = async (emp) => {
-    if (!emp) { setHistLogs([]); setHistError(''); return; }
-    setHistLoading(true); setHistError('');
-    try {
-      const res = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request/transactions/${encodeURIComponent(emp)}`, getAuthHeaders());
-      const sorted = (Array.isArray(res.data) ? res.data : []).sort(
-        (a, b) => new Date(b.created_at || b.createdAt || b.timestamp) - new Date(a.created_at || a.createdAt || a.timestamp),
-      );
-      if (!employeeNames[emp]) {
-        const opt = employeeOptions.find((o) => String(o.employeeNumber) === String(emp));
-        const label = opt ? (opt._displayName || buildDisplayName(opt)) : '';
-        if (label) setEmployeeNames((prev) => ({ ...prev, [emp]: label }));
-      }
-      setHistLogs(sorted); setHistPage(1);
-    } catch (e) {
-      setHistError(e.response?.data?.error || 'Failed to load transaction history.'); setHistLogs([]);
-    } finally { setHistLoading(false); }
-  };
+  useEffect(() => { if (rightTab === 'history') fetchTxLogs(); }, [rightTab]); // eslint-disable-line
+  useEffect(() => { setHistPage(1); }, [histSearch, histAction, histLeave, histDate]);
 
-  useEffect(() => { if (rightTab === 'history') fetchHistory(histEmp); }, [rightTab, histEmp]); // eslint-disable-line
-  useEffect(() => { setHistPage(1); }, [histSearch, histAction, histLeave]);
+  // DTR panel: only this employee's requests that touch the DTR period (when those scopes are on)
+  const scopedRequests = useMemo(() => {
+    let data = Array.isArray(leaveRequests) ? leaveRequests : [];
+    if (employeeScoped) data = data.filter((r) => String(r.employeeNumber) === ctxEmployee);
+    if (periodScoped) {
+      data = data.filter((r) => {
+        const dates = Array.isArray(r.leave_date) ? r.leave_date : String(r.leave_date || '').split(',');
+        return dates.some((d) => { const ymd = String(d).trim().slice(0, 10); return ymd >= ctxStart && ymd <= ctxEnd; });
+      });
+    }
+    return data;
+  }, [leaveRequests, employeeScoped, periodScoped, ctxEmployee, ctxStart, ctxEnd]);
 
   const filtered = useMemo(() => {
     const now = new Date();
     const [ty, tm, td] = [now.getFullYear(), now.getMonth(), now.getDate()];
     const todayTime = new Date(ty, tm, td).getTime();
     const last7Time = new Date(ty, tm, td - 6).getTime();
-    let data = Array.isArray(leaveRequests) ? leaveRequests : [];
+    let data = scopedRequests;
     if (dateRangeFilter !== 'all') {
       data = data.filter((r) => {
         const raw = Array.isArray(r.leave_date) ? r.leave_date[0] : String(r.leave_date || '').split(',')[0].trim();
@@ -2304,12 +2681,10 @@ const LeaveRequest = () => {
       });
     }
     if (dateFiledFilter) {
+      // matches any of the request's leave date(s)
       data = data.filter((r) => {
-        const raw = r.created_at || r.createdAt || r.dateSubmitted;
-        if (!raw) return false;
-        const s = new Date(String(raw).replace(' ', 'T'));
-        const [fy, fm, fd] = dateFiledFilter.split('-').map(Number);
-        return s.getFullYear() === fy && s.getMonth() + 1 === fm && s.getDate() === fd;
+        const dates = Array.isArray(r.leave_date) ? r.leave_date : String(r.leave_date || '').split(',');
+        return dates.some((d) => String(d).trim() === dateFiledFilter);
       });
     }
     if (statusFilter    !== 'all') data = data.filter((r) => String(r.status)     === statusFilter);
@@ -2317,10 +2692,10 @@ const LeaveRequest = () => {
     const s = (deferredSearch || '').toLowerCase().trim();
     if (s) data = data.filter((r) => (employeeNames[r.employeeNumber] || '').toLowerCase().includes(s) || (r.employeeNumber || '').toLowerCase().includes(s));
     return sortEmployeesByLastName(data, (r) => employeeNames[r.employeeNumber] || r);
-  }, [leaveRequests, deferredSearch, employeeNames, statusFilter, leaveTypeFilter, dateRangeFilter, dateFiledFilter]);
+  }, [scopedRequests, deferredSearch, employeeNames, statusFilter, leaveTypeFilter, dateRangeFilter, dateFiledFilter]);
 
   const paged  = filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-  const requestList = Array.isArray(leaveRequests) ? leaveRequests : [];
+  const requestList = scopedRequests;
   const counts = {
     all: requestList.length,
     '0': requestList.filter((r) => String(r.status) === '0').length,
@@ -2330,7 +2705,6 @@ const LeaveRequest = () => {
   };
 
   const getType         = (c) => leaveTypes.find((t) => t.leave_code === c) || { leave_description: c };
-  const formatDate      = (d) => { if (!d) return 'N/A'; const s = Array.isArray(d) ? d[0] : d.split(',')[0]; const [y, m, day] = s.trim().split('-'); return new Date(y, m - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); };
   const formatDateRange = (d) => {
     if (!d) return 'N/A';
     const dates = (Array.isArray(d) ? d : d.split(',').map((s) => s.trim())).filter(Boolean);
@@ -2339,6 +2713,23 @@ const LeaveRequest = () => {
     if (dates.length === 1) return `on ${fmt(dates[0])}`;
     const sorted = [...dates].sort();
     return `${fmt(sorted[0])} – ${fmt(sorted[sorted.length - 1])}`;
+  };
+
+  // "Oct 9" / "Nov 3 – Nov 7" (table column); the year is shown by the date-filed column
+  const formatShortDates = (d) => {
+    const dates = (Array.isArray(d) ? d : String(d || '').split(',').map((s) => s.trim())).filter(Boolean).sort();
+    if (!dates.length) return 'N/A';
+    const fmt = (s) => { const [y, m, day] = s.split('-'); return new Date(y, m - 1, day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+    return dates.length === 1 ? fmt(dates[0]) : `${fmt(dates[0])} – ${fmt(dates[dates.length - 1])}`;
+  };
+  const formatFiled = (req) => {
+    const raw = req.created_at || req.createdAt || req.dateSubmitted;
+    if (!raw) return '—';
+    const dt = new Date(String(raw).replace(' ', 'T'));
+    return Number.isNaN(dt.getTime()) ? '—' : dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  const resetRecordFilters = () => {
+    setSearchTerm(''); setStatusFilter('all'); setLeaveTypeFilter('all'); setDateRangeFilter('all'); setDateFiledFilter(''); setPage(0);
   };
 
   const leaveDatesForNew = useMemo(() => {
@@ -2455,11 +2846,16 @@ const LeaveRequest = () => {
   };
 
   // Shared by the all-employees logs and the per-employee history tab
-  const applyTxFilters = (logs, searchTerm, actionFilter, leaveFilter) => {
+  const applyTxFilters = (logs, searchTerm, actionFilter, leaveFilter, dateFilter = '') => {
     const search = searchTerm.toLowerCase().trim();
     return logs.filter((log) => {
       const kind = getTxKind(log);
-      if (actionFilter !== 'all' && kind !== actionFilter) return false;
+      // actionFilter is either a single kind (audit panel) or a history group (filed, approved, …)
+      if (actionFilter !== 'all' && kind !== actionFilter && txGroupOf(kind) !== actionFilter) return false;
+      if (dateFilter) {
+        const d = txLogDate(log);
+        if (!d || toYmd(d) !== dateFilter) return false;
+      }
       const leaveCategory = getLogLeaveCategory(log, leaveTypes);
       if (leaveFilter !== 'all' && leaveCategory !== leaveFilter) return false;
       if (!search) return true;
@@ -2478,9 +2874,16 @@ const LeaveRequest = () => {
     [txLogs, txSearchTerm, txActionFilter, txLeaveFilter, leaveTypes, employeeNames], // eslint-disable-line
   );
   const filteredHistLogs = useMemo(
-    () => applyTxFilters(histLogs, histSearch, histAction, histLeave),
-    [histLogs, histSearch, histAction, histLeave, leaveTypes, employeeNames], // eslint-disable-line
+    () => applyTxFilters(txLogs, histSearch, histAction, histLeave, histDate),
+    [txLogs, histSearch, histAction, histLeave, histDate, leaveTypes, employeeNames], // eslint-disable-line
   );
+  // Chip counts follow every filter except the chip row itself
+  const histCounts = useMemo(() => {
+    const base = applyTxFilters(txLogs, histSearch, 'all', histLeave, histDate);
+    const c = { all: base.length, filed: 0, approved: 0, denied: 0, edited: 0, other: 0 };
+    base.forEach((log) => { c[txGroupOf(getTxKind(log))] += 1; });
+    return c;
+  }, [txLogs, histSearch, histLeave, histDate, leaveTypes, employeeNames]); // eslint-disable-line
 
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(Math.max(filteredTxLogs.length, 0) / AUDIT_PER_PAGE));
@@ -2488,9 +2891,9 @@ const LeaveRequest = () => {
   }, [auditPage, filteredTxLogs.length]);
 
   useEffect(() => {
-    const maxPage = Math.max(1, Math.ceil(Math.max(filteredHistLogs.length, 0) / AUDIT_PER_PAGE));
+    const maxPage = Math.max(1, Math.ceil(Math.max(filteredHistLogs.length, 0) / histPerPage));
     if (histPage > maxPage) setHistPage(maxPage);
-  }, [histPage, filteredHistLogs.length]);
+  }, [histPage, histPerPage, filteredHistLogs.length]);
 
   if (accessLoading) return <Wireframe />;
   if (!hasAccess)    return <AccessDenied />;
@@ -2500,7 +2903,11 @@ const LeaveRequest = () => {
 
   return (
     <Fade in timeout={400}>
-      <Box sx={{ py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 } }}>
+      <Box sx={{
+        ...(embedded
+          ? { py: 1.5, px: { xs: 1.5, sm: 2.5 }, width: '100%', height: '100%', minHeight: 0, overflowY: 'auto', boxSizing: 'border-box', bgcolor: '#f7f8fa' }
+          : { py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 } }),
+        fontFamily: LR.font, '& .MuiTypography-root, & .MuiButton-root, & .MuiInputBase-root, & .MuiTab-root, & .MuiMenuItem-root': { fontFamily: 'inherit' } }}>
         <LoadingOverlay open={loading} message="Processing leave request…" />
         <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
         <ErrorModal   open={errorModal.open}   onClose={closeError}   title={errorModal.title}   message={errorModal.message}   icon={errorModal.icon}     iconColor={errorModal.iconColor}     iconBg={errorModal.iconBg} />
@@ -2518,43 +2925,68 @@ const LeaveRequest = () => {
 
         {/* Page Header */}
         <SectionCard sx={{ mb: 2, overflow: 'hidden' }}>
-          <Box sx={{ px: 4, py: 3, background: 'linear-gradient(135deg, #fdf5f5 0%, #f0dede 100%)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', overflow: 'hidden' }}>
-            <Box sx={{ position: 'absolute', top: -50, right: -50, width: 200, height: 200, borderRadius: '50%', background: 'radial-gradient(circle, rgba(109,35,35,0.1) 0%, transparent 70%)' }} />
-            <Box sx={{ position: 'absolute', bottom: -30, left: '30%', width: 150, height: 150, borderRadius: '50%', background: 'radial-gradient(circle, rgba(109,35,35,0.07) 0%, transparent 70%)' }} />
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, position: 'relative', zIndex: 1 }}>
-              <ReorderIcon sx={{ fontSize: 32, color: T.accent }} />
+          <Box sx={{ px: 3.5, py: 2.5, background: 'linear-gradient(135deg, #fbeeee 0%, #f3e1e1 100%)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <ReorderIcon sx={{ fontSize: 26, color: T.accent }} />
               <Box>
-                <Typography sx={{ fontSize: '1.25rem', fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.3 }}>Leave Request Management</Typography>
-                <Typography sx={{ fontSize: '0.82rem', color: T.accentMid, fontWeight: 700, opacity: 0.9 }}>Administrative Panel • Submit and manage employee leave requests</Typography>
+                <Typography sx={{ fontSize: '1.3rem', fontWeight: 600, color: LR.title, lineHeight: 1.25 }}>Leave Request Management</Typography>
+                <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 400 }}>Administrative panel · Submit and manage employee leave requests</Typography>
               </Box>
             </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, position: 'relative', zIndex: 1 }}>
-              <Box sx={{ px: 2.5, py: 0.75, borderRadius: 6, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${alpha(T.accent, 0.2)}` }}>
-                <Typography sx={{ fontSize: '0.8rem', color: T.accent, fontWeight: 700 }}>{leaveRequests.length} {leaveRequests.length === 1 ? 'record' : 'records'}</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+              <Box sx={{ px: 2, py: 0.6, borderRadius: 999, bgcolor: '#e6cfcf', border: `1px solid ${alpha(T.accent, 0.2)}` }}>
+                <Typography sx={{ fontSize: '0.76rem', color: T.accentDark, fontWeight: 600 }}>{leaveRequests.length} {leaveRequests.length === 1 ? 'record' : 'records'}</Typography>
               </Box>
-              <AccentButton onClick={() => { setTxModalOpen(true); setAuditPage(1); }} variant="contained" startIcon={<HistoryToggleOff sx={{ fontSize: '15px !important' }} />}
-                sx={{ fontSize: '0.8rem', bgcolor: T.accent, color: '#fff', boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`, '&:hover': { bgcolor: T.accentDark } }}>
-                Transaction Logs
-              </AccentButton>
+              {embedded && onClose && (
+                <IconButton size="small" onClick={onClose} aria-label="Close leave requests" sx={{ color: T.accentDark }}>
+                  <Close sx={{ fontSize: 20 }} />
+                </IconButton>
+              )}
             </Box>
           </Box>
         </SectionCard>
 
+        {embedded && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
+            {periodLabel && (
+              <FilterPill active={periodOnly} onClick={() => setPeriodOnly((v) => !v)}>
+                {periodOnly ? `DTR month: ${periodLabel}` : 'All months'}
+              </FilterPill>
+            )}
+            {ctxEmployee && (
+              <FilterPill active={employeeOnly} onClick={() => setEmployeeOnly((v) => !v)}>
+                {employeeOnly ? `Employee #${ctxEmployee}` : 'All employees'}
+              </FilterPill>
+            )}
+            <Box sx={{ flex: 1 }} />
+            <AccentButton variant="contained" size="small" startIcon={<AddIcon sx={{ fontSize: '16px !important' }} />}
+              onClick={() => setAddOpen(true)}
+              sx={{ height: 34, bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>
+              File leave request
+            </AccentButton>
+          </Box>
+        )}
+
         <Grid container spacing={2}>
           {/* LEFT: Add New Request */}
-          <Grid item xs={12} lg={4}>
-            <SectionCard sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
-              <Box sx={{ px: 3.5, py: 1.25, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1.5, bgcolor: T.accentFaint }}>
-                <AddIcon sx={{ fontSize: 15, color: T.accent }} />
-                <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.accent }}>Add New Leave Request</Typography>
+          <AddFormShell embedded={embedded} open={addOpen} onClose={() => setAddOpen(false)}>
+            <SectionCard sx={{ height: embedded ? 'min(86dvh, 760px)' : 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
+              <Box sx={{ px: 2.5, py: 1.75, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1.25, bgcolor: '#f8eeee' }}>
+                <Box sx={{ width: 28, height: 28, borderRadius: '8px', bgcolor: LR.tile, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <AddIcon sx={{ fontSize: 16, color: T.accent }} />
+                </Box>
+                <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: LR.title }}>Add new leave request</Typography>
                 <Box sx={{ flex: 1 }} />
-                <Typography sx={{ fontSize: '0.72rem', color: T.faint }}><Box component="span" sx={{ color: '#c62828' }}>*</Box> required</Typography>
+                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}><Box component="span" sx={{ color: '#c62828' }}>*</Box> required</Typography>
+                {embedded && (
+                  <IconButton size="small" onClick={() => setAddOpen(false)} aria-label="Close form" sx={{ ml: 0.5 }}><Close sx={{ fontSize: 18 }} /></IconButton>
+                )}
               </Box>
-              <Box sx={{ px: 3.5, py: 3, flexGrow: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0, '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+              <Box sx={{ px: 2.5, py: 2.5, flexGrow: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0, '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                 <FormSectionLabel icon={PersonIcon}>Employee</FormSectionLabel>
                 <Box sx={{ mb: 2 }}>
-                  <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: T.accent, mb: 0.75 }}>
-                    Search Employee <Box component="span" sx={{ color: '#c62828' }}>*</Box>
+                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: LR.title, mb: 0.75 }}>
+                    Search employee <Box component="span" sx={{ color: '#c62828' }}>*</Box>
                   </Typography>
                   <Autocomplete
                     value={selectedEmployeeObj}
@@ -2600,8 +3032,8 @@ const LeaveRequest = () => {
                     />
                   </Box>
                 ) : (
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', border: `1.5px dashed ${T.accentBorder}`, borderRadius: 2, py: 1.5, mb: 2.5, bgcolor: alpha(T.accent, 0.02) }}>
-                    <Typography sx={{ fontSize: '0.75rem', color: T.faint, fontStyle: 'italic' }}>No employee selected yet</Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', border: `1.5px dashed ${T.accentBorder}`, borderRadius: '10px', py: 1.75, mb: 2.5, bgcolor: alpha(T.accent, 0.03) }}>
+                    <Typography sx={{ fontSize: '0.75rem', color: T.muted, fontStyle: 'italic' }}>No employee selected yet</Typography>
                   </Box>
                 )}
 
@@ -2609,8 +3041,8 @@ const LeaveRequest = () => {
                 <FormSectionLabel icon={WorkIcon}>Leave Details</FormSectionLabel>
 
                 <Box sx={{ mb: 2 }}>
-                  <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: T.accent, mb: 0.75 }}>
-                    Leave Type <Box component="span" sx={{ color: '#c62828' }}>*</Box>
+                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: LR.title, mb: 0.75 }}>
+                    Leave type <Box component="span" sx={{ color: '#c62828' }}>*</Box>
                   </Typography>
                   <FormControl fullWidth size="small">
                     <Select value={newRequest.leave_code} onChange={(e) => { setNewRequest({ ...newRequest, leave_code: e.target.value }); setSelectedDates([]); }} displayEmpty sx={selectSx}
@@ -2638,20 +3070,29 @@ const LeaveRequest = () => {
                 </Box>
 
                 <Box sx={{ mb: 2 }}>
-                  <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: T.accent, mb: 0.75 }}>
-                    Leave Date(s) <Box component="span" sx={{ color: '#c62828' }}>*</Box>
+                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: LR.title, mb: 0.75 }}>
+                    Leave date(s) <Box component="span" sx={{ color: '#c62828' }}>*</Box>
                   </Typography>
-                  <AccentButton variant="outlined" onClick={() => setDateModalOpen(true)} fullWidth startIcon={<CalendarMonth sx={{ fontSize: '15px !important' }} />}
-                    sx={{ height: 40, border: `1.5px solid ${T.accentBorder}`, color: selectedDates.length ? T.accent : T.muted, justifyContent: 'flex-start', px: 1.5, bgcolor: selectedDates.length ? T.accentFaint : '#fff', '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent, transform: 'none' } }}>
-                    <Typography sx={{ fontSize: '0.875rem' }}>{selectedDates.length > 0 ? `${selectedDates.length} date(s) selected` : 'Select leave dates…'}</Typography>
+                  <AccentButton variant="outlined" onClick={() => setDateModalOpen(true)} fullWidth startIcon={<CalendarMonth sx={{ fontSize: '16px !important' }} />}
+                    endIcon={<CalendarMonth sx={{ fontSize: '16px !important', color: T.muted }} />}
+                    sx={{ height: 40, border: `1px solid ${T.accentBorder}`, borderRadius: '10px', color: selectedDates.length ? T.text : T.muted, px: 1.5, bgcolor: '#fff', fontWeight: 400, justifyContent: 'flex-start', '& .MuiButton-endIcon': { ml: 'auto' }, '&:hover': { bgcolor: '#fff', borderColor: T.accent, transform: 'none' } }}>
+                    <Typography sx={{ fontSize: '0.875rem' }}>
+                      {selectedDates.length === 0 ? 'mm/dd/yyyy' : selectedDates.length === 1
+                        ? (() => { const [y, m, d] = String(selectedDates[0]).split('-'); return `${m}/${d}/${y}`; })()
+                        : `${selectedDates.length} dates selected`}
+                    </Typography>
                   </AccentButton>
-                                  <Typography sx={{ fontSize: '0.68rem', color: '#1565C0', mt: 0.5, fontStyle: 'italic' }}>* Past dates allowed</Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.75 }}>
+                    <InfoOutlinedIcon sx={{ fontSize: 12, color: '#1565C0' }} />
+                    <Typography sx={{ fontSize: '0.68rem', color: '#1565C0', fontStyle: 'italic' }}>Past dates allowed</Typography>
+                  </Box>
                   <LeaveDatePickerModal
                     open={dateModalOpen}
                     onClose={() => { setNewRequest({ ...newRequest, leave_date: selectedDates.join(',') }); setDateModalOpen(false); }}
                     selectedDates={selectedDates} setSelectedDates={setSelectedDates}
                     accentColor={T.accent} accentDark={T.accentDark} primaryColor="#fdf5f5" secondaryColor="#f0dede"
                     allowPastDates={true} adminOverride={isPrivilegedRole}
+                    initialMonth={embedded ? ctxStart || null : null}
                     employeeNumber={newRequest.employeeNumber || null} allowNonWorkingDays={isPrivilegedRole}
                     onUnscheduledChange={setUnscheduledDates} />
                   {unscheduledDates.length > 0 && (
@@ -2691,16 +3132,16 @@ const LeaveRequest = () => {
 
                 <Box sx={{ mt: 'auto' }}>
                   <AccentButton onClick={handleAdd} variant="contained" fullWidth startIcon={<AddIcon sx={{ fontSize: '16px !important' }} />} disabled={!canAdd}
-                    sx={{ height: 42, bgcolor: canAdd ? T.accent : '#d0d0d0', color: canAdd ? '#fff' : '#888', boxShadow: canAdd ? `0 2px 10px ${alpha(T.accent, 0.32)}` : 'none', '&:hover': { bgcolor: canAdd ? T.accentDark : '#d0d0d0' }, '&:disabled': { bgcolor: '#d0d0d0 !important', color: '#888 !important', boxShadow: 'none !important', transform: 'none !important' } }}>
-                    {loading ? 'Submitting…' : 'Add Leave Request'}
+                    sx={{ height: 42, borderRadius: '10px', bgcolor: canAdd ? T.accent : '#cfcfcf', color: canAdd ? '#fff' : '#7a7a7a', boxShadow: canAdd ? `0 2px 10px ${alpha(T.accent, 0.32)}` : 'none', '&:hover': { bgcolor: canAdd ? T.accentDark : '#cfcfcf' }, '&:disabled': { bgcolor: '#cfcfcf !important', color: '#7a7a7a !important', boxShadow: 'none !important', transform: 'none !important' } }}>
+                    {loading ? 'Submitting…' : 'Add leave request'}
                   </AccentButton>
                 </Box>
               </Box>
             </SectionCard>
-          </Grid>
+          </AddFormShell>
 
           {/* RIGHT: Records */}
-          <Grid item xs={12} lg={8}>
+          <Grid item xs={12} lg={embedded ? 12 : 8}>
             {txPanelOpen ? (
               <TransactionLogsSurface variant="panel"
                 logs={filteredTxLogs} totalCount={txLogs.length} filteredTotal={filteredTxLogs.length}
@@ -2716,154 +3157,128 @@ const LeaveRequest = () => {
                 onExpandPanel={() => {}}
               />
             ) : (
-              <Box sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <Box sx={{ height: embedded ? 'calc(100dvh - 250px)' : 'calc(100vh - 280px)', minHeight: embedded ? 420 : undefined, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <Tabs
                   value={rightTab}
-                  onChange={(_, v) => {
-                    setRightTab(v);
-                    // Open the history of the employee already chosen in the form
-                    if (v === 'history' && !histEmp && newRequest.employeeNumber) setHistEmp(newRequest.employeeNumber);
-                  }}
+                  onChange={(_, v) => setRightTab(v)}
                   sx={{
-                    minHeight: 38, flexShrink: 0,
-                    '& .MuiTabs-indicator': { bgcolor: T.accent, height: 3, borderRadius: '3px 3px 0 0' },
-                    '& .MuiTab-root': { minHeight: 38, py: 0.5, textTransform: 'none', fontWeight: 700, fontSize: '0.84rem', color: T.muted },
-                    '& .Mui-selected': { color: `${T.accent} !important` },
+                    minHeight: 38, flexShrink: 0, borderBottom: `1px solid ${T.divider}`,
+                    '& .MuiTabs-indicator': { bgcolor: T.accent, height: 2, borderRadius: '2px 2px 0 0' },
+                    '& .MuiTab-root': { minHeight: 38, py: 0.5, px: 2, textTransform: 'none', fontWeight: 600, fontSize: '0.8rem', color: T.muted },
+                    '& .Mui-selected': { color: `${T.text} !important` },
                   }}
                 >
-                  <Tab value="records" icon={<TableRowsIcon sx={{ fontSize: 16 }} />} iconPosition="start" label="Leave Requests" />
-                  <Tab value="history" icon={<HistoryToggleOff sx={{ fontSize: 16 }} />} iconPosition="start" label="Transaction History" />
+                  <Tab value="records" icon={<FormatListBulletedIcon sx={{ fontSize: 15 }} />} iconPosition="start" label="Leave requests" />
+                  <Tab value="history" icon={<AccessTime sx={{ fontSize: 15 }} />} iconPosition="start" label="Transaction history" />
                 </Tabs>
                 {rightTab === 'history' ? (
-                  <TransactionLogsSurface variant="tab"
-                    logs={filteredHistLogs} totalCount={histLogs.length} filteredTotal={filteredHistLogs.length}
-                    loading={histLoading} error={histError}
+                  <TransactionHistoryTab
+                    logs={filteredHistLogs} totalCount={txLogs.length} counts={histCounts}
+                    loading={txLoading} error={txError}
                     employeeNames={employeeNames} leaveTypes={leaveTypes}
-                    auditPage={histPage} setAuditPage={setHistPage}
+                    page={histPage} setPage={setHistPage} perPage={histPerPage} setPerPage={setHistPerPage}
                     searchTerm={histSearch} setSearchTerm={setHistSearch}
                     actionFilter={histAction} setActionFilter={setHistAction}
                     leaveFilter={histLeave} setLeaveFilter={setHistLeave}
+                    dateFilter={histDate} setDateFilter={setHistDate}
                     kindMap={kindMap} getTxKind={getTxKind} renderTxSentence={renderTxSentence}
-                    emptyTitle={histEmp ? 'No recorded changes for this employee.' : 'Select an employee'}
-                    emptyText={histEmp ? 'Requests, approvals, assignments, voids and deletions will appear here.' : 'Choose a person above to see every change made on their leave.'}
-                    headerSlot={(
-                      <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
-                        <Autocomplete
-                          value={employeeOptions.find((o) => String(o.employeeNumber) === String(histEmp)) || null}
-                          onChange={(e, v) => { setHistEmp(v?.employeeNumber || ''); setHistSearch(''); setHistAction('all'); setHistLeave('all'); }}
-                          options={employeeOptions} autoHighlight
-                          getOptionLabel={(o) => {
-                            if (!o) return '';
-                            const label = o._displayName || buildDisplayName(o);
-                            return o.employeeNumber ? `${label} (${o.employeeNumber})` : label;
-                          }}
-                          isOptionEqualToValue={(o, v) => o.employeeNumber === v.employeeNumber}
-                          filterOptions={(options, { inputValue }) => { const s = inputValue.toLowerCase().trim(); if (!s) return options.slice(0, 80); return options.filter((o) => (o._searchKey || '').includes(s)).slice(0, 80); }}
-                          renderOption={(props, option) => {
-                            const { key, ...rest } = props;
-                            return (
-                              <li key={key} {...rest}>
-                                <EmployeeProfileRow employee={option} deptMap={deptMap} empCatMap={empCatMap} sexMap={sexMap} />
-                              </li>
-                            );
-                          }}
-                          renderInput={(params) => (
-                            <FieldInput {...params} fullWidth size="small" placeholder="Search employee name or ID to view their history…"
-                              InputProps={{ ...params.InputProps, startAdornment: (<><InputAdornment position="start"><PersonIcon sx={{ fontSize: 15, color: T.muted }} /></InputAdornment>{params.InputProps.startAdornment}</>) }}
-                            />
-                          )}
-                          sx={{ flex: 1 }}
-                          noOptionsText="No employees found"
-                        />
-                        <Tooltip title="Reload this employee's history">
-                          <span>
-                            <IconButton size="small" onClick={() => fetchHistory(histEmp)} disabled={!histEmp || histLoading}
-                              sx={{ width: 34, height: 34, borderRadius: 1.5, border: `1px solid ${T.accentBorder}`, color: T.accent }}>
-                              <RefreshIcon sx={{ fontSize: 17 }} />
-                            </IconButton>
-                          </span>
-                        </Tooltip>
-                      </Box>
-                    )}
+                    emptyTitle="No transactions yet"
+                    emptyText="Requests, approvals, assignments, voids and deletions will appear here."
                   />
                 ) : (
               <SectionCard sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                 {/* Toolbar */}
-                <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint }}>
+                <Box sx={{ px: 2.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: '#f8eeee', flexShrink: 0 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                      <TableRowsIcon sx={{ fontSize: 17, color: T.accent }} />
-                      <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: T.text }}>Leave Request Records</Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                      <Box sx={{ width: 30, height: 30, borderRadius: '8px', bgcolor: LR.tile, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <FormatListBulletedIcon sx={{ fontSize: 16, color: T.accent }} />
+                      </Box>
+                      <Typography sx={{ fontSize: '0.95rem', fontWeight: 700, color: LR.title }}>Leave request records</Typography>
                     </Box>
                     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                       <Tooltip title={selectMode ? 'Exit Selection Mode' : 'Select Multiple'}>
-                        <AccentButton onClick={toggleSelectMode} size="small" variant={selectMode ? 'contained' : 'outlined'}
-                          startIcon={selectMode ? <CheckBoxIcon sx={{ fontSize: '13px !important' }} /> : <CheckBoxOutlineBlankIcon sx={{ fontSize: '13px !important' }} />}
-                          sx={{ fontSize: '0.72rem', px: 1.25, py: 0.35, height: 28, bgcolor: selectMode ? T.accent : 'transparent', color: selectMode ? '#fff' : T.accent, borderColor: T.accentBorder, '&:hover': { bgcolor: selectMode ? T.accentDark : T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
+                        <Button onClick={toggleSelectMode} size="small"
+                          startIcon={selectMode ? <CheckBoxIcon sx={{ fontSize: '15px !important' }} /> : <CheckBoxOutlineBlankIcon sx={{ fontSize: '15px !important' }} />}
+                          sx={{ textTransform: 'none', fontSize: '0.76rem', fontWeight: 700, px: 1.5, height: 34, borderRadius: '10px', bgcolor: selectMode ? T.accent : '#fff', color: selectMode ? '#fff' : T.text, border: `1px solid ${selectMode ? T.accent : T.accentBorder}`, '&:hover': { bgcolor: selectMode ? T.accentDark : T.accentFaint, borderColor: T.accent } }}>
                           {selectMode ? 'Cancel' : 'Select'}
-                        </AccentButton>
+                        </Button>
                       </Tooltip>
                       <ToggleButtonGroup value={viewMode} exclusive onChange={(_, v) => v && setViewMode(v)} size="small"
-                        sx={{ '& .MuiToggleButton-root': { px: 1, py: 0.35, border: `1px solid ${T.accentBorder}`, color: T.muted, '&.Mui-selected': { bgcolor: T.accentFaint, color: T.accent } } }}>
-                        <ToggleButton value="grid"><ViewModuleIcon sx={{ fontSize: 14 }} /></ToggleButton>
-                        <ToggleButton value="list"><ViewListIcon  sx={{ fontSize: 14 }} /></ToggleButton>
+                        sx={{ bgcolor: '#fff', borderRadius: '10px', '& .MuiToggleButton-root': { px: 1.1, height: 34, border: `1px solid ${T.accentBorder}`, color: T.muted, '&:first-of-type': { borderRadius: '10px 0 0 10px' }, '&:last-of-type': { borderRadius: '0 10px 10px 0' }, '&.Mui-selected': { bgcolor: T.accent, color: '#fff', borderColor: T.accent, '&:hover': { bgcolor: T.accentDark } } } }}>
+                        <ToggleButton value="grid"><GridViewIcon sx={{ fontSize: 16 }} /></ToggleButton>
+                        <ToggleButton value="list"><LinesIcon sx={{ fontSize: 16 }} /></ToggleButton>
                       </ToggleButtonGroup>
                     </Box>
                   </Box>
 
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
-                    <AccentButton onClick={() => { setTxPanelOpen(true); setTxModalOpen(false); setAuditPage(1); }} variant="outlined"
-                      startIcon={<OpenInFullIcon sx={{ fontSize: '14px !important' }} />}
-                      sx={{ fontSize: '0.74rem', px: 1.25, py: 0.35, height: 28, color: T.accent, borderColor: T.accentBorder, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
-                      Open audit module
-                    </AccentButton>
-                    <Typography sx={{ fontSize: '0.74rem', color: T.muted }}>Search and filter logs without leaving this page.</Typography>
-                  </Box>
-
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
-                    {[{ label: 'All', value: 'all' }, { label: 'Today', value: 'today' }, { label: 'Last 7d', value: 'last7' }, { label: 'This Month', value: 'monthly' }].map((range) => (
-                      <Box key={range.value} onClick={() => setDateRangeFilter(range.value)}
-                        sx={{ px: 1.5, py: 0.4, borderRadius: 1.5, cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600, bgcolor: dateRangeFilter === range.value ? T.accent : 'transparent', color: dateRangeFilter === range.value ? '#fff' : T.accent, border: `1px solid ${dateRangeFilter === range.value ? T.accent : T.accentBorder}`, '&:hover': { bgcolor: dateRangeFilter === range.value ? T.accentDark : T.accentHover }, transition: 'all 0.15s' }}>
-                        {range.label}
-                      </Box>
+                  <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
+                    {[{ label: 'All', value: 'all' }, { label: 'Today', value: 'today' }, { label: 'Last 7 days', value: 'last7' }, { label: 'This month', value: 'monthly' }].map((range) => (
+                      <FilterPill key={range.value} active={dateRangeFilter === range.value} onClick={() => setDateRangeFilter(range.value)}>{range.label}</FilterPill>
                     ))}
                     <Box sx={{ flex: 1 }} />
                     <FormControl size="small" sx={{ minWidth: 130 }}>
-                      <Select value={leaveTypeFilter} onChange={(e) => { setLeaveTypeFilter(e.target.value); setPage(0); }} displayEmpty sx={{ ...selectSx, fontSize: '0.78rem' }}>
-                        <MenuItem value="all">All Types</MenuItem>
+                      <Select value={leaveTypeFilter} onChange={(e) => { setLeaveTypeFilter(e.target.value); setPage(0); }} displayEmpty sx={{ ...selectSx, fontSize: '0.78rem', fontWeight: 600 }}>
+                        <MenuItem value="all">All types</MenuItem>
                         {leaveTypes.map((t) => <MenuItem key={t.leave_code} value={t.leave_code}>{t.leave_code} — {t.leave_description}</MenuItem>)}
                       </Select>
                     </FormControl>
-                    <FieldInput type="date" size="small" label="Date Filed" value={dateFiledFilter}
-                      onChange={(e) => { setDateFiledFilter(e.target.value); setPage(0); }}
-                      InputLabelProps={{ shrink: true }} inputProps={{ max: new Date().toISOString().split('T')[0] }}
-                      sx={{ minWidth: 150 }}
-                    />
+                    <Box>
+                      <FieldLabel>Leave date(s)</FieldLabel>
+                      <FieldInput type="date" size="small" value={dateFiledFilter}
+                        onChange={(e) => { setDateFiledFilter(e.target.value); setPage(0); }}
+                        sx={{ minWidth: 150, '& input': { fontSize: '0.78rem' } }}
+                      />
+                    </Box>
                   </Box>
 
                   <FieldInput size="small" placeholder="Search by name or employee ID…" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} fullWidth sx={{ mb: 1.5 }}
                     InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 15, color: T.muted }} /></InputAdornment> }}
                   />
 
-                  <Box sx={{ display: 'flex', gap: 0.75 }}>
-                    {[{ label: `All (${counts.all})`, value: 'all', color: T.accent }, { label: `Pending (${counts['0']})`, value: '0', color: '#F57C00' }, { label: `Supervisor (${counts['1']})`, value: '1', color: '#1565C0' }, { label: `HR (${counts['2']})`, value: '2', color: '#2E7D32' }, { label: `Denied (${counts['3']})`, value: '3', color: '#C62828' }].map((f) => (
-                      <Box key={f.value} onClick={() => { setStatusFilter(f.value); setPage(0); }}
-                        sx={{ flex: 1, textAlign: 'center', py: 0.6, borderRadius: 1.5, cursor: 'pointer', fontSize: '0.68rem', fontWeight: 700, lineHeight: 1.3, bgcolor: statusFilter === f.value ? f.color : 'transparent', color: statusFilter === f.value ? '#fff' : f.color, border: `1.5px solid ${f.color}`, transition: 'all 0.15s', '&:hover': { bgcolor: statusFilter === f.value ? f.color : alpha(f.color, 0.1) } }}>
-                        {f.label}
-                      </Box>
-                    ))}
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                    {[{ label: 'All', value: 'all', count: counts.all, color: T.accent }, { label: 'Pending', value: '0', count: counts['0'], color: '#E65100' }, { label: 'Supervisor', value: '1', count: counts['1'], color: '#1565C0' }, { label: 'HR', value: '2', count: counts['2'], color: '#2E7D32' }, { label: 'Denied', value: '3', count: counts['3'], color: '#C62828' }].map((f) => {
+                      const active = statusFilter === f.value;
+                      return (
+                        <Box key={f.value} component="button" type="button" onClick={() => { setStatusFilter(f.value); setPage(0); }}
+                          sx={{ flex: 1, minWidth: 96, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, borderRadius: '10px', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.76rem', fontWeight: 700,
+                            bgcolor: active ? f.color : alpha(f.color, 0.07), color: active ? '#fff' : f.color, border: `1px solid ${active ? f.color : alpha(f.color, 0.4)}`, transition: 'all 0.15s', '&:hover': { bgcolor: active ? f.color : alpha(f.color, 0.14) } }}>
+                          <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'currentColor' }} />
+                          {f.label}
+                          <Box component="span" sx={{ fontSize: '0.66rem', fontWeight: 700, px: 0.9, py: 0.1, borderRadius: 999, bgcolor: active ? 'rgba(255,255,255,0.22)' : alpha(f.color, 0.12) }}>{f.count}</Box>
+                        </Box>
+                      );
+                    })}
                   </Box>
                 </Box>
 
                 {/* Records list */}
-                <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 2, '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: 'auto', p: viewMode === 'list' && paged.length > 0 ? 0 : 2, '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                   {paged.length === 0 ? (
-                    <Box sx={{ py: 10, textAlign: 'center' }}>
-                      <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
-                        <EventNote sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
+                    <Box sx={{ py: 8, textAlign: 'center' }}>
+                      <Box sx={{ width: 54, height: 54, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
+                        <EventNote sx={{ fontSize: 26, color: alpha(T.accent, 0.35) }} />
                       </Box>
-                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted, mb: 0.5 }}>{leaveRequests.length === 0 ? 'No leave requests yet' : 'No records match your search'}</Typography>
-                      <Typography sx={{ fontSize: '0.78rem', color: T.faint }}>{leaveRequests.length === 0 ? 'Use the form on the left to add a request.' : 'Try a different filter or search term.'}</Typography>
+                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.text, mb: 0.5 }}>
+                        {embedded && requestList.length === 0
+                          ? `No leave requests${periodScoped && periodLabel ? ` in ${periodLabel}` : ''}${employeeScoped ? ` for #${ctxEmployee}` : ''}`
+                          : leaveRequests.length === 0 ? 'No leave requests yet' : 'No records match your search'}
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>
+                        {embedded && requestList.length === 0
+                          ? 'You can file one directly from here.'
+                          : leaveRequests.length === 0 ? 'Use the form on the left to add a request.' : 'Try a different filter or search term.'}
+                      </Typography>
+                      {embedded && requestList.length === 0 && (
+                        <Button onClick={() => setAddOpen(true)} startIcon={<AddIcon />} sx={{ mt: 2, px: 2.5, height: 36, borderRadius: '10px', textTransform: 'none', fontSize: '0.78rem', fontWeight: 700, color: '#fff', bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>
+                          File leave request
+                        </Button>
+                      )}
+                      {requestList.length > 0 && (
+                        <Button onClick={resetRecordFilters} sx={{ mt: 2, px: 2.5, height: 36, borderRadius: '10px', textTransform: 'none', fontSize: '0.78rem', fontWeight: 700, color: '#fff', bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>
+                          Reset filters
+                        </Button>
+                      )}
                     </Box>
                   ) : viewMode === 'grid' ? (
                     <Grid container spacing={1.5} alignItems="stretch">
@@ -2897,37 +3312,29 @@ const LeaveRequest = () => {
                     </Grid>
                   ) : (
                     <>
-                      <Box sx={{ px: 1.5, py: 1, display: 'grid', gridTemplateColumns: '100px 1fr 110px 90px 115px 72px', gap: 1, alignItems: 'center', bgcolor: alpha(T.accent, 0.04), borderRadius: 1.5, mb: 1 }}>
-                        {['Emp. No', 'Employee', 'Leave Type', 'Date', 'Balance', 'Status'].map((col) => (
-                          <Typography key={col} sx={{ fontSize: '0.65rem', fontWeight: 700, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.07em' }}>{col}</Typography>
+                      <Box sx={{ px: 2.5, py: 1.1, display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.1fr) minmax(0,1.1fr) 128px', gap: 1.5, alignItems: 'center', bgcolor: '#f8eeee', borderBottom: `1px solid ${T.divider}`, position: 'sticky', top: 0, zIndex: 1 }}>
+                        {['Employee', 'Leave type', 'Leave date(s)', 'Date filed', 'Status'].map((col) => (
+                          <Typography key={col} sx={{ fontSize: '0.64rem', fontWeight: 700, color: '#8c8c8c', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{col}</Typography>
                         ))}
                       </Box>
-                      {paged.map((req, idx) => {
+                      {paged.map((req) => {
                         const locked     = isRecordLocked(req);
                         const isSelected = selectedRequests.includes(req.id);
-                        const balanceDisplay = getRequestBalanceDisplay(req, remainingByEmpCode);
+                        const dept       = deptMap[String(req.employeeNumber ?? '').trim()];
                         return (
                           <Box key={req.id} onClick={() => { if (selectMode && !locked) handleSelectRequest(req.id); else setViewRequest({ ...req }); }}
-                            sx={{ px: 1.5, py: 1.25, display: 'grid', gridTemplateColumns: '100px 1fr 110px 90px 115px 72px', gap: 1, alignItems: 'center', borderRadius: 1.5, cursor: 'pointer', opacity: locked ? 0.62 : 1, bgcolor: isSelected ? T.accentFaint : idx % 2 === 0 ? T.rowEven : T.rowOdd, border: isSelected ? `1px solid ${T.accent}` : '1px solid transparent', transition: 'background 0.13s ease', '&:hover': { bgcolor: T.rowHover } }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                              {selectMode && !locked && (<Checkbox checked={isSelected} onChange={() => handleSelectRequest(req.id)} onClick={(e) => e.stopPropagation()} sx={{ p: 0, mr: 0.5, color: T.accent, '&.Mui-checked': { color: T.accent } }} size="small" />)}
-                              <Typography sx={{ fontSize: '0.75rem', color: T.muted }}>{req.employeeNumber}</Typography>
-                            </Box>
-                            <Typography sx={{ fontSize: '0.82rem', fontWeight: 500, color: T.text }} noWrap>{employeeNames[req.employeeNumber] || 'Loading…'}</Typography>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                              <Box sx={{ px: 1, py: 0.2, borderRadius: 1, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
-                                <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: T.accent }}>{req.leave_code}</Typography>
+                            sx={{ px: 2.5, py: 1.4, display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.1fr) minmax(0,1.1fr) 128px', gap: 1.5, alignItems: 'center', cursor: 'pointer', opacity: locked ? 0.62 : 1, bgcolor: isSelected ? T.accentFaint : '#fff', borderBottom: `1px solid ${T.divider}`, transition: 'background 0.13s ease', '&:hover': { bgcolor: T.rowHover } }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                              {selectMode && !locked && (<Checkbox checked={isSelected} onChange={() => handleSelectRequest(req.id)} onClick={(e) => e.stopPropagation()} sx={{ p: 0, color: T.accent, '&.Mui-checked': { color: T.accent } }} size="small" />)}
+                              <Box sx={{ minWidth: 0 }}>
+                                <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, lineHeight: 1.3 }} noWrap>{employeeNames[req.employeeNumber] || 'Loading…'}</Typography>
+                                <Typography sx={{ fontSize: '0.66rem', color: T.muted, lineHeight: 1.3 }} noWrap>{req.employeeNumber}{dept ? ` · ${dept}` : ''}</Typography>
                               </Box>
                             </Box>
-                            <Typography sx={{ fontSize: '0.75rem', color: T.muted }} noWrap>{formatDate(req.leave_date)}</Typography>
-                            <Box sx={{ minWidth: 0 }}>
-                              {balanceDisplay ? (
-                                <RequestBalanceBadge display={balanceDisplay} compact />
-                              ) : (
-                                <Typography sx={{ fontSize: '0.7rem', color: T.faint }}>—</Typography>
-                              )}
-                            </Box>
-                            <StatusPill status={req.status} />
+                            <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{getType(req.leave_code).leave_description || req.leave_code}</Typography>
+                            <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{formatShortDates(req.leave_date)}</Typography>
+                            <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{formatFiled(req)}</Typography>
+                            <Box><StatusPill status={req.status} /></Box>
                           </Box>
                         );
                       })}
@@ -2957,11 +3364,9 @@ const LeaveRequest = () => {
                 )}
 
                 {filtered.length > 0 && (
-                  <Box sx={{ px: 2, py: 0.5, borderTop: `1px solid ${T.divider}` }}>
-                    <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, p) => setPage(p)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(e) => { setRowsPerPage(+e.target.value); setPage(0); }} rowsPerPageOptions={[12, 24, 48]}
-                      sx={{ '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows': { fontSize: '0.78rem', fontWeight: 600 } }}
-                    />
-                  </Box>
+                  <PagerFooter from={page * rowsPerPage + 1} to={Math.min((page + 1) * rowsPerPage, filtered.length)} total={filtered.length} noun="records"
+                    rowsPerPage={rowsPerPage} rowOptions={[6, 12, 24, 48]} onRowsPerPage={(n) => { setRowsPerPage(n); setPage(0); }}
+                    page={page + 1} totalPages={Math.max(1, Math.ceil(filtered.length / rowsPerPage))} onPage={(p) => setPage(p - 1)} />
                 )}
               </SectionCard>
                 )}
@@ -2991,54 +3396,60 @@ const LeaveRequest = () => {
           </Fade>
         </Modal>
 
-        {/* HR Approve bulk modal */}
+        {/* Holiday override prompt */}
         <Modal open={nonWorkingPrompt.open} onClose={nonWorkingPrompt.busy ? undefined : () => setNonWorkingPrompt((p) => ({ ...p, open: false }))} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1700 }}>
-          <Box sx={{ width: '100%', maxWidth: 440, borderRadius: 3, overflow: 'hidden', bgcolor: T.surface, boxShadow: '0 24px 64px rgba(0,0,0,0.22)' }}>
-            <Box sx={{ px: 3, py: 2, background: T.headerGrad }}>
-              <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>File on a holiday?</Typography>
+          <Box sx={{ ...modalPaperSx, maxWidth: 460 }}>
+            <ModalHeader icon={WarningIcon} tone="#F57C00" title="File on a holiday?" subtitle="HR override · reason required"
+              onClose={nonWorkingPrompt.busy ? undefined : () => setNonWorkingPrompt((p) => ({ ...p, open: false }))} />
+            <Box sx={{ p: 2, bgcolor: LR.panelBg }}>
+              <Box sx={{ px: 2, py: 1.75, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${LR.cardLine}` }}>
+                <Alert severity="warning" sx={{ mb: 1.5, fontSize: '0.78rem', borderRadius: '10px' }}>{nonWorkingPrompt.message}</Alert>
+                <Typography sx={{ fontSize: '0.74rem', color: T.muted, mb: 1.25, lineHeight: 1.55 }}>
+                  Continue only if this employee works on this holiday (special schedule). The reason is saved to the employee's transaction log.
+                </Typography>
+                <TextField fullWidth size="small" multiline minRows={2} label="Reason (required)" value={nonWorkingPrompt.reason}
+                  onChange={(e) => setNonWorkingPrompt((p) => ({ ...p, reason: e.target.value }))} disabled={nonWorkingPrompt.busy}
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, fontSize: '0.85rem', '& fieldset': { borderColor: LR.line }, '&:hover fieldset': { borderColor: T.accent }, '&.Mui-focused fieldset': { borderColor: T.accent, borderWidth: 1.5 } }, '& .MuiInputLabel-root.Mui-focused': { color: T.accent } }} />
+              </Box>
             </Box>
-            <Box sx={{ px: 3, py: 2.5 }}>
-              <Alert severity="warning" sx={{ mb: 2, fontSize: '0.78rem' }}>{nonWorkingPrompt.message}</Alert>
-              <Typography sx={{ fontSize: '0.75rem', color: T.muted, mb: 1 }}>
-                Continue only if this employee works on this holiday (special schedule). The reason is saved to the employee's transaction log.
-              </Typography>
-              <TextField fullWidth size="small" multiline minRows={2} label="Reason (required)" value={nonWorkingPrompt.reason}
-                onChange={(e) => setNonWorkingPrompt((p) => ({ ...p, reason: e.target.value }))} disabled={nonWorkingPrompt.busy} />
-            </Box>
-            <Box sx={{ px: 3, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: '#f9f9f9', display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-              <Button variant="outlined" size="small" disabled={nonWorkingPrompt.busy} onClick={() => setNonWorkingPrompt((p) => ({ ...p, open: false }))} sx={{ fontSize: '0.8rem', borderColor: T.accentBorder, color: T.muted }}>Cancel</Button>
-              <Button variant="contained" size="small" disabled={nonWorkingPrompt.busy || !String(nonWorkingPrompt.reason).trim()} onClick={confirmNonWorkingOverride} sx={{ fontSize: '0.8rem', bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark } }}>
-                {nonWorkingPrompt.busy ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : 'File with override'}
-              </Button>
-            </Box>
+            <ModalFooter>
+              <ModalGhostBtn disabled={nonWorkingPrompt.busy} onClick={() => setNonWorkingPrompt((p) => ({ ...p, open: false }))}>Cancel</ModalGhostBtn>
+              <ModalPrimaryBtn disabled={nonWorkingPrompt.busy || !String(nonWorkingPrompt.reason).trim()} onClick={confirmNonWorkingOverride}
+                icon={nonWorkingPrompt.busy ? <CircularProgress size={14} sx={{ color: 'inherit' }} /> : null}>
+                File with override
+              </ModalPrimaryBtn>
+            </ModalFooter>
           </Box>
         </Modal>
 
+        {/* HR Approve bulk modal */}
         <Modal open={hrApproveModal.open} onClose={hrApproveModal.loading ? undefined : closeHrApproveModal} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1600 }}>
-          <Box sx={{ width: '100%', maxWidth: 440, borderRadius: 3, overflow: 'hidden', bgcolor: T.surface, boxShadow: '0 24px 64px rgba(0,0,0,0.22)' }}>
-            <Box sx={{ px: 3, py: 2.25, background: T.headerGrad, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>HR approval — bulk deduction</Typography>
-              <IconButton size="small" disabled={hrApproveModal.loading} onClick={closeHrApproveModal} sx={{ color: 'rgba(255,255,255,0.8)' }}><Close sx={{ fontSize: 18 }} /></IconButton>
+          <Box sx={{ ...modalPaperSx, maxWidth: 480, maxHeight: '92vh' }}>
+            <ModalHeader icon={DoneAllIcon} title="HR approval · bulk deduction"
+              subtitle={`${hrApproveModal.pendingBulkIds?.length ?? 0} request(s) selected`}
+              onClose={hrApproveModal.loading ? undefined : closeHrApproveModal} />
+            <Box sx={{ p: 2, bgcolor: LR.panelBg, overflowY: 'auto', minHeight: 0 }}>
+              <StepCard step={1} title="Deduction" right={<MiniChip>HR approved on confirm</MiniChip>}>
+                {hrApproveModal.loadingContext ? (
+                  <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={36} sx={{ color: T.accent }} /></Box>
+                ) : (
+                  <>
+                    <Typography sx={{ fontSize: '0.78rem', color: T.text, lineHeight: 1.6 }}>
+                      Approving <strong>{hrApproveModal.pendingBulkIds?.length ?? 0}</strong> request(s). Sample row uses employee #
+                      <strong>{leaveRequests.find((r) => r.id === hrApproveModal.pendingBulkIds[0])?.employeeNumber ?? '—'}</strong> for category reference.
+                    </Typography>
+                    <HrDeductionPanel modal={hrApproveModal} setModal={setHrApproveModal} disabled={hrApproveModal.loading} balances={[]} />
+                  </>
+                )}
+              </StepCard>
             </Box>
-            <Box sx={{ px: 3, py: 2.5 }}>
-              {hrApproveModal.loadingContext ? (
-                <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress size={36} sx={{ color: T.accent }} /></Box>
-              ) : (
-                <>
-                  <Typography sx={{ fontSize: '0.82rem', color: T.text, mb: 2 }}>
-                    Approving <strong>{hrApproveModal.pendingBulkIds?.length ?? 0}</strong> request(s). Sample row uses employee #
-                    <strong>{leaveRequests.find((r) => r.id === hrApproveModal.pendingBulkIds[0])?.employeeNumber ?? '—'}</strong> for category reference.
-                  </Typography>
-                  <HrDeductionPanel modal={hrApproveModal} setModal={setHrApproveModal} disabled={hrApproveModal.loading} balances={[]} />
-                </>
-              )}
-            </Box>
-            <Box sx={{ px: 3, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: '#f9f9f9', display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-              <Button variant="outlined" size="small" disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={closeHrApproveModal} sx={{ fontSize: '0.8rem', borderColor: T.accentBorder, color: T.muted }}>Cancel</Button>
-              <Button variant="contained" size="small" disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={confirmHrApprove} sx={{ fontSize: '0.8rem', bgcolor: '#2E7D32', color: '#fff', '&:hover': { bgcolor: '#1B5E20' } }}>
-                {hrApproveModal.loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : 'Confirm HR approval'}
-              </Button>
-            </Box>
+            <ModalFooter>
+              <ModalGhostBtn disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={closeHrApproveModal}>Cancel</ModalGhostBtn>
+              <ModalPrimaryBtn disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={confirmHrApprove}
+                icon={hrApproveModal.loading ? <CircularProgress size={14} sx={{ color: 'inherit' }} /> : <CheckCircle sx={{ fontSize: 15 }} />}>
+                Confirm HR approval
+              </ModalPrimaryBtn>
+            </ModalFooter>
           </Box>
         </Modal>
       </Box>

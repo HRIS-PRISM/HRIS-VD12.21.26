@@ -267,14 +267,17 @@ export const NoteToggle = ({ value, onChange, disabled }) => {
   );
 };
 
-export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I have reviewed the amounts and balances above and accept responsibility for this deduction. It will be recorded in the audit trail under my name." }) => (
+export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I've checked the balances above and confirm this deduction.", hint = "Recorded in the audit trail under your name." }) => (
   <>
     {warning && (
       <Box sx={{ bgcolor: D.badBg, borderRadius: "12px", px: 1.75, py: 1.5, fontSize: "0.78rem", fontFamily: D.font, color: D.ink, lineHeight: 1.5 }}>{warning}</Box>
     )}
     <Box component="label" sx={{ display: "flex", gap: 1, alignItems: "flex-start", mt: 1.5, fontSize: "0.82rem", cursor: disabled ? "default" : "pointer", fontFamily: D.font }}>
       <Checkbox size="small" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} sx={{ p: 0, mt: "1px", color: D.mute, "&.Mui-checked": { color: D.brand } }} />
-      <span>{label}</span>
+      <span>
+        <span style={{ fontWeight: 600 }}>{label}</span>
+        {hint && <span style={{ display: "block", fontSize: "0.72rem", color: D.mute }}>{hint}</span>}
+      </span>
     </Box>
   </>
 );

@@ -785,8 +785,9 @@ const ensureLegacyOpeningLine = async (conn, assignmentId, lockedRow, employeeNu
   if (legacyUsed <= 0) return;
   const [cnt] = await conn.execute(
     `SELECT COUNT(*) AS c FROM leave_credit_usage
-     WHERE leave_assignment_id = ? AND LOWER(source_type) <> 'commutation'`,
-    [assignmentId],
+     WHERE leave_assignment_id = ? AND employee_number = ? AND TRIM(leave_code) = TRIM(?)
+       AND LOWER(source_type) <> 'commutation'`,
+    [assignmentId, employeeNumber, leave_code],
   );
   if ((parseInt(cnt?.[0]?.c, 10) || 0) > 0) return;
   await insertCreditUsageLine(conn, {
@@ -1892,17 +1893,30 @@ const deleteAssignmentWithVoidedLines = async (id, done) => {
     conn = await db.promise().getConnection();
     await conn.beginTransaction();
     const [[active]] = await conn.query(
-      "SELECT COUNT(*) AS n FROM leave_credit_usage WHERE leave_assignment_id = ? AND voided_at IS NULL FOR UPDATE",
+      `SELECT COUNT(*) AS n FROM leave_credit_usage lcu
+       JOIN leave_assignment la ON la.id = lcu.leave_assignment_id
+         AND la.employeeNumber = lcu.employee_number AND TRIM(la.leave_code) = TRIM(lcu.leave_code)
+       WHERE lcu.leave_assignment_id = ? AND lcu.voided_at IS NULL FOR UPDATE`,
       [id],
     );
     if (Number(active.n) > 0) {
       throw Object.assign(new Error("This period still has active deductions."), { code: "HAS_ACTIVE_LINES" });
     }
     const [voided] = await conn.query(
-      "SELECT id, source_type, hours_delta, remarks, created_at, voided_at FROM leave_credit_usage WHERE leave_assignment_id = ?",
+      `SELECT lcu.id, lcu.source_type, lcu.hours_delta, lcu.remarks, lcu.created_at, lcu.voided_at
+       FROM leave_credit_usage lcu
+       JOIN leave_assignment la ON la.id = lcu.leave_assignment_id
+         AND la.employeeNumber = lcu.employee_number AND TRIM(la.leave_code) = TRIM(lcu.leave_code)
+       WHERE lcu.leave_assignment_id = ?`,
       [id],
     );
-    await conn.query("DELETE FROM leave_credit_usage WHERE leave_assignment_id = ?", [id]);
+    await conn.query(
+      `DELETE lcu FROM leave_credit_usage lcu
+       JOIN leave_assignment la ON la.id = lcu.leave_assignment_id
+         AND la.employeeNumber = lcu.employee_number AND TRIM(la.leave_code) = TRIM(lcu.leave_code)
+       WHERE lcu.leave_assignment_id = ?`,
+      [id],
+    );
     await conn.query("DELETE FROM leave_assignment WHERE id = ?", [id]);
     await conn.commit();
     result = [null, voided];
@@ -1920,7 +1934,7 @@ router.delete("/leave_assignment/:id", requireAdmin, (req, res) => {
   // Fetch first so we have employee info for logging
   db.query(
     `SELECT la.*,
-            (SELECT COUNT(*) FROM leave_credit_usage lcu WHERE lcu.leave_assignment_id = la.id AND lcu.voided_at IS NULL) AS ledger_lines,
+            (SELECT COUNT(*) FROM leave_credit_usage lcu WHERE lcu.leave_assignment_id = la.id AND lcu.employee_number = la.employeeNumber AND TRIM(lcu.leave_code) = TRIM(la.leave_code) AND lcu.voided_at IS NULL) AS ledger_lines,
             (SELECT COUNT(*) FROM leave_earnings le
               WHERE le.employee_number = la.employeeNumber AND TRIM(le.leave_code) = TRIM(la.leave_code)
                 AND le.period_year <=> la.period_year
@@ -3198,7 +3212,15 @@ const transitionLeaveRequest = async ({
         );
       }
       const profile = await leaveRules.fetchEmployeeProfile(employeeNumber);
-      leaveRules.assertChargeAllowed(leave_code, chargeCode, profile.categoryCode);
+      // HR may deliberately charge another balance than the CSC default (e.g. a force leave taken
+      // out of VL); that needs an explicit switch and a written reason, and is kept in the decision log.
+      const chargeSwitched =
+        isAdmin &&
+        decision_context?.charge_override === true &&
+        String(decision_context?.override_reason || '').trim() !== '';
+      if (!chargeSwitched) {
+        leaveRules.assertChargeAllowed(leave_code, chargeCode, profile.categoryCode);
+      }
       const { hoursPerDay } = await resolveHoursPerDay(employeeNumber, leave_date);
       const { delta, storedRate } = resolveDeductionHours({ deduction_hours, rate_decimal, hoursPerDay });
       const availableBefore = await getRemainingForChargeCode(employeeNumber, chargeCode);
@@ -3464,6 +3486,9 @@ const getLeaveDescription = (code) =>
 /** Logs, decision record and DTR sync after a committed transition. Never throws. */
 const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode, decision_context }) => {
   const { requestId, employeeNumber, leave_code, leave_date, newStatus } = result;
+  // "via Daily Time Record (Overall)": which screen the decision was made from
+  const sourceLabel = String(decision_context?.audit_source || "").trim().slice(0, 80);
+  const withSource = (text) => (sourceLabel && text ? `${String(text).replace(/\.$/, "")} via ${sourceLabel}.` : text);
   try {
     const [empName, actorName, leaveDesc] = await Promise.all([
       getEmployeeFullName(employeeNumber),
@@ -3512,8 +3537,11 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         overrideReason,
       });
       const chargeDesc = await getLeaveDescription(chargeCode);
-      const txMsg = `${actorDisplay} deducted ${delta} hrs from ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (${mode === "bulk" ? "HR bulk approval" : "HR approval"}).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, delta)}`;
+      const auditSource = String(decision_context?.audit_source || "").trim().slice(0, 80);
+      const viaSuffix = auditSource ? ` via ${auditSource}` : "";
+      const txMsg = `${actorDisplay} deducted ${delta} hrs from ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (${mode === "bulk" ? "HR bulk approval" : "HR approval"}${viaSuffix}).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, delta)}`;
       await insertTransactionLog(employeeNumber, txMsg, actorEmployeeNumber, {
+        ...(auditSource ? { audit_source: auditSource } : {}),
         audit_action: mode === "bulk" ? "HR leave bulk approval deduction" : "HR leave approval deduction",
         transaction_message: txMsg,
         leave_request_id: requestId,
@@ -3547,7 +3575,7 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         }
         const { chargeCode, restored, availableBefore, availableAfter } = result;
         const chargeDesc = await getLeaveDescription(chargeCode);
-        const txMsg = `${actorDisplay} restored ${restored} hrs to ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (reversal).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, -restored)}`;
+        const txMsg = `${withSource(`${actorDisplay} restored ${restored} hrs to ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (reversal).`)}${formatBalanceUpdatedSuffix(availableBefore, availableAfter, -restored)}`;
         await insertTransactionLog(employeeNumber, txMsg, actorEmployeeNumber, {
           audit_action: "HR leave approval reversal",
           transaction_message: txMsg,
@@ -3568,7 +3596,7 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
           leaveDesc,
           leaveDates: leave_date,
         });
-      if (message) await insertTransactionLog(employeeNumber, message, actorEmployeeNumber);
+      if (message) await insertTransactionLog(employeeNumber, withSource(message), actorEmployeeNumber);
     }
 
     // A status change is an UPDATE; the description says which decision it was:
@@ -3617,9 +3645,10 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       employeeNumber,
       {
         operation: "update",
-        description: decisionText,
+        description: sourceLabel ? `${decisionText} via ${sourceLabel}` : decisionText,
         leave_code,
         leave_date: leave_date ? String(leave_date).slice(0, 10) : null,
+        ...(decision_context?.audit_source ? { source: String(decision_context.audit_source).slice(0, 80) } : {}),
         changes: transitionChanges,
       },
     );

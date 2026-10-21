@@ -2950,7 +2950,7 @@ const Sidebar = ({
                         />
                       </ListItem>
 
-                      {/* FACIAL LIVE */}
+                      {/* FACIAL Recenet Activity */}
                       <ListItem
                         button
                         component={Link}
@@ -3000,7 +3000,7 @@ const Sidebar = ({
                           <SensorsIcon />
                         </ListItemIcon>
                         <ListItemText
-                          primary="Facial Live"
+                          primary="Facial Device - Recent Activity"
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
