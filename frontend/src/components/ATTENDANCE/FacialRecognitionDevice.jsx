@@ -271,7 +271,7 @@ export default function FacialRecognitionDevice() {
   }
 
   return (
-    <Box sx={{ ...ATTENDANCE_COMPACT_PAGE_SX, '&, & *': { fontFamily: '"Poppins", sans-serif' } }}>
+    <Box sx={{ ...ATTENDANCE_COMPACT_PAGE_SX, pb: 10, '&, & *': { fontFamily: '"Poppins", sans-serif' } }}>
       {/* Page header */}
       <Box
         sx={{
