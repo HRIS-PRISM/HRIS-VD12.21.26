@@ -1,9 +1,16 @@
 import API_BASE_URL from "../apiConfig";
+import AboutSystemView from "./shared/AboutSystemView";
+import { FaqsView, PoliciesView } from "./shared/PublicInfoViews";
+import { useSystemSettings } from "../contexts/SystemSettingsContext";
+import { ExpandMore as ExpandMoreIcon } from "@mui/icons-material";
 import { isStillShowing } from "../utils/carouselVisibility";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import ReCAPTCHA from "react-google-recaptcha";
 import {
   Alert,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
   TextField,
   Button,
   Container,
@@ -767,6 +774,10 @@ const Login = () => {
   const CARD_W = isMd ? 420 : 720;
 
   const [showIntro, setShowIntro] = useState(true);
+  // tell the app footer whether the glass intro is still up (its links appear once the intro is gone)
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("hris-intro", { detail: showIntro }));
+  }, [showIntro]);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [employeeNumber, setEmployeeNumber] = useState("");
@@ -799,6 +810,38 @@ const Login = () => {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [openPolicy, setOpenPolicy] = useState(false);
   const [openFAQ, setOpenFAQ] = useState(false);
+  const [openAbout, setOpenAbout] = useState(false);
+  // the pop-ups sit between the page header and the footer instead of covering them
+  const dialogBetweenBars = { zIndex: 10000, "& .MuiDialog-container": { alignItems: "center", pt: "70px", pb: "70px", boxSizing: "border-box" } };
+  // the footer (rendered in App) asks for these
+  useEffect(() => {
+    const h = (e) => { if (e.detail === "about") setOpenAbout(true); else if (e.detail === "policy") setOpenPolicy(true); else if (e.detail === "faq") setOpenFAQ(true); };
+    window.addEventListener("hris-login-info", h);
+    return () => window.removeEventListener("hris-login-info", h);
+  }, []);
+  const { settings: sysSettings } = useSystemSettings();
+  const [aboutUs, setAboutUs] = useState(null);
+  const [aboutError, setAboutError] = useState(false);
+  const [faqList, setFaqList] = useState(null);
+  const [policyList, setPolicyList] = useState(null);
+  const [docError, setDocError] = useState(false);
+  useEffect(() => {
+    const load = (open, have, path, set) => {
+      if (!open || have) return;
+      setDocError(false);
+      fetch(`${API_BASE_URL}${path}`).then((r) => (r.ok ? r.json() : Promise.reject())).then(set).catch(() => setDocError(true));
+    };
+    load(openFAQ, faqList, "/api/faqs", setFaqList);
+    load(openPolicy, policyList, "/api/policies", setPolicyList);
+  }, [openFAQ, openPolicy, faqList, policyList]);
+  useEffect(() => {
+    if (!openAbout || aboutUs) return;
+    setAboutError(false);
+    fetch(`${API_BASE_URL}/api/about-us`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then(setAboutUs)
+      .catch(() => setAboutError(true));
+  }, [openAbout, aboutUs]);
   const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
   const [isDefaultPassword, setIsDefaultPassword] = useState(false);
   const [showLaterModal, setShowLaterModal] = useState(false);
@@ -1724,24 +1767,11 @@ const Login = () => {
               <Typography sx={{ fontSize: { xs: "1.5rem", sm: "2.2rem" }, fontWeight: 500 }}>{currentTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</Typography>
               <Typography sx={{ fontSize: { xs: "0.8rem", sm: "1rem" }, fontWeight: 500 }}>{currentTime.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}</Typography>
             </Box>
-            <Box sx={{ position: "absolute", bottom: { xs: 55, sm: 55 }, right: { xs: "50%", sm: 16 }, transform: { xs: "translateX(50%)", sm: "none" }, display: "flex", justifyContent: "space-between", gap: { xs: 3, sm: 0 }, width: { xs: "auto", sm: "181px" }, color: "#FFF8E7", fontSize: "0.9rem" }}>
-              <Link component="button" onClick={(e) => { e.stopPropagation(); setOpenPolicy(true); }} underline="hover" sx={{ color: "#FFF8E7", fontWeight: 500 }}>Privacy Policy</Link>
+            <Box sx={{ position: "absolute", bottom: { xs: 55, sm: 55 }, right: { xs: "50%", sm: 16 }, transform: { xs: "translateX(50%)", sm: "none" }, display: "flex", gap: 1.75, px: 2, justifyContent: { xs: "center", sm: "flex-end" }, color: "#FFF8E7", fontSize: "0.9rem" }}>
+              <Link component="button" onClick={(e) => { e.stopPropagation(); setOpenAbout(true); }} underline="hover" sx={{ color: "#FFF8E7", fontWeight: 500 }}>About Us</Link>
+              <Link component="button" onClick={(e) => { e.stopPropagation(); setOpenPolicy(true); }} underline="hover" sx={{ color: "#FFF8E7", fontWeight: 500 }}>Policies</Link>
               <Link component="button" onClick={(e) => { e.stopPropagation(); setOpenFAQ(true); }} underline="hover" sx={{ color: "#FFF8E7", fontWeight: 500 }}>FAQs</Link>
             </Box>
-            <Dialog open={openPolicy} onClose={() => setOpenPolicy(false)} fullWidth maxWidth="md">
-              <Box p={3} position="relative">
-                <IconButton onClick={(e) => { e.stopPropagation(); setOpenPolicy(false); }} sx={{ position: "absolute", top: 8, right: 8, color: "#6d2323" }}><CloseIcon /></IconButton>
-                <Typography variant="h6" gutterBottom>Privacy Policy</Typography>
-                <Typography variant="body2">This is the Privacy Policy content.</Typography>
-              </Box>
-            </Dialog>
-            <Dialog open={openFAQ} onClose={() => setOpenFAQ(false)} fullWidth maxWidth="md">
-              <Box p={3} position="relative">
-                <IconButton onClick={(e) => { e.stopPropagation(); setOpenFAQ(false); }} sx={{ position: "absolute", top: 8, right: 8, color: "#6d2323" }}><CloseIcon /></IconButton>
-                <Typography variant="h6" gutterBottom>FAQs</Typography>
-                <Typography variant="body2">This is the FAQs content.</Typography>
-              </Box>
-            </Dialog>
             <IconButton
               onClick={() => {
                 document.getElementById("introSlide").style.transform = "translateY(-100%)";
@@ -1754,6 +1784,37 @@ const Login = () => {
             <style>{`@keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(15px); } }`}</style>
           </Box>
         )}
+
+        <Dialog open={openAbout} sx={dialogBetweenBars} onClose={() => setOpenAbout(false)} fullWidth maxWidth="lg" scroll="paper" PaperProps={{ sx: { borderRadius: "16px", bgcolor: "#faf7f7", overflow: "hidden", maxHeight: "calc(100vh - 150px)", m: 0 } }}>
+          <Box sx={{ display: "flex", justifyContent: "flex-end", px: 1.5, pt: 1, bgcolor: "#faf7f7" }}>
+            <IconButton onClick={(e) => { e.stopPropagation(); setOpenAbout(false); }} aria-label="Close" sx={{ color: "#6d2323" }}><CloseIcon /></IconButton>
+          </Box>
+          <Box sx={{ px: 3, pb: 3, overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
+            {aboutError && <Typography variant="body2" color="text.secondary">Could not load the About page right now.</Typography>}
+            {!aboutUs && !aboutError && <Typography variant="body2" color="text.secondary">Loading…</Typography>}
+            {aboutUs && <AboutSystemView about={aboutUs} orgName={sysSettings?.institutionName} />}
+          </Box>
+        </Dialog>
+        <Dialog open={openPolicy} onClose={() => setOpenPolicy(false)} sx={dialogBetweenBars} fullWidth maxWidth="lg" scroll="paper" PaperProps={{ sx: { borderRadius: "16px", bgcolor: "#faf7f7", overflow: "hidden", maxHeight: "calc(100vh - 150px)", m: 0 } }}>
+          <Box sx={{ display: "flex", justifyContent: "flex-end", px: 1.5, pt: 1, bgcolor: "#faf7f7" }}>
+            <IconButton onClick={(e) => { e.stopPropagation(); setOpenPolicy(false); }} aria-label="Close" sx={{ color: "#6d2323" }}><CloseIcon /></IconButton>
+          </Box>
+          <Box sx={{ px: 3, pb: 3, overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
+            {docError && !policyList && <Typography variant="body2" color="text.secondary">Could not load this right now.</Typography>}
+            {!policyList && !docError && <Typography variant="body2" color="text.secondary">Loading…</Typography>}
+            {policyList && <PoliciesView policies={policyList} />}
+          </Box>
+        </Dialog>
+        <Dialog open={openFAQ} onClose={() => setOpenFAQ(false)} sx={dialogBetweenBars} fullWidth maxWidth="lg" scroll="paper" PaperProps={{ sx: { borderRadius: "16px", bgcolor: "#faf7f7", overflow: "hidden", maxHeight: "calc(100vh - 150px)", m: 0 } }}>
+          <Box sx={{ display: "flex", justifyContent: "flex-end", px: 1.5, pt: 1, bgcolor: "#faf7f7" }}>
+            <IconButton onClick={(e) => { e.stopPropagation(); setOpenFAQ(false); }} aria-label="Close" sx={{ color: "#6d2323" }}><CloseIcon /></IconButton>
+          </Box>
+          <Box sx={{ px: 3, pb: 3, overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
+            {docError && !faqList && <Typography variant="body2" color="text.secondary">Could not load this right now.</Typography>}
+            {!faqList && !docError && <Typography variant="body2" color="text.secondary">Loading…</Typography>}
+            {faqList && <FaqsView faqs={faqList} />}
+          </Box>
+        </Dialog>
 
         {/* ── 2FA Modal ───────────────────────────────────────────────────────── */}
         <Modal open={show2FA} onClose={() => setShow2FA(false)}>

@@ -9,6 +9,8 @@ import {
   CircularProgress,
   Tabs,
   Tab,
+  Snackbar,
+  Alert,
 } from '@mui/material';
 import {
   BarChart,
@@ -1235,36 +1237,14 @@ const EmployeeReports = () => {
         </>
       )}
 
-      {/* Toast Notification */}
-      {toast && (
-        <Box
-          sx={{
-            position: 'fixed',
-            bottom: 20,
-            right: 20,
-            backgroundColor:
-              toast.type === 'success'
-                ? reportColors.success
-                : toast.type === 'error'
-                ? reportColors.error
-                : toast.type === 'info'
-                ? reportColors.info
-                : reportColors.primary,
-            color: 'white',
-            padding: '16px 20px',
-            borderRadius: '8px',
-            boxShadow: shadowMedium,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '12px',
-            minWidth: '300px',
-            zIndex: 9999,
-            animation: 'slideIn 0.3s ease',
-          }}
-        >
-          <Typography sx={{ fontSize: '14px' }}>{toast.message}</Typography>
-        </Box>
-      )}
+      {/* Toast Notification (standard app toast) */}
+      <Snackbar open={!!toast} autoHideDuration={4000} onClose={(e, reason) => { if (reason !== 'clickaway') setToast(null); }}>
+        {toast ? (
+          <Alert severity={toast.type === 'error' ? 'error' : toast.type === 'success' ? 'success' : 'info'} variant="filled" onClose={() => setToast(null)}>
+            {toast.message}
+          </Alert>
+        ) : null}
+      </Snackbar>
 
       <style>{`
         @keyframes slideIn {

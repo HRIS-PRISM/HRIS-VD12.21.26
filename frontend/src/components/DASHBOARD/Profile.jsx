@@ -12,6 +12,8 @@ import {
   Avatar, Typography, Box, Grid, Button, Modal, TextField,
   Chip, IconButton, Tooltip, alpha, Backdrop, InputAdornment,
   FormControl, Select, MenuItem as MuiMenuItem, LinearProgress,
+  Snackbar,
+  Alert,
 } from '@mui/material';
 import PersonIcon            from '@mui/icons-material/Person';
 import CloseIcon             from '@mui/icons-material/Close';
@@ -1473,18 +1475,12 @@ const Profile = () => {
         </Modal>
       ))}
 
-      {/* ══ TOAST ═════════════════════════════════════════════════════════ */}
-      {toast.open && (
-        <Box sx={{ position: 'fixed', bottom: 28, right: SIDEBAR_W + 16, zIndex: 1500, animation: 'sectionIn 0.25s ease' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2.5, py: 1.75, bgcolor: '#1e1e2e', border: `1px solid ${alpha(P, 0.3)}`, borderRadius: 2.5, boxShadow: '0 8px 32px rgba(0,0,0,0.25)', minWidth: 280 }}>
-            <Box sx={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
-              bgcolor: toast.severity === 'success' ? '#22c55e' : toast.severity === 'error' ? '#ef4444' : '#3b82f6',
-              boxShadow: toast.severity === 'success' ? '0 0 8px #22c55e' : toast.severity === 'error' ? '0 0 8px #ef4444' : '0 0 8px #3b82f6' }} />
-            <Typography sx={{ fontSize: '0.875rem', color: '#fff', flex: 1, fontWeight: 600 }}>{toast.message}</Typography>
-            <IconButton size="small" onClick={() => setToast(p => ({ ...p, open: false }))} sx={{ color: 'rgba(255,255,255,0.4)', p: 0.25, '&:hover': { color: '#fff' } }}><CloseIcon sx={{ fontSize: 13 }} /></IconButton>
-          </Box>
-        </Box>
-      )}
+      {/* ══ TOAST (standard app toast) ═════════════════════════════════════ */}
+      <Snackbar open={toast.open} autoHideDuration={4000} onClose={(e, reason) => { if (reason !== 'clickaway') setToast((p) => ({ ...p, open: false })); }}>
+        <Alert severity={toast.severity === 'error' ? 'error' : toast.severity === 'success' ? 'success' : 'info'} variant="filled" onClose={() => setToast((p) => ({ ...p, open: false }))}>
+          {toast.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };

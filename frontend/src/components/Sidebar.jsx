@@ -682,6 +682,8 @@ const Sidebar = ({
       setSelectedItem("users-list");
     } else if (currentPath === "/settings") {
       setSelectedItem("settings");
+    } else if (currentPath === "/payroll-formulas") {
+      setSelectedItem("payroll-formulas");
     } else if (currentPath === "/admin-security") {
       setSelectedItem("admin-security");
     } else if (currentPath === "/system-settings") {
