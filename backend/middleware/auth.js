@@ -651,11 +651,30 @@ function logAudit(
         [result.insertId],
         (tsErr, tsRows) => {
           // Role travels with the live row so the Role column fills in right away
-          resolveActorRole().then((role) => {
+          // Same name the stored rows get from GET /audit-logs, so live rows aren't left as "Employee #…"
+          const nameOf = (num) =>
+            !num
+              ? Promise.resolve(null)
+              : new Promise((resolve) => {
+                  db.query(
+                    `SELECT COALESCE(
+                       NULLIF(TRIM(CONCAT(p.firstName, ' ', COALESCE(p.middleName, ''), ' ', p.lastName)), ''),
+                       u.username
+                     ) AS name
+                     FROM users u
+                     LEFT JOIN person_table p ON p.agencyEmployeeNum = u.employeeNumber
+                     WHERE u.employeeNumber = ? LIMIT 1`,
+                    [String(num)],
+                    (nameErr, rows) => resolve(nameErr ? null : rows?.[0]?.name || null),
+                  );
+                });
+          Promise.all([resolveActorRole(), nameOf(employeeNumber), nameOf(targetEmployeeNumber)]).then(([role, actorName, targetName]) => {
             const entry = {
               id: result.insertId,
               logID: result.insertId,
               employeeNumber,
+              actorName,
+              targetName,
               actor_role: role || null,
               action,
               table_name: tableName,

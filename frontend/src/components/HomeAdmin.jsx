@@ -98,6 +98,7 @@ import {
   History,
 } from "@mui/icons-material";
 import logo from "../assets/logo.PNG";
+import FacialKpiCards from "./ATTENDANCE/FacialKpiCards";
 import earistBg from "../assets/EaristBG.PNG";
 
 // ─── Design tokens (mirroring AttendanceUserState) ───────────────────────────
@@ -2720,7 +2721,7 @@ const NeedsAttention = () => {
   const summaryTiles = [
     {
       key: "leaves",
-      label: "Leave queue",
+      label: "Leaves",
       value: queue.leaveNeedsAction,
       hint: `${queue.pendingReview} pending · ${queue.awaitingHr} HR`,
       color: "#F57C00",
@@ -2728,7 +2729,7 @@ const NeedsAttention = () => {
     },
     {
       key: "tickets",
-      label: "Open tickets",
+      label: "Tickets",
       value: queue.openTickets,
       hint: "Contact us",
       color: "#C62828",
@@ -2736,7 +2737,7 @@ const NeedsAttention = () => {
     },
     {
       key: "payroll",
-      label: "Pending payroll",
+      label: "Payroll",
       value: queue.pendingPayroll,
       hint: queue.latestPeriod?.startDate
         ? `Period ${String(queue.latestPeriod.startDate).slice(0, 10)}`
@@ -2791,61 +2792,55 @@ const NeedsAttention = () => {
         }
       />
 
-      <Box sx={{ px: 1.5, pt: 1.25, display: "flex", gap: 0.75, flexShrink: 0 }}>
+      <Box sx={{ px: 1.5, pt: 1, display: "flex", gap: 0.75, flexShrink: 0 }}>
         {summaryTiles.map((tile) => (
-          <Box
-            key={tile.key}
-            onClick={tile.onClick}
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              p: 1,
-              borderRadius: 1.5,
-              border: `1px solid ${T.accentBorder}`,
-              bgcolor: T.accentFaint,
-              cursor: "pointer",
-              transition: "all 0.15s",
-              "&:hover": { bgcolor: T.accentHover, borderColor: T.accent },
-            }}
-          >
-            {loading ? (
-              <Bone w="40%" h={18} />
-            ) : (
+          <Tooltip key={tile.key} title={tile.hint} arrow>
+            <Box
+              onClick={tile.onClick}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 0.25,
+                px: 0.75,
+                py: 0.9,
+                borderRadius: 1.5,
+                border: `1px solid ${T.accentBorder}`,
+                bgcolor: T.accentFaint,
+                cursor: "pointer",
+                transition: "all 0.15s",
+                "&:hover": { bgcolor: T.accentHover, borderColor: T.accent },
+              }}
+            >
+              {loading ? (
+                <Bone w={30} h={20} />
+              ) : (
+                <Typography
+                  sx={{
+                    fontWeight: 800,
+                    fontSize: "1.25rem",
+                    color: tile.color,
+                    lineHeight: 1.1,
+                  }}
+                >
+                  {tile.value}
+                </Typography>
+              )}
               <Typography
+                noWrap
                 sx={{
-                  fontWeight: 800,
-                  fontSize: "1.05rem",
-                  color: tile.color,
-                  lineHeight: 1.1,
+                  fontWeight: 700,
+                  fontSize: "0.68rem",
+                  color: T.text,
+                  lineHeight: 1.2,
                 }}
               >
-                {tile.value}
+                {tile.label}
               </Typography>
-            )}
-            <Typography
-              sx={{
-                fontWeight: 700,
-                fontSize: "0.62rem",
-                color: T.text,
-                mt: 0.35,
-                lineHeight: 1.2,
-              }}
-            >
-              {tile.label}
-            </Typography>
-            <Typography
-              sx={{
-                fontSize: "0.52rem",
-                color: T.muted,
-                mt: 0.15,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {tile.hint}
-            </Typography>
-          </Box>
+            </Box>
+          </Tooltip>
         ))}
       </Box>
 
@@ -3214,7 +3209,7 @@ const Overview = ({ stats, holidays = [], suspensions = [] }) => {
                 textTransform: "none",
               }}
             >
-              Open
+              View more
             </Button>
           </Box>
           <Grid container spacing={0.75}>
@@ -3287,7 +3282,7 @@ const Overview = ({ stats, holidays = [], suspensions = [] }) => {
                 textTransform: "none",
               }}
             >
-              Open
+              View more
             </Button>
           </Box>
           {upcomingEvents.length === 0 ? (
@@ -4324,7 +4319,8 @@ const AdminHome = () => {
 
           {/* ── STAT CARDS ── */}
           <Box sx={{ display: "flex", gap: 1.5, mb: 2, flexWrap: "nowrap" }}>
-            {STAT_CARDS(settings, stats).map((card, index) => (
+            {/* Only Total Employees is kept; the rest of STAT_CARDS is replaced by today's facial KPIs */}
+            {STAT_CARDS(settings, stats).slice(0, 1).map((card, index) => (
               <Box key={card.valueKey} sx={{ flex: "1 1 0", minWidth: 0 }}>
                 <CompactStatCard
                   card={card}
@@ -4336,6 +4332,7 @@ const AdminHome = () => {
                 />
               </Box>
             ))}
+            <FacialKpiCards />
           </Box>
 
           {/* ── MAIN GRID ── */}
