@@ -22,6 +22,8 @@ import { Autocomplete, Box, TextField } from '@mui/material';
  *   TextFieldComponent   styled TextField to render (e.g. a page's ModernTextField)
  *   textFieldProps       extra props for the TextField
  *   startIcon            node shown at the start of the field (e.g. a small icon)
+ *   counts               optional { [optionValue]: number } — shows a badge per option (0 hidden for departments)
+ *   countLabel           text after the number in the badge, e.g. 'no schedule'
  */
 const NO_EXTRA = [];
 
@@ -47,6 +49,8 @@ export default function DepartmentAutocomplete({
   TextFieldComponent = TextField,
   textFieldProps,
   startIcon,
+  counts,
+  countLabel = '',
 }) {
   const options = useMemo(() => {
     const list = [];
@@ -124,22 +128,50 @@ export default function DepartmentAutocomplete({
               minHeight: 'auto !important',
             }}
           >
-            <Box
-              sx={{
-                fontSize,
-                fontWeight: o.special ? 500 : 700,
-                fontStyle: o.special ? 'italic' : 'normal',
-                color: 'text.primary',
-                wordBreak: 'break-word',
-              }}
-            >
-              {o.code}
-            </Box>
-            {o.description && (
-              <Box sx={{ fontSize: `calc(${fontSize} * 0.86)`, color: 'text.secondary', whiteSpace: 'normal' }}>
-                {o.description}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Box
+                  sx={{
+                    fontSize,
+                    fontWeight: o.special ? 500 : 700,
+                    fontStyle: o.special ? 'italic' : 'normal',
+                    color: 'text.primary',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {o.code}
+                </Box>
+                {o.description && (
+                  <Box sx={{ fontSize: `calc(${fontSize} * 0.86)`, color: 'text.secondary', whiteSpace: 'normal' }}>
+                    {o.description}
+                  </Box>
+                )}
               </Box>
-            )}
+              {counts && (() => {
+                const n = counts[String(o.value)] || 0;
+                if (n === 0 && !o.special) return null;
+                return (
+                  <Box
+                    component="span"
+                    title={`${n} ${countLabel}`}
+                    sx={{
+                      flexShrink: 0,
+                      px: 0.9,
+                      py: 0.1,
+                      borderRadius: 6,
+                      fontSize: `calc(${fontSize} * 0.82)`,
+                      fontWeight: 800,
+                      fontStyle: 'normal',
+                      whiteSpace: 'nowrap',
+                      color: n > 0 ? '#b45309' : 'text.disabled',
+                      bgcolor: n > 0 ? 'rgba(245,158,11,0.16)' : 'rgba(0,0,0,0.05)',
+                    }}
+                  >
+                    {n} {countLabel}
+                  </Box>
+                );
+              })()}
+            </Box>
           </Box>
         );
       }}
