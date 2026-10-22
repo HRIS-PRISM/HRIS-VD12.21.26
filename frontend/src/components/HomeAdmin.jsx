@@ -2057,7 +2057,8 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
               <Box
                 key={key}
                 sx={{
-                  display: "flex",
+                  display: "grid",
+                  gridTemplateColumns: "32px minmax(0, 1fr) 82px 82px",
                   alignItems: "center",
                   gap: 1,
                   px: 1.5,
@@ -2102,11 +2103,10 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
 
                 <Typography
                   sx={{
-                    flexShrink: 0,
-                    fontSize: "0.68rem",
+                    fontSize: "0.66rem",
                     fontWeight: 700,
                     color: T.text,
-                    textAlign: "center",
+                    textAlign: "left",
                     whiteSpace: "nowrap",
                     fontVariantNumeric: "tabular-nums",
                   }}
@@ -2118,12 +2118,14 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
                   sx={{
                     display: "flex",
                     alignItems: "center",
+                    justifyContent: "center",
                     gap: 0.4,
-                    px: 1,
+                    minWidth: 0,
+                    overflow: "hidden",
+                    px: 0.5,
                     py: 0.3,
                     borderRadius: "20px",
                     bgcolor: stateInfo.bg,
-                    flexShrink: 0,
                   }}
                 >
                   <StateIcon sx={{ fontSize: 11, color: stateInfo.color }} />
