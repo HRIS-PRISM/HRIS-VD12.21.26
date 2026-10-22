@@ -1323,17 +1323,17 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     const pick = (key, e) => (popup ? selectStatus : panelStatus)(key, e);
     const RING_NOT_IN = '#e8e1e1';
     const slices = STATUS_META.map((st) => ({ name: st.label, key: st.key, value: counts[st.key], color: st.key === 'notIn' ? RING_NOT_IN : st.color })).filter((d) => d.value > 0);
-    const size = popup ? 220 : 170;
+    const size = popup ? 220 : 140;
     return (
-      <Box sx={{ height: popup ? 'auto' : 280, py: popup ? 3 : 1.5, px: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2.5, flexWrap: 'wrap' }}>
+      <Box sx={{ height: 'auto', minHeight: popup ? 0 : 280, py: popup ? 3 : 1.5, px: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: popup ? 2.5 : 1.75, flexWrap: 'wrap' }}>
         <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
                 data={slices}
                 dataKey="value"
-                innerRadius={popup ? 76 : 60}
-                outerRadius={popup ? 104 : 82}
+                innerRadius={popup ? 76 : 50}
+                outerRadius={popup ? 104 : 68}
                 paddingAngle={slices.length > 1 ? 3 : 0}
                 cornerRadius={5}
                 startAngle={90}
@@ -1367,12 +1367,12 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
             </PieChart>
           </ResponsiveContainer>
           <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-            <Typography sx={{ fontSize: popup ? '2.1rem' : '1.8rem', fontWeight: 800, color: T.text, lineHeight: 1 }}>{people.length}</Typography>
+            <Typography sx={{ fontSize: popup ? '2.1rem' : '1.5rem', fontWeight: 800, color: T.text, lineHeight: 1 }}>{people.length}</Typography>
             <Typography sx={{ fontSize: '0.62rem', color: T.muted, mt: 0.4 }}>{hasPresence ? `of ${roster.length} present` : 'no detections yet'}</Typography>
           </Box>
         </Box>
 
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(104px, 1fr))', gap: 0.8, minWidth: popup ? 230 : 230 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(88px, 1fr))', gap: 0.8, minWidth: popup ? 230 : 190 }}>
           {STATUS_META.map((st) => {
             const pct = roster.length ? Math.round((counts[st.key] / roster.length) * 100) : 0;
             const selected = pickedKey === st.key;
@@ -1785,7 +1785,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
       </Box>
 
       {/* Charts */}
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: '1.4fr 1fr 1fr' } }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', xl: '1.4fr 1fr 1fr' } }}>
         <Panel title="Arrivals by time-in" icon={<BarChartIcon />} hint={peak?.count ? `Peak ${peak.label}–${peakEnd} · ${peak.count} arrivals` : ''}>
           {renderArrivals(false)}
         </Panel>
