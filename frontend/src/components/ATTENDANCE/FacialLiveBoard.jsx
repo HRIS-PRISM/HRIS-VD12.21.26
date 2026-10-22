@@ -1,4 +1,4 @@
-import React, { forwardRef, useImperativeHandle, useMemo, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Typography,
@@ -11,8 +11,10 @@ import {
   Dialog,
   DialogTitle,
   DialogContent,
+  Grow,
   alpha,
 } from '@mui/material';
+import { keyframes } from '@mui/material/styles';
 import {
   SearchOutlined,
   FilterAltOff,
@@ -73,6 +75,11 @@ const T = {
 // Same layered "floating" shadow as the HomeAdmin dashboard cards
 const POPPINS = '"Poppins", sans-serif';
 const CARD_SHADOW = ['0 1px 2px rgba(15,23,42,0.04)', '0 4px 12px rgba(15,23,42,0.06)', '0 14px 28px rgba(15,23,42,0.07)'].join(', ');
+
+const rise = keyframes`
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+`;
 
 const CUTOFF_MIN = 8 * 60; // 8:00 AM
 // A Time In this far before the official time-in is flagged "For Review" (Off-Schedule Time-In)
@@ -360,6 +367,9 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState(null);
   const [earlyTab, setEarlyTab] = useState('birds');
+  // Inline insight panel for the Arrivals / Status charts: { kind: 'status' | 'bucket', id }
+  const [panel, setPanel] = useState(null);
+  const lastPanelRef = useRef(null);
 
   const events = useMemo(() => normalizeEvents(rawEvents, departmentMap), [rawEvents, departmentMap]);
   const monthEvents = useMemo(() => normalizeEvents(rawMonthEvents, departmentMap), [rawMonthEvents, departmentMap]);
@@ -444,11 +454,17 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     for (let h = 6; h <= 10; h += 1) {
       [0, 30].forEach((m) => buckets.push({ start: h * 60 + m, label: `${h}:${m === 0 ? '00' : '30'}`, count: 0 }));
     }
+    buckets.forEach((b) => {
+      b.members = [];
+    });
     people.forEach((p) => {
       if (p.arrival == null) return;
       const mins = Math.floor(p.arrival / 60);
       const b = [...buckets].reverse().find((x) => x.start <= mins);
-      if (b) b.count += 1;
+      if (b) {
+        b.count += 1;
+        b.members.push(p);
+      }
     });
     return buckets.map((b) => ({ ...b, late: b.start >= CUTOFF_MIN }));
   }, [people]);
@@ -474,6 +490,71 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     () => [...new Set([...roster.map((u) => u.department), ...people.map((p) => p.department)].filter(Boolean))].sort(),
     [roster, people],
   );
+
+  const statusLabel = (key) => STATUS_META.find((s) => s.key === key)?.label || key;
+  // Arrivals / Status / Department charts open a centered pop-up (chart on the left, names on the right)
+  const togglePanel = (next) => {
+    if (!next) return;
+    if (panel && panel.kind === next.kind && panel.id === next.id) {
+      setPanel(null);
+      return;
+    }
+    setPanel(next);
+  };
+  const panelStatus = (key, e) => togglePanel({ kind: 'status', id: key }, e);
+  const panelBucket = (b, e) => b && togglePanel({ kind: 'bucket', id: b.label }, e);
+
+  const panelData = useMemo(() => {
+    if (!panel) return null;
+    let items;
+    let title;
+    let color;
+    let sub;
+    if (panel.kind === 'status') {
+      const meta = STATUS_META.find((s) => s.key === panel.id);
+      items = panel.id === 'notIn' ? notIn : people.filter((p) => p.status === panel.id);
+      title = meta?.label || panel.id;
+      color = meta?.color || T.accent;
+      sub = 'Status today';
+    } else if (panel.kind === 'dept') {
+      const match = (d) => (panel.id === 'Unassigned' ? !d : d === panel.id);
+      items = [...people.filter((p) => match(p.department)), ...notIn.filter((u) => match(u.department))];
+      const cov = coverage.find((c) => c.code === panel.id);
+      title = panel.id;
+      color = cov && cov.pct >= 75 ? T.green : T.accentMid;
+      sub = 'Department coverage';
+    } else {
+      const b = arrivalBuckets.find((x) => x.label === panel.id);
+      items = b?.members || [];
+      title = b ? `${clockMin(b.start * 60)} – ${clockMin((b.start + 30) * 60)}` : panel.id;
+      color = b?.late ? '#e57373' : T.accentMid;
+      sub = 'Arrivals by time-in';
+    }
+    const sorted = [...items].sort((a, b) => (a.arrival ?? 1e9) - (b.arrival ?? 1e9) || String(a.fullName).localeCompare(String(b.fullName)));
+    const arrivals = sorted.map((p) => p.arrival).filter((s) => s != null);
+    return {
+      kind: panel.kind,
+      title,
+      sub,
+      color,
+      items: sorted,
+      isAbsent: panel.kind === 'status' && panel.id === 'notIn',
+      stats: {
+        count: sorted.length,
+        present: sorted.filter((p) => p.status != null).length,
+        absent: sorted.filter((p) => p.status == null).length,
+        pct: panel.kind === 'dept'
+          ? (sorted.length ? Math.round((sorted.filter((p) => p.status != null).length / sorted.length) * 100) : 0)
+          : roster.length ? Math.round((sorted.length / roster.length) * 100) : 0,
+        avg: arrivals.length ? clockMin(arrivals.reduce((s, v) => s + v, 0) / arrivals.length) : '—',
+        first: arrivals.length ? clockMin(Math.min(...arrivals)) : '—',
+        last: arrivals.length ? clockMin(Math.max(...arrivals)) : '—',
+        lateMin: sorted.reduce((s, p) => s + (p.lateMin || 0), 0),
+      },
+    };
+  }, [panel, people, notIn, arrivalBuckets, roster, coverage]);
+  if (panelData) lastPanelRef.current = panelData;
+  const shownPanel = panelData || lastPanelRef.current;
 
   const matchesDept = (code) => !dept || (dept === '__none__' ? !code : code === dept);
   const matchesSearch = (r) => {
@@ -527,6 +608,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     setToTime('');
     setSortDir('desc');
     onMonthChange?.('');
+    setPanel(null);
     setPage(1);
   };
 
@@ -622,6 +704,137 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const th = { bgcolor: T.accentMid, color: '#fff', fontWeight: 700, fontSize: '0.72rem', py: 1, px: 2, textAlign: 'left', position: 'sticky', top: 0, zIndex: 1, whiteSpace: 'nowrap' };
 
   const rowBg = (item, idx) => (newKeys && item.key && newKeys.has(item.key) ? '#e8f5e9' : idx % 2 === 0 ? '#fff' : '#fcf8f8');
+
+  const selectBucket = (b) => b && setPanel({ kind: 'bucket', id: b.label });
+  const selectStatus = (key) => setPanel({ kind: 'status', id: key });
+  const selectDept = (code) => setPanel({ kind: 'dept', id: code });
+  const panelDept = (code) => togglePanel({ kind: 'dept', id: code });
+
+  const renderArrivals = (popup) => (
+          <Box sx={{ height: popup ? 360 : 250, px: 1, pt: 1, display: 'flex', flexDirection: 'column' }}>
+            <Box sx={{ flex: 1, minHeight: 0 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={arrivalBuckets} margin={{ top: 24, right: 14, left: -12, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke={T.divider} />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} />
+                  <RechartTooltip cursor={{ fill: T.accentFaint }} formatter={(v) => [v, 'Arrivals']} />
+                  <ReferenceLine x="8:00" stroke={T.red} strokeDasharray="3 3" label={{ value: '8:00 cut-off', position: 'top', fontSize: 10, fontWeight: 700, fill: T.red }} />
+                  <Bar dataKey="count" radius={[3, 3, 0, 0]} cursor="pointer" onClick={(d, _i, e) => (popup ? selectBucket : panelBucket)(d?.payload || d, e)} label={{ position: 'top', fontSize: 10, fontWeight: 700, fill: T.text }} animationDuration={600}>
+                    {arrivalBuckets.map((b) => (
+                      <Cell
+                        key={b.label}
+                        fill={b.late ? '#e57373' : T.accentMid}
+                        fillOpacity={panel?.kind === 'bucket' && panel.id !== b.label ? 0.25 : 1}
+                        stroke={panel?.kind === 'bucket' && panel.id === b.label ? T.accent : 'none'}
+                        strokeWidth={2}
+                        style={{ transition: 'fill-opacity .25s' }}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 1.5, py: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: T.accentMid }} />
+                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>On time</Typography>
+              </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: '#e57373' }} />
+                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>Late (after 8:00 AM)</Typography>
+              </Box>
+              <Typography sx={{ fontSize: '0.68rem', color: T.faint, ml: 'auto' }}>30-minute intervals</Typography>
+            </Box>
+          </Box>
+  );
+
+  const renderStatus = (popup) => (
+          <Box sx={{ height: popup ? 'auto' : 250, py: popup ? 3 : 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, px: 2, flexWrap: 'wrap' }}>
+            <Box sx={{ position: 'relative', width: popup ? 210 : 150, height: popup ? 210 : 150 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={STATUS_META.map((s) => ({ name: s.label, value: counts[s.key], color: s.color })).filter((d) => d.value > 0)}
+                    dataKey="value"
+                    innerRadius={popup ? 68 : 48}
+                    outerRadius={popup ? 100 : 72}
+                    startAngle={90}
+                    endAngle={-270}
+                    stroke="#fff"
+                    strokeWidth={1}
+                    cursor="pointer"
+                    onClick={(d, _i, e) => {
+                      const key = STATUS_META.find((s) => s.label === (d?.name || d?.payload?.name))?.key;
+                      if (key) (popup ? selectStatus : panelStatus)(key, e);
+                    }}
+                  >
+                    {STATUS_META.filter((s) => counts[s.key] > 0).map((s) => (
+                      <Cell
+                        key={s.key}
+                        fill={s.color}
+                        fillOpacity={panel?.kind === 'status' && panel.id !== s.key ? 0.25 : 1}
+                        style={{ transition: 'fill-opacity .25s' }}
+                      />
+                    ))}
+                  </Pie>
+                  <RechartTooltip />
+                </PieChart>
+              </ResponsiveContainer>
+              <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+                <Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: T.text, lineHeight: 1 }}>{people.length}</Typography>
+                <Typography sx={{ fontSize: '0.6rem', color: T.muted }}>of {roster.length} present</Typography>
+              </Box>
+            </Box>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.9, minWidth: 190 }}>
+              {STATUS_META.map((s) => (
+                <Box
+                  key={s.key}
+                  onClick={(e) => (popup ? selectStatus : panelStatus)(s.key, e)}
+                  sx={{
+                    display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer', borderRadius: '6px', px: 0.5, transition: 'all .2s',
+                    opacity: panel?.kind === 'status' && panel.id !== s.key ? 0.4 : 1,
+                    bgcolor: panel?.kind === 'status' && panel.id === s.key ? alpha(s.color, 0.12) : 'transparent',
+                    '&:hover': { bgcolor: T.accentFaint, opacity: 1 },
+                  }}
+                >
+                  <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: s.color }} />
+                  <Typography sx={{ fontSize: '0.76rem', color: T.text, flex: 1 }}>{s.label}</Typography>
+                  <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: T.text }}>{counts[s.key]}</Typography>
+                  <Typography sx={{ fontSize: '0.64rem', color: T.faint, width: 32, textAlign: 'right' }}>
+                    {roster.length ? Math.round((counts[s.key] / roster.length) * 100) : 0}%
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          </Box>
+  );
+
+  const renderCoverage = (popup) => (
+          <Box sx={{ height: popup ? '100%' : 250, overflowY: 'auto', p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.1 }}>
+            {coverage.map((d) => (
+              <Box
+                key={d.code}
+                onClick={() => (popup ? selectDept : panelDept)(d.code)}
+                sx={{
+                  display: 'flex', alignItems: 'center', gap: 1.25, cursor: 'pointer', borderRadius: '6px', px: 0.5, py: 0.25, transition: 'all .2s',
+                  opacity: panel?.kind === 'dept' && panel.id !== d.code ? 0.4 : 1,
+                  bgcolor: panel?.kind === 'dept' && panel.id === d.code ? T.accentFaint : 'transparent',
+                  boxShadow: panel?.kind === 'dept' && panel.id === d.code ? `inset 3px 0 0 ${T.accent}` : 'none',
+                  '&:hover': { bgcolor: T.accentFaint, opacity: 1 },
+                }}
+              >
+                <Typography noWrap sx={{ width: popup ? 96 : 78, fontSize: '0.74rem', fontWeight: 800, color: T.text }}>{d.code}</Typography>
+                <Box sx={{ flex: 1, height: 7, borderRadius: 4, bgcolor: alpha(T.accent, 0.1) }}>
+                  <Box sx={{ height: '100%', width: `${d.pct}%`, borderRadius: 4, bgcolor: d.pct >= 75 ? T.green : T.accentMid }} />
+                </Box>
+                <Typography sx={{ width: 34, fontSize: '0.72rem', fontWeight: 800, color: d.pct >= 75 ? T.green : T.accent, textAlign: 'right' }}>{d.pct}%</Typography>
+                <Typography sx={{ width: 46, fontSize: '0.7rem', color: T.muted, textAlign: 'right' }}>{d.present}/{d.active}</Typography>
+              </Box>
+            ))}
+            {coverage.length === 0 && <Typography sx={{ fontSize: '0.78rem', color: T.faint, textAlign: 'center', mt: 4 }}>No department data</Typography>}
+          </Box>
+  );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, '&, & *': { fontFamily: POPPINS } }}>
@@ -919,103 +1132,154 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
       {/* Charts */}
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: '1.4fr 1fr 1fr' } }}>
         <Panel title="Arrivals by time-in" icon={<BarChartIcon />} hint={peak?.count ? `Peak ${peak.label}–${peakEnd} · ${peak.count} arrivals` : ''}>
-          <Box sx={{ height: 250, px: 1, pt: 1, display: 'flex', flexDirection: 'column' }}>
-            <Box sx={{ flex: 1, minHeight: 0 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={arrivalBuckets} margin={{ top: 24, right: 14, left: -12, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke={T.divider} />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} />
-                  <RechartTooltip cursor={{ fill: T.accentFaint }} formatter={(v) => [v, 'Arrivals']} />
-                  <ReferenceLine x="8:00" stroke={T.red} strokeDasharray="3 3" label={{ value: '8:00 cut-off', position: 'top', fontSize: 10, fontWeight: 700, fill: T.red }} />
-                  <Bar dataKey="count" radius={[3, 3, 0, 0]} label={{ position: 'top', fontSize: 10, fontWeight: 700, fill: T.text }}>
-                    {arrivalBuckets.map((b) => (
-                      <Cell key={b.label} fill={b.late ? '#e57373' : T.accentMid} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 1.5, py: 1 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: T.accentMid }} />
-                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>On time</Typography>
-              </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: '#e57373' }} />
-                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>Late (after 8:00 AM)</Typography>
-              </Box>
-              <Typography sx={{ fontSize: '0.68rem', color: T.faint, ml: 'auto' }}>30-minute intervals</Typography>
-            </Box>
-          </Box>
+          {renderArrivals(false)}
         </Panel>
 
         <Panel title="Status today" icon={<DonutLarge />} hint="of active employees">
-          <Box sx={{ height: 250, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, px: 2, flexWrap: 'wrap' }}>
-            <Box sx={{ position: 'relative', width: 150, height: 150 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={STATUS_META.map((s) => ({ name: s.label, value: counts[s.key], color: s.color })).filter((d) => d.value > 0)}
-                    dataKey="value"
-                    innerRadius={48}
-                    outerRadius={72}
-                    startAngle={90}
-                    endAngle={-270}
-                    stroke="#fff"
-                    strokeWidth={1}
-                  >
-                    {STATUS_META.filter((s) => counts[s.key] > 0).map((s) => (
-                      <Cell key={s.key} fill={s.color} />
-                    ))}
-                  </Pie>
-                  <RechartTooltip />
-                </PieChart>
-              </ResponsiveContainer>
-              <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-                <Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: T.text, lineHeight: 1 }}>{people.length}</Typography>
-                <Typography sx={{ fontSize: '0.6rem', color: T.muted }}>of {roster.length} present</Typography>
-              </Box>
-            </Box>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.9, minWidth: 190 }}>
-              {STATUS_META.map((s) => (
-                <Box key={s.key} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: s.color }} />
-                  <Typography sx={{ fontSize: '0.76rem', color: T.text, flex: 1 }}>{s.label}</Typography>
-                  <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: T.text }}>{counts[s.key]}</Typography>
-                  <Typography sx={{ fontSize: '0.64rem', color: T.faint, width: 32, textAlign: 'right' }}>
-                    {roster.length ? Math.round((counts[s.key] / roster.length) * 100) : 0}%
-                  </Typography>
-                </Box>
-              ))}
-            </Box>
-          </Box>
+          {renderStatus(false)}
         </Panel>
 
-        <Panel title="Department coverage" icon={<Apartment />} hint="present / active · click to filter">
-          <Box sx={{ height: 250, overflowY: 'auto', p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.1 }}>
-            {coverage.map((d) => (
-              <Box
-                key={d.code}
-                onClick={() => {
-                  setDept(d.code === 'Unassigned' ? '__none__' : d.code);
-                  setView('recent');
-                  setPage(1);
-                }}
-                sx={{ display: 'flex', alignItems: 'center', gap: 1.25, cursor: 'pointer', borderRadius: '6px', px: 0.5, '&:hover': { bgcolor: T.accentFaint } }}
-              >
-                <Typography noWrap sx={{ width: 78, fontSize: '0.74rem', fontWeight: 800, color: T.text }}>{d.code}</Typography>
-                <Box sx={{ flex: 1, height: 7, borderRadius: 4, bgcolor: alpha(T.accent, 0.1) }}>
-                  <Box sx={{ height: '100%', width: `${d.pct}%`, borderRadius: 4, bgcolor: d.pct >= 75 ? T.green : T.accentMid }} />
-                </Box>
-                <Typography sx={{ width: 34, fontSize: '0.72rem', fontWeight: 800, color: d.pct >= 75 ? T.green : T.accent, textAlign: 'right' }}>{d.pct}%</Typography>
-                <Typography sx={{ width: 46, fontSize: '0.7rem', color: T.muted, textAlign: 'right' }}>{d.present}/{d.active}</Typography>
-              </Box>
-            ))}
-            {coverage.length === 0 && <Typography sx={{ fontSize: '0.78rem', color: T.faint, textAlign: 'center', mt: 4 }}>No department data</Typography>}
-          </Box>
+        <Panel title="Department coverage" icon={<Apartment />} hint="present / active · click to list names">
+          {renderCoverage(false)}
         </Panel>
       </Box>
+
+      {/* Centered pop-up: the exact chart on the left, the names on the right */}
+      <Dialog
+        open={Boolean(panel)}
+        onClose={() => setPanel(null)}
+        maxWidth="md"
+        fullWidth
+        TransitionComponent={Grow}
+        transitionDuration={320}
+        slotProps={{
+          backdrop: { sx: { backdropFilter: 'blur(4px)', bgcolor: 'rgba(40,12,12,0.38)' } },
+          paper: {
+            sx: {
+              borderRadius: '20px',
+              overflow: 'hidden',
+              height: 'min(640px, calc(100vh - 48px))',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 30px 80px rgba(15,23,42,0.35)',
+              '&, & *': { fontFamily: POPPINS },
+            },
+          },
+        }}
+      >
+        {shownPanel && (
+          <>
+            <Box sx={{ height: 5, bgcolor: shownPanel.color, flexShrink: 0, transition: 'background-color .3s' }} />
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 3, py: 1.75, flexShrink: 0, borderBottom: `1px solid ${T.divider}`, background: `linear-gradient(90deg, ${alpha(shownPanel.color, 0.1)}, transparent 70%)` }}>
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: 0.9, color: T.muted, textTransform: 'uppercase' }}>{shownPanel.sub}</Typography>
+                <Typography sx={{ fontSize: '1.2rem', fontWeight: 800, color: T.text, lineHeight: 1.25 }}>{shownPanel.title}</Typography>
+              </Box>
+              <Box sx={{ px: 1.5, py: 0.4, borderRadius: 6, bgcolor: alpha(shownPanel.color, 0.14), color: shownPanel.color === T.grey ? T.muted : shownPanel.color, fontSize: '0.78rem', fontWeight: 800 }}>
+                {shownPanel.stats.count} {shownPanel.stats.count === 1 ? 'employee' : 'employees'}
+              </Box>
+              <IconButton onClick={() => setPanel(null)} sx={{ border: `1px solid ${T.accentBorder}`, color: T.accent, '&:hover': { bgcolor: T.accentFaint } }}>
+                <Close sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Box>
+
+            <Box sx={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.1fr 1fr' }, gridTemplateRows: { xs: 'auto minmax(0, 1fr)', md: 'minmax(0, 1fr)' } }}>
+              {/* Left: the same graph, click another segment to switch */}
+              <Box sx={{ p: 2.5, bgcolor: 'rgba(109,35,35,0.025)', borderRight: { md: `1px solid ${T.divider}` }, display: 'flex', flexDirection: 'column', minWidth: 0, overflowY: 'auto' }}>
+                <Typography sx={{ fontSize: '0.74rem', fontWeight: 800, color: T.text, mb: 0.25 }}>
+                  {shownPanel.kind === 'bucket' ? 'Arrivals by time-in' : shownPanel.kind === 'dept' ? 'Department coverage' : 'Status today'}
+                </Typography>
+                <Typography sx={{ fontSize: '0.66rem', color: T.faint, mb: 1.5 }}>Click another {shownPanel.kind === 'bucket' ? 'bar' : shownPanel.kind === 'dept' ? 'department' : 'slice'} to switch the names on the right</Typography>
+                <Box sx={{ borderRadius: '14px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, flex: shownPanel.kind === 'dept' ? 1 : 'none', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                  {shownPanel.kind === 'bucket' ? renderArrivals(true) : shownPanel.kind === 'dept' ? renderCoverage(true) : renderStatus(true)}
+                </Box>
+              </Box>
+
+              {/* Right: stats + names */}
+              <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
+                <Box sx={{ px: 2.5, pt: 2, pb: 1.25, flexShrink: 0 }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.9 }}>
+                    {[
+                      ...(shownPanel.kind === 'dept'
+                        ? [
+                            { l: 'Coverage', v: `${shownPanel.stats.pct}%`, c: shownPanel.color },
+                            { l: 'Present', v: shownPanel.stats.present, c: T.green },
+                            { l: 'Not yet in', v: shownPanel.stats.absent, c: shownPanel.stats.absent ? T.red : T.muted },
+                          ]
+                        : [{ l: 'Of records', v: `${shownPanel.stats.pct}%`, c: shownPanel.color === T.grey ? T.muted : shownPanel.color }]),
+                      ...(shownPanel.isAbsent
+                        ? []
+                        : [
+                            { l: 'Avg time in', v: shownPanel.stats.avg },
+                            ...(shownPanel.kind === 'dept' ? [] : [{ l: 'Earliest', v: shownPanel.stats.first }, { l: 'Latest', v: shownPanel.stats.last }]),
+                            ...(shownPanel.stats.lateMin > 0 ? [{ l: 'Late minutes', v: shownPanel.stats.lateMin.toLocaleString(), c: T.red }] : []),
+                          ]),
+                    ].map((s) => (
+                      <Box key={s.l} sx={{ px: 1.25, py: 0.6, borderRadius: '10px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
+                        <Typography sx={{ fontSize: '0.54rem', fontWeight: 800, letterSpacing: 0.5, color: T.muted, textTransform: 'uppercase' }}>{s.l}</Typography>
+                        <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, color: s.c || T.text, lineHeight: 1.2 }}>{s.v}</Typography>
+                      </Box>
+                    ))}
+                  </Box>
+                  <Box sx={{ mt: 1.25, height: 4, borderRadius: 2, bgcolor: alpha(shownPanel.color, 0.15) }}>
+                    <Box sx={{ height: '100%', width: `${shownPanel.stats.pct}%`, borderRadius: 2, bgcolor: shownPanel.color, transition: 'width .5s ease' }} />
+                  </Box>
+                </Box>
+                <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, pb: 2, display: 'flex', flexDirection: 'column', gap: 0.9 }}>
+                  {shownPanel.items.length === 0 ? (
+                    <Typography sx={{ py: 6, textAlign: 'center', fontSize: '0.8rem', color: T.faint }}>No employees in this group right now</Typography>
+                  ) : (
+                    shownPanel.items.map((p, i) => {
+                      const absent = shownPanel.isAbsent || p.status == null;
+                      const meta = STATUS_META.find((s) => s.key === (absent ? 'notIn' : p.status));
+                      const tone = meta?.color || T.muted;
+                      const prevAbsent = i > 0 && (shownPanel.isAbsent || shownPanel.items[i - 1].status == null);
+                      const groupHead = shownPanel.kind === 'dept' && (i === 0 || prevAbsent !== absent);
+                      return (
+                        <React.Fragment key={`${shownPanel.title}-${p.employeeNumber}`}>
+                        {groupHead && (
+                          <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: 0.8, textTransform: 'uppercase', color: absent ? T.red : T.green, mt: i === 0 ? 0 : 1, px: 0.5 }}>
+                            {absent ? `Not yet in · ${shownPanel.stats.absent}` : `Present · ${shownPanel.stats.present}`}
+                          </Typography>
+                        )}
+                        <Box
+                          sx={{
+                            display: 'flex', alignItems: 'center', gap: 1.25, p: 1, borderRadius: '12px', border: `1px solid ${T.divider}`, bgcolor: '#fff',
+                            borderLeft: `3px solid ${tone}`, transition: 'transform .18s, box-shadow .18s',
+                            animation: `${rise} .3s ease both`, animationDelay: `${Math.min(i, 12) * 22}ms`,
+                            '&:hover': { transform: 'translateX(2px)', boxShadow: '0 4px 12px rgba(15,23,42,0.1)' },
+                          }}
+                        >
+                          <Box sx={{ width: 34, height: 34, borderRadius: '50%', bgcolor: alpha(tone, 0.14), color: tone === T.grey ? T.muted : tone, fontSize: '0.7rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            {initials(p.fullName)}
+                          </Box>
+                          <Box sx={{ minWidth: 0, flex: 1 }}>
+                            <Typography noWrap sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text }}>{p.fullName || 'Unknown'}</Typography>
+                            <Typography noWrap sx={{ fontSize: '0.66rem', color: T.faint }}>{p.department || 'Unassigned'} · ID {p.employeeNumber}</Typography>
+                          </Box>
+                          <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                            {absent ? (
+                              <Typography sx={{ fontSize: '0.66rem', fontWeight: 700, color: T.muted }}>No detection</Typography>
+                            ) : (
+                              <>
+                                <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: p.isLate ? T.red : T.green }}>{p.arrival != null ? clockMin(p.arrival) : '—'}</Typography>
+                                <Typography sx={{ fontSize: '0.6rem', fontWeight: 700, color: p.lateMin > 0 ? T.red : T.muted }}>
+                                  {p.lateMin > 0 ? `${p.lateMin} min late` : meta?.label}
+                                </Typography>
+                              </>
+                            )}
+                          </Box>
+                        </Box>
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                </Box>
+              </Box>
+            </Box>
+          </>
+        )}
+      </Dialog>
 
       <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} maxWidth="xs" fullWidth PaperProps={{ sx: { '&, & *': { fontFamily: POPPINS } } }}>
         {detail && (
