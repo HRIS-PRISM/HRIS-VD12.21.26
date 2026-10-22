@@ -696,6 +696,55 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
 };
 
 // ─── Main Login Component ─────────────────────────────────────────────────────
+// Password prompt modals: same card style as the dashboard (white surface, #6d2323 accent)
+const pwdModalSx = {
+  position: "absolute",
+  top: "50%",
+  left: "50%",
+  transform: "translate(-50%, -50%)",
+  maxWidth: "92%",
+  maxHeight: "90vh",
+  overflowY: "auto",
+  bgcolor: "#fff",
+  borderRadius: "16px",
+  p: { xs: 2.5, sm: 3.5 },
+  outline: "none",
+  boxShadow: "0 1px 2px rgba(15,23,42,0.06), 0 12px 32px rgba(15,23,42,0.14), 0 28px 60px rgba(15,23,42,0.18)",
+  fontFamily: '"Poppins", sans-serif',
+  "& *": { fontFamily: '"Poppins", sans-serif' },
+};
+const pwdIconSx = {
+  width: 40,
+  height: 40,
+  borderRadius: "11px",
+  bgcolor: "rgba(109,35,35,0.08)",
+  color: "#6d2323",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  flexShrink: 0,
+};
+const pwdPrimaryBtnSx = {
+  py: 1.2,
+  borderRadius: "10px",
+  bgcolor: "#6d2323",
+  color: "#fff",
+  fontWeight: 600,
+  fontSize: "0.82rem",
+  textTransform: "none",
+  "&:hover": { bgcolor: "#5a1d1d" },
+};
+const pwdSecondaryBtnSx = {
+  py: 1.2,
+  borderRadius: "10px",
+  color: "#6d2323",
+  borderColor: "rgba(109,35,35,0.25)",
+  fontWeight: 600,
+  fontSize: "0.82rem",
+  textTransform: "none",
+  "&:hover": { bgcolor: "rgba(109,35,35,0.06)", borderColor: "#6d2323" },
+};
+
 const Login = () => {
   const OTP_LENGTH = 6;
   const OTP_RESEND_SECONDS = 3 * 60;
@@ -1784,68 +1833,67 @@ const Login = () => {
 
         {/* ── Change Default Password Prompt ──────────────────────────────────── */}
         <Modal open={showPasswordPrompt} onClose={() => {}}>
-          <Box sx={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: 560, maxWidth: "92%", maxHeight: "90vh", overflowY: "auto", bgcolor: "rgba(255,248,231,0.98)", borderRadius: 3, p: { xs: 2.5, sm: 4 }, backdropFilter: "blur(10px)", boxShadow: "0 20px 50px rgba(128,0,32,0.25)", border: "1px solid rgba(128,0,32,0.15)" }}>
-            <Box sx={{ mb: 3, display: "flex", alignItems: "flex-start", gap: 2 }}>
-              <Box sx={{ width: 48, height: 48, borderRadius: 2, background: "linear-gradient(135deg,#800020,#A52A2A)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <LockOutlined sx={{ fontSize: 28, color: cream }} />
+          <Box sx={{ ...pwdModalSx, width: 520 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2 }}>
+              <Box sx={pwdIconSx}>
+                <LockOutlined sx={{ fontSize: 22 }} />
               </Box>
-              <Box sx={{ flex: 1 }}>
-                <Typography variant="h6" sx={{ color: crimsonDark, fontWeight: 700, mb: 1, fontSize: { xs: "1.05rem", sm: "1.25rem" } }}>Password Security Notice</Typography>
-                <Typography variant="body2" sx={{ color: crimson, lineHeight: 1.6 }}>Your account is currently using a default password. To protect the security and integrity of your account, you are required to create a new, unique password.</Typography>
+              <Typography sx={{ color: "#1a1a1a", fontWeight: 700, fontSize: { xs: "1rem", sm: "1.1rem" } }}>Password Security Notice</Typography>
+            </Box>
+            <Typography sx={{ color: "#6b6b6b", fontSize: "0.85rem", lineHeight: 1.6, mb: 2.25 }}>
+              Your account is currently using a default password. To protect the security and integrity of your account, you are required to create a new, unique password.
+            </Typography>
+            <Box sx={{ bgcolor: "rgba(109,35,35,0.05)", border: "1px solid rgba(109,35,35,0.12)", borderRadius: "12px", p: 2, mb: 2.5 }}>
+              <Typography sx={{ color: "#6d2323", fontWeight: 700, fontSize: "0.72rem", letterSpacing: "0.06em", textTransform: "uppercase", mb: 1 }}>
+                Password requirements
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.25, color: "#4a4a4a", fontSize: "0.82rem", lineHeight: 1.8, "& li::marker": { color: "#6d2323" } }}>
+                <li>At least 8 characters long</li>
+                <li>Both uppercase and lowercase letters</li>
+                <li>At least one number and one special character</li>
+                <li>No common words or personal information</li>
               </Box>
             </Box>
-            <Box sx={{ bgcolor: "rgba(255,152,0,0.08)", border: "1px solid rgba(255,152,0,0.3)", borderRadius: 2, p: { xs: 2, sm: 2.5 }, mb: 3 }}>
-              <Typography variant="subtitle2" sx={{ color: "#e65100", fontWeight: 600, mb: 1, display: "flex", alignItems: "center", gap: 1 }}>
-                <LockOutlined sx={{ fontSize: 18 }} /> Password Requirements
-              </Typography>
-              <Typography variant="body2" sx={{ color: "#5d4037", lineHeight: 1.7, fontSize: "0.9rem" }}>
-                • Must be at least 8 characters long<br />
-                • Must include both uppercase and lowercase letters<br />
-                • Must contain at least one number and one special character<br />
-                • Must not contain common words or personal information
-              </Typography>
-            </Box>
-            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 2, mb: 2 }}>
-              <Button fullWidth variant="contained" sx={{ py: 1.5, background: "linear-gradient(135deg,#800020,#A52A2A)", fontWeight: 600, textTransform: "none", "&:hover": { background: "linear-gradient(135deg,#A52A2A,#800020)" } }} onClick={() => { window.location.href = "/settings?tab=security"; }} startIcon={<LockOutlined />}>
+            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1.25, mb: 1.75 }}>
+              <Button fullWidth variant="contained" disableElevation sx={pwdPrimaryBtnSx} onClick={() => { window.location.href = "/settings?tab=security"; }} startIcon={<LockOutlined sx={{ fontSize: "16px !important" }} />}>
                 Update Password Now
               </Button>
-              <Button fullWidth variant="outlined" sx={{ py: 1.5, color: crimson, borderColor: crimson, fontWeight: 600, textTransform: "none", "&:hover": { backgroundColor: "rgba(128,0,32,0.05)", borderColor: crimson } }} onClick={() => { setShowPasswordPrompt(false); setShowLaterModal(true); }}>
+              <Button fullWidth variant="outlined" sx={pwdSecondaryBtnSx} onClick={() => { setShowPasswordPrompt(false); setShowLaterModal(true); }}>
                 Remind Me Later
               </Button>
             </Box>
-            <Typography variant="caption" sx={{ display: "block", color: "rgba(0,0,0,0.5)", fontSize: "0.75rem", textAlign: "center" }}>
-              You can update your password at any time via Settings → Security → Change Password.
+            <Typography sx={{ display: "block", color: "#a0a0a0", fontSize: "0.7rem", textAlign: "center" }}>
+              You can update your password any time via Settings → Security → Change Password.
             </Typography>
           </Box>
         </Modal>
 
         {/* ── Later Modal ─────────────────────────────────────────────────────── */}
         <Modal open={showLaterModal} onClose={() => {}}>
-          <Box sx={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: 520, maxWidth: "92%", maxHeight: "90vh", overflowY: "auto", bgcolor: "rgba(255,248,231,0.98)", borderRadius: 3, p: { xs: 2.5, sm: 4 }, backdropFilter: "blur(10px)", boxShadow: "0 20px 50px rgba(128,0,32,0.25)", border: "1px solid rgba(128,0,32,0.15)" }}>
-            <Box sx={{ mb: 3, display: "flex", alignItems: "flex-start", gap: 2 }}>
-              <Box sx={{ width: 48, height: 48, borderRadius: 2, background: "linear-gradient(135deg,#800020,#A52A2A)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <LockOutlined sx={{ fontSize: 28, color: cream }} />
+          <Box sx={{ ...pwdModalSx, width: 480 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2 }}>
+              <Box sx={pwdIconSx}>
+                <LockOutlined sx={{ fontSize: 22 }} />
               </Box>
-              <Box sx={{ flex: 1 }}>
-                <Typography variant="h6" sx={{ color: crimsonDark, fontWeight: 700, mb: 1, fontSize: { xs: "1.05rem", sm: "1.25rem" } }}>Password Update Reminder</Typography>
-                <Typography variant="body2" sx={{ color: crimson, lineHeight: 1.6 }}>For security purposes, please update your password as soon as possible.</Typography>
-              </Box>
+              <Typography sx={{ color: "#1a1a1a", fontWeight: 700, fontSize: { xs: "1rem", sm: "1.1rem" } }}>Password Update Reminder</Typography>
             </Box>
-            <Box sx={{ bgcolor: "rgba(128,0,32,0.05)", borderRadius: 2, p: { xs: 2, sm: 2.5 }, mb: 3, border: "1px solid rgba(128,0,32,0.1)" }}>
-              <Typography variant="body2" sx={{ color: crimson, fontWeight: 600, mb: 0.5 }}>You can update your password at:</Typography>
-              <Typography variant="body2" sx={{ color: crimsonDark, fontWeight: 600 }}>Settings → Security → Change Password</Typography>
+            <Typography sx={{ color: "#6b6b6b", fontSize: "0.85rem", lineHeight: 1.6, mb: 2 }}>
+              For security purposes, please update your password as soon as possible.
+            </Typography>
+            <Box sx={{ bgcolor: "rgba(109,35,35,0.05)", border: "1px solid rgba(109,35,35,0.12)", borderRadius: "12px", p: 2, mb: 2 }}>
+              <Typography sx={{ color: "#6b6b6b", fontSize: "0.75rem", mb: 0.25 }}>You can update your password at</Typography>
+              <Typography sx={{ color: "#6d2323", fontWeight: 700, fontSize: "0.85rem" }}>Settings → Security → Change Password</Typography>
             </Box>
-            <Box sx={{ mb: 3, p: 2, bgcolor: "rgba(255,152,0,0.05)", borderRadius: 2, border: "1px solid rgba(255,152,0,0.15)" }}>
-              <FormControlLabel
-                control={<Checkbox checked={dontRemindToday} onChange={(e) => setDontRemindToday(e.target.checked)} sx={{ color: crimson, "&.Mui-checked": { color: crimson } }} />}
-                label="Don't remind me again today"
-                sx={{ margin: 0, "& .MuiFormControlLabel-label": { fontSize: "0.9rem", color: crimsonDark, fontWeight: 500 } }}
-              />
-            </Box>
+            <FormControlLabel
+              control={<Checkbox size="small" checked={dontRemindToday} onChange={(e) => setDontRemindToday(e.target.checked)} sx={{ color: "rgba(109,35,35,0.5)", "&.Mui-checked": { color: "#6d2323" } }} />}
+              label="Don't remind me again today"
+              sx={{ mb: 2, ml: 0, "& .MuiFormControlLabel-label": { fontSize: "0.82rem", color: "#4a4a4a", fontWeight: 500 } }}
+            />
             <Button
               fullWidth
               variant="contained"
-              sx={{ py: 1.5, background: "linear-gradient(135deg,#800020,#A52A2A)", fontWeight: 600, textTransform: "none", "&:hover": { background: "linear-gradient(135deg,#A52A2A,#800020)" } }}
+              disableElevation
+              sx={pwdPrimaryBtnSx}
               onClick={() => {
                 const token = localStorage.getItem("token");
                 if (!token) return;
