@@ -67,7 +67,7 @@ import { logDownloadAudit } from '../../utils/auditOutput';
 import { getUserInfo } from '../../utils/auth';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
-const T = {
+export const T = {
   accent: '#6d2323',
   accentMid: '#8b4545',
   accentFaint: 'rgba(109,35,35,0.06)',
@@ -123,7 +123,7 @@ const rise = keyframes`
   to { opacity: 1; transform: translateY(0); }
 `;
 
-const CUTOFF_MIN = 8 * 60; // 8:00 AM
+export const CUTOFF_MIN = 8 * 60; // 8:00 AM
 // A Time In this far before the official time-in is flagged "For Review" (Off-Schedule Time-In)
 const EARLY_CONFLICT_MIN = 120;
 
@@ -153,13 +153,13 @@ const toSecs = (value) => {
   return h * 3600 + Number(m[2]) * 60 + Number(m[3] || 0);
 };
 const clock = (value) => String(value || '').replace(/^0/, '');
-const clockMin = (secs) => {
+export const clockMin = (secs) => {
   const h = Math.floor(secs / 3600);
   const m = Math.floor((secs % 3600) / 60);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
 /** 89 -> "1hr & 29mins", 120 -> "2hrs", 36 -> "36mins" */
-const minsLabel = (total) => {
+export const minsLabel = (total) => {
   const mins = Math.max(0, Math.round(total));
   const h = Math.floor(mins / 60);
   const m = mins % 60;
@@ -256,7 +256,7 @@ const PunchPill = ({ type }) => {
   );
 };
 
-const KpiTile = ({ icon, label, value, total, sub, accent, valueColor, progress }) => (
+export const KpiTile = ({ icon, label, value, total, sub, accent, valueColor, progress }) => (
   <Box sx={{ flex: '1 1 0', minWidth: 150, px: 1.5, py: 1.1, borderRadius: '14px', border: `1px solid ${alpha(T.accent, 0.12)}`, boxShadow: CARD_SHADOW, bgcolor: '#fff' }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.4 }}>
       <Box sx={{ width: 18, height: 18, borderRadius: '5px', bgcolor: alpha(accent, 0.1), color: accent, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -775,7 +775,7 @@ const pageBtnSx = {
 };
 
 /** Official time-in ("08:00:00 AM", "08:00", "13:00:00") -> minutes since midnight. */
-const schedMinutes = (v) => {
+export const schedMinutes = (v) => {
   const m = String(v || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
   if (!m) return null;
   let h = Number(m[1]);
@@ -787,7 +787,7 @@ const schedMinutes = (v) => {
   return mins > 0 ? mins : null;
 };
 
-const normalizeEvents = (raw, departmentMap) =>
+export const normalizeEvents = (raw, departmentMap) =>
   raw
     .map((e) => {
       const type = TYPE_BY_STATE[e.state];
@@ -807,7 +807,7 @@ const normalizeEvents = (raw, departmentMap) =>
  * One summary per employee (per day when byDate). expectedFor(emp) returns the
  * employee's expected time-in in minutes and whether it came from their official time.
  */
-const buildPeople = (events, expectedFor, byDate = false) => {
+export const buildPeople = (events, expectedFor, byDate = false) => {
   const byKey = new Map();
   events.forEach((e) => {
     const k = byDate ? `${e.employeeNumber}|${e.date}` : e.employeeNumber;
