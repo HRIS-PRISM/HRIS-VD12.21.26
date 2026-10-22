@@ -1,4 +1,4 @@
-import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Typography,
@@ -6,6 +6,9 @@ import {
   IconButton,
   InputAdornment,
   TextField,
+  Select,
+  Popover,
+  MenuItem,
   Tabs,
   Tab,
   Dialog,
@@ -29,10 +32,17 @@ import {
   Business,
   Close,
   BarChart as BarChartIcon,
-  DonutLarge,
   Apartment,
   TableChart as TableChartIcon,
   History,
+  KeyboardArrowDown,
+  ChevronLeft,
+  ChevronRight,
+  CalendarMonthOutlined,
+  AccessTime,
+  SwapVert,
+  FaceOutlined,
+  Check as CheckIcon,
 } from '@mui/icons-material';
 import {
   ResponsiveContainer,
@@ -44,7 +54,6 @@ import {
   CartesianGrid,
   PieChart,
   Pie,
-  ReferenceLine,
   Tooltip as RechartTooltip,
 } from 'recharts';
 import {
@@ -54,6 +63,7 @@ import {
 } from '../../utils/styledExcelExport';
 import { logDownloadAudit } from '../../utils/auditOutput';
 import { getUserInfo } from '../../utils/auth';
+import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
 const T = {
   accent: '#6d2323',
@@ -75,6 +85,36 @@ const T = {
 // Same layered "floating" shadow as the HomeAdmin dashboard cards
 const POPPINS = '"Poppins", sans-serif';
 const CARD_SHADOW = ['0 1px 2px rgba(15,23,42,0.04)', '0 4px 12px rgba(15,23,42,0.06)', '0 14px 28px rgba(15,23,42,0.07)'].join(', ');
+
+// Own text style so the label never inherits the bar's dimmed fill or highlight outline
+const renderBarLabel = ({ x, y, width, value }) => (!value ? null : (
+  <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={11} fontWeight={700} fill={T.text} fillOpacity={1} stroke="none" style={{ fontFamily: POPPINS }}>
+    {value}
+  </text>
+));
+
+/** Friendly empty state for chart panels */
+const ChartEmpty = ({ icon, title, text, height = 250 }) => (
+  <Box sx={{ height, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 0.75, px: 3, textAlign: 'center' }}>
+    <Box sx={{ width: 46, height: 46, borderRadius: '50%', bgcolor: alpha(T.accent, 0.07), color: T.accentMid, display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 0.5 }}>
+      {React.cloneElement(icon, { sx: { fontSize: 22 } })}
+    </Box>
+    <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: T.text }}>{title}</Typography>
+    <Typography sx={{ fontSize: '0.72rem', color: T.faint, maxWidth: 240, lineHeight: 1.5 }}>{text}</Typography>
+  </Box>
+);
+
+/** Shared chart tooltip card */
+const ChartTip = ({ color, title, value, note }) => (
+  <Box sx={{ px: 1.5, py: 1, borderRadius: '10px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, boxShadow: '0 8px 24px rgba(15,23,42,0.14)', fontFamily: POPPINS, minWidth: 130 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.25 }}>
+      <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: color || T.accent }} />
+      <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, color: T.text }}>{title}</Typography>
+    </Box>
+    <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.text }}>{value}</Typography>
+    {note && <Typography sx={{ fontSize: '0.64rem', color: T.muted }}>{note}</Typography>}
+  </Box>
+);
 
 const rise = keyframes`
   from { opacity: 0; transform: translateY(8px); }
@@ -116,20 +156,36 @@ const clockMin = (secs) => {
   const m = Math.floor((secs % 3600) / 60);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
+/** 89 -> "1hr & 29mins", 120 -> "2hrs", 36 -> "36mins" */
+const minsLabel = (total) => {
+  const mins = Math.max(0, Math.round(total));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const hPart = h ? `${h}hr${h > 1 ? 's' : ''}` : '';
+  const mPart = m || !h ? `${m}min${m === 1 ? '' : 's'}` : '';
+  return [hPart, mPart].filter(Boolean).join(' & ');
+};
 const durationLabel = (secs) => {
   const mins = Math.floor(secs / 60);
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return [h && `${h} hr${h > 1 ? 's' : ''}`, m && `${m} min`].filter(Boolean).join(' ') || '0 min';
 };
-const initials = (name) =>
-  String(name || '?')
+// "LASTNAME, FirstName, Middle" -> first + last initial; other formats -> first two words
+const initials = (name) => {
+  const text = String(name || '?');
+  if (text.includes(',')) {
+    const [last, first] = text.split(',').map((x) => x.trim());
+    return `${(first || '?')[0]}${(last || '')[0] || ''}`.toUpperCase();
+  }
+  return text
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((p) => p[0])
     .join('')
     .toUpperCase();
+};
 const inputTimeToSecs = (v) => {
   const m = String(v || '').match(/^(\d{2}):(\d{2})$/);
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 : null;
@@ -232,29 +288,478 @@ const Panel = ({ title, icon, hint, children, sx = {} }) => (
   </Box>
 );
 
-const nativeSelectSx = {
-  height: 36,
-  px: 1.25,
-  fontFamily: POPPINS,
-  fontSize: '0.8rem',
-  color: T.text,
-  bgcolor: '#fff',
-  border: '1px solid rgba(0,0,0,0.2)',
-  borderRadius: '6px',
-  outline: 'none',
-  cursor: 'pointer',
-  '&:focus': { borderColor: T.accent },
-};
-const fieldSx = {
-  '& .MuiOutlinedInput-root': {
+
+const FIELD_H = 38;
+const menuPaperSx = {
+  mt: 0.75,
+  borderRadius: '14px',
+  border: `1px solid ${T.accentBorder}`,
+  boxShadow: '0 16px 40px rgba(15,23,42,0.16), 0 2px 8px rgba(15,23,42,0.06)',
+  maxHeight: 320,
+  '& .MuiList-root': { p: 0.75 },
+  '& .MuiMenuItem-root': {
+    fontFamily: POPPINS,
     fontSize: '0.8rem',
-    borderRadius: '6px',
-    bgcolor: '#fff',
-    '& fieldset': { borderColor: 'rgba(0,0,0,0.2)' },
-    '&:hover fieldset': { borderColor: T.accent },
-    '&.Mui-focused fieldset': { borderColor: T.accent },
+    fontWeight: 500,
+    color: T.text,
+    borderRadius: '9px',
+    minHeight: 36,
+    gap: 1,
+    my: '1px',
+    '&:hover': { bgcolor: T.accentFaint },
+    '&.Mui-selected': { bgcolor: alpha(T.accent, 0.09), color: T.accent, fontWeight: 700 },
+    '&.Mui-selected:hover': { bgcolor: alpha(T.accent, 0.13) },
   },
 };
+
+/** Pill-style dropdown: leading icon, tinted when a non-default value is chosen, custom menu. */
+const FilterSelect = ({ icon: Icon, value, onChange, options, defaultValue = '', grow = false, minWidth = 130, compact = false, plain = false, title }) => {
+  const active = !plain && String(value) !== String(defaultValue);
+  const h = compact ? 30 : FIELD_H;
+  return (
+    <Select
+      value={value}
+      onChange={onChange}
+      title={title}
+      size="small"
+      displayEmpty
+      IconComponent={KeyboardArrowDown}
+      MenuProps={{ PaperProps: { sx: menuPaperSx }, anchorOrigin: { vertical: 'bottom', horizontal: 'left' }, transformOrigin: { vertical: 'top', horizontal: 'left' } }}
+      renderValue={(v) => options.find((o) => String(o.value) === String(v))?.label ?? ''}
+      startAdornment={Icon ? <InputAdornment position="start" sx={{ mr: 0.75 }}><Icon sx={{ fontSize: compact ? 14 : 16, color: active ? T.accent : T.muted }} /></InputAdornment> : undefined}
+      sx={{
+        height: h,
+        minWidth,
+        flex: grow ? '1 1 170px' : '0 0 auto',
+        borderRadius: '10px',
+        bgcolor: active ? alpha(T.accent, 0.06) : '#fff',
+        fontFamily: POPPINS,
+        fontSize: compact ? '0.76rem' : '0.8rem',
+        fontWeight: active ? 700 : 500,
+        color: active ? T.accent : T.text,
+        transition: 'all .18s',
+        '& .MuiSelect-select': { py: 0, pl: Icon ? 0 : '14px', pr: '30px !important', display: 'flex', alignItems: 'center', height: `${h}px !important`, minHeight: 0, lineHeight: 1 },
+        '& .MuiOutlinedInput-notchedOutline': { borderColor: active ? alpha(T.accent, 0.5) : T.accentBorder, borderWidth: 1 },
+        '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: T.accent },
+        '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: T.accent, borderWidth: 1.5 },
+        '&.Mui-focused': { boxShadow: `0 0 0 3px ${alpha(T.accent, 0.1)}` },
+        '& .MuiSelect-icon': { color: active ? T.accent : T.muted, fontSize: 20, right: 7, transition: 'transform .2s' },
+        '& .MuiSelect-iconOpen': { transform: 'rotate(180deg)' },
+        '& .MuiInputAdornment-root': { ml: 1.5 },
+      }}
+    >
+      {options.map((o) => (
+        <MenuItem key={o.value} value={o.value}>
+          <Box component="span" sx={{ flex: 1 }}>{o.label}</Box>
+          {String(o.value) === String(value) && <CheckIcon sx={{ fontSize: 15 }} />}
+        </MenuItem>
+      ))}
+    </Select>
+  );
+};
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Month picker: year header with arrows + a 3 x 4 month grid. "" means Today. */
+const MonthPicker = ({ value, onChange, options }) => {
+  const [anchor, setAnchor] = useState(null);
+  const avail = useMemo(() => new Set(options.map((o) => o.value)), [options]);
+  const years = useMemo(() => [...new Set(options.map((o) => o.value.slice(0, 4)))].sort(), [options]);
+  const [year, setYear] = useState(null);
+  const currentYear = year || (value ? value.slice(0, 4) : years[years.length - 1]);
+  const idx = years.indexOf(currentYear);
+  const active = Boolean(value);
+  const label = value ? options.find((o) => o.value === value)?.label || value : 'Today';
+  const currentMonth = options[0]?.value; // newest option is the current month
+
+  const pick = (v) => {
+    onChange(v);
+    setAnchor(null);
+  };
+
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        title="Month"
+        onClick={(e) => {
+          setYear(null);
+          setAnchor(e.currentTarget);
+        }}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.75,
+          height: FIELD_H,
+          minWidth: 150,
+          pl: 1.5,
+          pr: 1,
+          borderRadius: '10px',
+          cursor: 'pointer',
+          fontFamily: POPPINS,
+          fontSize: '0.8rem',
+          fontWeight: active ? 700 : 500,
+          color: active ? T.accent : T.text,
+          bgcolor: active ? alpha(T.accent, 0.06) : '#fff',
+          border: `1px solid ${anchor ? T.accent : active ? alpha(T.accent, 0.5) : T.accentBorder}`,
+          boxShadow: anchor ? `0 0 0 3px ${alpha(T.accent, 0.1)}` : 'none',
+          transition: 'all .18s',
+          '&:hover': { borderColor: T.accent },
+        }}
+      >
+        <CalendarMonthOutlined sx={{ fontSize: 16, color: active ? T.accent : T.muted }} />
+        <Box component="span" sx={{ flex: 1, textAlign: 'left' }}>{label}</Box>
+        <KeyboardArrowDown sx={{ fontSize: 20, color: active ? T.accent : T.muted, transform: anchor ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
+      </Box>
+      <Popover
+        open={Boolean(anchor)}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { mt: 0.75, width: 236, p: 1.5, borderRadius: '16px', border: `1px solid ${T.accentBorder}`, boxShadow: '0 16px 40px rgba(15,23,42,0.16), 0 2px 8px rgba(15,23,42,0.06)', '&, & *': { fontFamily: POPPINS } } } }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2.5, mb: 1.25 }}>
+          <IconButton size="small" disabled={idx <= 0} onClick={() => setYear(years[idx - 1])} sx={{ color: T.accent, '&:disabled': { color: T.faint } }}>
+            <ChevronLeft sx={{ fontSize: 20 }} />
+          </IconButton>
+          <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, color: T.text }}>{currentYear}</Typography>
+          <IconButton size="small" disabled={idx < 0 || idx >= years.length - 1} onClick={() => setYear(years[idx + 1])} sx={{ color: T.accent, '&:disabled': { color: T.faint } }}>
+            <ChevronRight sx={{ fontSize: 20 }} />
+          </IconButton>
+        </Box>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 0.75 }}>
+          {MONTH_SHORT.map((name, i) => {
+            const v = `${currentYear}-${String(i + 1).padStart(2, '0')}`;
+            const enabled = avail.has(v);
+            const selected = value === v;
+            const isNow = v === currentMonth;
+            return (
+              <Box
+                key={v}
+                component="button"
+                type="button"
+                disabled={!enabled}
+                onClick={() => pick(v)}
+                sx={{
+                  position: 'relative',
+                  height: 38,
+                  borderRadius: '10px',
+                  border: `1px solid ${selected ? T.accent : enabled ? T.accentBorder : 'transparent'}`,
+                  bgcolor: selected ? T.accent : enabled ? 'rgba(109,35,35,0.04)' : 'transparent',
+                  color: selected ? '#fff' : enabled ? T.text : '#c9c9c9',
+                  fontFamily: POPPINS,
+                  fontSize: '0.8rem',
+                  fontWeight: selected ? 700 : 600,
+                  cursor: enabled ? 'pointer' : 'default',
+                  transition: 'all .15s',
+                  '&:hover': enabled && !selected ? { bgcolor: alpha(T.accent, 0.1), borderColor: T.accent } : {},
+                }}
+              >
+                {name}
+                {isNow && !selected && <Box component="span" sx={{ position: 'absolute', bottom: 4, left: '50%', transform: 'translateX(-50%)', width: 4, height: 4, borderRadius: '50%', bgcolor: T.accent }} />}
+              </Box>
+            );
+          })}
+        </Box>
+        <Box
+          component="button"
+          type="button"
+          onClick={() => pick('')}
+          sx={{
+            mt: 1.25,
+            width: '100%',
+            height: 34,
+            borderRadius: '10px',
+            cursor: 'pointer',
+            fontFamily: POPPINS,
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            border: `1px solid ${T.accentBorder}`,
+            bgcolor: !value ? alpha(T.accent, 0.08) : '#fff',
+            color: T.accent,
+            '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent },
+          }}
+        >
+          Today
+        </Box>
+      </Popover>
+    </>
+  );
+};
+
+const pad2 = (n) => String(n).padStart(2, '0');
+/** "HH:mm" (24h) -> { h: 1-12, m, ap } or null */
+const parseHM = (v) => {
+  const m = String(v || '').match(/^(\d{2}):(\d{2})$/);
+  if (!m) return null;
+  const h24 = Number(m[1]);
+  return { h: h24 % 12 || 12, m: Number(m[2]), ap: h24 < 12 ? 'AM' : 'PM' };
+};
+const buildHM = ({ h, m, ap }) => `${pad2((h % 12) + (ap === 'PM' ? 12 : 0))}:${pad2(m)}`;
+const fmtHM = (v) => {
+  const p = parseHM(v);
+  return p ? `${p.h}:${pad2(p.m)} ${p.ap}` : '';
+};
+
+const chipSx = (selected) => ({
+  height: 32,
+  borderRadius: '9px',
+  border: `1px solid ${selected ? T.accent : T.accentBorder}`,
+  bgcolor: selected ? T.accent : '#fff',
+  color: selected ? '#fff' : T.text,
+  fontFamily: POPPINS,
+  fontSize: '0.78rem',
+  fontWeight: selected ? 700 : 600,
+  cursor: 'pointer',
+  transition: 'all .15s',
+  '&:hover': selected ? {} : { bgcolor: T.accentFaint, borderColor: T.accent },
+});
+
+// Every 15 minutes from 5:00 AM to 8:00 PM, as "HH:mm"
+const TIME_SLOTS = [];
+for (let mins = 5 * 60; mins <= 20 * 60; mins += 15) TIME_SLOTS.push(`${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`);
+
+/**
+ * Free-typed time -> "HH:mm" (24h), or null when unreadable.
+ * Accepts "8:07 AM", "8:07", "807pm", "1:30 pm", "13:45", "8am".
+ * With no AM/PM: 13+ is 24-hour, 7-11 is AM, 12 and 1-6 are PM.
+ */
+const parseTyped = (text) => {
+  const t = String(text || '').trim().toLowerCase().replace(/\./g, '');
+  const m = t.match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?m?$/) || t.match(/^(\d{1,2})(\d{2})\s*([ap])?m?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = m[2] != null ? Number(m[2]) : 0;
+  if (min > 59) return null;
+  if (m[3]) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (m[3] === 'p' ? 12 : 0);
+  } else if (h > 23) {
+    return null;
+  } else if (h <= 12) {
+    if (h === 12 || h <= 6) h = (h % 12) + 12;
+  }
+  return `${pad2(h)}:${pad2(min)}`;
+};
+
+/** One scrollable column of times; "Any" clears that side. */
+const TimeColumn = ({ title, value, onPick, minValue }) => {
+  const [text, setText] = useState(value ? fmtHM(value) : '');
+  const [bad, setBad] = useState(false);
+  const listRef = useRef(null);
+  // Center the current pick once, when the card opens (never on later clicks or re-renders)
+  useEffect(() => {
+    const list = listRef.current;
+    const el = list?.querySelector('[data-selected="true"]');
+    if (list && el) list.scrollTop = Math.max(0, el.offsetTop - list.clientHeight / 2 + 16);
+  }, []);
+  useEffect(() => {
+    setText(value ? fmtHM(value) : '');
+    setBad(false);
+  }, [value]);
+
+  const commit = () => {
+    if (!text.trim()) {
+      setBad(false);
+      if (value) onPick('');
+      return;
+    }
+    const v = parseTyped(text);
+    if (!v || (minValue && v < minValue)) {
+      setBad(true);
+      return;
+    }
+    setBad(false);
+    setText(fmtHM(v));
+    if (v !== value) onPick(v);
+  };
+
+  return (
+  <Box sx={{ flex: 1, minWidth: 0 }}>
+    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', px: 0.5, mb: 0.75 }}>
+      <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: 0.7, color: T.muted, textTransform: 'uppercase' }}>{title}</Typography>
+      <Typography sx={{ fontSize: '0.76rem', fontWeight: 800, color: value ? T.accent : T.faint }}>{value ? fmtHM(value) : 'Any'}</Typography>
+    </Box>
+    <Box
+      component="input"
+      value={text}
+      placeholder="Type e.g. 8:07 AM"
+      onChange={(e) => {
+        setText(e.target.value);
+        setBad(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        } else if (e.key === 'Escape') {
+          setText(value ? fmtHM(value) : '');
+          setBad(false);
+        }
+      }}
+      onBlur={commit}
+      aria-label={`${title} time`}
+      sx={{
+        width: '100%',
+        boxSizing: 'border-box',
+        height: 34,
+        mb: 0.75,
+        px: 1.25,
+        borderRadius: '10px',
+        outline: 'none',
+        fontFamily: POPPINS,
+        fontSize: '0.78rem',
+        fontWeight: 600,
+        color: bad ? T.red : T.text,
+        bgcolor: bad ? alpha(T.red, 0.05) : '#fff',
+        border: `1px solid ${bad ? T.red : T.accentBorder}`,
+        transition: 'all .15s',
+        '&:hover': { borderColor: bad ? T.red : T.accent },
+        '&:focus': { borderColor: bad ? T.red : T.accent, boxShadow: `0 0 0 3px ${alpha(bad ? T.red : T.accent, 0.1)}` },
+        '&::placeholder': { color: T.faint, fontWeight: 500 },
+      }}
+    />
+    {bad && (
+      <Typography sx={{ fontSize: '0.62rem', color: T.red, fontWeight: 600, mt: -0.4, mb: 0.6, px: 0.5 }}>
+        {minValue && parseTyped(text) ? 'Must be after the From time' : 'Try 8:07 AM or 13:45'}
+      </Typography>
+    )}
+    <Box ref={listRef} sx={{ position: 'relative', height: 208, overflowY: 'auto', p: 0.5, borderRadius: '12px', border: `1px solid ${T.accentBorder}`, bgcolor: '#fff' }}>
+      {[{ v: '', l: 'Any time' }, ...TIME_SLOTS.map((v) => ({ v, l: fmtHM(v) }))].map((o) => {
+        const selected = value === o.v;
+        const disabled = Boolean(minValue && o.v && o.v < minValue);
+        return (
+          <Box
+            key={o.v || 'any'}
+            component="button"
+            type="button"
+            disabled={disabled}
+            data-selected={selected ? 'true' : undefined}
+            onClick={() => onPick(o.v)}
+            sx={{
+              display: 'block',
+              width: '100%',
+              height: 32,
+              borderRadius: '8px',
+              border: 'none',
+              textAlign: 'left',
+              px: 1.25,
+              fontFamily: POPPINS,
+              fontSize: '0.78rem',
+              fontWeight: selected ? 700 : 500,
+              bgcolor: selected ? T.accent : 'transparent',
+              color: selected ? '#fff' : disabled ? '#cfcfcf' : o.v ? T.text : T.muted,
+              fontStyle: o.v ? 'normal' : 'italic',
+              cursor: disabled ? 'default' : 'pointer',
+              '&:hover': disabled || selected ? {} : { bgcolor: T.accentFaint },
+            }}
+          >
+            {o.l}
+          </Box>
+        );
+      })}
+    </Box>
+  </Box>
+  );
+};
+
+/** Time-range pill; opens a card with quick ranges and two click-to-pick time lists. */
+const TimeRange = ({ from, to, onFrom, onTo }) => {
+  const [anchor, setAnchor] = useState(null);
+  const active = Boolean(from || to);
+  const label = from && to ? `${fmtHM(from)} – ${fmtHM(to)}` : from ? `From ${fmtHM(from)}` : to ? `Until ${fmtHM(to)}` : 'Any time';
+
+  // Picking a start later than the end moves the end out of the way
+  const pickFrom = (v) => {
+    onFrom(v);
+    if (v && to && to < v) onTo('');
+  };
+
+  return (
+    <>
+      <Box
+        component="button"
+        type="button"
+        title="Time range"
+        onClick={(e) => setAnchor(e.currentTarget)}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 0.75,
+          height: FIELD_H,
+          minWidth: 170,
+          pl: 1.5,
+          pr: 1,
+          borderRadius: '10px',
+          cursor: 'pointer',
+          fontFamily: POPPINS,
+          fontSize: '0.8rem',
+          fontWeight: active ? 700 : 500,
+          color: active ? T.accent : T.text,
+          bgcolor: active ? alpha(T.accent, 0.06) : '#fff',
+          border: `1px solid ${anchor ? T.accent : active ? alpha(T.accent, 0.5) : T.accentBorder}`,
+          boxShadow: anchor ? `0 0 0 3px ${alpha(T.accent, 0.1)}` : 'none',
+          transition: 'all .18s',
+          '&:hover': { borderColor: T.accent },
+        }}
+      >
+        <AccessTime sx={{ fontSize: 16, color: active ? T.accent : T.muted }} />
+        <Box component="span" sx={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap' }}>{label}</Box>
+        <KeyboardArrowDown sx={{ fontSize: 20, color: active ? T.accent : T.muted, transform: anchor ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
+      </Box>
+      <Popover
+        open={Boolean(anchor)}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { mt: 0.75, width: 340, p: 1.75, borderRadius: '16px', border: `1px solid ${T.accentBorder}`, boxShadow: '0 16px 40px rgba(15,23,42,0.16), 0 2px 8px rgba(15,23,42,0.06)', '&, & *': { fontFamily: POPPINS } } } }}
+      >
+        <Typography sx={{ fontSize: '0.6rem', fontWeight: 800, letterSpacing: 0.7, color: T.muted, textTransform: 'uppercase', mb: 0.75 }}>Time range</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'stretch', gap: 1.25 }}>
+          <TimeColumn title="From" value={from} onPick={pickFrom} />
+          <TimeColumn title="To" value={to} onPick={onTo} minValue={from} />
+        </Box>
+
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.5 }}>
+          <Box
+            component="button"
+            type="button"
+            disabled={!active}
+            onClick={() => {
+              onFrom('');
+              onTo('');
+            }}
+            sx={{ ...chipSx(false), px: 1.5, height: 34, color: active ? T.red : T.faint, borderColor: active ? alpha(T.red, 0.35) : T.accentBorder, cursor: active ? 'pointer' : 'default', '&:hover': active ? { bgcolor: alpha(T.red, 0.06), borderColor: T.red } : {} }}
+          >
+            Clear
+          </Box>
+          <Box component="button" type="button" onClick={() => setAnchor(null)} sx={{ ...chipSx(true), flex: 1, height: 34 }}>
+            Done
+          </Box>
+        </Box>
+      </Popover>
+    </>
+  );
+};
+
+const searchSx = {
+  flex: '1 1 240px',
+  minWidth: 200,
+  '& .MuiOutlinedInput-root': {
+    height: FIELD_H,
+    fontSize: '0.8rem',
+    borderRadius: '10px',
+    bgcolor: '#fff',
+    '& fieldset': { borderColor: T.accentBorder },
+    '&:hover fieldset': { borderColor: T.accent },
+    '&.Mui-focused fieldset': { borderColor: T.accent, borderWidth: 1.5 },
+    '&.Mui-focused': { boxShadow: `0 0 0 3px ${alpha(T.accent, 0.1)}` },
+  },
+};
+
 const pageBtnSx = {
   width: 26,
   height: 26,
@@ -313,7 +818,7 @@ const buildPeople = (events, expectedFor, byDate = false) => {
     const get = (f) => p.punches[f];
     const all = Object.values(p.punches).map((e) => e.secs);
     const arrival = get('timeIn')?.secs ?? (all.length ? Math.min(...all) : null);
-    const { minutes: expectedMin, official } = expectedFor(p.employeeNumber);
+    const { minutes: expectedMin, official } = expectedFor(p.employeeNumber, p.date);
     const isLate = arrival != null && arrival > (expectedMin + 1) * 60;
     let status = 'onTime';
     if (get('timeOut')) status = 'timedOut';
@@ -347,10 +852,12 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     monthOptions = [],
     onMonthChange,
     officialTimes = {},
+    monthOfficialTimes = {},
     weekday = '',
     loading = false,
     rosterUsers = [],
     departmentMap = {},
+    departmentList = [],
     newKeys,
     dateLabel = '',
   },
@@ -405,8 +912,20 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   );
   // Month scope: one row per employee per day
   const monthPeople = useMemo(
-    () => (month ? buildPeople(monthEvents, () => ({ minutes: CUTOFF_MIN, official: false }), true) : []),
-    [month, monthEvents],
+    () =>
+      month
+        ? buildPeople(
+            monthEvents,
+            (emp, date) => {
+              // Each day is judged against that weekday's official time-in; 8:00 AM only when none is on record
+              const day = date ? new Date(`${date}T12:00:00+08:00`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'Asia/Manila' }) : '';
+              const official = schedMinutes(monthOfficialTimes?.[emp]?.[day]?.officialTimeIN);
+              return official != null ? { minutes: official, official: true } : { minutes: CUTOFF_MIN, official: false };
+            },
+            true,
+          )
+        : [],
+    [month, monthEvents, monthOfficialTimes],
   );
   const listEvents = month ? monthEvents : events;
   const listPeople = month ? monthPeople : people;
@@ -423,6 +942,14 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   }, [people, notIn]);
   const officialCount = people.filter((p) => p.official).length;
   const onTimeTotal = people.filter((p) => !p.isLate).length;
+  // KPI wording: official time-in per employee; 8:00 AM only for people with no schedule on record
+  const noScheduleCount = people.length - officialCount;
+  const officialBasis =
+    people.length === 0 || noScheduleCount === 0
+      ? 'by official time-in'
+      : officialCount === 0
+        ? 'by 8:00 AM (no schedules found)'
+        : `by official time-in · ${noScheduleCount} on 8:00 AM default`;
   const lateTotal = people.length - onTimeTotal;
   const lateMinutes = people.reduce((s, p) => s + p.lateMin, 0);
   const avgArrival = (() => {
@@ -466,7 +993,11 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
         b.members.push(p);
       }
     });
-    return buckets.map((b) => ({ ...b, late: b.start >= CUTOFF_MIN }));
+    return buckets.map((b) => ({
+      ...b,
+      onTimeCount: b.members.filter((p) => !p.isLate).length,
+      lateCount: b.members.filter((p) => p.isLate).length,
+    }));
   }, [people]);
   const peak = arrivalBuckets.reduce((a, b) => (b.count > a.count ? b : a), arrivalBuckets[0]);
   const peakEnd = peak ? clockMin((peak.start + 30) * 60).replace(/ [AP]M$/, '') : '';
@@ -555,6 +1086,11 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   }, [panel, people, notIn, arrivalBuckets, roster, coverage]);
   if (panelData) lastPanelRef.current = panelData;
   const shownPanel = panelData || lastPanelRef.current;
+
+  const deptPickerOptions = useMemo(() => {
+    const desc = new Map(departmentList.map((d) => [d.code, d.description]));
+    return deptOptions.map((code) => ({ code, description: desc.get(code) || '' }));
+  }, [deptOptions, departmentList]);
 
   const matchesDept = (code) => !dept || (dept === '__none__' ? !code : code === dept);
   const matchesSearch = (r) => {
@@ -710,139 +1246,236 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const selectDept = (code) => setPanel({ kind: 'dept', id: code });
   const panelDept = (code) => togglePanel({ kind: 'dept', id: code });
 
-  const renderArrivals = (popup) => (
-          <Box sx={{ height: popup ? 360 : 250, px: 1, pt: 1, display: 'flex', flexDirection: 'column' }}>
-            <Box sx={{ flex: 1, minHeight: 0 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={arrivalBuckets} margin={{ top: 24, right: 14, left: -12, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke={T.divider} />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} />
-                  <RechartTooltip cursor={{ fill: T.accentFaint }} formatter={(v) => [v, 'Arrivals']} />
-                  <ReferenceLine x="8:00" stroke={T.red} strokeDasharray="3 3" label={{ value: '8:00 cut-off', position: 'top', fontSize: 10, fontWeight: 700, fill: T.red }} />
-                  <Bar dataKey="count" radius={[3, 3, 0, 0]} cursor="pointer" onClick={(d, _i, e) => (popup ? selectBucket : panelBucket)(d?.payload || d, e)} label={{ position: 'top', fontSize: 10, fontWeight: 700, fill: T.text }} animationDuration={600}>
-                    {arrivalBuckets.map((b) => (
-                      <Cell
-                        key={b.label}
-                        fill={b.late ? '#e57373' : T.accentMid}
-                        fillOpacity={panel?.kind === 'bucket' && panel.id !== b.label ? 0.25 : 1}
-                        stroke={panel?.kind === 'bucket' && panel.id === b.label ? T.accent : 'none'}
-                        strokeWidth={2}
-                        style={{ transition: 'fill-opacity .25s' }}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 1.5, py: 1 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: T.accentMid }} />
-                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>On time</Typography>
+  const renderArrivals = (popup) => {
+    const none = arrivalBuckets.every((b) => b.count === 0);
+    const peakLabel = peak?.count ? peak.label : null;
+    const picked = panel?.kind === 'bucket';
+    const op = (b) => (picked ? (panel.id === b.label ? 1 : 0.25) : b.label === peakLabel ? 1 : 0.6);
+    // Total above each stacked bar
+    const totalLabel = ({ x, y, width, index }) => {
+      const total = arrivalBuckets[index]?.count;
+      return !total ? null : (
+        <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={11} fontWeight={700} fill={T.text} fillOpacity={1} stroke="none" style={{ fontFamily: POPPINS }}>
+          {total}
+        </text>
+      );
+    };
+    const onClickBar = (d, _i, e) => (popup ? selectBucket : panelBucket)(d?.payload || d, e);
+    return (
+      <Box sx={{ height: popup ? 360 : 280, px: 1.5, pt: 1.5, display: 'flex', flexDirection: 'column' }}>
+        <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={arrivalBuckets} margin={{ top: 22, right: 8, left: -22, bottom: 0 }} barCategoryGap="22%">
+              <CartesianGrid vertical={false} stroke="rgba(15,23,42,0.06)" />
+              <XAxis dataKey="label" tick={{ fontSize: 10, fill: T.muted }} axisLine={false} tickLine={false} tickMargin={8} />
+              <YAxis allowDecimals={false} tickCount={4} tick={{ fontSize: 10, fill: T.faint }} axisLine={false} tickLine={false} />
+              <RechartTooltip
+                cursor={{ fill: alpha(T.accent, 0.05), radius: 6 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const b = payload[0].payload;
+                  return (
+                    <ChartTip
+                      color={T.accentMid}
+                      title={`${clockMin(b.start * 60)} – ${clockMin((b.start + 30) * 60)}`}
+                      value={`${b.count} ${b.count === 1 ? 'arrival' : 'arrivals'}`}
+                      note={`${b.onTimeCount} on time · ${b.lateCount} late`}
+                    />
+                  );
+                }}
+              />
+              <Bar dataKey="onTimeCount" stackId="arr" maxBarSize={24} cursor="pointer" onClick={onClickBar} animationDuration={700}>
+                {arrivalBuckets.map((b) => (
+                  <Cell key={b.label} fill={T.accent} fillOpacity={op(b)} style={{ transition: 'fill-opacity .25s' }} />
+                ))}
+              </Bar>
+              <Bar dataKey="lateCount" stackId="arr" radius={[6, 6, 0, 0]} maxBarSize={24} cursor="pointer" onClick={onClickBar} label={totalLabel} animationDuration={700}>
+                {arrivalBuckets.map((b) => (
+                  <Cell key={b.label} fill="#e0605c" fillOpacity={op(b)} style={{ transition: 'fill-opacity .25s' }} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+          {none && (
+            <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none', pb: 3 }}>
+              <Box sx={{ px: 2, py: 0.75, borderRadius: 6, bgcolor: 'rgba(255,255,255,0.9)', border: `1px solid ${T.accentBorder}` }}>
+                <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontWeight: 600 }}>No arrivals recorded yet today</Typography>
               </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
-                <Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: '#e57373' }} />
-                <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>Late (after 8:00 AM)</Typography>
-              </Box>
-              <Typography sx={{ fontSize: '0.68rem', color: T.faint, ml: 'auto' }}>30-minute intervals</Typography>
             </Box>
-          </Box>
-  );
+          )}
+        </Box>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 1, py: 1, flexWrap: 'wrap' }}>
+          {[{ c: T.accent, l: 'On time' }, { c: '#e0605c', l: 'Late' }].map((k) => (
+            <Box key={k.l} sx={{ display: 'flex', alignItems: 'center', gap: 0.7 }}>
+              <Box sx={{ width: 9, height: 9, borderRadius: '3px', bgcolor: k.c }} />
+              <Typography sx={{ fontSize: '0.68rem', color: T.muted }}>{k.l}</Typography>
+            </Box>
+          ))}
+          <Typography sx={{ fontSize: '0.64rem', color: T.faint, ml: 'auto' }}>Based on each employee's official time-in (8:00 AM only when none is set)</Typography>
+        </Box>
+      </Box>
+    );
+  };
 
-  const renderStatus = (popup) => (
-          <Box sx={{ height: popup ? 'auto' : 250, py: popup ? 3 : 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, px: 2, flexWrap: 'wrap' }}>
-            <Box sx={{ position: 'relative', width: popup ? 210 : 150, height: popup ? 210 : 150 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={STATUS_META.map((s) => ({ name: s.label, value: counts[s.key], color: s.color })).filter((d) => d.value > 0)}
-                    dataKey="value"
-                    innerRadius={popup ? 68 : 48}
-                    outerRadius={popup ? 100 : 72}
-                    startAngle={90}
-                    endAngle={-270}
-                    stroke="#fff"
-                    strokeWidth={1}
-                    cursor="pointer"
-                    onClick={(d, _i, e) => {
-                      const key = STATUS_META.find((s) => s.label === (d?.name || d?.payload?.name))?.key;
-                      if (key) (popup ? selectStatus : panelStatus)(key, e);
-                    }}
-                  >
-                    {STATUS_META.filter((s) => counts[s.key] > 0).map((s) => (
-                      <Cell
-                        key={s.key}
-                        fill={s.color}
-                        fillOpacity={panel?.kind === 'status' && panel.id !== s.key ? 0.25 : 1}
-                        style={{ transition: 'fill-opacity .25s' }}
-                      />
-                    ))}
-                  </Pie>
-                  <RechartTooltip />
-                </PieChart>
-              </ResponsiveContainer>
-              <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-                <Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: T.text, lineHeight: 1 }}>{people.length}</Typography>
-                <Typography sx={{ fontSize: '0.6rem', color: T.muted }}>of {roster.length} present</Typography>
-              </Box>
-            </Box>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.9, minWidth: 190 }}>
-              {STATUS_META.map((s) => (
-                <Box
-                  key={s.key}
-                  onClick={(e) => (popup ? selectStatus : panelStatus)(s.key, e)}
-                  sx={{
-                    display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer', borderRadius: '6px', px: 0.5, transition: 'all .2s',
-                    opacity: panel?.kind === 'status' && panel.id !== s.key ? 0.4 : 1,
-                    bgcolor: panel?.kind === 'status' && panel.id === s.key ? alpha(s.color, 0.12) : 'transparent',
-                    '&:hover': { bgcolor: T.accentFaint, opacity: 1 },
-                  }}
-                >
-                  <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: s.color }} />
-                  <Typography sx={{ fontSize: '0.76rem', color: T.text, flex: 1 }}>{s.label}</Typography>
-                  <Typography sx={{ fontSize: '0.76rem', fontWeight: 700, color: T.text }}>{counts[s.key]}</Typography>
-                  <Typography sx={{ fontSize: '0.64rem', color: T.faint, width: 32, textAlign: 'right' }}>
-                    {roster.length ? Math.round((counts[s.key] / roster.length) * 100) : 0}%
-                  </Typography>
-                </Box>
-              ))}
-            </Box>
-          </Box>
-  );
-
-  const renderCoverage = (popup) => (
-          <Box sx={{ height: popup ? '100%' : 250, overflowY: 'auto', p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.1 }}>
-            {coverage.map((d) => (
-              <Box
-                key={d.code}
-                onClick={() => (popup ? selectDept : panelDept)(d.code)}
-                sx={{
-                  display: 'flex', alignItems: 'center', gap: 1.25, cursor: 'pointer', borderRadius: '6px', px: 0.5, py: 0.25, transition: 'all .2s',
-                  opacity: panel?.kind === 'dept' && panel.id !== d.code ? 0.4 : 1,
-                  bgcolor: panel?.kind === 'dept' && panel.id === d.code ? T.accentFaint : 'transparent',
-                  boxShadow: panel?.kind === 'dept' && panel.id === d.code ? `inset 3px 0 0 ${T.accent}` : 'none',
-                  '&:hover': { bgcolor: T.accentFaint, opacity: 1 },
+  const renderStatus = (popup) => {
+    const pickedKey = panel?.kind === 'status' ? panel.id : null;
+    const hasPresence = people.length > 0;
+    const pick = (key, e) => (popup ? selectStatus : panelStatus)(key, e);
+    const RING_NOT_IN = '#e8e1e1';
+    const slices = STATUS_META.map((st) => ({ name: st.label, key: st.key, value: counts[st.key], color: st.key === 'notIn' ? RING_NOT_IN : st.color })).filter((d) => d.value > 0);
+    const size = popup ? 220 : 170;
+    return (
+      <Box sx={{ height: popup ? 'auto' : 280, py: popup ? 3 : 1.5, px: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2.5, flexWrap: 'wrap' }}>
+        <Box sx={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <PieChart>
+              <Pie
+                data={slices}
+                dataKey="value"
+                innerRadius={popup ? 76 : 60}
+                outerRadius={popup ? 104 : 82}
+                paddingAngle={slices.length > 1 ? 3 : 0}
+                cornerRadius={5}
+                startAngle={90}
+                endAngle={-270}
+                stroke="none"
+                cursor="pointer"
+                animationDuration={700}
+                onClick={(d, _i, e) => {
+                  const key = STATUS_META.find((st) => st.label === (d?.name || d?.payload?.name))?.key;
+                  if (key) pick(key, e);
                 }}
               >
-                <Typography noWrap sx={{ width: popup ? 96 : 78, fontSize: '0.74rem', fontWeight: 800, color: T.text }}>{d.code}</Typography>
-                <Box sx={{ flex: 1, height: 7, borderRadius: 4, bgcolor: alpha(T.accent, 0.1) }}>
-                  <Box sx={{ height: '100%', width: `${d.pct}%`, borderRadius: 4, bgcolor: d.pct >= 75 ? T.green : T.accentMid }} />
-                </Box>
-                <Typography sx={{ width: 34, fontSize: '0.72rem', fontWeight: 800, color: d.pct >= 75 ? T.green : T.accent, textAlign: 'right' }}>{d.pct}%</Typography>
-                <Typography sx={{ width: 46, fontSize: '0.7rem', color: T.muted, textAlign: 'right' }}>{d.present}/{d.active}</Typography>
-              </Box>
-            ))}
-            {coverage.length === 0 && <Typography sx={{ fontSize: '0.78rem', color: T.faint, textAlign: 'center', mt: 4 }}>No department data</Typography>}
+                {slices.map((sl) => (
+                  <Cell key={sl.key} fill={sl.color} fillOpacity={pickedKey && pickedKey !== sl.key ? 0.28 : 1} style={{ transition: 'fill-opacity .25s' }} />
+                ))}
+              </Pie>
+              <RechartTooltip
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const d = payload[0].payload;
+                  return (
+                    <ChartTip
+                      color={STATUS_META.find((st) => st.key === d.key)?.color}
+                      title={d.name}
+                      value={`${d.value} ${d.value === 1 ? 'employee' : 'employees'}`}
+                      note={`${roster.length ? Math.round((d.value / roster.length) * 100) : 0}% of records`}
+                    />
+                  );
+                }}
+              />
+            </PieChart>
+          </ResponsiveContainer>
+          <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+            <Typography sx={{ fontSize: popup ? '2.1rem' : '1.8rem', fontWeight: 800, color: T.text, lineHeight: 1 }}>{people.length}</Typography>
+            <Typography sx={{ fontSize: '0.62rem', color: T.muted, mt: 0.4 }}>{hasPresence ? `of ${roster.length} present` : 'no detections yet'}</Typography>
           </Box>
-  );
+        </Box>
+
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(104px, 1fr))', gap: 0.8, minWidth: popup ? 230 : 230 }}>
+          {STATUS_META.map((st) => {
+            const pct = roster.length ? Math.round((counts[st.key] / roster.length) * 100) : 0;
+            const selected = pickedKey === st.key;
+            const dot = st.key === 'notIn' ? '#c9bcbc' : st.color;
+            return (
+              <Box
+                key={st.key}
+                onClick={(e) => pick(st.key, e)}
+                sx={{
+                  px: 1.1,
+                  py: 0.8,
+                  borderRadius: '11px',
+                  cursor: 'pointer',
+                  border: `1px solid ${selected ? alpha(dot, 0.7) : T.divider}`,
+                  bgcolor: selected ? alpha(dot, 0.1) : '#fff',
+                  opacity: pickedKey && !selected ? 0.5 : counts[st.key] === 0 ? 0.6 : 1,
+                  transition: 'all .2s',
+                  '&:hover': { opacity: 1, borderColor: alpha(dot, 0.6), boxShadow: '0 4px 12px rgba(15,23,42,0.08)', transform: 'translateY(-1px)' },
+                }}
+              >
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, mb: 0.2 }}>
+                  <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: dot, flexShrink: 0 }} />
+                  <Typography noWrap sx={{ fontSize: '0.64rem', color: T.muted, fontWeight: 600 }}>{st.label}</Typography>
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.6 }}>
+                  <Typography sx={{ fontSize: '1rem', fontWeight: 800, color: T.text, lineHeight: 1.2 }}>{counts[st.key]}</Typography>
+                  <Typography sx={{ fontSize: '0.62rem', color: T.faint, fontWeight: 600 }}>{pct}%</Typography>
+                </Box>
+              </Box>
+            );
+          })}
+        </Box>
+      </Box>
+    );
+  };
+
+  const deptDesc = useMemo(() => new Map(departmentList.map((d) => [d.code, d.description])), [departmentList]);
+
+  const covTone = (pct) =>
+    pct >= 75
+      ? { fg: T.green, bar: `linear-gradient(90deg, #66bb6a, ${T.green})` }
+      : pct >= 40
+        ? { fg: '#b45309', bar: 'linear-gradient(90deg, #f5b94a, #e08a1e)' }
+        : pct > 0
+          ? { fg: T.accent, bar: `linear-gradient(90deg, ${T.accentMid}, ${T.accent})` }
+          : { fg: T.faint, bar: T.accentMid };
+
+  const renderCoverage = (popup) => {
+    if (coverage.length === 0) {
+      return <ChartEmpty icon={<Apartment />} title="No department data" text="Departments will appear here once employees are assigned." height={popup ? 300 : 280} />;
+    }
+    return (
+      <Box sx={{ height: popup ? '100%' : 280, overflowY: 'auto', p: 1, display: 'flex', flexDirection: 'column', gap: 0.35 }}>
+        {coverage.map((d) => {
+          const tone = covTone(d.pct);
+          const selected = panel?.kind === 'dept' && panel.id === d.code;
+          const desc = d.code === 'Unassigned' ? 'Not assigned to a department' : deptDesc.get(d.code) || '';
+          return (
+            <Box
+              key={d.code}
+              onClick={() => (popup ? selectDept : panelDept)(d.code)}
+              sx={{
+                px: 1.25,
+                py: 1,
+                borderRadius: '12px',
+                cursor: 'pointer',
+                transition: 'all .2s',
+                opacity: panel?.kind === 'dept' && !selected ? 0.45 : 1,
+                bgcolor: selected ? T.accentFaint : 'transparent',
+                boxShadow: selected ? `inset 3px 0 0 ${T.accent}` : 'none',
+                '&:hover': { bgcolor: T.accentFaint, opacity: 1 },
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography noWrap sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.text, lineHeight: 1.25 }}>{d.code}</Typography>
+                  {desc && <Typography noWrap sx={{ fontSize: '0.62rem', color: T.faint, lineHeight: 1.3 }}>{desc}</Typography>}
+                </Box>
+                <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                  <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: T.text, lineHeight: 1.25, fontVariantNumeric: 'tabular-nums' }}>
+                    {d.present}
+                    <Box component="span" sx={{ fontWeight: 500, color: T.faint }}> / {d.active}</Box>
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: tone.fg, lineHeight: 1.3 }}>{d.pct}%</Typography>
+                </Box>
+              </Box>
+              <Box sx={{ mt: 0.8, height: 5, borderRadius: 3, bgcolor: alpha(T.accent, 0.08), overflow: 'hidden' }}>
+                <Box sx={{ height: '100%', width: `${d.pct}%`, borderRadius: 3, background: tone.bar, transition: 'width .6s ease' }} />
+              </Box>
+            </Box>
+          );
+        })}
+      </Box>
+    );
+  };
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, '&, & *': { fontFamily: POPPINS } }}>
       {/* KPI row */}
       <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
         <KpiTile icon={<Groups />} label="Present today" accent={T.accent} value={people.length} total={roster.length} sub={`${rate}% attendance rate`} progress={rate} />
-        <KpiTile icon={<TaskAlt />} label="On time" accent={T.green} value={onTimeTotal} sub={`${officialCount > 0 ? 'by official time' : 'by 8:00 AM'} · avg arrival ${avgArrival}`} progress={people.length ? (onTimeTotal / people.length) * 100 : 0} />
-        <KpiTile icon={<Schedule />} label="Late" accent={T.red} valueColor={T.red} value={lateTotal} sub={`${lateMinutes.toLocaleString()} total minutes late`} progress={people.length ? (lateTotal / people.length) * 100 : 0} />
+        <KpiTile icon={<TaskAlt />} label="On time" accent={T.green} value={onTimeTotal} sub={`${officialBasis} · avg arrival ${avgArrival}`} progress={people.length ? (onTimeTotal / people.length) * 100 : 0} />
+        <KpiTile icon={<Schedule />} label="Late" accent={T.red} valueColor={T.red} value={lateTotal} sub={`${minsLabel(lateMinutes)} total late`} progress={people.length ? (lateTotal / people.length) * 100 : 0} />
         <KpiTile icon={<PersonOff />} label="Not yet in" accent={T.muted} value={notIn.length} sub="No detection today" progress={roster.length ? (notIn.length / roster.length) * 100 : 0} />
         <KpiTile icon={<Sensors />} label="Latest detection" accent={T.accent} value={latest ? clock(latest.time) : '—'} sub={latest ? `${latest.fullName} · ${latest.type.label}` : 'No detection'} />
       </Box>
@@ -901,7 +1534,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
         </Box>
           </Box>
 
-          <Box sx={{ px: 2, py: 1.5, display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
+          <Box sx={{ px: 2, py: 1.5, display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0, bgcolor: 'rgba(109,35,35,0.025)', borderBottom: `1px solid ${T.divider}` }}>
             <TextField
               size="small"
               placeholder="Search employee number, name, department…"
@@ -910,46 +1543,72 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              sx={{ flex: '1 1 220px', minWidth: 180, ...fieldSx }}
+              sx={searchSx}
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
-                    <SearchOutlined sx={{ fontSize: 16, color: T.muted }} />
+                    <SearchOutlined sx={{ fontSize: 17, color: T.muted }} />
                   </InputAdornment>
                 ),
               }}
             />
-            <Box component="select" value={month} onChange={(e) => { onMonthChange?.(e.target.value); setPage(1); }} sx={nativeSelectSx} title="Month">
-              <option value="">Today</option>
-              {monthOptions.map((m) => (
-                <option key={m.value} value={m.value}>{m.label}</option>
-              ))}
-            </Box>
-            <Box component="select" value={dept} onChange={(e) => { setDept(e.target.value); setPage(1); }} sx={{ ...nativeSelectSx, flex: '1 1 160px', minWidth: 140 }}>
-              <option value="">All departments</option>
-              <option value="__none__">Unassigned</option>
-              {deptOptions.map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
+            <MonthPicker
+              value={month}
+              onChange={(v) => { onMonthChange?.(v); setPage(1); }}
+              options={monthOptions.map((m) => ({ value: m.value, label: m.label }))}
+            />
+            <Box sx={{ flex: '1 1 210px', minWidth: 210 }}>
+              <DepartmentAutocomplete
+                value={dept}
+                onChange={(v) => { setDept(v); setPage(1); }}
+                departments={deptPickerOptions}
+                allLabel="All departments"
+                extraOptions={[{ value: '__none__', label: 'Unassigned' }]}
+                placeholder="Search department…"
+                fontSize="0.8rem"
+                startIcon={<Business sx={{ fontSize: 16, color: dept ? T.accent : T.muted, mr: 0.75 }} />}
+                inputSx={{
+                  height: FIELD_H,
+                  borderRadius: '10px',
+                  bgcolor: dept ? alpha(T.accent, 0.06) : '#fff',
+                  fontFamily: POPPINS,
+                  fontWeight: dept ? 700 : 500,
+                  color: dept ? T.accent : T.text,
+                  pl: 1.5,
+                  transition: 'all .18s',
+                  '& .MuiOutlinedInput-notchedOutline': { borderColor: dept ? alpha(T.accent, 0.5) : T.accentBorder },
+                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: T.accent },
+                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: T.accent, borderWidth: 1.5 },
+                  '&.Mui-focused': { boxShadow: `0 0 0 3px ${alpha(T.accent, 0.1)}` },
+                  '& .MuiAutocomplete-input': { p: '0 !important' },
+                }}
+              />
             </Box>
             {view === 'recent' && (
               <>
-                <Box component="select" value={punch} onChange={(e) => { setPunch(e.target.value); setPage(1); }} sx={nativeSelectSx}>
-                  <option value="">All punch types</option>
-                  {PUNCH_TYPES.map((t) => (
-                    <option key={t.state} value={String(t.state)}>{t.label}</option>
-                  ))}
-                </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                  <Typography sx={{ fontSize: '0.74rem', color: T.muted }}>Time from</Typography>
-                  <TextField size="small" type="time" value={fromTime} onChange={(e) => { setFromTime(e.target.value); setPage(1); }} sx={{ width: 118, ...fieldSx }} />
-                  <Typography sx={{ fontSize: '0.74rem', color: T.muted }}>to</Typography>
-                  <TextField size="small" type="time" value={toTime} onChange={(e) => { setToTime(e.target.value); setPage(1); }} sx={{ width: 118, ...fieldSx }} />
-                </Box>
-                <Box component="select" value={sortDir} onChange={(e) => setSortDir(e.target.value)} sx={nativeSelectSx}>
-                  <option value="desc">Latest first</option>
-                  <option value="asc">Oldest first</option>
-                </Box>
+                <FilterSelect
+                  icon={FaceOutlined}
+                  title="Punch type"
+                  value={punch}
+                  onChange={(e) => { setPunch(e.target.value); setPage(1); }}
+                  options={[{ value: '', label: 'All punch types' }, ...PUNCH_TYPES.map((t) => ({ value: String(t.state), label: t.label }))]}
+                  minWidth={170}
+                />
+                <TimeRange
+                  from={fromTime}
+                  to={toTime}
+                  onFrom={(v) => { setFromTime(v); setPage(1); }}
+                  onTo={(v) => { setToTime(v); setPage(1); }}
+                />
+                <FilterSelect
+                  icon={SwapVert}
+                  title="Sort"
+                  value={sortDir}
+                  defaultValue="desc"
+                  onChange={(e) => setSortDir(e.target.value)}
+                  options={[{ value: 'desc', label: 'Latest first' }, { value: 'asc', label: 'Oldest first' }]}
+                  minWidth={150}
+                />
               </>
             )}
           </Box>
@@ -1008,11 +1667,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                 : '0 records'}
             </Typography>
             <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <Box component="select" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }} sx={{ ...nativeSelectSx, height: 30, fontSize: '0.76rem' }}>
-                {[10, 25, 50, 100].map((n) => (
-                  <option key={n} value={n}>{n}</option>
-                ))}
-              </Box>
+              <FilterSelect compact plain value={pageSize} minWidth={78} title="Rows per page" onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }} options={[10, 25, 50, 100].map((n) => ({ value: n, label: String(n) }))} />
               {[{ l: '«', fn: () => goTo(1), d: safePage === 1 }, { l: '‹', fn: () => goTo(safePage - 1), d: safePage === 1 }].map(({ l, fn, d }) => (
                 <IconButton key={l} size="small" onClick={fn} disabled={d} sx={pageBtnSx}><Typography sx={{ fontSize: '0.8rem', lineHeight: 1 }}>{l}</Typography></IconButton>
               ))}
@@ -1135,7 +1790,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
           {renderArrivals(false)}
         </Panel>
 
-        <Panel title="Status today" icon={<DonutLarge />} hint="of active employees">
+        <Panel title="Status today" icon={<Groups />} hint="click a status to see names">
           {renderStatus(false)}
         </Panel>
 
@@ -1212,7 +1867,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                         : [
                             { l: 'Avg time in', v: shownPanel.stats.avg },
                             ...(shownPanel.kind === 'dept' ? [] : [{ l: 'Earliest', v: shownPanel.stats.first }, { l: 'Latest', v: shownPanel.stats.last }]),
-                            ...(shownPanel.stats.lateMin > 0 ? [{ l: 'Late minutes', v: shownPanel.stats.lateMin.toLocaleString(), c: T.red }] : []),
+                            ...(shownPanel.stats.lateMin > 0 ? [{ l: 'Total late', v: minsLabel(shownPanel.stats.lateMin), c: T.red }] : []),
                           ]),
                     ].map((s) => (
                       <Box key={s.l} sx={{ px: 1.25, py: 0.6, borderRadius: '10px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
@@ -1264,7 +1919,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                               <>
                                 <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: p.isLate ? T.red : T.green }}>{p.arrival != null ? clockMin(p.arrival) : '—'}</Typography>
                                 <Typography sx={{ fontSize: '0.6rem', fontWeight: 700, color: p.lateMin > 0 ? T.red : T.muted }}>
-                                  {p.lateMin > 0 ? `${p.lateMin} min late` : meta?.label}
+                                  {p.lateMin > 0 ? `${minsLabel(p.lateMin)} late` : meta?.label}
                                 </Typography>
                               </>
                             )}

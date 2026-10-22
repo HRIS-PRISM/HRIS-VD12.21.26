@@ -3583,7 +3583,7 @@
       ? requested
       : new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
     // Optional whole-month scope ("YYYY-MM"); otherwise the single day above
-    const monthMatch = String(req.body?.month || '').match(/^(d{4})-(d{2})$/);
+    const monthMatch = String(req.body?.month || '').match(/^(\d{4})-(\d{2})$/);
     let rangeStart = date;
     let rangeEnd = date;
     if (monthMatch && Number(monthMatch[2]) >= 1 && Number(monthMatch[2]) <= 12) {
@@ -3597,7 +3597,11 @@
       SELECT
         ari.PersonID AS employeeNumber,
         COALESCE(
-          NULLIF(TRIM(CONCAT_WS(' ', p.firstName, p.middleName, p.lastName, p.nameExtension)), ''),
+          NULLIF(CONCAT_WS(', ',
+            NULLIF(TRIM(UPPER(p.lastName)), ''),
+            NULLIF(TRIM(CONCAT_WS(' ', p.firstName, p.nameExtension)), ''),
+            NULLIF(TRIM(p.middleName), '')
+          ), ''),
           NULLIF(ari.PersonName, ''),
           ari.PersonID
         ) AS fullName,
