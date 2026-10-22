@@ -1506,7 +1506,21 @@ const FloatingTotalsBar = ({
         totals.overallTardiness || ZERO_HM,
         officialHoursPerDay,
       ),
-      subtitle: `${totals.overallTardiness || ZERO_HM} · Absent + Half + Late`,
+      subtitle: (() => {
+        const lateLabel = formatTardinessAsDaysHoursWithHoursPerDay(
+          totals.lateTotalTime || ZERO_HM,
+          officialHoursPerDay,
+        );
+        return (
+          [
+            Number(totals.absentDays) > 0 ? `${Number(totals.absentDays)}d Absent` : null,
+            Number(totals.halfDays) > 0 ? `${Number(totals.halfDays)} HD` : null,
+            lateLabel && lateLabel !== '0m' ? `${lateLabel} Late` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'No absent / half day / late'
+        );
+      })(),
       style: T.tardiness,
       accent: true,
     },

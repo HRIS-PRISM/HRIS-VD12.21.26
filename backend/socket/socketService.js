@@ -470,7 +470,23 @@ function broadcastNewAdminActionTrail(logEntry) {
   }
 }
 
+/**
+ * Direct (user-to-user) chat notifier. Emits to both participants' personal rooms.
+ * @param {{id:number, from:string, to:string}} data
+ */
+function notifyDirectMessage(data) {
+  try {
+    const io = getIO();
+    const payload = { ...data, timestamp: new Date().toISOString() };
+    io.to(String(data.to)).emit('directMessage', payload);
+    io.to(String(data.from)).emit('directMessage', payload);
+  } catch (error) {
+    console.error('Failed to notify direct message:', error.message);
+  }
+}
+
 module.exports = {
+  notifyDirectMessage,
   notifyPageAccessGranted,
   notifyPageAccessRevoked,
   notifyPageAccessChanged,

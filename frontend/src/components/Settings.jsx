@@ -7,7 +7,7 @@ import {
   Alert, TextField, Button, Box, Typography, InputAdornment, IconButton, Rating,
   Checkbox, FormControlLabel, Switch, Accordion, AccordionSummary, AccordionDetails,
   Chip, Grid, Dialog, DialogContent, DialogActions, Select, MenuItem, FormControl,
-  alpha, Avatar, Card, CardContent, Tooltip, Fade, Divider, Backdrop,
+  alpha, Avatar, Card, CardContent, Tooltip, Fade, Divider, Backdrop, InputBase, Autocomplete,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import {
@@ -16,7 +16,9 @@ import {
   Email as EmailIcon, Settings as SettingsIcon, VpnKey, Shield,
   QuestionAnswer, Business, Policy, ContactSupport, Close,
   People as PeopleIcon, Add, Edit, Delete, Save, Cancel,
-  CheckCircle, ExpandMore, AttachFile,
+  CheckCircle, ExpandMore, AttachFile, Check, Search, Send, RadioButtonUnchecked,
+  ForumOutlined, Bolt, AutoAwesome, Payments, AccessTime, CalendarMonth, BarChart,
+  PrivacyTip, Devices, History, Notifications,
 } from "@mui/icons-material";
 import { useSystemSettings } from "../contexts/SystemSettingsContext";
 import { useSocket } from "../contexts/SocketContext";
@@ -222,35 +224,6 @@ const PanelHeader = ({ icon: Icon, title, subtitle, action }) => (
   </Box>
 );
 
-/* Hero card (page-level header matching LR's page header) */
-const PageHero = ({ icon: Icon, title, subtitle, badge }) => (
-  <SectionCard sx={{ mb: 2, overflow: "hidden" }}>
-    <Box sx={{
-      px: 4, py: 3,
-      background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)",
-      display: "flex", alignItems: "center", justifyContent: "space-between",
-      position: "relative", overflow: "hidden",
-    }}>
-      <Box sx={{ position: "absolute", top: -50, right: -50, width: 200, height: 200, borderRadius: "50%", background: "radial-gradient(circle,rgba(109,35,35,0.1) 0%,transparent 70%)" }} />
-      <Box sx={{ position: "absolute", bottom: -30, left: "30%", width: 150, height: 150, borderRadius: "50%", background: "radial-gradient(circle,rgba(109,35,35,0.07) 0%,transparent 70%)" }} />
-      <Box sx={{ display: "flex", alignItems: "center", gap: 3, position: "relative", zIndex: 1 }}>
-        <Icon sx={{ fontSize: 32, color: T.accent }} />
-        <Box>
-          <Typography sx={{ fontSize: "1.25rem", fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.3 }}>{title}</Typography>
-          <Typography sx={{ fontSize: "0.82rem", color: T.accentMid, fontWeight: 700, opacity: 0.9 }}>{subtitle}</Typography>
-        </Box>
-      </Box>
-      {badge && (
-        <Box sx={{ position: "relative", zIndex: 1 }}>
-          <Box sx={{ px: 2.5, py: 0.75, borderRadius: 6, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${alpha(T.accent, 0.2)}` }}>
-            <Typography sx={{ fontSize: "0.8rem", color: T.accent, fontWeight: 700 }}>{badge}</Typography>
-          </Box>
-        </Box>
-      )}
-    </Box>
-  </SectionCard>
-);
-
 const InfoBox = ({ children }) => (
   <Box sx={{
     display: "flex", mb: 3, px: 2.5, py: 2,
@@ -268,20 +241,14 @@ const FL = ({ children, req }) => (
   </Typography>
 );
 
-const FormSectionLabel = ({ icon: Icon, children }) => (
-  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mb: 1.5 }}>
-    <Icon sx={{ fontSize: 12, color: alpha(T.accent, 0.45) }} />
-    <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.09em", textTransform: "uppercase", color: alpha(T.accent, 0.45) }}>
-      {children}
-    </Typography>
-  </Box>
-);
-
-const Tag = ({ label, color }) => (
-  <Box sx={{ display: "inline-flex", alignItems: "center", px: 1.25, py: 0.2, bgcolor: alpha(color, 0.06), borderRadius: "4px" }}>
-    <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: alpha(color, 0.8), letterSpacing: "0.04em", textTransform: "uppercase" }}>{label}</Typography>
-  </Box>
-);
+const Tag = ({ label, color }) => {
+  const ok = color === "#16a34a";
+  return (
+    <Box sx={{ display: "inline-flex", alignItems: "center", px: "9px", py: "3px", bgcolor: ok ? "rgba(22,163,74,0.1)" : "#eee", borderRadius: "4px" }}>
+      <Typography sx={{ fontSize: "0.625rem", fontWeight: 700, color: ok ? "#15803d" : "#6b7280", letterSpacing: "0.04em", textTransform: "uppercase" }}>{label}</Typography>
+    </Box>
+  );
+};
 
 const STATUS_LABELS = { new: "New", on_process: "On Process", read: "Read", replied: "Replied", resolved: "Resolved" };
 const STATUS_OPTIONS = [
@@ -322,6 +289,104 @@ const DlgHeader = ({ icon: Icon, title, onClose }) => (
     <IconButton onClick={onClose} sx={{ color: "rgba(255,255,255,0.75)", p: 0.5, position: "relative", zIndex: 1, "&:hover": { color: "#fff", bgcolor: "rgba(255,255,255,0.12)" } }}>
       <Close sx={{ fontSize: 16 }} />
     </IconButton>
+  </Box>
+);
+
+/* Page banner (floating-facts hero) */
+const Banner = ({ icon: Icon, eyebrow, title, subtitle, badge }) => (
+  <Box sx={{
+    position: "relative", overflow: "hidden", borderRadius: "14px",
+    background: "linear-gradient(135deg,#5a1d1d 0%,#7e2c2c 55%,#a04848 100%)", color: "#fff",
+    px: "28px", pt: "20px", pb: "40px", display: "flex", gap: "20px", alignItems: "center",
+    flexWrap: { xs: "wrap", lg: "nowrap" }, boxShadow: "0 4px 24px rgba(109,35,35,0.25)",
+    "&::before": { content: '""', position: "absolute", top: -90, right: -60, width: 320, height: 320, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.07)" },
+    "&::after": { content: '""', position: "absolute", bottom: -120, left: "35%", width: 300, height: 300, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.05)" },
+  }}>
+    <Box sx={{ position: "relative", zIndex: 1, width: 54, height: 54, borderRadius: "50%", bgcolor: "#fff", display: "grid", placeItems: "center", flexShrink: 0, boxShadow: "0 0 0 5px rgba(255,255,255,0.18)" }}>
+      <Icon sx={{ fontSize: 26, color: T.accent }} />
+    </Box>
+    <Box sx={{ position: "relative", zIndex: 1, flex: 1, minWidth: 0 }}>
+      <Typography sx={{ fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.8, mb: "6px" }}>{eyebrow}</Typography>
+      <Typography component="h1" sx={{ fontSize: "1.4rem", fontWeight: 800, lineHeight: 1.15, letterSpacing: "-0.01em" }}>{title}</Typography>
+      <Typography sx={{ fontSize: "0.8rem", opacity: 0.85, mt: 0.5, maxWidth: 640, lineHeight: 1.5 }}>{subtitle}</Typography>
+    </Box>
+    {badge && (
+      <Box sx={{ position: "relative", zIndex: 1, bgcolor: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.3)", px: "14px", py: "5px", borderRadius: "20px" }}>
+        <Typography sx={{ fontSize: "0.75rem", fontWeight: 700 }}>{badge}</Typography>
+      </Box>
+    )}
+  </Box>
+);
+
+/* Floating fact cards overlapping the banner */
+const Facts = ({ items }) => (
+  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: `repeat(${items.length}, 1fr)` }, gap: "14px", px: 3, mt: "-24px", mb: 0, position: "relative", zIndex: 2 }}>
+    {items.map((f) => (
+      <Box key={f.label} sx={{ bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "12px", px: "18px", py: "11px", boxShadow: "0 6px 20px rgba(109,35,35,0.1)", minWidth: 0 }}>
+        <Typography sx={{ fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: alpha(T.accent, 0.55), mb: "4px" }}>{f.label}</Typography>
+        <Box sx={{ fontSize: f.mono ? "0.78rem" : "0.94rem", fontWeight: 700, color: TXT, wordBreak: "break-all", fontFamily: f.mono ? "'JetBrains Mono', monospace" : undefined }}>{f.value}</Box>
+      </Box>
+    ))}
+  </Box>
+);
+
+/* Section heading with trailing rule */
+const AbHeading = ({ children }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: "14px", mt: "20px", mb: "12px", "&::after": { content: '""', flex: 1, height: "1px", bgcolor: BD } }}>
+    <Typography sx={{ fontSize: "0.69rem", fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: T.accent, whiteSpace: "nowrap" }}>{children}</Typography>
+  </Box>
+);
+
+const CardLabel = ({ icon: Icon, children }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: "7px", mb: "14px" }}>
+    {Icon && <Icon sx={{ fontSize: 13, color: "inherit" }} />}
+    <Typography sx={{ fontSize: "0.69rem", letterSpacing: "0.09em", textTransform: "uppercase", fontWeight: 700, color: "inherit" }}>{children}</Typography>
+  </Box>
+);
+
+const TipList = ({ items }) => (
+  <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
+    {items.map((t) => (
+      <Box component="li" key={t} sx={{ display: "flex", gap: "10px", fontSize: "0.78rem", color: MUTED, lineHeight: 1.6, mb: "11px", "&:last-child": { mb: 0 } }}>
+        <Check sx={{ fontSize: 15, color: T.accent, mt: "2px", flexShrink: 0 }} />
+        <span>{t}</span>
+      </Box>
+    ))}
+  </Box>
+);
+
+const Ring = ({ pct }) => {
+  const r = 36, c = 2 * Math.PI * r;
+  return (
+    <Box sx={{ position: "relative", width: 84, height: 84, flexShrink: 0 }}>
+      <svg width="84" height="84" style={{ transform: "rotate(-90deg)" }}>
+        <circle cx="42" cy="42" r={r} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="6" />
+        <circle cx="42" cy="42" r={r} fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} />
+      </svg>
+      <Box sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", fontSize: "1.06rem", fontWeight: 700, color: "#fff" }}>{pct}%</Box>
+    </Box>
+  );
+};
+
+const Av = ({ name, sup }) => {
+  const ini = String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  return (
+    <Box sx={{ width: 32, height: 32, borderRadius: "50%", display: "grid", placeItems: "center", flexShrink: 0, fontSize: "0.69rem", fontWeight: 800, bgcolor: sup ? T.accent : "#fdf5f5", color: sup ? "#fff" : T.accent, border: `1px solid ${sup ? T.accent : BD}` }}>{ini}</Box>
+  );
+};
+
+const SearchBox = ({ value, onChange, placeholder }) => (
+  <FieldInput fullWidth size="small" value={value} onChange={onChange} placeholder={placeholder}
+    InputProps={{ startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 16, color: MUTED }} /></InputAdornment> }} />
+);
+
+const FilterChip = ({ active, label, count, onClick }) => (
+  <Box onClick={onClick} sx={{
+    px: "13px", py: "5px", borderRadius: "20px", cursor: "pointer", fontSize: "0.75rem", fontWeight: 500, transition: "all .15s",
+    border: `1px solid ${active ? T.accent : BD}`, bgcolor: active ? T.accent : "#fff", color: active ? "#fff" : MUTED,
+    "&:hover": active ? {} : { borderColor: T.accent, color: T.accent },
+  }}>
+    {label}{count !== undefined && <Box component="em" sx={{ fontStyle: "normal", opacity: 0.7, ml: "5px", fontSize: "0.69rem" }}>{count}</Box>}
   </Box>
 );
 
@@ -385,9 +450,25 @@ const Settings = () => {
   const threadScrollRef = useRef(null);
   const [contactAttachment, setContactAttachment]   = useState(null);
   const [replyAttachment, setReplyAttachment]       = useState(null);
+  const [faqSearch, setFaqSearch]                   = useState("");
+  const [faqCat, setFaqCat]                         = useState("all");
+  const [policySearch, setPolicySearch]             = useState("");
+  const [policyCat, setPolicyCat]                   = useState("all");
+  const [contactSearch, setContactSearch]           = useState("");
+  const [chatConvos, setChatConvos]                 = useState([]);
+  const [chatUsers, setChatUsers]                   = useState([]);
+  const [chatPeer, setChatPeer]                     = useState(null);
+  const [chatMessages, setChatMessages]             = useState([]);
+  const [chatText, setChatText]                     = useState("");
+  const [chatAttachment, setChatAttachment]         = useState(null);
+  const chatScrollRef = useRef(null);
 
   const employeeNumber = localStorage.getItem("employeeNumber");
-  const STEPS = ["Verify Identity", "Enter Code", "Set New Password"];
+  const STEPS = [
+    { t: "Verify Identity", s: "Confirm it's you" },
+    { t: "Enter Code", s: "Check your email" },
+    { t: "New Password", s: "Choose a strong one" },
+  ];
 
   /* ── Effects ── */
   useEffect(() => { const i = getUserInfo(); if (i?.role) setUserRole(i.role); }, []);
@@ -727,6 +808,48 @@ const handleRequestCode = async (e) => {
     setTimeout(() => { if (threadScrollRef.current) threadScrollRef.current.scrollTop = threadScrollRef.current.scrollHeight; }, 100);
   }, [contactMessages, messagesLoading, contactView, selectedSub?.id]);
 
+  /* ── Direct chat (non-staff roles) ── */
+  const canChat = !!userRole && userRole !== "staff";
+  const chatAuth = () => ({ headers: { Authorization: `Bearer ${tok()}` } });
+
+  const fetchChatConvos = async () => {
+    try { const r = await axios.get(`${API_BASE_URL}/api/chat/conversations`, chatAuth()); setChatConvos(r.data.data || []); } catch {}
+  };
+  const fetchChatMessages = async (peerId) => {
+    if (!peerId) { setChatMessages([]); return; }
+    try {
+      const r = await axios.get(`${API_BASE_URL}/api/chat/messages/${peerId}`, chatAuth());
+      setChatMessages(r.data.data || []);
+      fetchChatConvos();
+    } catch { setChatMessages([]); }
+  };
+  const handleSendChat = async () => {
+    if (!chatPeer || (!chatText.trim() && !chatAttachment)) return;
+    try {
+      const fd = new FormData(); fd.append("message", chatText.trim()); if (chatAttachment) fd.append("attachment", chatAttachment);
+      await axios.post(`${API_BASE_URL}/api/chat/messages/${chatPeer.peer}`, fd, chatAuth());
+      setChatText(""); setChatAttachment(null);
+      await fetchChatMessages(chatPeer.peer);
+    } catch (err) { setErrMsg(err.response?.data?.error || "Failed to send message."); }
+  };
+
+  useEffect(() => { if (activeSection === "messages" && canChat) fetchChatConvos(); }, [activeSection, canChat]); // eslint-disable-line
+  useEffect(() => { if (activeSection === "messages" && canChat) fetchChatMessages(chatPeer?.peer); }, [chatPeer?.peer]); // eslint-disable-line
+  useEffect(() => {
+    if (activeSection !== "messages" || !canChat) return;
+    axios.get(`${API_BASE_URL}/api/chat/users`, chatAuth()).then(r => setChatUsers(r.data.data || [])).catch(() => setChatUsers([]));
+  }, [activeSection, canChat]); // eslint-disable-line
+  useEffect(() => {
+    if (!socket || !connected || !canChat) return;
+    const onDirect = (payload) => {
+      fetchChatConvos();
+      if (activeSection === "messages" && chatPeer && (payload?.from === chatPeer.peer || payload?.to === chatPeer.peer)) fetchChatMessages(chatPeer.peer);
+    };
+    socket.on("directMessage", onDirect);
+    return () => socket.off("directMessage", onDirect);
+  }, [socket, connected, canChat, activeSection, chatPeer?.peer]); // eslint-disable-line
+  useEffect(() => { setTimeout(() => { if (chatScrollRef.current) chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight; }, 80); }, [chatMessages, chatPeer?.peer]);
+
   if (pageLoading) return <SettingsWireframe />;
 
   const isAdmin = ["superadmin", "administrator", "technical"].includes(userRole);
@@ -735,6 +858,91 @@ const handleRequestCode = async (e) => {
   const displayName  = [firstName, lastName].filter(Boolean).join(" ") || userEmail;
   const displayEmpNo = employeeNumber || "—";
   const displayEmail = userEmail || "—";
+
+  /* ── Derived page data ── */
+  const pw = formData.newPassword;
+  const pwRules = [
+    { ok: pw.length >= 10, t: "10+ characters" },
+    { ok: /[a-z]/.test(pw) && /[A-Z]/.test(pw), t: "Upper & lower case" },
+    { ok: /\d/.test(pw), t: "A number" },
+    { ok: /[^A-Za-z0-9]/.test(pw), t: "A symbol" },
+  ];
+  const pwScore = pwRules.filter(r => r.ok).length;
+  const pwColor = ["#e8dede", "#c62828", "#d97706", "#65a30d", "#16a34a"][pwScore];
+
+  const mfaTag = <Tag label={enableMFA ? "Enabled" : "Disabled"} color={enableMFA ? "#16a34a" : "#6b7280"} />;
+  const fmtDate = (d) => d ? new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+
+  const securityChecks = [
+    { label: "Email address linked", ok: !!userEmail, action: userEmail ? "Manage" : "Add", go: "email" },
+    { label: "Two-factor authentication", ok: enableMFA, action: enableMFA ? "Manage" : "Enable", go: "security" },
+  ];
+  const securityPct = Math.round((securityChecks.filter(c => c.ok).length / securityChecks.length) * 100);
+  const securityLabel = securityPct === 100 ? "Well protected" : securityPct > 0 ? "Needs attention" : "At risk";
+
+  /* Score / snapshot / tips row shared by the three account pages */
+  const renderOverview = () => (
+    <>
+      <AbHeading>Your account security</AbHeading>
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.15fr 1fr 1fr" }, gap: "14px" }}>
+        <SectionCard sx={{ p: "20px", background: "linear-gradient(160deg,#5a1d1d,#7e2c2c 60%,#9a4444)", color: "#fff", borderColor: "transparent" }}>
+          <Box sx={{ color: "rgba(255,255,255,0.7)" }}><CardLabel icon={Shield}>Security score</CardLabel></Box>
+          <Box sx={{ display: "flex", gap: "18px", alignItems: "center", mb: "14px" }}>
+            <Ring pct={securityPct} />
+            <Box>
+              <Typography sx={{ fontSize: "0.94rem", fontWeight: 700 }}>{securityLabel}</Typography>
+              <Typography sx={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.78)", mt: "2px" }}>Complete the checklist below to improve.</Typography>
+            </Box>
+          </Box>
+          {securityChecks.map(c => (
+            <Box key={c.label} sx={{ display: "flex", alignItems: "center", gap: "10px", px: "12px", py: "9px", borderRadius: "8px", fontSize: "0.78rem", mb: "6px", bgcolor: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.18)" }}>
+              <Box sx={{ width: 18, height: 18, borderRadius: "50%", display: "grid", placeItems: "center", flexShrink: 0, bgcolor: c.ok ? "#fff" : "rgba(255,255,255,0.28)", color: c.ok ? T.accent : "#fff" }}>
+                <Check sx={{ fontSize: 12 }} />
+              </Box>
+              {c.label}
+              <Box component="a" onClick={() => setActiveSection(c.go)} sx={{ ml: "auto", fontSize: "0.72rem", fontWeight: 600, color: "#fff", textDecoration: "underline", cursor: "pointer" }}>{c.action}</Box>
+            </Box>
+          ))}
+        </SectionCard>
+
+        <SectionCard sx={{ p: "20px" }}>
+          <Box sx={{ color: alpha(T.accent, 0.55) }}><CardLabel icon={Business}>Account snapshot</CardLabel></Box>
+          {[
+            { k: "Name", v: displayName },
+            { k: "Employee No.", v: displayEmpNo, mono: true },
+            { k: "Email", v: displayEmail, mono: true },
+            { k: "2FA", v: mfaTag },
+          ].map(r => (
+            <Box key={r.k} sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", py: "9px", borderBottom: "1px solid rgba(0,0,0,0.06)", fontSize: "0.78rem", "&:last-child": { borderBottom: 0 } }}>
+              <Box component="span" sx={{ color: MUTED }}>{r.k}</Box>
+              <Box component="b" sx={{ fontWeight: 600, textAlign: "right", wordBreak: "break-all", fontFamily: r.mono ? "'JetBrains Mono', monospace" : undefined, fontSize: r.mono ? "0.72rem" : undefined }}>{r.v}</Box>
+            </Box>
+          ))}
+        </SectionCard>
+
+        <SectionCard sx={{ p: "20px" }}>
+          <Box sx={{ color: alpha(T.accent, 0.55) }}><CardLabel icon={VerifiedUserOutlined}>Security tips</CardLabel></Box>
+          <TipList items={[
+            "Use at least 10 characters mixing letters, numbers and symbols.",
+            "Never share your password or one-time code with anyone.",
+            "Keep your linked email current so you can always receive codes.",
+            "Sign out on shared computers when you're done.",
+          ]} />
+        </SectionCard>
+      </Box>
+
+      <Box sx={{ mt: "14px", display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap", px: "22px", py: 2, background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", border: `1px solid ${BD}`, borderRadius: "12px" }}>
+        <Box>
+          <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, color: T.accent }}>Need a hand with your account?</Typography>
+          <Typography sx={{ fontSize: "0.78rem", color: T.accentMid, mt: "2px" }}>Browse common answers or message the support team.</Typography>
+        </Box>
+        <Box sx={{ ml: "auto", display: "flex", gap: 1.5 }}>
+          <Btn outline sm onClick={() => setActiveSection("faqs")}>Browse FAQs</Btn>
+          <Btn sm onClick={() => setActiveSection("contact")}>Contact Support</Btn>
+        </Box>
+      </Box>
+    </>
+  );
 
   /* ── Password step forms ── */
   const renderStep = () => {
@@ -772,6 +980,20 @@ const handleRequestCode = async (e) => {
               <FL req>{lbl}</FL>
               <FieldInput fullWidth size="small" type={showPw[k] ? "text" : "password"} name={name} value={formData[name]} onChange={handleChanges}
                 InputProps={{ endAdornment: <InputAdornment position="end"><IconButton size="small" onClick={() => setShowPw(p => ({ ...p, [k]: !p[k] }))} sx={{ color: MUTED }}>{showPw[k] ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}</IconButton></InputAdornment> }} />
+              {k === "new" && (
+                <>
+                  <Box sx={{ display: "flex", gap: "5px", mt: "10px", mb: "6px" }}>
+                    {[0, 1, 2, 3].map(i => <Box key={i} sx={{ flex: 1, height: 5, borderRadius: "3px", transition: "background-color .25s", bgcolor: i < pwScore ? pwColor : "#e8dede" }} />)}
+                  </Box>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 14px", mt: 1 }}>
+                    {pwRules.map(r => (
+                      <Box key={r.t} sx={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.75rem", color: r.ok ? "#16a34a" : MUTED }}>
+                        {r.ok ? <CheckCircle sx={{ fontSize: 13 }} /> : <RadioButtonUnchecked sx={{ fontSize: 13 }} />}{r.t}
+                      </Box>
+                    ))}
+                  </Box>
+                </>
+              )}
             </Box>
           ))}
           <Box sx={{ mb: 3, display: "flex", alignItems: "flex-start", gap: 1 }}>
@@ -828,7 +1050,7 @@ const handleRequestCode = async (e) => {
         boxSizing: "border-box",
         pl: { xs: 2, sm: 3, md: 6 },
         pr: `${SIDEBAR_W - 35}px`,
-        py: { xs: 2, md: 2 },
+        pt: 2, pb: 10,
       }}>
 
         {errMsg && <Alert severity="error" sx={{ mb: 3, borderRadius: 2, fontWeight: 500, fontSize: "0.84rem" }} onClose={() => setErrMsg("")}>{errMsg}</Alert>}
@@ -836,548 +1058,927 @@ const handleRequestCode = async (e) => {
         {/* ── CHANGE PASSWORD ── */}
         {activeSection === "password" && (
           <>
-            <PageHero icon={VpnKey} title="Change Password" subtitle="Administrative Panel • Update your account password with three-step verification" />
-            <SectionCard>
-              <PanelHeader icon={VpnKey} title="Password Update" subtitle="Identity verification required" />
-              <Box sx={{ p: { xs: 3, md: 4 } }}>
-                {/* Step indicator */}
-                <Box sx={{ display: "flex", alignItems: "center", mb: 4 }}>
-                  {STEPS.map((label, i) => (
-                    <React.Fragment key={i}>
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                        <Box sx={{
-                          width: 28, height: 28, borderRadius: "50%",
-                          display: "flex", alignItems: "center", justifyContent: "center",
-                          bgcolor: i <= currentStep ? T.accent : "transparent",
-                          border: `1.5px solid ${i <= currentStep ? T.accent : BD}`,
-                          transition: "all 0.2s ease",
-                          ...(i === currentStep ? { boxShadow: `0 0 0 3px ${alpha(T.accent, 0.15)}` } : {}),
-                        }}>
-                          {i < currentStep
-                            ? <CheckCircle sx={{ fontSize: 14, color: "#fff" }} />
-                            : <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.65rem", fontWeight: 700, color: i <= currentStep ? "#fff" : MUTED }}>{i + 1}</Typography>}
+            <Banner icon={VpnKey} eyebrow="Account · Security" title="Change Password"
+              subtitle="Update your password with a three-step identity check. We'll send a one-time code to your email before anything changes." badge="3 steps" />
+            <Facts items={[
+              { label: "Employee No.", value: displayEmpNo },
+              { label: "Two-factor", value: mfaTag },
+              { label: "Code is sent to", value: displayEmail, mono: true },
+            ]} />
+            <AbHeading>Update your password</AbHeading>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1fr 340px" }, gap: "14px", alignItems: "stretch" }}>
+              <SectionCard sx={{ height: "100%" }}>
+                <Box sx={{ p: "26px" }}>
+                  <Box sx={{ display: "flex", alignItems: "center", mb: "22px" }}>
+                    {STEPS.map((st, i) => (
+                      <React.Fragment key={i}>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                          <Box sx={{
+                            width: 36, height: 36, borderRadius: "50%", flexShrink: 0,
+                            display: "grid", placeItems: "center",
+                            bgcolor: i <= currentStep ? T.accent : "transparent",
+                            border: `1.5px solid ${i <= currentStep ? T.accent : BD}`,
+                            transition: "all 0.2s ease",
+                            ...(i === currentStep ? { boxShadow: `0 0 0 3px ${alpha(T.accent, 0.15)}` } : {}),
+                          }}>
+                            {i < currentStep
+                              ? <Check sx={{ fontSize: 17, color: "#fff" }} />
+                              : <Typography sx={{ fontSize: "0.81rem", fontWeight: 700, color: i <= currentStep ? "#fff" : MUTED }}>{i + 1}</Typography>}
+                          </Box>
+                          <Box sx={{ display: "flex", flexDirection: "column", lineHeight: 1.3 }}>
+                            <Typography sx={{ fontSize: "0.78rem", fontWeight: i === currentStep ? 700 : 400, color: i === currentStep ? TXT : MUTED, lineHeight: 1.3 }}>{st.t}</Typography>
+                            <Typography sx={{ fontSize: "0.69rem", color: MUTED, lineHeight: 1.3 }}>{st.s}</Typography>
+                          </Box>
                         </Box>
-                        <Typography sx={{ fontSize: "0.78rem", fontWeight: i === currentStep ? 700 : 400, color: i === currentStep ? TXT : MUTED, whiteSpace: "nowrap" }}>{label}</Typography>
-                      </Box>
-                      {i < STEPS.length - 1 && <Box sx={{ flex: 1, height: 1.5, bgcolor: i < currentStep ? T.accent : BD, mx: 2, transition: "background-color 0.2s ease", borderRadius: 1 }} />}
-                    </React.Fragment>
-                  ))}
+                        {i < STEPS.length - 1 && <Box sx={{ flex: 1, height: 1.5, bgcolor: i < currentStep ? T.accent : BD, mx: "14px", transition: "background-color 0.2s ease" }} />}
+                      </React.Fragment>
+                    ))}
+                  </Box>
+                  <Box sx={{ border: `1px solid ${BD}`, bgcolor: SUBTLE, p: 3, borderRadius: "10px" }}>
+                    {renderStep()}
+                  </Box>
                 </Box>
-                <Box sx={{ border: `1px solid ${BD}`, bgcolor: SUBTLE, p: 3.5, borderRadius: 2 }}>
-                  {renderStep()}
-                </Box>
+              </SectionCard>
+
+              <Box sx={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                <SectionCard sx={{ p: "22px" }}>
+                  <Box sx={{ color: alpha(T.accent, 0.55) }}><CardLabel>A strong password</CardLabel></Box>
+                  <TipList items={[
+                    "Use 10 or more characters.",
+                    "Mix upper and lower case, numbers and symbols.",
+                    "Avoid names, birthdays or your employee number.",
+                    "Don't reuse a password from another site.",
+                  ]} />
+                </SectionCard>
+                <SectionCard sx={{ p: "22px" }}>
+                  <Box sx={{ color: alpha(T.accent, 0.55) }}><CardLabel>After you change it</CardLabel></Box>
+                  <Typography sx={{ fontSize: "0.78rem", color: MUTED, lineHeight: 1.7 }}>You'll be signed out and asked to log in again with your new password.</Typography>
+                  <Typography sx={{ fontSize: "0.78rem", color: MUTED, lineHeight: 1.7, mt: 1.5 }}><Box component="b" sx={{ color: TXT }}>Didn't ask for this?</Box> Contact support right away.</Typography>
+                  <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", mt: 2 }}>
+                    <Btn sm onClick={() => setActiveSection("contact")}>Contact Support</Btn>
+                    <Btn outline sm onClick={() => setActiveSection("security")}>Review 2FA</Btn>
+                  </Box>
+                </SectionCard>
               </Box>
-            </SectionCard>
+            </Box>
+            {renderOverview()}
           </>
         )}
 
         {/* ── EMAIL SETTINGS ── */}
         {activeSection === "email" && (
           <>
-            <PageHero icon={EmailIcon} title="Email Settings" subtitle="Administrative Panel • Manage the email address linked to your account" />
+            <Banner icon={EmailIcon} eyebrow="Account · Contact details" title="Email Settings"
+              subtitle="Manage the email address linked to your account. It receives notifications and two-factor codes." />
+            <Facts items={[
+              { label: "Linked email", value: displayEmail, mono: true },
+              { label: "Used for", value: "Notifications & 2FA codes" },
+              { label: "Two-factor", value: mfaTag },
+            ]} />
+            <AbHeading>{userEmail ? "Update email address" : "Add email address"}</AbHeading>
             <SectionCard>
               <PanelHeader icon={EmailIcon} title={userEmail ? "Update Email Address" : "Add Email Address"} subtitle="Used for notifications and two-factor codes" />
-              <Box sx={{ p: { xs: 3, md: 4 } }}>
+              <Box sx={{ p: "26px" }}>
                 <InfoBox>{userEmail ? "Update the email address linked to your account." : "No email is associated. Add one to enable 2FA."}</InfoBox>
                 {userEmail && (
-                  <Box sx={{ mb: 3, p: 2.5, bgcolor: SUBTLE, border: `1px solid ${BD}`, borderRadius: 2, display: "flex", alignItems: "center", gap: 2 }}>
-                    <Box sx={{ width: 36, height: 36, borderRadius: "50%", bgcolor: alpha(T.accent, 0.08), display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <Box sx={{ mb: 2.5, px: 2.5, py: 2, bgcolor: SUBTLE, border: `1px solid ${BD}`, borderRadius: "10px", display: "flex", alignItems: "center", gap: 2 }}>
+                    <Box sx={{ width: 36, height: 36, borderRadius: "50%", bgcolor: alpha(T.accent, 0.08), display: "grid", placeItems: "center" }}>
                       <EmailIcon sx={{ color: T.accent, fontSize: 18 }} />
                     </Box>
                     <Box>
-                      <Typography sx={{ fontSize: "0.65rem", color: MUTED, fontWeight: 700, mb: 0.15, textTransform: "uppercase", letterSpacing: "0.05em" }}>Current Email</Typography>
-                      <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.84rem", color: TXT, fontWeight: 600 }}>{userEmail}</Typography>
+                      <Typography sx={{ fontSize: "0.625rem", color: MUTED, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>Current Email</Typography>
+                      <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.81rem", color: TXT, fontWeight: 600 }}>{userEmail}</Typography>
                     </Box>
                   </Box>
                 )}
-                <Grid container spacing={2.5}>
-                  <Grid item xs={12} md={6}>
+                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: "18px" }}>
+                  <Box>
                     <FL req>{userEmail ? "New Email Address" : "Email Address"}</FL>
                     <FieldInput fullWidth size="small" value={newEmail} onChange={e => setNewEmail(e.target.value)} placeholder="name@organisation.ph" />
-                  </Grid>
-                  <Grid item xs={12} md={6}>
+                  </Box>
+                  <Box>
                     <FL req>Confirm Address</FL>
                     <FieldInput fullWidth size="small" value={confirmEmail} onChange={e => setConfirmEmail(e.target.value)} placeholder="Re-enter address" />
-                  </Grid>
-                </Grid>
+                  </Box>
+                </Box>
                 <Box sx={{ mt: 3 }}>
                   <Btn onClick={handleUpdateEmail} disabled={loading} startIcon={<Save />}>{loading ? "Saving…" : userEmail ? "Update Email" : "Add Email"}</Btn>
                 </Box>
               </Box>
             </SectionCard>
+            {renderOverview()}
           </>
         )}
 
         {/* ── SECURITY / 2FA ── */}
         {activeSection === "security" && (
-          <SectionCard>
-            <PanelHeader icon={Shield} title="Two-Factor Authentication" subtitle="Add an extra layer of security to your account" />
-            <Box sx={{ p: { xs: 3, md: 4 } }}>
-              <InfoBox>When enabled, a 6-digit one-time code is required at each login.</InfoBox>
-              <Box sx={{
-                display: "flex", alignItems: "center", justifyContent: "space-between",
-                p: 3, mb: 4, border: `1px solid ${BD}`, borderRadius: 2,
-                bgcolor: enableMFA ? T.accentFaint : SUBTLE,
-              }}>
-                <Box>
-                  <Typography sx={{ fontWeight: 700, color: TXT, fontSize: "0.95rem", mb: 0.25 }}>Two-Factor Authentication</Typography>
-                  <Typography sx={{ fontSize: "0.84rem", color: MUTED }}>{enableMFA ? "Active — OTP required at each login." : "Inactive — password login only."}</Typography>
+          <>
+            <Banner icon={Shield} eyebrow="Account · Security" title="Two-Factor Authentication"
+              subtitle="Add an extra layer of protection. A one-time code from your email is required at every sign-in." />
+            <Facts items={[
+              { label: "Status", value: mfaTag },
+              { label: "Code validity", value: "15 minutes" },
+              { label: "Delivery", value: "Registered email" },
+            ]} />
+            <AbHeading>Manage two-factor</AbHeading>
+            <SectionCard>
+              <PanelHeader icon={Shield} title="Two-Factor Authentication" subtitle="Add an extra layer of security to your account" />
+              <Box sx={{ p: "26px" }}>
+                <InfoBox>When enabled, a 6-digit one-time code is required at each login.</InfoBox>
+                <Box sx={{
+                  display: "flex", alignItems: "center", justifyContent: "space-between",
+                  px: 3, py: 2.5, mb: "22px", border: `1px solid ${BD}`, borderRadius: "10px",
+                  bgcolor: SUBTLE,
+                }}>
+                  <Box>
+                    <Typography sx={{ fontWeight: 700, color: TXT, fontSize: "0.94rem", mb: 0.25 }}>Two-Factor Authentication</Typography>
+                    <Typography sx={{ fontSize: "0.81rem", color: MUTED }}>{enableMFA ? "Active — OTP required at each login." : "Inactive — password login only."}</Typography>
+                  </Box>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                    {mfaTag}
+                    <Switch checked={enableMFA} onChange={handleToggleMFA} disabled={loading}
+                      sx={{ "& .MuiSwitch-switchBase.Mui-checked": { color: T.accent }, "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": { bgcolor: T.accent, opacity: 1 } }} />
+                  </Box>
                 </Box>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                  <Tag label={enableMFA ? "ENABLED" : "DISABLED"} color={enableMFA ? "#16a34a" : "#6b7280"} />
-                  <Switch checked={enableMFA} onChange={handleToggleMFA} disabled={loading}
-                    sx={{ "& .MuiSwitch-switchBase.Mui-checked": { color: T.accent }, "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": { bgcolor: T.accent } }} />
-                </Box>
-              </Box>
-              <Box sx={{ border: `1px solid ${BD}`, borderRadius: 2, overflow: "hidden" }}>
-                <Box sx={{ px: 3, py: 1.5, bgcolor: T.accentFaint, borderBottom: `1px solid ${BD}` }}>
-                  <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: alpha(T.accent, 0.6), letterSpacing: "0.07em", textTransform: "uppercase" }}>Protocol Overview</Typography>
-                </Box>
-                <Box sx={{ p: 3 }}>
-                  {[
-                    "After entering your password, a 6-digit code is dispatched to your registered email.",
-                    "Enter the code on the verification screen within 15 minutes to complete login.",
-                    "Each code is single-use and expires automatically.",
-                    "You may toggle 2FA at any time from this panel.",
-                  ].map((t, i) => (
-                    <Box key={i} sx={{ display: "flex", gap: 2, mb: i < 3 ? 2 : 0, p: 1.5, borderRadius: 1.5, bgcolor: i % 2 === 0 ? SUBTLE : "transparent" }}>
-                      <Box sx={{ width: 24, height: 24, borderRadius: "50%", bgcolor: T.accent, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                        <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.6rem", fontWeight: 700, color: "#fff" }}>0{i + 1}</Typography>
+                <Box sx={{ border: `1px solid ${BD}`, borderRadius: "10px", overflow: "hidden" }}>
+                  <Box sx={{ px: 3, py: 1.5, bgcolor: T.accentFaint, borderBottom: `1px solid ${BD}` }}>
+                    <Typography sx={{ fontSize: "0.69rem", fontWeight: 700, color: alpha(T.accent, 0.6), letterSpacing: "0.08em", textTransform: "uppercase" }}>Protocol Overview</Typography>
+                  </Box>
+                  <Box sx={{ p: 2 }}>
+                    {[
+                      "After entering your password, a 6-digit code is dispatched to your registered email.",
+                      "Enter the code on the verification screen within 15 minutes to complete login.",
+                      "Each code is single-use and expires automatically.",
+                      "You may toggle 2FA at any time from this panel.",
+                    ].map((t, i) => (
+                      <Box key={i} sx={{ display: "flex", gap: "14px", p: 1.5, borderRadius: "8px", alignItems: "center", bgcolor: i % 2 === 0 ? SUBTLE : "transparent" }}>
+                        <Box sx={{ width: 24, height: 24, borderRadius: "50%", bgcolor: T.accent, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                          <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", fontWeight: 700, color: "#fff" }}>0{i + 1}</Typography>
+                        </Box>
+                        <Typography sx={{ fontSize: "0.81rem", color: MUTED, lineHeight: 1.6 }}>{t}</Typography>
                       </Box>
-                      <Typography sx={{ fontSize: "0.84rem", color: MUTED, lineHeight: 1.7, pt: "2px" }}>{t}</Typography>
-                    </Box>
-                  ))}
+                    ))}
+                  </Box>
                 </Box>
               </Box>
-            </Box>
-          </SectionCard>
+            </SectionCard>
+            {renderOverview()}
+          </>
         )}
 
         {/* ── ABOUT US ── */}
-        {activeSection === "about" && (
-          <SectionCard>
-            <PanelHeader icon={Business} title="About Us" subtitle="View and edit the organization information"
-              action={isAdmin && (
-                <AccentButton size="small" variant="outlined"
-                  startIcon={aboutEditMode ? <Cancel sx={{ fontSize: 14 }} /> : <Edit sx={{ fontSize: 14 }} />}
-                  onClick={() => aboutEditMode ? setAboutEditMode(false) : (setAboutForm({ title: aboutUs?.title || "", content: aboutUs?.content || "", version: aboutUs?.version || "" }), setAboutEditMode(true))}
-                  sx={{ fontSize: "0.78rem", borderColor: "rgba(255,255,255,0.35)", color: "#fff", "&:hover": { bgcolor: "rgba(255,255,255,0.12)", borderColor: "#fff" } }}>
-                  {aboutEditMode ? "Cancel" : "Edit"}
-                </AccentButton>
-              )}
-            />
-            <Box sx={{ p: { xs: 3, md: 4 } }}>
+        {activeSection === "about" && (() => {
+          const PILLARS = [
+            { icon: Bolt, t: "Efficient", d: "Less paperwork and faster approvals." },
+            { icon: LockOutlined, t: "Secure", d: "Protected records with role-based access." },
+            { icon: AutoAwesome, t: "User-friendly", d: "Simple enough for every employee to use." },
+          ];
+          const tile = (Icon, lg) => (
+            <Box sx={{ width: 46, height: 46, borderRadius: "13px", display: "grid", placeItems: "center", flexShrink: 0, background: lg ? "rgba(255,255,255,0.14)" : "linear-gradient(135deg,#fdf5f5,#f0dede)", border: `1px solid ${lg ? "rgba(255,255,255,0.25)" : BD}` }}>
+              <Icon sx={{ fontSize: 22, color: lg ? "#fff" : T.accent }} />
+            </Box>
+          );
+          const tagRow = (arr, lg) => (
+            <Box sx={{ display: "flex", gap: "6px", flexWrap: "wrap", mt: 1.5 }}>
+              {arr.map(t => (
+                <Box key={t} sx={{ px: "10px", py: "3px", borderRadius: "20px", fontSize: "0.656rem", fontWeight: 600, bgcolor: lg ? "rgba(255,255,255,0.12)" : T.accentFaint, border: `1px solid ${lg ? "rgba(255,255,255,0.22)" : BD}`, color: lg ? "#fff" : T.accentMid }}>{t}</Box>
+              ))}
+            </Box>
+          );
+          const card = (extra = {}) => ({
+            position: "relative", bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "14px", p: "22px", overflow: "hidden", transition: ".2s", display: "flex", flexDirection: "column",
+            "&::before": { content: '""', position: "absolute", left: 0, right: 0, top: 0, height: 3, background: `linear-gradient(90deg,${T.accent},#c07070)`, opacity: 0, transition: ".2s" },
+            "&:hover": { transform: "translateY(-4px)", borderColor: alpha(T.accent, 0.4), boxShadow: "0 14px 32px rgba(109,35,35,0.14)" },
+            "&:hover::before": { opacity: 1 },
+            ...extra,
+          });
+          const cardHead = (Icon, no, lg) => (
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", mb: 2 }}>
+              {tile(Icon, lg)}
+              {no && <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.69rem", fontWeight: 700, color: lg ? "rgba(255,255,255,0.45)" : alpha(T.accent, 0.35) }}>{no}</Typography>}
+            </Box>
+          );
+          const h4 = (t, lg) => <Typography sx={{ fontSize: lg ? "1.31rem" : "0.97rem", fontWeight: 700, mb: lg ? 1 : "5px", color: lg ? "#fff" : TXT }}>{t}</Typography>;
+          const p = (t, lg) => <Typography sx={{ fontSize: lg ? "0.84rem" : "0.78rem", lineHeight: 1.65, color: lg ? "rgba(255,255,255,0.8)" : MUTED }}>{t}</Typography>;
+          const bars = [38, 62, 40, 70, 42, 85];
+          return (
+            <>
+              <Banner icon={SettingsIcon} eyebrow={`Eulogio "Amang" Rodriguez Institute of Science and Technology`} title={aboutUs?.title || "Human Resource Information System"}
+                subtitle="One secure platform for employee records, payroll, attendance and leave."
+                badge={<Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-end" }}>
+                  {aboutUs?.version && <Box sx={{ bgcolor: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.3)", px: "14px", py: "5px", borderRadius: "20px", fontSize: "0.75rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 0.75 }}>Version {aboutUs.version}</Box>}
+                  {isAdmin && (
+                    <Box onClick={() => aboutEditMode ? setAboutEditMode(false) : (setAboutForm({ title: aboutUs?.title || "", content: aboutUs?.content || "", version: aboutUs?.version || "" }), setAboutEditMode(true))}
+                      sx={{ ...{ bgcolor: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.3)", px: "14px", py: "5px", borderRadius: "20px", fontSize: "0.75rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 0.75 }, cursor: "pointer", "&:hover": { opacity: 0.8 } }}>
+                      {aboutEditMode ? <Cancel sx={{ fontSize: 13 }} /> : <Edit sx={{ fontSize: 13 }} />}{aboutEditMode ? "Cancel" : "Edit page"}
+                    </Box>
+                  )}
+                </Box>} />
+              <Facts items={[
+                { label: "Institution", value: "EARIST Manila" },
+                { label: "Maintained by", value: "HR Department" },
+                { label: "Data protection", value: "RA 10173 compliant" },
+              ]} />
+
               {aboutEditMode ? (
                 <>
-                  <Box sx={{ mb: 2.5 }}><FL req>Title</FL><FieldInput fullWidth size="small" value={aboutForm.title} onChange={e => setAboutForm(p => ({ ...p, title: e.target.value }))} /></Box>
-                  <Box sx={{ mb: 2.5 }}><FL req>Content (HTML supported)</FL><FieldInput fullWidth multiline rows={12} value={aboutForm.content} onChange={e => setAboutForm(p => ({ ...p, content: e.target.value }))} /></Box>
-                  <Box sx={{ mb: 3 }}><FL>Version</FL><FieldInput fullWidth size="small" value={aboutForm.version} onChange={e => setAboutForm(p => ({ ...p, version: e.target.value }))} placeholder="e.g. 2.1.0" /></Box>
-                  <Box sx={{ display: "flex", gap: 1.5 }}>
-                    <Btn outline onClick={() => setAboutEditMode(false)}>Cancel</Btn>
-                    <Btn onClick={handleSaveAbout} disabled={loading} startIcon={<Save />}>{loading ? "Saving…" : "Save Changes"}</Btn>
+                  <AbHeading>Edit page</AbHeading>
+                  <SectionCard><Box sx={{ p: "26px" }}>
+                    <Box sx={{ mb: 2.5 }}><FL req>Title</FL><FieldInput fullWidth size="small" value={aboutForm.title} onChange={e => setAboutForm(p => ({ ...p, title: e.target.value }))} /></Box>
+                    <Box sx={{ mb: 2.5 }}><FL req>Content (HTML supported)</FL><FieldInput fullWidth multiline rows={12} value={aboutForm.content} onChange={e => setAboutForm(p => ({ ...p, content: e.target.value }))} /></Box>
+                    <Box sx={{ mb: 3 }}><FL>Version</FL><FieldInput fullWidth size="small" value={aboutForm.version} onChange={e => setAboutForm(p => ({ ...p, version: e.target.value }))} placeholder="e.g. 2.1.0" /></Box>
+                    <Box sx={{ display: "flex", gap: 1.5 }}>
+                      <Btn outline onClick={() => setAboutEditMode(false)}>Cancel</Btn>
+                      <Btn onClick={handleSaveAbout} disabled={loading} startIcon={<Save />}>{loading ? "Saving…" : "Save Changes"}</Btn>
+                    </Box>
+                  </Box></SectionCard>
+                </>
+              ) : (
+                <>
+                  <AbHeading>Our mission</AbHeading>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.25fr 1fr" }, borderRadius: "16px", overflow: "hidden", border: `1px solid ${BD}`, bgcolor: "#fff", boxShadow: "0 4px 20px rgba(109,35,35,0.08)" }}>
+                    <Box sx={{
+                      position: "relative", px: 5, py: 4.5, color: "#fff", overflow: "hidden", background: "linear-gradient(145deg,#4a1818 0%,#6d2323 55%,#8f3c3c 100%)",
+                      "&::before": { content: '""', position: "absolute", right: -70, bottom: -90, width: 260, height: 260, borderRadius: "50%", border: "34px solid rgba(255,255,255,0.06)" },
+                      "&::after": { content: '"“"', position: "absolute", right: 26, top: -14, font: "800 150px/1 Georgia,serif", color: "rgba(255,255,255,0.08)" },
+                    }}>
+                      <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", opacity: 0.7, mb: 1.5 }}>Why we exist</Typography>
+                      <Typography component="h3" sx={{ position: "relative", zIndex: 1, fontSize: "2rem", lineHeight: 1.12, fontWeight: 800, letterSpacing: "-0.02em", mb: 2.25 }}>
+                        <span style={{ display: "block" }}>Efficient.</span><span style={{ display: "block" }}>Secure.</span><span style={{ display: "block", color: "#f3c9c9" }}>User-friendly.</span>
+                      </Typography>
+                      <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.84rem", lineHeight: 1.75, opacity: 0.88, maxWidth: 440 }}>
+                        To provide an efficient, secure, and user-friendly platform for managing employee information, payroll, attendance, and other HR-related processes.
+                      </Typography>
+                    </Box>
+                    <Box sx={{ px: 3.25, py: 1.75, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                      {PILLARS.map((pl, i) => (
+                        <Box key={pl.t} sx={{ display: "flex", gap: 2, alignItems: "center", py: 2.25, px: 0.5, borderBottom: i < PILLARS.length - 1 ? `1px solid ${alpha(T.accent, 0.1)}` : 0 }}>
+                          <Box sx={{ width: 46, height: 46, borderRadius: "13px", background: "linear-gradient(135deg,#fdf5f5,#f0dede)", border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                            <pl.icon sx={{ fontSize: 21, color: T.accent }} />
+                          </Box>
+                          <Box>
+                            <Typography sx={{ fontSize: "0.9rem", fontWeight: 700, color: T.accent }}>{pl.t}</Typography>
+                            <Typography sx={{ fontSize: "0.78rem", color: MUTED, lineHeight: 1.5 }}>{pl.d}</Typography>
+                          </Box>
+                        </Box>
+                      ))}
+                    </Box>
+                  </Box>
+
+                  <AbHeading>What the system does</AbHeading>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", lg: "1.15fr 1fr 1fr" }, gap: "14px" }}>
+                    <Box sx={card({ gridRow: { lg: "span 2" }, background: "linear-gradient(160deg,#5a1d1d,#7e2c2c 60%,#9a4444)", color: "#fff", borderColor: "transparent", gridColumn: { md: "span 2", lg: "auto" } })}>
+                      {cardHead(PeopleIcon, "01", true)}
+                      {h4("Employee Profile Management", true)}
+                      {p("Personal data sheets, records and files in one place.", true)}
+                      {tagRow(["Personal Data Sheet", "Records", "Files"], true)}
+                      <Box sx={{ mt: "auto", pt: 2.5 }}>
+                        <Box sx={{ bgcolor: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.18)", borderRadius: "12px", p: 2 }}>
+                          <Box sx={{ display: "flex", mb: 1.5 }}>
+                            {["SJ", "MA", "RC", "+"].map((x, i) => (
+                              <Box key={x} sx={{ width: 38, height: 38, borderRadius: "50%", border: "2px solid #7e2c2c", bgcolor: "#f3d6d6", color: T.accent, display: "grid", placeItems: "center", fontSize: "0.69rem", fontWeight: 700, ml: i ? "-10px" : 0 }}>{x}</Box>
+                            ))}
+                          </Box>
+                          <Box sx={{ height: 7, borderRadius: "4px", bgcolor: "rgba(255,255,255,0.22)", mb: 1, width: "88%" }} />
+                          <Box sx={{ height: 7, borderRadius: "4px", bgcolor: "rgba(255,255,255,0.22)", width: "62%" }} />
+                          <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.656rem", fontWeight: 600, mt: 1.5, mb: 0.75 }}><span>Profile completeness</span><span>82%</span></Box>
+                          <Box sx={{ height: 6, borderRadius: "3px", bgcolor: "rgba(255,255,255,0.2)" }}><Box sx={{ width: "82%", height: "100%", bgcolor: "#fff", borderRadius: "3px" }} /></Box>
+                        </Box>
+                      </Box>
+                    </Box>
+
+                    <Box sx={card()}>
+                      {cardHead(Payments, "02")}
+                      {h4("Payroll Processing")}{p("Accurate payslips with a clear, auditable history.")}
+                      {tagRow(["Payslips", "History"])}
+                      <Box sx={{ mt: "auto", pt: 2.5, display: "flex", alignItems: "flex-end", gap: "6px", height: 68 }}>
+                        {bars.map((h, i) => <Box key={i} sx={{ flex: 1, height: `${h}%`, borderRadius: "4px 4px 0 0", background: "linear-gradient(180deg,#a04848,#6d2323)", opacity: i % 2 === 0 ? 0.5 : 1 }} />)}
+                      </Box>
+                    </Box>
+
+                    <Box sx={card()}>
+                      {cardHead(AccessTime, "03")}
+                      {h4("Attendance Tracking")}{p("Daily time records and official time forms.")}
+                      {tagRow(["DTR", "Official Time"])}
+                      <Box sx={{ mt: "auto", pt: 2.5, display: "flex", gap: "6px" }}>
+                        {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
+                          <Box key={i} sx={{ flex: 1, height: 28, borderRadius: "8px", display: "grid", placeItems: "center", fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", fontWeight: 600, bgcolor: i < 5 ? T.accent : T.accentFaint, border: `1px solid ${i < 5 ? T.accent : BD}`, color: i < 5 ? "#fff" : MUTED }}>{d}</Box>
+                        ))}
+                      </Box>
+                    </Box>
+
+                    <Box sx={card()}>
+                      {cardHead(CalendarMonth, "04")}
+                      {h4("Leave Management")}{p("File, approve and track leave requests and credits.")}
+                      {tagRow(["Requests", "Credits"])}
+                      <Box sx={{ mt: "auto", pt: 2.5 }}>
+                        {[["Vacation", 70], ["Sick", 45]].map(([l, v]) => (
+                          <Box key={l} sx={{ mb: 1.1, "&:last-child": { mb: 0 } }}>
+                            <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.656rem", fontWeight: 600, color: MUTED, mb: "4px" }}><span>{l}</span><span>{v}%</span></Box>
+                            <Box sx={{ height: 6, borderRadius: "3px", bgcolor: "#eadede", overflow: "hidden" }}><Box sx={{ width: `${v}%`, height: "100%", background: "linear-gradient(90deg,#8B4545,#6d2323)" }} /></Box>
+                          </Box>
+                        ))}
+                      </Box>
+                    </Box>
+
+                    <Box sx={card()}>
+                      {cardHead(BarChart, "05")}
+                      {h4("Reports and Analytics")}{p("Summaries that help departments plan and decide.")}
+                      {tagRow(["Summaries", "Analytics"])}
+                      <Box sx={{ mt: "auto", pt: 2.5 }}>
+                        <svg viewBox="0 0 200 48" preserveAspectRatio="none" style={{ width: "100%", height: 48, display: "block" }}>
+                          <defs><linearGradient id="spk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6d2323" stopOpacity=".25" /><stop offset="1" stopColor="#6d2323" stopOpacity="0" /></linearGradient></defs>
+                          <path d="M0 40 L35 34 L70 38 L105 26 L140 30 L175 16 L200 20 L200 48 L0 48 Z" fill="url(#spk)" />
+                          <path d="M0 40 L35 34 L70 38 L105 26 L140 30 L175 16 L200 20" fill="none" stroke="#6d2323" strokeWidth="1.6" />
+                        </svg>
+                      </Box>
+                    </Box>
+                  </Box>
+
+                  {aboutUs?.content && (
+                    <>
+                      <AbHeading>More information</AbHeading>
+                      <SectionCard><Box sx={{
+                        p: "26px",
+                        "& h2, & h3": { fontSize: "0.94rem", fontWeight: 800, color: T.accent, mt: 2.5, mb: 1.5, borderBottom: `2px solid ${BD}`, pb: 0.75, "&:first-of-type": { mt: 0 } },
+                        "& h4": { fontSize: "0.84rem", fontWeight: 700, color: TXT, mt: 2, mb: 0.75 },
+                        "& p, & li": { lineHeight: 1.85, color: MUTED, fontSize: "0.84rem", mb: 1 },
+                        "& ul, & ol": { pl: 3, mb: 1.5 },
+                        "& strong": { color: T.text, fontWeight: 700 },
+                        "& a": { color: T.accent, textDecoration: "none", "&:hover": { textDecoration: "underline" } },
+                      }} dangerouslySetInnerHTML={{ __html: aboutUs.content }} /></SectionCard>
+                    </>
+                  )}
+
+                  <Box sx={{ mt: "26px", display: "flex", alignItems: "center", gap: 2.25, flexWrap: "wrap", px: 3.25, py: 2.5, background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", border: `1px solid ${BD}`, borderRadius: "12px" }}>
+                    <Box>
+                      <Typography sx={{ fontSize: "0.94rem", fontWeight: 700, color: T.accent }}>Questions or concerns?</Typography>
+                      <Typography sx={{ fontSize: "0.81rem", color: T.accentMid, mt: "3px" }}>For any questions or support, please contact the HR department.</Typography>
+                    </Box>
+                    <Box sx={{ ml: "auto", display: "flex", gap: 1.5 }}>
+                      <Btn outline sm onClick={() => setActiveSection("faqs")}>Browse FAQs</Btn>
+                      <Btn sm onClick={() => setActiveSection("contact")}>Contact Support</Btn>
+                    </Box>
+                  </Box>
+
+                  <Box sx={{ mt: "14px", display: "grid", gridTemplateColumns: { xs: "1fr 1fr", lg: "repeat(4, 1fr)" }, gap: "12px" }}>
+                    {[
+                      { icon: QuestionAnswer, t: "FAQs", d: "Quick answers on passwords, MFA and accounts.", go: "faqs" },
+                      { icon: Policy, t: "Policies & Terms", d: "Data privacy, session and security policies.", go: "policy" },
+                      { icon: Shield, t: "Account Security", d: "Review 2FA and your security score.", go: "security" },
+                      { icon: PrivacyTip, t: "Privacy Rights", d: "Request, correct or delete your data.", go: "contact" },
+                    ].map(q => (
+                      <Box key={q.t} onClick={() => setActiveSection(q.go)} sx={{ border: `1px solid ${BD}`, borderRadius: "10px", p: 2, cursor: "pointer", bgcolor: "#fff", transition: ".15s", "&:hover": { borderColor: T.accent, boxShadow: "0 4px 16px rgba(109,35,35,0.1)", transform: "translateY(-2px)" } }}>
+                        <Box sx={{ width: 34, height: 34, borderRadius: "8px", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mb: 1.25 }}><q.icon sx={{ fontSize: 18, color: T.accent }} /></Box>
+                        <Typography sx={{ fontSize: "0.81rem", fontWeight: 700 }}>{q.t}</Typography>
+                        <Typography sx={{ fontSize: "0.72rem", color: MUTED, mt: "3px", lineHeight: 1.5 }}>{q.d}</Typography>
+                      </Box>
+                    ))}
                   </Box>
                 </>
-              ) : aboutUs ? (
-                <>
-                  {/* About hero strip */}
-                  <Box sx={{
-                    display: "flex", alignItems: "center", gap: 2.5, mb: 3.5, p: 3,
-                    background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)",
-                    borderRadius: 2, border: `1px solid ${BD}`,
-                    position: "relative", overflow: "hidden",
-                  }}>
-                    <Box sx={{ position: "absolute", top: -30, right: -30, width: 130, height: 130, borderRadius: "50%", background: "radial-gradient(circle,rgba(109,35,35,0.08) 0%,transparent 70%)" }} />
-                    <Box sx={{ width: 48, height: 48, borderRadius: 2, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${BD}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      <Business sx={{ fontSize: 22, color: T.accent }} />
-                    </Box>
-                    <Box sx={{ flex: 1, position: "relative", zIndex: 1 }}>
-                      <Typography sx={{ fontWeight: 900, fontSize: "1.15rem", color: T.accent, lineHeight: 1.2, mb: 0.4 }}>{aboutUs.title}</Typography>
-                      {aboutUs.version && (
-                        <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, px: 1.25, py: 0.2, bgcolor: alpha(T.accent, 0.08), border: `1px solid ${BD}`, borderRadius: 1 }}>
-                          <Typography sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.accent, letterSpacing: "0.05em", textTransform: "uppercase" }}>Version {aboutUs.version}</Typography>
+              )}
+            </>
+          );
+        })()}
+
+        {/* ── MESSAGES (direct chat, non-staff) ── */}
+        {activeSection === "messages" && canChat && (() => {
+          const unreadTotal = chatConvos.reduce((n, c) => n + (c.unread || 0), 0);
+          const roleLabel = (r) => (r ? r.charAt(0).toUpperCase() + r.slice(1) : "");
+          const openPeer = (peer, name, role, department) => setChatPeer({ peer, name, role, department });
+          return (
+            <>
+              <Banner icon={ForumOutlined} eyebrow="Information · Direct chat" title="Messages"
+                subtitle="Chat directly with other administrators and supervisors. Messages arrive in real time." />
+              <Facts items={[
+                { label: "Conversations", value: chatConvos.length },
+                { label: "Unread", value: unreadTotal },
+                { label: "People you can message", value: chatUsers.length },
+              ]} />
+              <AbHeading>Your chats</AbHeading>
+              <Box sx={{
+                display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "16px", overflow: "hidden",
+                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: "max(360px, calc(100vh - 410px))" },
+              }}>
+                {/* Left: people + conversations */}
+                <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: { xs: 360, lg: "none" } }}>
+                  <Box sx={{ p: 2, borderBottom: `1px solid ${BD}` }}>
+                    <Autocomplete size="small" options={chatUsers} value={null} blurOnSelect clearOnBlur
+                      getOptionLabel={(u) => `${u.name} ${u.department || ""} ${u.employeeNumber}`}
+                      noOptionsText="No one available"
+                      onChange={(e, u) => { if (u) openPeer(u.employeeNumber, u.name, u.role, u.department); }}
+                      renderOption={(props, u) => (
+                        <Box component="li" {...props} key={u.employeeNumber} sx={{ display: "flex", gap: 1.25, alignItems: "center" }}>
+                          <Av name={u.name} />
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography sx={{ fontSize: "0.81rem", fontWeight: 600, color: TXT }}>{u.name}</Typography>
+                            <Typography sx={{ fontSize: "0.69rem", color: MUTED }}>{u.department || "No department"} · {roleLabel(u.role)}</Typography>
+                          </Box>
                         </Box>
                       )}
-                    </Box>
+                      renderInput={(params) => (
+                        <FieldInput {...params} placeholder="Start a chat — choose a person…"
+                          InputProps={{ ...params.InputProps, startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 16, color: MUTED }} /></InputAdornment> }} />
+                      )} />
                   </Box>
-                  {/* Content body */}
-                  <Box sx={{
-                    px: 3, py: 2.5, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: 2,
-                    "& h2": { fontSize: "1rem", fontWeight: 800, color: T.accent, mt: 2.5, mb: 1, borderBottom: `2px solid ${BD}`, pb: 0.5 },
-                    "& h3": { fontSize: "0.9rem", fontWeight: 700, color: T.text, mt: 2, mb: 0.75 },
-                    "& h4": { fontSize: "0.85rem", fontWeight: 700, color: T.accentMid, mt: 1.5, mb: 0.5 },
-                    "& p": { mb: 1.5, lineHeight: 1.85, color: MUTED, fontSize: "0.875rem" },
-                    "& ul, & ol": { pl: 3, mb: 1.5 },
-                    "& li": { mb: 0.6, lineHeight: 1.8, color: MUTED, fontSize: "0.875rem" },
-                    "& strong": { color: T.text, fontWeight: 700 },
-                    "& a": { color: T.accent, textDecoration: "none", "&:hover": { textDecoration: "underline" } },
-                  }} dangerouslySetInnerHTML={{ __html: aboutUs.content }} />
-                </>
-              ) : (
-                <Box sx={{ py: 10, textAlign: "center" }}>
-                  <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
-                    <Business sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                  </Box>
-                  <Typography sx={{ color: MUTED }}>No content available.</Typography>
-                </Box>
-              )}
-            </Box>
-          </SectionCard>
-        )}
-
-        {/* ── FAQs ── */}
-        {activeSection === "faqs" && (
-          <SectionCard>
-            <PanelHeader icon={QuestionAnswer} title="Frequently Asked Questions" subtitle="View and manage FAQs for employees"
-              action={isAdmin && (
-                <AccentButton size="small" variant="outlined"
-                  startIcon={<Add sx={{ fontSize: 14 }} />}
-                  onClick={() => { setEditingFaq(null); setFaqForm({ question: "", answer: "", category: "general", display_order: 0, is_active: true }); setFaqDialogOpen(true); }}
-                  sx={{ fontSize: "0.78rem", borderColor: "rgba(255,255,255,0.35)", color: "#fff", "&:hover": { bgcolor: "rgba(255,255,255,0.12)", borderColor: "#fff" } }}>
-                  Add FAQ
-                </AccentButton>
-              )}
-            />
-            <Box sx={{ p: { xs: 3, md: 4 } }}>
-              {faqs.length > 0 ? (
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                  {faqs.map((faq, idx) => (
-                    <Box key={faq.id} sx={{
-                      border: `1px solid ${BD}`, borderRadius: 2, overflow: "hidden",
-                      transition: "all 0.15s",
-                      "&:hover": { borderColor: alpha(T.accent, 0.4), boxShadow: `0 2px 12px ${alpha(T.accent, 0.07)}` },
-                    }}>
-                      <Accordion disableGutters elevation={0} sx={{ bgcolor: "transparent", "&:before": { display: "none" } }}>
-                        <AccordionSummary
-                          expandIcon={<ExpandMore sx={{ color: T.accent, fontSize: 20 }} />}
-                          sx={{
-                            px: 3, minHeight: 58,
-                            bgcolor: T.rowEven,
-                            "& .MuiAccordionSummary-content": { alignItems: "center", my: 1.25, gap: 2 },
-                            "&.Mui-expanded": { bgcolor: T.accentFaint },
-                          }}
-                        >
-                          {/* Number badge */}
-                          <Box sx={{ width: 26, height: 26, borderRadius: 1.5, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${BD}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.65rem", fontWeight: 800, color: T.accent }}>{String(idx + 1).padStart(2, "0")}</Typography>
-                          </Box>
-                          <Typography sx={{ fontWeight: 600, color: TXT, fontSize: "0.875rem", flex: 1, lineHeight: 1.4 }}>{faq.question}</Typography>
-                          {faq.category && (
-                            <Box sx={{ px: 1.25, py: 0.2, bgcolor: alpha(T.accent, 0.06), border: `1px solid ${BD}`, borderRadius: 1, flexShrink: 0 }}>
-                              <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: T.accentMid, letterSpacing: "0.05em", textTransform: "uppercase" }}>{faq.category}</Typography>
-                            </Box>
-                          )}
-                          {isAdmin && (
-                            <Box sx={{ display: "flex", gap: 0.25, ml: 0.5, flexShrink: 0 }}>
-                              <IconButton size="small" onClick={e => { e.stopPropagation(); setEditingFaq(faq); setFaqForm({ question: faq.question, answer: faq.answer, category: faq.category || "general", display_order: faq.display_order || 0, is_active: faq.is_active !== false }); setFaqDialogOpen(true); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: T.accent, bgcolor: T.accentFaint } }}><Edit sx={{ fontSize: 14 }} /></IconButton>
-                              <IconButton size="small" onClick={e => { e.stopPropagation(); handleDeleteFaq(faq.id); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.05)" } }}><Delete sx={{ fontSize: 14 }} /></IconButton>
-                            </Box>
-                          )}
-                        </AccordionSummary>
-                        <AccordionDetails sx={{ px: 3, py: 2.5, bgcolor: "#fafafa", borderTop: `1px solid ${BD}` }}>
-                          <Box sx={{ display: "flex", gap: 2 }}>
-                            <Box sx={{ width: 2, bgcolor: T.accent, borderRadius: 1, flexShrink: 0, alignSelf: "stretch", opacity: 0.4 }} />
-                            <Typography sx={{ fontSize: "0.875rem", color: MUTED, lineHeight: 1.85 }}>{faq.answer}</Typography>
-                          </Box>
-                        </AccordionDetails>
-                      </Accordion>
-                    </Box>
-                  ))}
-                </Box>
-              ) : (
-                <Box sx={{ py: 10, textAlign: "center" }}>
-                  <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
-                    <QuestionAnswer sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                  </Box>
-                  <Typography sx={{ fontWeight: 600, color: MUTED, mb: 0.5 }}>No FAQs on record.</Typography>
-                  {isAdmin && <Typography sx={{ fontSize: "0.8rem", color: T.faint }}>Click "Add FAQ" to create the first entry.</Typography>}
-                </Box>
-              )}
-            </Box>
-          </SectionCard>
-        )}
-
-        {/* ── POLICIES ── */}
-        {activeSection === "policy" && (
-          <SectionCard>
-            <PanelHeader icon={Policy} title="Policies & Terms" subtitle="View and manage organisational policies"
-              action={isAdmin && (
-                <AccentButton size="small" variant="outlined"
-                  startIcon={<Add sx={{ fontSize: 14 }} />}
-                  onClick={() => { setEditingPolicy(null); setPolicyForm({ title: "", content: "", category: "privacy", display_order: 0, is_active: true }); setPolicyDialogOpen(true); }}
-                  sx={{ fontSize: "0.78rem", borderColor: "rgba(255,255,255,0.35)", color: "#fff", "&:hover": { bgcolor: "rgba(255,255,255,0.12)", borderColor: "#fff" } }}>
-                  Add Policy
-                </AccentButton>
-              )}
-            />
-            <Box sx={{ p: { xs: 3, md: 4 } }}>
-              {policies.length > 0 ? (
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                  {policies.map((policy) => (
-                    <Box key={policy.id} sx={{
-                      border: `1px solid ${BD}`, borderRadius: 2, overflow: "hidden",
-                      transition: "all 0.15s",
-                      "&:hover": { borderColor: alpha(T.accent, 0.4), boxShadow: `0 2px 12px ${alpha(T.accent, 0.07)}` },
-                    }}>
-                      <Accordion disableGutters elevation={0} sx={{ bgcolor: "transparent", "&:before": { display: "none" } }}>
-                        <AccordionSummary
-                          expandIcon={<ExpandMore sx={{ color: T.accent, fontSize: 20 }} />}
-                          sx={{
-                            px: 3, minHeight: 60,
-                            bgcolor: T.rowEven,
-                            "& .MuiAccordionSummary-content": { alignItems: "center", my: 1.25, gap: 2 },
-                            "&.Mui-expanded": { bgcolor: T.accentFaint },
-                          }}
-                        >
-                          {/* Policy icon box */}
-                          <Box sx={{ width: 32, height: 32, borderRadius: 1.5, bgcolor: alpha(T.accent, 0.08), border: `1px solid ${BD}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            <Policy sx={{ fontSize: 16, color: T.accent }} />
-                          </Box>
-                          <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Typography sx={{ fontWeight: 700, color: TXT, fontSize: "0.875rem", lineHeight: 1.3, mb: 0.25 }}>{policy.title}</Typography>
-                            {policy.updated_at && (
-                              <Typography sx={{ fontSize: "0.65rem", color: T.faint, fontFamily: "'JetBrains Mono', monospace" }}>
-                                Updated {new Date(policy.updated_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-                              </Typography>
-                            )}
-                          </Box>
-                          <Box sx={{ display: "flex", gap: 0.75, alignItems: "center", flexShrink: 0 }}>
-                            {policy.category && (
-                              <Box sx={{ px: 1.25, py: 0.2, bgcolor: alpha(T.accent, 0.06), border: `1px solid ${BD}`, borderRadius: 1 }}>
-                                <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: T.accentMid, letterSpacing: "0.05em", textTransform: "uppercase" }}>{policy.category}</Typography>
-                              </Box>
-                            )}
-                            {policy.version && (
-                              <Box sx={{ px: 1.25, py: 0.2, bgcolor: "rgba(0,0,0,0.03)", border: `1px solid rgba(0,0,0,0.08)`, borderRadius: 1 }}>
-                                <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: MUTED, letterSpacing: "0.04em" }}>v{policy.version}</Typography>
-                              </Box>
-                            )}
-                            {isAdmin && (
-                              <Box sx={{ display: "flex", gap: 0.25, ml: 0.25 }}>
-                                <IconButton size="small" onClick={e => { e.stopPropagation(); setEditingPolicy(policy); setPolicyForm({ title: policy.title, content: policy.content, category: policy.category || "privacy", display_order: policy.display_order || 0, is_active: policy.is_active !== false }); setPolicyDialogOpen(true); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: T.accent, bgcolor: T.accentFaint } }}><Edit sx={{ fontSize: 14 }} /></IconButton>
-                                <IconButton size="small" onClick={e => { e.stopPropagation(); handleDeletePolicy(policy.id); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.05)" } }}><Delete sx={{ fontSize: 14 }} /></IconButton>
-                              </Box>
-                            )}
-                          </Box>
-                        </AccordionSummary>
-                        <AccordionDetails sx={{ px: 3, py: 3, bgcolor: "#fafafa", borderTop: `1px solid ${BD}` }}>
-                          <Box sx={{
-                            fontSize: "0.875rem", color: MUTED, lineHeight: 1.85,
-                            "& h2": { fontSize: "0.95rem", fontWeight: 800, color: T.accent, mt: 2.5, mb: 1, borderBottom: `1px solid ${BD}`, pb: 0.4 },
-                            "& h3": { fontSize: "0.875rem", fontWeight: 700, color: T.text, mt: 1.75, mb: 0.5 },
-                            "& p": { mb: 1.25 },
-                            "& ul, & ol": { pl: 3, mb: 1.25 },
-                            "& li": { mb: 0.5 },
-                            "& strong": { color: T.text, fontWeight: 700 },
-                          }} dangerouslySetInnerHTML={{ __html: policy.content }} />
-                        </AccordionDetails>
-                      </Accordion>
-                    </Box>
-                  ))}
-                </Box>
-              ) : (
-                <Box sx={{ py: 10, textAlign: "center" }}>
-                  <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
-                    <Policy sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                  </Box>
-                  <Typography sx={{ fontWeight: 600, color: MUTED, mb: 0.5 }}>No policies on record.</Typography>
-                  {isAdmin && <Typography sx={{ fontSize: "0.8rem", color: T.faint }}>Click "Add Policy" to create the first entry.</Typography>}
-                </Box>
-              )}
-            </Box>
-          </SectionCard>
-        )}
-
-        {/* ── CONTACT SUPPORT ── */}
-        {activeSection === "contact" && (
-          <SectionCard sx={{ overflow: "hidden" }}>
-            <PanelHeader icon={ContactSupport} title="Contact Support" subtitle="View and manage your communications"
-              action={
-                <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                  {!isAdmin && (
-                    <AccentButton size="small" variant="outlined"
-                      startIcon={<Add sx={{ fontSize: 14 }} />}
-                      onClick={() => { setSelectedSub(null); setContactView("compose"); }}
-                      sx={{ fontSize: "0.78rem", borderColor: "rgba(255,255,255,0.35)", color: "#fff", "&:hover": { bgcolor: "rgba(255,255,255,0.12)", borderColor: "#fff" } }}>
-                      New Message
-                    </AccentButton>
-                  )}
-                  <AccentButton size="small" variant="outlined"
-                    onClick={() => fetchTickets(selectedSub?.id)}
-                    sx={{ fontSize: "0.78rem", borderColor: "rgba(255,255,255,0.35)", color: "rgba(255,255,255,0.8)", "&:hover": { bgcolor: "rgba(255,255,255,0.1)", borderColor: "rgba(255,255,255,0.6)" } }}>
-                    Refresh
-                  </AccentButton>
-                </Box>
-              }
-            />
-            <Box sx={{ p: { xs: 3, md: 4 }, "&:last-child": { pb: { xs: 3, md: 4 } } }}>
-              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "300px 1fr" }, gap: 3, alignItems: "start" }}>
-
-                {/* Inbox list */}
-                <Box>
-                  <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1.5 }}>
-                    <Typography sx={{ fontSize: "0.68rem", color: alpha(T.accent, 0.55), letterSpacing: "0.07em", textTransform: "uppercase", fontWeight: 700 }}>Conversations</Typography>
-                    <FormControl size="small" sx={{ minWidth: 130 }}>
-                      <Select value={contactStatusFilter} onChange={e => setContactStatusFilter(e.target.value)} sx={{ ...selectSx, fontSize: "0.75rem" }}>
-                        <MenuItem value="all">All</MenuItem>
-                        {STATUS_OPTIONS.map(opt => <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-                  </Box>
-                  <Box sx={{ border: `1px solid ${BD}`, borderRadius: 2, height: 520, overflowY: "auto", bgcolor: "#fff", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                    {filteredContactSubmissions.length > 0 ? filteredContactSubmissions.map(sub => {
-                      const isActive = selectedSub?.id === sub.id && contactView === "thread";
+                  <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                    {chatConvos.map(c => {
+                      const active = chatPeer?.peer === c.peer;
                       return (
-                        <Box key={sub.id}
-                          onClick={() => { setSelectedSub(sub); setAdminReply(sub.admin_notes || ""); setContactView("thread"); if (isAdmin && sub.status === "new") handleUpdateSubStatus(sub.id, "read", null); }}
-                          sx={{
-                            px: 2.5, py: 2, borderBottom: `1px solid ${alpha(BD, 0.6)}`, cursor: "pointer",
-                            bgcolor: isActive ? T.accentFaint : "transparent",
-                            borderLeft: isActive ? `3px solid ${T.accent}` : "3px solid transparent",
-                            transition: "all 0.1s",
-                            "&:hover": { bgcolor: isActive ? T.accentFaint : T.rowHover },
-                            "&:last-child": { borderBottom: "none" },
-                          }}>
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.3 }}>
-                            <Typography sx={{ fontSize: "0.84rem", fontWeight: 600, color: TXT, flex: 1, lineHeight: 1.3 }}>
-                              {sub.name || "Unknown"}
-                              {sub.employee_number && (
-                                <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.65rem", color: MUTED, ml: 0.75, px: 0.6, py: 0.1, borderRadius: 0.5, bgcolor: SUBTLE, border: `1px solid ${BD}` }}>
-                                  #{sub.employee_number}
-                                </Box>
-                              )}
+                        <Box key={c.peer} onClick={() => openPeer(c.peer, c.name, c.role, c.department)} sx={{
+                          display: "flex", gap: "12px", px: 2, py: "14px", cursor: "pointer", position: "relative", alignItems: "center",
+                          borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, borderLeft: `3px solid ${active ? T.accent : "transparent"}`,
+                          background: active ? "linear-gradient(90deg,rgba(109,35,35,0.09),rgba(109,35,35,0.02))" : "transparent",
+                          "&:hover": { bgcolor: active ? undefined : T.accentFaint },
+                        }}>
+                          <Av name={c.name} sup={active} />
+                          <Box sx={{ minWidth: 0, flex: 1 }}>
+                            <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1 }}>
+                              <Typography sx={{ fontSize: "0.81rem", fontWeight: c.unread ? 800 : 600, color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</Typography>
+                              {c.department && <Typography sx={{ fontSize: "0.656rem", color: T.accentMid, fontWeight: 600, mt: "1px" }}>{c.department}</Typography>}
+                            {c.lastAt && <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", color: T.faint, whiteSpace: "nowrap" }}>{fmtDate(c.lastAt)}</Typography>}
+                            </Box>
+                            <Typography sx={{ fontSize: "0.72rem", color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", mt: "2px" }}>
+                              {`${c.lastFromMe ? "You: " : ""}${c.lastMessage}`}
                             </Typography>
-                            <StatusBadge status={sub.status} />
                           </Box>
-                          <Typography sx={{ fontSize: "0.8rem", color: isActive ? TXT : MUTED, fontWeight: isActive ? 600 : 400, mb: 0.25, lineHeight: 1.4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {sub.subject || "General Inquiry"}
-                          </Typography>
-                          <Typography sx={{ fontSize: "0.68rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace" }}>
-                            {new Date(sub.created_at).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}
-                          </Typography>
+                          {c.unread > 0 && <Box sx={{ minWidth: 18, height: 18, px: "5px", borderRadius: "9px", bgcolor: T.accent, color: "#fff", fontSize: "0.625rem", fontWeight: 700, display: "grid", placeItems: "center" }}>{c.unread}</Box>}
                         </Box>
                       );
-                    }) : (
-                      <Box sx={{ py: 6, textAlign: "center" }}>
-                        <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 1.5 }}>
-                          <ContactSupport sx={{ fontSize: 26, color: alpha(T.accent, 0.3) }} />
+                    })}
+                    {chatConvos.length === 0 && (
+                      <Box sx={{ py: 6, textAlign: "center", px: 3 }}>
+                        <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                          <ForumOutlined sx={{ fontSize: 26, color: alpha(T.accent, 0.4) }} />
                         </Box>
-                        <Typography sx={{ color: MUTED, fontSize: "0.84rem" }}>{contactStatusFilter === "all" ? "No conversations yet." : "No conversations in this status."}</Typography>
+                        <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>No chats yet. Choose a person above to start.</Typography>
                       </Box>
                     )}
                   </Box>
                 </Box>
 
-                {/* Thread / Composer */}
-                <Box sx={{ border: `1px solid ${BD}`, borderRadius: 2, height: 565, display: "flex", flexDirection: "column", overflow: "hidden", bgcolor: "#fff" }}>
-
-                  {contactView === "compose" && (
-                    <Box sx={{ p: 3.5, flex: 1, overflowY: "auto" }}>
-                      <FormSectionLabel icon={ContactSupport}>New Message</FormSectionLabel>
-                      <Box sx={{ mb: 3, p: 2, bgcolor: T.accentFaint, border: `1px solid ${BD}`, borderRadius: 1.5, display: "flex", alignItems: "center", gap: 1.5 }}>
-                        <LockOutlined sx={{ fontSize: 15, color: alpha(T.accent, 0.5), flexShrink: 0 }} />
-                        <Typography sx={{ fontSize: "0.78rem", color: MUTED, lineHeight: 1.5 }}>Sender identity is locked to your account.</Typography>
+                {/* Right: thread */}
+                <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: { xs: 520, lg: 0 }, bgcolor: "#fbf7f7" }}>
+                  {chatPeer ? (
+                    <>
+                      <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", display: "flex", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
+                        <Av name={chatPeer.name} sup />
+                        <Box>
+                          <Typography sx={{ fontSize: "1rem", fontWeight: 700, color: TXT }}>{chatPeer.name}</Typography>
+                          <Typography sx={{ fontSize: "0.72rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace" }}>{chatPeer.department ? `${chatPeer.department} · ` : ""}{roleLabel(chatPeer.role)} · #{chatPeer.peer}</Typography>
+                        </Box>
                       </Box>
-                      <Grid container spacing={2.5}>
-                        <Grid item xs={12} sm={4}><FL>Full Name</FL><FieldInput fullWidth size="small" value={displayName} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Grid>
-                        <Grid item xs={12} sm={4}><FL>Employee No.</FL><FieldInput fullWidth size="small" value={displayEmpNo} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} sx={{ "& .MuiInputBase-input.Mui-disabled": { fontFamily: "'JetBrains Mono', monospace" } }} /></Grid>
-                        <Grid item xs={12} sm={4}><FL>Email Address</FL><FieldInput fullWidth size="small" value={displayEmail} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Grid>
-                        <Grid item xs={12}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Grid>
-                        <Grid item xs={12}>
+                      <Box ref={chatScrollRef} sx={{ flex: 1, overflowY: "auto", px: 3.5, py: 2.75, minHeight: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                        {chatMessages.length === 0 && <Typography sx={{ textAlign: "center", color: MUTED, fontSize: "0.81rem", py: 6 }}>No messages yet. Say hello!</Typography>}
+                        {chatMessages.map(m => {
+                          const mine = String(m.sender_employee_number) === String(employeeNumber);
+                          return (
+                            <Box key={m.id} sx={{ display: "flex", gap: "10px", mb: 2, alignItems: "flex-end", flexDirection: mine ? "row-reverse" : "row" }}>
+                              <Av name={mine ? displayName : chatPeer.name} sup={!mine} />
+                              <Box sx={{
+                                maxWidth: "68%", px: 2, py: 1.5, fontSize: "0.81rem", lineHeight: 1.7, whiteSpace: "pre-wrap", wordBreak: "break-word",
+                                bgcolor: mine ? T.accent : "#fff", color: mine ? "#fff" : TXT, border: `1px solid ${mine ? T.accent : BD}`,
+                                borderRadius: mine ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
+                              }}>
+                                {m.message}
+                                {m.attachment && <Box component="a" href={`${API_BASE_URL}${m.attachment}`} target="_blank" rel="noopener noreferrer" sx={{ display: "block", mt: 0.5, fontSize: "0.75rem", color: mine ? "#fff" : T.accent, fontWeight: 600, textDecoration: "underline" }}>View attachment</Box>}
+                                <Box component="small" sx={{ display: "block", fontSize: "0.656rem", opacity: 0.6, mt: "5px" }}>{new Date(m.created_at).toLocaleString()}</Box>
+                              </Box>
+                            </Box>
+                          );
+                        })}
+                      </Box>
+                      <Box sx={{ px: 2.75, pt: 1.75, pb: 2.25, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                        <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.5, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
+                          <InputBase multiline minRows={1} maxRows={5} fullWidth value={chatText} onChange={e => setChatText(e.target.value)} onPaste={e => handlePasteAttachment(e, setChatAttachment)}
+                            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendChat(); } }}
+                            placeholder="Type a message… (Enter to send)" sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
+                          <Box sx={{ display: "flex", gap: 1.25, alignItems: "center", mt: 0.75 }}>
+                            <IconButton component="label" size="small" sx={{ border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
+                              <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setChatAttachment(e.target.files?.[0] || null)} />
+                            </IconButton>
+                            {chatAttachment && <Chip size="small" label={chatAttachment.name} onDelete={() => setChatAttachment(null)} sx={{ maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
+                            <Box sx={{ ml: "auto" }}><Btn sm onClick={handleSendChat} disabled={!chatText.trim() && !chatAttachment} startIcon={<Send />}>Send</Btn></Box>
+                          </Box>
+                        </Box>
+                      </Box>
+                    </>
+                  ) : (
+                    <Box sx={{ flex: 1, display: "grid", placeItems: "center" }}>
+                      <Box sx={{ textAlign: "center" }}>
+                        <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                          <ForumOutlined sx={{ fontSize: 32, color: alpha(T.accent, 0.4) }} />
+                        </Box>
+                        <Typography sx={{ color: MUTED, fontSize: "0.84rem" }}>Select a chat or search for someone to message</Typography>
+                      </Box>
+                    </Box>
+                  )}
+                </Box>
+              </Box>
+            </>
+          );
+        })()}
+
+        {/* ── SECURITY PLACEHOLDERS (not yet backed by data) ── */}
+        {["sessions", "activity", "alerts"].includes(activeSection) && (() => {
+          const meta = {
+            sessions: { icon: Devices, title: "Active Sessions", sub: "See where your account is signed in and sign out other devices." },
+            activity: { icon: History, title: "Login Activity", sub: "Review recent sign-ins to your account." },
+            alerts:   { icon: Notifications, title: "Alerts & Privacy", sub: "Choose which sign-in and security alerts you receive." },
+          }[activeSection];
+          return (
+            <>
+              <Banner icon={meta.icon} eyebrow="Account · Security" title={meta.title} subtitle={meta.sub} badge="Coming soon" />
+              <Box sx={{ mt: 3 }}>
+                <SectionCard sx={{ py: 8, textAlign: "center" }}>
+                  <Box sx={{ width: 64, height: 64, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                    <meta.icon sx={{ fontSize: 28, color: alpha(T.accent, 0.4) }} />
+                  </Box>
+                  <Typography sx={{ color: MUTED, fontSize: "0.84rem" }}>This feature isn't available yet.</Typography>
+                </SectionCard>
+              </Box>
+            </>
+          );
+        })()}
+
+        {/* ── FAQs ── */}
+        {activeSection === "faqs" && (() => {
+          const cats = [...new Set(faqs.map(f => f.category).filter(Boolean))];
+          const q = faqSearch.trim().toLowerCase();
+          const shown = faqs.filter(f => (faqCat === "all" || f.category === faqCat) && (!q || `${f.question} ${f.answer}`.toLowerCase().includes(q)));
+          return (
+            <>
+              <Banner icon={QuestionAnswer} eyebrow="Information · Help center" title="Frequently Asked Questions"
+                subtitle="Quick answers to common questions about your account, attendance and the HRIS platform." />
+              <Facts items={[
+                { label: "Questions", value: faqs.length },
+                { label: "Categories", value: cats.length },
+                { label: "Showing", value: shown.length },
+              ]} />
+              <AbHeading>Browse questions</AbHeading>
+              <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", mb: 1.75, flexWrap: "wrap" }}>
+                <Box sx={{ flex: 1, minWidth: 220 }}><SearchBox value={faqSearch} onChange={e => setFaqSearch(e.target.value)} placeholder="Search questions…" /></Box>
+                <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>{shown.length} of {faqs.length}</Typography>
+                {isAdmin && (
+                  <Btn startIcon={<Add />} onClick={() => { setEditingFaq(null); setFaqForm({ question: "", answer: "", category: "general", display_order: 0, is_active: true }); setFaqDialogOpen(true); }}>Add FAQ</Btn>
+                )}
+              </Box>
+              {cats.length > 0 && (
+                <Box sx={{ display: "flex", gap: "7px", flexWrap: "wrap", mb: 2 }}>
+                  <FilterChip active={faqCat === "all"} label="All" count={faqs.length} onClick={() => setFaqCat("all")} />
+                  {cats.map(c => <FilterChip key={c} active={faqCat === c} label={c.charAt(0).toUpperCase() + c.slice(1)} count={faqs.filter(f => f.category === c).length} onClick={() => setFaqCat(c)} />)}
+                </Box>
+              )}
+              {shown.length > 0 ? shown.map((faq) => (
+                <Box key={faq.id} sx={{ border: `1px solid ${BD}`, borderRadius: "10px", mb: "9px", overflow: "hidden", transition: "all .15s", bgcolor: "#fff", "&:hover": { borderColor: alpha(T.accent, 0.4), boxShadow: `0 2px 12px ${alpha(T.accent, 0.07)}` } }}>
+                  <Accordion disableGutters elevation={0} sx={{ bgcolor: "transparent", "&:before": { display: "none" } }}>
+                    <AccordionSummary
+                      expandIcon={<ExpandMore sx={{ color: T.accent, fontSize: 20 }} />}
+                      sx={{ px: "20px", minHeight: 56, bgcolor: "#fff", "& .MuiAccordionSummary-content": { alignItems: "center", my: 1.25, gap: "14px" }, "&.Mui-expanded": { bgcolor: T.accentFaint } }}>
+                      <Box sx={{ width: 26, height: 26, borderRadius: "6px", bgcolor: alpha(T.accent, 0.1), border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                        <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", fontWeight: 800, color: T.accent }}>{String(faqs.indexOf(faq) + 1).padStart(2, "0")}</Typography>
+                      </Box>
+                      <Typography sx={{ fontWeight: 600, color: TXT, fontSize: "0.84rem", flex: 1, lineHeight: 1.4 }}>{faq.question}</Typography>
+                      {faq.category && (
+                        <Box sx={{ px: "9px", py: "2px", bgcolor: alpha(T.accent, 0.06), border: `1px solid ${BD}`, borderRadius: "4px", flexShrink: 0 }}>
+                          <Typography sx={{ fontSize: "0.625rem", fontWeight: 700, color: T.accentMid, letterSpacing: "0.05em", textTransform: "uppercase" }}>{faq.category}</Typography>
+                        </Box>
+                      )}
+                      {isAdmin && (
+                        <Box sx={{ display: "flex", gap: 0.25, flexShrink: 0 }}>
+                          <IconButton size="small" onClick={e => { e.stopPropagation(); setEditingFaq(faq); setFaqForm({ question: faq.question, answer: faq.answer, category: faq.category || "general", display_order: faq.display_order || 0, is_active: faq.is_active !== false }); setFaqDialogOpen(true); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: T.accent, bgcolor: T.accentFaint } }}><Edit sx={{ fontSize: 14 }} /></IconButton>
+                          <IconButton size="small" onClick={e => { e.stopPropagation(); handleDeleteFaq(faq.id); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.05)" } }}><Delete sx={{ fontSize: 14 }} /></IconButton>
+                        </Box>
+                      )}
+                    </AccordionSummary>
+                    <AccordionDetails sx={{ py: "18px", pr: "22px", pl: "28px", bgcolor: "#fafafa", borderTop: `1px solid ${BD}`, borderLeft: `3px solid ${alpha(T.accent, 0.4)}` }}>
+                      <Typography sx={{ fontSize: "0.84rem", color: MUTED, lineHeight: 1.85 }}>{faq.answer}</Typography>
+                    </AccordionDetails>
+                  </Accordion>
+                </Box>
+              )) : (
+                <Box sx={{ py: 8, textAlign: "center" }}>
+                  <Box sx={{ width: 64, height: 64, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                    <QuestionAnswer sx={{ fontSize: 28, color: alpha(T.accent, 0.4) }} />
+                  </Box>
+                  <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>{faqs.length ? "No questions match your search." : "No FAQs on record."}</Typography>
+                </Box>
+              )}
+            </>
+          );
+        })()}
+
+        {/* ── POLICIES ── */}
+        {activeSection === "policy" && (() => {
+          const cats = [...new Set(policies.map(p => p.category).filter(Boolean))];
+          const q = policySearch.trim().toLowerCase();
+          const shown = policies.filter(p => (policyCat === "all" || p.category === policyCat) && (!q || String(p.title || "").toLowerCase().includes(q)));
+          const latest = policies.map(p => p.updated_at).filter(Boolean).sort().pop();
+          return (
+            <>
+              <Banner icon={Policy} eyebrow="Information · Legal" title="Policies & Terms"
+                subtitle="The organizational policies and terms that govern your use of the HRIS platform." />
+              <Facts items={[
+                { label: "Policies", value: policies.length },
+                { label: "Categories", value: cats.length },
+                { label: "Latest update", value: fmtDate(latest) },
+              ]} />
+              <AbHeading>Browse policies</AbHeading>
+              <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", mb: 1.75, flexWrap: "wrap" }}>
+                <Box sx={{ flex: 1, minWidth: 220 }}><SearchBox value={policySearch} onChange={e => setPolicySearch(e.target.value)} placeholder="Search policies…" /></Box>
+                <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>{shown.length} of {policies.length}</Typography>
+                {isAdmin && (
+                  <Btn startIcon={<Add />} onClick={() => { setEditingPolicy(null); setPolicyForm({ title: "", content: "", category: "privacy", display_order: 0, is_active: true }); setPolicyDialogOpen(true); }}>Add Policy</Btn>
+                )}
+              </Box>
+              {cats.length > 0 && (
+                <Box sx={{ display: "flex", gap: "7px", flexWrap: "wrap", mb: 2 }}>
+                  <FilterChip active={policyCat === "all"} label="All" count={policies.length} onClick={() => setPolicyCat("all")} />
+                  {cats.map(c => <FilterChip key={c} active={policyCat === c} label={c.charAt(0).toUpperCase() + c.slice(1)} count={policies.filter(p => p.category === c).length} onClick={() => setPolicyCat(c)} />)}
+                </Box>
+              )}
+              {shown.length > 0 ? shown.map((policy) => (
+                <Box key={policy.id} sx={{ border: `1px solid ${BD}`, borderRadius: "10px", mb: "9px", overflow: "hidden", transition: "all .15s", bgcolor: "#fff", "&:hover": { borderColor: alpha(T.accent, 0.4), boxShadow: `0 2px 12px ${alpha(T.accent, 0.07)}` } }}>
+                  <Accordion disableGutters elevation={0} sx={{ bgcolor: "transparent", "&:before": { display: "none" } }}>
+                    <AccordionSummary
+                      expandIcon={<ExpandMore sx={{ color: T.accent, fontSize: 20 }} />}
+                      sx={{ px: "20px", minHeight: 60, bgcolor: "#fff", "& .MuiAccordionSummary-content": { alignItems: "center", my: 1.25, gap: "14px" }, "&.Mui-expanded": { bgcolor: T.accentFaint } }}>
+                      <Box sx={{ width: 32, height: 32, borderRadius: "8px", bgcolor: alpha(T.accent, 0.08), border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                        <Policy sx={{ fontSize: 16, color: T.accent }} />
+                      </Box>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 600, color: TXT, fontSize: "0.84rem", lineHeight: 1.3 }}>{policy.title}</Typography>
+                        {policy.updated_at && (
+                          <Typography sx={{ fontSize: "0.656rem", color: T.faint, fontFamily: "'JetBrains Mono', monospace", mt: "2px" }}>Updated {fmtDate(policy.updated_at)}</Typography>
+                        )}
+                      </Box>
+                      <Box sx={{ display: "flex", gap: 0.75, alignItems: "center", flexShrink: 0 }}>
+                        {policy.category && (
+                          <Box sx={{ px: "9px", py: "2px", bgcolor: alpha(T.accent, 0.06), border: `1px solid ${BD}`, borderRadius: "4px" }}>
+                            <Typography sx={{ fontSize: "0.625rem", fontWeight: 700, color: T.accentMid, letterSpacing: "0.05em", textTransform: "uppercase" }}>{policy.category}</Typography>
+                          </Box>
+                        )}
+                        {policy.version && (
+                          <Box sx={{ px: "9px", py: "2px", bgcolor: "rgba(0,0,0,0.03)", border: "1px solid rgba(0,0,0,0.08)", borderRadius: "4px" }}>
+                            <Typography sx={{ fontSize: "0.625rem", fontWeight: 700, color: MUTED, letterSpacing: "0.04em" }}>v{policy.version}</Typography>
+                          </Box>
+                        )}
+                        {isAdmin && (
+                          <Box sx={{ display: "flex", gap: 0.25 }}>
+                            <IconButton size="small" onClick={e => { e.stopPropagation(); setEditingPolicy(policy); setPolicyForm({ title: policy.title, content: policy.content, category: policy.category || "privacy", display_order: policy.display_order || 0, is_active: policy.is_active !== false }); setPolicyDialogOpen(true); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: T.accent, bgcolor: T.accentFaint } }}><Edit sx={{ fontSize: 14 }} /></IconButton>
+                            <IconButton size="small" onClick={e => { e.stopPropagation(); handleDeletePolicy(policy.id); }} sx={{ color: MUTED, p: 0.5, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.05)" } }}><Delete sx={{ fontSize: 14 }} /></IconButton>
+                          </Box>
+                        )}
+                      </Box>
+                    </AccordionSummary>
+                    <AccordionDetails sx={{ py: "18px", pr: "22px", pl: "28px", bgcolor: "#fafafa", borderTop: `1px solid ${BD}`, borderLeft: `3px solid ${alpha(T.accent, 0.4)}` }}>
+                      <Box sx={{
+                        fontSize: "0.84rem", color: MUTED, lineHeight: 1.85,
+                        "& h2": { fontSize: "0.94rem", fontWeight: 800, color: T.accent, mt: 2.5, mb: 1, borderBottom: `1px solid ${BD}`, pb: 0.4 },
+                        "& h3": { fontSize: "0.84rem", fontWeight: 700, color: T.text, mt: 1.75, mb: 0.5 },
+                        "& p": { mb: 1.25 },
+                        "& ul, & ol": { pl: 3, mb: 1.25 },
+                        "& li": { mb: 0.5 },
+                        "& strong": { color: T.text, fontWeight: 700 },
+                      }} dangerouslySetInnerHTML={{ __html: policy.content }} />
+                    </AccordionDetails>
+                  </Accordion>
+                </Box>
+              )) : (
+                <Box sx={{ py: 8, textAlign: "center" }}>
+                  <Box sx={{ width: 64, height: 64, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                    <Policy sx={{ fontSize: 28, color: alpha(T.accent, 0.4) }} />
+                  </Box>
+                  <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>{policies.length ? "No policies match your search." : "No policies on record."}</Typography>
+                </Box>
+              )}
+            </>
+          );
+        })()}
+
+        {/* ── CONTACT SUPPORT ── */}
+        {activeSection === "contact" && (() => {
+          const q = contactSearch.trim().toLowerCase();
+          const listed = filteredContactSubmissions.filter(s => !q || `${s.name || ""} ${s.subject || ""} ${s.employee_number || ""}`.toLowerCase().includes(q));
+          const openCount = contactSubmissions.filter(s => (s.status || "new") !== "resolved").length;
+          const TRACK = ["New", "Read", "Replied", "Resolved"];
+          const trackIdx = (st) => ({ new: 0, read: 1, on_process: 2, replied: 2, resolved: 3 }[st || "new"] ?? 0);
+          const resolved = selectedSub?.status === "resolved";
+          return (
+            <>
+              <Banner icon={ContactSupport} eyebrow="Information · Support" title="Contact Support"
+                subtitle="Message the support team and follow every conversation until it's resolved." />
+              <Facts items={[
+                { label: "Conversations", value: contactSubmissions.length },
+                { label: "Open", value: openCount },
+                { label: "Resolved", value: contactSubmissions.length - openCount },
+              ]} />
+              <AbHeading>Your conversations</AbHeading>
+
+              <Box sx={{
+                display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "16px", overflow: "hidden",
+                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: "max(360px, calc(100vh - 410px))" },
+              }}>
+                {/* Left: list */}
+                <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: { xs: 360, lg: "none" } }}>
+                  <Box sx={{ p: 2, borderBottom: `1px solid ${BD}` }}>
+                    <Box sx={{ display: "flex", gap: 1, mb: 1.25 }}>
+                      <Box sx={{ flex: 1 }}><SearchBox value={contactSearch} onChange={e => setContactSearch(e.target.value)} placeholder="Search conversations…" /></Box>
+                      {!isAdmin && <Btn sm startIcon={<Add />} onClick={() => { setSelectedSub(null); setContactView("compose"); }}>New</Btn>}
+                    </Box>
+                    <Box sx={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <FilterChip active={contactStatusFilter === "all"} label="All" count={contactSubmissions.length} onClick={() => setContactStatusFilter("all")} />
+                      {STATUS_OPTIONS.map(o => {
+                        const n = contactSubmissions.filter(s => (s.status || "new") === o.value).length;
+                        return n > 0 || contactStatusFilter === o.value ? <FilterChip key={o.value} active={contactStatusFilter === o.value} label={o.label} count={n} onClick={() => setContactStatusFilter(o.value)} /> : null;
+                      })}
+                    </Box>
+                  </Box>
+                  <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                    {listed.length > 0 ? listed.map(sub => {
+                      const isActive = selectedSub?.id === sub.id && contactView === "thread";
+                      const unread = isAdmin && (sub.status || "new") === "new";
+                      return (
+                        <Box key={sub.id}
+                          onClick={() => { setSelectedSub(sub); setAdminReply(sub.admin_notes || ""); setContactView("thread"); if (isAdmin && sub.status === "new") handleUpdateSubStatus(sub.id, "read", null); }}
+                          sx={{
+                            display: "flex", gap: "12px", px: 2, py: "14px", cursor: "pointer", position: "relative",
+                            borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, borderLeft: `3px solid ${isActive ? T.accent : "transparent"}`,
+                            background: isActive ? "linear-gradient(90deg,rgba(109,35,35,0.09),rgba(109,35,35,0.02))" : "transparent",
+                            "&:hover": { bgcolor: isActive ? undefined : T.accentFaint },
+                          }}>
+                          <Box sx={{ width: 42, height: 42, borderRadius: "12px", background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                            <ForumOutlined sx={{ fontSize: 20, color: T.accent }} />
+                          </Box>
+                          <Box sx={{ minWidth: 0, flex: 1 }}>
+                            <Typography sx={{ fontSize: "0.81rem", fontWeight: unread ? 800 : 600, color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", pr: "14px" }}>
+                              {sub.name || "Unknown"}{sub.employee_number && <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", color: MUTED, ml: 0.75 }}>#{sub.employee_number}</Box>}
+                            </Typography>
+                            <Typography sx={{ fontSize: "0.75rem", color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", mt: "2px" }}>{sub.subject || "General Inquiry"}</Typography>
+                            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 1, gap: 1 }}>
+                              <StatusBadge status={sub.status || "new"} />
+                              <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.656rem", color: T.faint, whiteSpace: "nowrap" }}>{fmtDate(sub.created_at)}</Typography>
+                            </Box>
+                          </Box>
+                          {unread && <Box sx={{ position: "absolute", right: 16, top: 18, width: 9, height: 9, borderRadius: "50%", bgcolor: T.accent }} />}
+                        </Box>
+                      );
+                    }) : (
+                      <Box sx={{ py: 6, textAlign: "center" }}>
+                        <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                          <ContactSupport sx={{ fontSize: 26, color: alpha(T.accent, 0.4) }} />
+                        </Box>
+                        <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>{contactSubmissions.length ? "No conversations match." : "No conversations yet."}</Typography>
+                      </Box>
+                    )}
+                  </Box>
+                </Box>
+
+                {/* Right: thread / composer */}
+                <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: { xs: 520, lg: 0 }, bgcolor: "#fbf7f7" }}>
+                  {contactView === "compose" && (
+                    <>
+                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
+                        <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT }}>New Message</Typography>
+                        <Typography sx={{ fontSize: "0.75rem", color: MUTED, mt: "2px" }}>Tell the support team what you need help with.</Typography>
+                      </Box>
+                      <Box sx={{ p: 3.5, flex: 1, overflowY: "auto" }}>
+                        <Box sx={{ mb: 2.5, px: 1.5, py: 1.1, bgcolor: T.accentFaint, border: `1px solid ${BD}`, borderRadius: "8px", display: "flex", alignItems: "center", gap: 1.25 }}>
+                          <LockOutlined sx={{ fontSize: 15, color: alpha(T.accent, 0.5) }} />
+                          <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>Sender identity is locked to your account.</Typography>
+                        </Box>
+                        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" }, gap: 2.5, mb: 2.5 }}>
+                          <Box><FL>Full Name</FL><FieldInput fullWidth size="small" value={displayName} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Box>
+                          <Box><FL>Employee No.</FL><FieldInput fullWidth size="small" value={displayEmpNo} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} sx={{ "& .MuiInputBase-input.Mui-disabled": { fontFamily: "'JetBrains Mono', monospace" } }} /></Box>
+                          <Box><FL>Email Address</FL><FieldInput fullWidth size="small" value={displayEmail} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Box>
+                        </Box>
+                        <Box sx={{ mb: 2.5 }}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Box>
+                        <Box>
                           <FL req>Message</FL>
                           <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
                             <IconButton component="label" size="small" sx={{ mt: 0.5, border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
                               <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setContactAttachment(e.target.files?.[0] || null)} />
                             </IconButton>
-                            <FieldInput fullWidth multiline rows={4} value={contactForm.message} onChange={e => setContactForm(p => ({ ...p, message: e.target.value }))} onPaste={e => handlePasteAttachment(e, setContactAttachment)} placeholder="Describe your concern in detail…" />
+                            <FieldInput fullWidth multiline rows={5} value={contactForm.message} onChange={e => setContactForm(p => ({ ...p, message: e.target.value }))} onPaste={e => handlePasteAttachment(e, setContactAttachment)} placeholder="Describe your concern in detail…" />
                           </Box>
                           {contactAttachment && <Chip size="small" label={contactAttachment.name} onDelete={() => setContactAttachment(null)} sx={{ mt: 1, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
-                        </Grid>
-                      </Grid>
-                      <Box sx={{ mt: 3, display: "flex", gap: 1 }}>
-                        <Btn outline onClick={() => setContactView("thread")}>Cancel</Btn>
-                        <Btn onClick={handleContactSubmit} disabled={loading || (!contactForm.message.trim() && !contactAttachment)} startIcon={<Save />}>{loading ? "Sending…" : "Send Message"}</Btn>
+                        </Box>
+                        <Box sx={{ mt: 3, display: "flex", gap: 1 }}>
+                          <Btn outline onClick={() => { setContactView("thread"); if (!selectedSub && contactSubmissions[0]) setSelectedSub(contactSubmissions[0]); }}>Cancel</Btn>
+                          <Btn onClick={handleContactSubmit} disabled={loading || (!contactForm.message.trim() && !contactAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Message"}</Btn>
+                        </Box>
                       </Box>
-                    </Box>
+                    </>
                   )}
 
                   {contactView === "thread" && selectedSub && (
                     <>
-                      <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${BD}`, display: "flex", alignItems: "center", justifyContent: "space-between", bgcolor: SUBTLE, flexShrink: 0 }}>
-                        <Box sx={{ minWidth: 0, flex: 1, mr: 1 }}>
-                          <Typography sx={{ fontWeight: 700, fontSize: "0.875rem", color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{selectedSub.subject || "General Inquiry"}</Typography>
-                          <Typography sx={{ fontSize: "0.72rem", color: MUTED }}>
-                            {selectedSub.name}
-                            {selectedSub.employee_number && <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.65rem", color: MUTED, ml: 0.75 }}>#{selectedSub.employee_number}</Box>}
-                            {" · "}{new Date(selectedSub.created_at).toLocaleDateString()}
-                          </Typography>
+                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
+                        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2 }}>
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography sx={{ fontSize: "0.69rem", color: MUTED, letterSpacing: "0.05em", fontFamily: "'JetBrains Mono', monospace" }}>TICKET #{String(selectedSub.id).padStart(4, "0")}</Typography>
+                            <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT, my: "4px", wordBreak: "break-word" }}>{selectedSub.subject || "General Inquiry"}</Typography>
+                            <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>
+                              {selectedSub.name}{selectedSub.employee_number && <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", ml: 0.75 }}>#{selectedSub.employee_number}</Box>} · {fmtDate(selectedSub.created_at)}
+                            </Typography>
+                          </Box>
+                          <StatusBadge status={selectedSub.status || "new"} />
                         </Box>
-                        <StatusBadge status={selectedSub.status} />
+                        <Box sx={{ display: "flex", mt: 2.25 }}>
+                          {TRACK.map((lbl, i) => {
+                            const cur = trackIdx(selectedSub.status), on = i <= cur, done = i < cur;
+                            return (
+                              <Box key={lbl} sx={{
+                                flex: 1, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "6px", position: "relative",
+                                fontSize: "0.69rem", fontWeight: 600, color: on ? T.accent : MUTED,
+                                "&::before": i < TRACK.length - 1 ? { content: '""', position: "absolute", left: 20, right: 0, top: 9, height: 2, bgcolor: done ? T.accent : "#e2d3d3" } : {},
+                              }}>
+                                <Box sx={{ width: 20, height: 20, borderRadius: "50%", bgcolor: on ? T.accent : "#e2d3d3", color: "#fff", display: "grid", placeItems: "center", position: "relative", zIndex: 1 }}>
+                                  <Check sx={{ fontSize: 12 }} />
+                                </Box>
+                                {lbl}
+                              </Box>
+                            );
+                          })}
+                        </Box>
                       </Box>
-                      <Box ref={threadScrollRef} sx={{ flex: 1, overflowY: "auto", p: 2.5, minHeight: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+
+                      <Box ref={threadScrollRef} sx={{ flex: 1, overflowY: "auto", px: 3.5, py: 2.75, minHeight: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                         {messagesLoading ? (
                           <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
                             <Box sx={{ width: 24, height: 24, border: `2px solid ${alpha(T.accent, 0.15)}`, borderTopColor: T.accent, borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
                           </Box>
                         ) : (
-                          [...(selectedSub ? [{ id: `orig-${selectedSub.id}`, message: selectedSub.message, sender_name: selectedSub.name, sender_email: selectedSub.email, sender_employee_number: selectedSub.employee_number, created_at: selectedSub.created_at, attachment: selectedSub.attachment, is_original: true }] : []), ...contactMessages]
+                          [{ id: `orig-${selectedSub.id}`, message: selectedSub.message, sender_name: selectedSub.name, sender_email: selectedSub.email, sender_employee_number: selectedSub.employee_number, created_at: selectedSub.created_at, attachment: selectedSub.attachment }, ...contactMessages]
                             .filter(Boolean)
                             .map(msg => {
                               const isMe = (msg.sender_employee_number && String(msg.sender_employee_number) === String(employeeNumber)) || (msg.sender_email && msg.sender_email === userEmail);
+                              const who = isMe ? "You" : (msg.sender_name || msg.sender_role || "Support");
                               return (
-                                <Box key={msg.id} sx={{ display: "flex", justifyContent: isMe ? "flex-end" : "flex-start", mb: 2 }}>
+                                <Box key={msg.id} sx={{ display: "flex", gap: "10px", mb: 2, alignItems: "flex-end", flexDirection: isMe ? "row-reverse" : "row" }}>
+                                  <Av name={who} sup={!isMe && !!msg.sender_role} />
                                   <Box sx={{
-                                    maxWidth: "75%", px: 2.5, py: 2,
-                                    bgcolor: isMe ? T.accentFaint : "#fff",
-                                    border: `1px solid ${isMe ? alpha(T.accent, 0.2) : BD}`,
-                                    borderRadius: isMe ? "10px 10px 2px 10px" : "10px 10px 10px 2px",
+                                    maxWidth: "68%", px: 2, py: 1.5, fontSize: "0.81rem", lineHeight: 1.7, whiteSpace: "pre-wrap", wordBreak: "break-word",
+                                    bgcolor: isMe ? T.accent : "#fff", color: isMe ? "#fff" : TXT, border: `1px solid ${isMe ? T.accent : BD}`,
+                                    borderRadius: isMe ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
                                   }}>
-                                    <Typography sx={{ fontSize: "0.68rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace", mb: 0.5, fontWeight: 600 }}>
-                                      {isMe ? "You" : (msg.sender_name || (msg.sender_role ? msg.sender_role : "Support"))}
-                                    </Typography>
-                                    <Typography sx={{ fontSize: "0.84rem", color: TXT, lineHeight: 1.7, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{msg.message}</Typography>
-                                    {msg.attachment && <Typography component="a" href={`${API_BASE_URL}${msg.attachment}`} target="_blank" rel="noopener noreferrer" sx={{ display: "inline-block", mt: 0.5, fontSize: "0.75rem", color: T.accent, textDecoration: "none", fontWeight: 600, "&:hover": { textDecoration: "underline" } }}>View attachment</Typography>}
-                                    <Typography sx={{ fontSize: "0.65rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace", mt: 0.75 }}>{new Date(msg.created_at).toLocaleString()}</Typography>
+                                    {!isMe && <Typography sx={{ fontSize: "0.656rem", fontWeight: 700, color: T.accentMid, mb: 0.25 }}>{who}</Typography>}
+                                    {msg.message}
+                                    {msg.attachment && <Box component="a" href={`${API_BASE_URL}${msg.attachment}`} target="_blank" rel="noopener noreferrer" sx={{ display: "block", mt: 0.5, fontSize: "0.75rem", color: isMe ? "#fff" : T.accent, fontWeight: 600, textDecoration: "underline" }}>View attachment</Box>}
+                                    <Box component="small" sx={{ display: "block", fontSize: "0.656rem", opacity: 0.6, mt: "5px" }}>{new Date(msg.created_at).toLocaleString()}</Box>
                                   </Box>
                                 </Box>
                               );
                             })
                         )}
                       </Box>
-                      <Box sx={{ p: 2.5, borderTop: `1px solid ${BD}`, display: "flex", flexDirection: "column", gap: 1.5, flexShrink: 0 }}>
-                        <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
-                          <IconButton component="label" size="small" disabled={selectedSub.status === "resolved"} sx={{ mt: 0.5, border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
-                            <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setReplyAttachment(e.target.files?.[0] || null)} />
-                          </IconButton>
-                          <FieldInput fullWidth multiline rows={2} value={adminReply} onChange={e => setAdminReply(e.target.value)} onPaste={e => handlePasteAttachment(e, setReplyAttachment)}
-                            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendThreadMessage(); } }}
-                            placeholder={selectedSub.status === "resolved" ? "Ticket resolved. You can still send feedback..." : "Type your response… (Enter to send)"} disabled={selectedSub.status === "resolved"} />
+
+                      {resolved ? (
+                        <Box sx={{ px: 3.25, py: 2.25, borderTop: `1px solid ${BD}`, bgcolor: "#fff", display: "flex", gap: 2, alignItems: "center", flexShrink: 0, flexWrap: "wrap" }}>
+                          <CheckCircleOutline sx={{ fontSize: 28, color: "#16a34a" }} />
+                          <Box sx={{ flex: 1 }}>
+                            <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, color: "#15803d" }}>This ticket is resolved</Typography>
+                            <Typography sx={{ fontSize: "0.78rem", color: MUTED, mt: "2px" }}>{isAdmin ? "Review any feedback left by the employee." : "Let us know how we did."}</Typography>
+                          </Box>
+                          <Btn outline onClick={() => { setFeedbackOpen(true); fetchFeedbackMessages(selectedSub.id); }}>{isAdmin ? "View Feedback" : feedbackSubmitted ? "View Feedback" : "Give Feedback"}</Btn>
                         </Box>
-                        {replyAttachment && <Chip size="small" label={replyAttachment.name} onDelete={() => setReplyAttachment(null)} sx={{ maxWidth: "100%", bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
-                        <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
-                          <Btn onClick={handleSendThreadMessage} disabled={loading || (!adminReply.trim() && !replyAttachment) || selectedSub.status === "resolved"} startIcon={<Save />}>{loading ? "Sending..." : "Send Reply"}</Btn>
-                          {isAdmin && <Btn outline onClick={() => handleUpdateSubStatus(selectedSub.id, "resolved", adminReply || null)} disabled={loading || selectedSub.status === "resolved"}>{selectedSub.status === "resolved" ? "Resolved" : "Mark Resolved"}</Btn>}
-                          {selectedSub.status === "resolved" && !isAdmin && <Btn outline onClick={() => { setFeedbackOpen(true); fetchFeedbackMessages(selectedSub.id); }}>{feedbackSubmitted ? "View Feedback" : "Give Feedback"}</Btn>}
-                          {isAdmin && selectedSub.status === "resolved" && <Btn outline onClick={() => { setFeedbackOpen(true); fetchFeedbackMessages(selectedSub.id); }}>View Feedback</Btn>}
+                      ) : (
+                        <Box sx={{ px: 2.75, pt: 1.75, pb: 2.25, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                          <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.5, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
+                            <InputBase multiline minRows={2} maxRows={6} fullWidth value={adminReply} onChange={e => setAdminReply(e.target.value)} onPaste={e => handlePasteAttachment(e, setReplyAttachment)}
+                              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendThreadMessage(); } }}
+                              placeholder="Type your response… (Enter to send)" sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
+                            <Box sx={{ display: "flex", gap: 1.25, alignItems: "center", mt: 0.75, flexWrap: "wrap" }}>
+                              <IconButton component="label" size="small" sx={{ border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
+                                <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setReplyAttachment(e.target.files?.[0] || null)} />
+                              </IconButton>
+                              {replyAttachment && <Chip size="small" label={replyAttachment.name} onDelete={() => setReplyAttachment(null)} sx={{ maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
+                              <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
+                                {isAdmin && <Btn outline sm onClick={() => handleUpdateSubStatus(selectedSub.id, "resolved", adminReply || null)} disabled={loading}>Mark Resolved</Btn>}
+                                <Btn sm onClick={handleSendThreadMessage} disabled={loading || (!adminReply.trim() && !replyAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Reply"}</Btn>
+                              </Box>
+                            </Box>
+                          </Box>
                         </Box>
-                      </Box>
+                      )}
                     </>
                   )}
 
                   {contactView !== "compose" && !selectedSub && (
                     <Box sx={{ flex: 1, display: "grid", placeItems: "center" }}>
                       <Box sx={{ textAlign: "center" }}>
-                        <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 1.5 }}>
-                          <ContactSupport sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
+                        <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
+                          <ContactSupport sx={{ fontSize: 32, color: alpha(T.accent, 0.4) }} />
                         </Box>
-                        <Typography sx={{ color: MUTED }}>Select a conversation to view it</Typography>
+                        <Typography sx={{ color: MUTED, fontSize: "0.84rem" }}>Select a conversation to view it</Typography>
                       </Box>
                     </Box>
                   )}
                 </Box>
               </Box>
-            </Box>
-          </SectionCard>
-        )}
+            </>
+          );
+        })()}
       </Box>
       {/* ══ END MAIN CONTENT ══ */}
 
@@ -1389,17 +1990,7 @@ const handleRequestCode = async (e) => {
         position: "fixed", right: 0, top: 0, height: "100vh",
         overflowY: "auto", zIndex: 1200,
       }}>
-        <Box sx={{ px: 3, py: 2.5, borderBottom: `1px solid ${BD}`, display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
-          <Box sx={{ width: 30, height: 30, bgcolor: sys?.primaryColor || T.accent, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 1, flexShrink: 0 }}>
-            <SettingsIcon sx={{ fontSize: 16, color: "#fff" }} />
-          </Box>
-          <Box>
-            <Typography sx={{ fontWeight: 700, fontSize: "0.85rem", color: TXT, lineHeight: 1.2 }}>Settings</Typography>
-            <Typography sx={{ fontSize: "0.62rem", color: MUTED, letterSpacing: "0.03em" }}>HRIS Platform</Typography>
-          </Box>
-        </Box>
-
-        <Box sx={{ flex: 1, pt: 1 }}>
+        <Box sx={{ flex: 1, pt: 9 }}>
           <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 0.75 }}>Account</Typography>
 
           {(() => {
@@ -1425,11 +2016,16 @@ const handleRequestCode = async (e) => {
                 <NavItem section="password" icon={VpnKey}        label="Change Password" />
                 <NavItem section="email"    icon={EmailIcon}     label="Email Settings"  />
                 <NavItem section="security" icon={Shield}        label="Two-Factor Auth"  />
+                <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Security</Typography>
+                <NavItem section="sessions" icon={Devices}       label="Active Sessions" />
+                <NavItem section="activity" icon={History}       label="Login Activity"  />
+                <NavItem section="alerts"   icon={Notifications} label="Alerts & Privacy" />
                 <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Information</Typography>
                 <NavItem section="about"   icon={Business}       label="About Us"        />
                 <NavItem section="faqs"    icon={QuestionAnswer} label="FAQs"             />
                 <NavItem section="policy"  icon={Policy}         label="Policies"         />
                 <NavItem section="contact" icon={ContactSupport} label="Contact Support"  />
+                {canChat && <NavItem section="messages" icon={ForumOutlined} label="Messages" />}
               </>
             );
           })()}

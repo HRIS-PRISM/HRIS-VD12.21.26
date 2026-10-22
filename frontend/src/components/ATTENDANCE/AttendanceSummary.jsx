@@ -2,6 +2,7 @@ import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import { logAttendanceModuleAction } from '../../utils/moduleEmployeeSearchAudit';
+import { parseOfficialTimeToSeconds, formatOfficialAttendanceSeconds } from '../../utils/officialAttendanceFromDailyRows';
 import {
   Box,
   Typography,
@@ -204,6 +205,12 @@ const getInitials = (name) => {
 };
 
 const hasValue = (v) => v != null && String(v).trim() !== '';
+
+// Total Tardiness = Late + Absent + Half-day shortfall. Late is the editable part (Earnings reads it).
+const tardinessFromParts = (r) => {
+  const sec = (v) => parseOfficialTimeToSeconds(v) ?? 0;
+  return formatOfficialAttendanceSeconds(sec(r?.lateTotalTime) + sec(r?.absentTime) + sec(r?.halfDayShortfallTime));
+};
 const hasNonZeroTime = (v) => hasValue(v) && /[1-9]/.test(String(v));
 
 const monthRange = (year, monthIndex) => ({
@@ -717,7 +724,8 @@ const EDIT_REMARKS_MAX = 1000;
 const REMARK_PRESETS = ['DTR correction', 'Approved leave', 'Encoding error', 'Schedule change'];
 
 // Asked on every manual Save — the reason is stored on the record and in the audit log.
-const EditRemarksDialog = ({ open, onClose, onConfirm, record, saving = false }) => {
+const EditRemarksDialog = ({ open, onClose, onConfirm, record, saving = false, mode = 'edit' }) => {
+  const isDelete = mode === 'delete';
   const [text, setText] = useState('');
   useEffect(() => { if (open) setText(''); }, [open]);
   const trimmed = text.trim();
@@ -747,14 +755,14 @@ const EditRemarksDialog = ({ open, onClose, onConfirm, record, saving = false })
       {/* Header */}
       <Box sx={{ px: 2.5, pt: 2.25, pb: 1.75, display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
         <Box sx={{ width: 36, height: 36, borderRadius: R.control, flexShrink: 0, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <EditIcon sx={{ fontSize: 18, color: T.accent }} />
+          {isDelete ? <DeleteIcon sx={{ fontSize: 18, color: T.accent }} /> : <EditIcon sx={{ fontSize: 18, color: T.accent }} />}
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography sx={{ fontSize: '0.98rem', fontWeight: 800, color: T.text, lineHeight: 1.3 }}>
             Add a remark
           </Typography>
           <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 500 }}>
-            Required before saving changes to this summary
+            {isDelete ? 'Required before this summary is deleted' : 'Required before saving changes to this summary'}
           </Typography>
         </Box>
         <IconButton size="small" onClick={close} disabled={saving} aria-label="Close" sx={{ mt: -0.5, mr: -0.75, color: T.muted, '&:hover': { bgcolor: T.accentFaint, color: T.accent } }}>
@@ -804,7 +812,7 @@ const EditRemarksDialog = ({ open, onClose, onConfirm, record, saving = false })
           disabled={saving}
           onChange={(e) => setText(e.target.value.slice(0, EDIT_REMARKS_MAX))}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canSave) onConfirm(trimmed); }}
-          placeholder="Why are you changing this summary?"
+          placeholder={isDelete ? 'Why are you deleting this summary?' : 'Why are you changing this summary?'}
           inputProps={{ 'aria-label': 'Remarks' }}
           sx={{
             '& .MuiOutlinedInput-root': {
@@ -834,10 +842,10 @@ const EditRemarksDialog = ({ open, onClose, onConfirm, record, saving = false })
           size="small"
           disabled={!canSave}
           onClick={() => onConfirm(trimmed)}
-          startIcon={saving ? <CircularProgress size={13} sx={{ color: '#fff' }} /> : <SaveIcon sx={{ fontSize: '15px !important' }} />}
+          startIcon={saving ? <CircularProgress size={13} sx={{ color: '#fff' }} /> : isDelete ? <DeleteIcon sx={{ fontSize: '15px !important' }} /> : <SaveIcon sx={{ fontSize: '15px !important' }} />}
           sx={containedBtnSx}
         >
-          {saving ? 'Saving…' : 'Save changes'}
+          {isDelete ? (saving ? 'Deleting…' : 'Delete summary') : (saving ? 'Saving…' : 'Save changes')}
         </Button>
       </Box>
     </Dialog>
@@ -1695,32 +1703,44 @@ const OverallAttendance = () => {
     );
   };
 
-  const deleteRecord = async (id, personID, record = null) => {
+  // Delete warns first, then asks for remarks; the remarks go to the audit log with the deleted data.
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingRecord, setDeletingRecord] = useState(false);
+
+  const deleteRecord = (id, personID, record = null) => {
     showModal(
       'Delete attendance summary?',
       `You are about to delete the attendance summary of ${recordLabel(record || { personID })}.\n`
         + 'Important: this will also be reflected in the Abstract, and it cannot be undone.',
       'warning',
-      async () => {
-      try {
-        await axios.delete(
-          `${API_BASE_URL}/attendance/api/overall_attendance_record/${id}/${personID}`,
-          getAuthHeaders(),
-        );
-        fetchAttendanceData();
-        showModal('Deleted Successfully', 'Record removed from system.', 'success');
-      } catch (error) {
-        console.error('Delete failed:', error);
-        const status  = error.response?.status;
-        const message = error.response?.data?.message || error.response?.data?.error || 'Error';
-        if (status === 404)                       showModal('Not Found', 'Record not found or already deleted.', 'error');
-        else if (status === 401 || status === 403) showModal('Session Expired', 'Please log in again.', 'error');
-        else                                       showModal('Deletion Failed', `${message}`, 'error');
-      }
-      },
+      () => { closeModal(); setDeleteTarget({ ...(record || {}), id, personID }); },
       true,
-      'Delete',
+      'Continue to delete',
     );
+  };
+
+  const confirmDeleteRecord = async (remarks) => {
+    if (!deleteTarget || deletingRecord) return;
+    setDeletingRecord(true);
+    try {
+      await axios.delete(
+        `${API_BASE_URL}/attendance/api/overall_attendance_record/${deleteTarget.id}/${deleteTarget.personID}`,
+        { ...getAuthHeaders(), data: { remarks } },
+      );
+      setDeleteTarget(null);
+      fetchAttendanceData();
+      showModal('Deleted Successfully', 'Record removed from system.', 'success');
+    } catch (error) {
+      console.error('Delete failed:', error);
+      setDeleteTarget(null);
+      const status  = error.response?.status;
+      const message = error.response?.data?.message || error.response?.data?.error || 'Error';
+      if (status === 404)                       showModal('Not Found', 'Record not found or already deleted.', 'error');
+      else if (status === 401 || status === 403) showModal('Session Expired', 'Please log in again.', 'error');
+      else                                       showModal('Deletion Failed', `${message}`, 'error');
+    } finally {
+      setDeletingRecord(false);
+    }
   };
 
   const withLateTotal = (r) => ({
@@ -2573,16 +2593,18 @@ const OverallAttendance = () => {
                                 {visibleColumns.map(({ key, group }) => {
                                   const isDateListCol = key === '_absentTotalDays' || key === '_halfTotalDays';
                                   const isNameCol = key === '_fullName';
-                                  const displayVal = record[key];
+                                  const isTardinessCol = key === 'overallRenderedOfficialTimeTardiness';
+                                  const isLateCol = key === '_lateTotal';
+                                  const displayVal = isEditing && isTardinessCol ? tardinessFromParts(editRecord) : record[key];
                                   const filled = hasValue(displayVal);
-                                  const canEditCell = isEditing && key !== 'code' && !String(key).startsWith('_');
+                                  const canEditCell = isEditing && key !== 'code' && !isTardinessCol && (isLateCol || !String(key).startsWith('_'));
                                   const pill = group ? getPillStyle(group) : null;
 
-                                  const editInput = (field, width = '110px') => (
+                                  const editInput = (field, width = '110px', onValue = null) => (
                                     <input
                                       className="oa-input"
                                       value={editRecord[field] ?? ''}
-                                      onChange={e => setEditRecord({ ...editRecord, [field]: e.target.value })}
+                                      onChange={e => setEditRecord(onValue ? onValue(editRecord, e.target.value) : { ...editRecord, [field]: e.target.value })}
                                       onClick={e => e.stopPropagation()}
                                       style={{
                                         width, padding: '6px 9px', borderRadius: '7px',
@@ -2596,7 +2618,12 @@ const OverallAttendance = () => {
 
                                   let content;
                                   if (canEditCell) {
-                                    content = editInput(key);
+                                    content = isLateCol
+                                      ? editInput('lateTotalTime', '110px', (rec, v) => {
+                                          const next = { ...rec, lateTotalTime: v, _lateTotal: v };
+                                          return { ...next, overallRenderedOfficialTimeTardiness: tardinessFromParts(next) };
+                                        })
+                                      : editInput(key);
                                   } else if (isNameCol) {
                                     const empNo = String(record.personID ?? '').trim();
                                     const dept = String(record.code ?? '').trim();
@@ -2804,7 +2831,6 @@ const OverallAttendance = () => {
                                           hoverBg={T.accentFaint}
                                           onClick={() => requestEditRecord(record)}
                                         />
-                                        {/* Delete hidden for now — only Edit is offered.
                                         <IconAction
                                           icon={<DeleteIcon sx={{ fontSize: 13 }} />}
                                           label="Delete"
@@ -2812,7 +2838,6 @@ const OverallAttendance = () => {
                                           hoverBg="rgba(153,27,27,0.07)"
                                           onClick={() => deleteRecord(record.id, record.personID, record)}
                                         />
-                                        */}
                                       </>
                                     )}
                                   </Box>
@@ -3033,6 +3058,15 @@ const OverallAttendance = () => {
           onConfirm={updateRecord}
           record={editRecord}
           saving={savingEdit}
+        />
+
+        <EditRemarksDialog
+          mode="delete"
+          open={Boolean(deleteTarget)}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={confirmDeleteRecord}
+          record={deleteTarget}
+          saving={deletingRecord}
         />
 
         <PayrollConfirmDialog

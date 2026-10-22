@@ -2820,7 +2820,7 @@
         totalRenderedHonorarium, totalRenderedHonorariumTardiness,
         totalRenderedServiceCredit, totalRenderedServiceCreditTardiness,
         totalRenderedOvertime, totalRenderedOvertimeTardiness,
-        overallRenderedOfficialTime, overallRenderedOfficialTimeTardiness,
+        overallRenderedOfficialTime,
         overallTotalOfficialSchedule,
         absentDays,
         halfDays,
@@ -2834,11 +2834,26 @@
         half_day_review,
         editRemarks,
       } = req.body;
+      let { overallRenderedOfficialTimeTardiness } = req.body;
 
       const { id } = req.params;
       // Only Attendance Summary's manual Edit sends a remark; module re-saves leave the last one in place.
       const remark = String(editRemarks ?? '').trim().slice(0, 1000) || null;
       const editorNumber = remark ? (req.user?.employeeNumber || null) : null;
+
+      // Manual Edit: Total Tardiness is always Late + Absent + Half-day shortfall, so Earnings
+      // (which reads Late) can never disagree with the saved total. Module re-saves are untouched.
+      if (remark) {
+        const toSec = (v) => {
+          const m = String(v ?? '').trim().match(/^(d{1,3}):(d{2})(?::(d{2}))?$/);
+          return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) : 0;
+        };
+        const total = toSec(lateTotalTime) + toSec(absentTime) + toSec(halfDayShortfallTime);
+        const pad = (n) => String(n).padStart(2, '0');
+        overallRenderedOfficialTimeTardiness =
+          `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+        req.body.overallRenderedOfficialTimeTardiness = overallRenderedOfficialTimeTardiness;
+      }
 
       const dailyJson =
         daily_late_undertime != null
@@ -2952,6 +2967,10 @@
     authenticateToken, requireAdmin,
     async (req, res) => {
       const { id, personID } = req.params;
+      const remark = String(req.body?.remarks ?? req.query?.remarks ?? '').trim().slice(0, 1000);
+      if (!remark) {
+        return res.status(400).send({ message: 'Remarks are required to delete an attendance summary' });
+      }
       const overallBefore = await fetchAuditRow('overall_attendance_record', id);
 
       const query = `DELETE FROM overall_attendance_record WHERE id = ? AND personID = ?`;
@@ -2980,7 +2999,15 @@
                 ['startDate', 'endDate', ...OVERALL_AUDIT_FIELDS].map((f) => [f, overallBefore[f] ?? null]),
               ),
             null,
-            { labels: { startDate: 'Period start', endDate: 'Period end', ...OVERALL_AUDIT_LABELS } },
+            {
+              labels: { startDate: 'Period start', endDate: 'Period end', ...OVERALL_AUDIT_LABELS },
+              extra: {
+                description: 'Deleted an attendance summary',
+                remarks: remark,
+                period_start: overallBefore?.startDate ?? null,
+                period_end: overallBefore?.endDate ?? null,
+              },
+            },
           ),
         );
         notifyAttendanceChanged('overall-deleted', {

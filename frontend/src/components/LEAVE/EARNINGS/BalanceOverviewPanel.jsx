@@ -27,7 +27,7 @@ const Row = ({ label, value, color }) => (
  * Month-by-month balance for one leave pool: annual summary, a 12-month picker and the selected
  * month's before / deducted / earned / after. Picking a month opens that month in the workflow.
  * @param {Array} props.periods normalized leave_assignment periods (useLeavePeriodData)
- * @param {string} props.selectedPool "VL" | "SL"
+ * @param {string} props.selectedPool "VL" | "SL" | "SC" | "CTO"
  */
 export const BalanceOverviewPanel = ({
   periods,
@@ -37,6 +37,8 @@ export const BalanceOverviewPanel = ({
   unit,
   hoursPerDay = 8,
   selectedPool,
+  creditPeriods = [],
+  currentHours = {},
   onSelectPool,
   onSelectMonth,
 }) => {
@@ -45,25 +47,30 @@ export const BalanceOverviewPanel = ({
   const u = unit === "days" ? "d" : "h";
 
   /** All rows for the year, including an annual (whole-year) assignment stored with month 0. */
-  const yearRows = useMemo(
-    () => periodsFor(periods, selectedPool).filter((p) => p.year === year).sort((a, b) => a.key - b.key),
-    [periods, selectedPool, year],
+  // SC / CTO have no annual assignment: their balance runs on from earlier years, so they keep every year's rows.
+  const isCredit = selectedPool === "SC" || selectedPool === "CTO";
+  const allRows = useMemo(
+    () => (isCredit ? periodsFor(creditPeriods, selectedPool) : periodsFor(periods, selectedPool)).sort((a, b) => a.key - b.key),
+    [periods, creditPeriods, selectedPool, isCredit],
   );
+  const yearRows = useMemo(() => allRows.filter((p) => p.year === year), [allRows, year]);
   const byMonth = useMemo(() => {
     const m = {};
     for (const r of yearRows) if (r.month >= 1) m[r.month] = r; // latest row per month wins (rows are sorted)
     return m;
   }, [yearRows]);
 
-  const first = yearRows[0];
-  const last = yearRows[yearRows.length - 1];
+  const priorToYear = isCredit ? [...allRows].reverse().find((r) => r.year < year) : null;
+  const first = yearRows[0] || (priorToYear && { allocated: priorToYear.remaining });
+  const last = yearRows[yearRows.length - 1] || priorToYear;
+  const headHours = isCredit && Number.isFinite(Number(currentHours[selectedPool])) ? Number(currentHours[selectedPool]) : last?.remaining;
   const totals = yearRows.reduce((a, r) => ({ used: a.used + r.used, earned: a.earned + r.earned }), { used: 0, earned: 0 });
   const signed = (sign, h) => (conv(h) >= 0.0005 ? `${sign}${fmt(h)}` : fmt(0));
   const selectedKey = periodKeyOf(year, month);
   // A month with its own period shows that period. A month without one had no activity: it
   // carries the balance of the latest period before it (the annual row or an earlier month).
   const ownRow = byMonth[month] || null;
-  const carryFrom = ownRow ? null : [...yearRows].reverse().find((r) => r.key < selectedKey && !r.commuted) || null;
+  const carryFrom = ownRow ? null : [...(isCredit ? allRows : yearRows)].reverse().find((r) => r.key < selectedKey && !r.commuted) || null;
   const sel = ownRow
     || (carryFrom && { allocated: carryFrom.remaining, used: 0, earned: 0, remaining: carryFrom.remaining, carried: true });
   const carryLabel = carryFrom ? (carryFrom.month >= 1 ? `${MONTH_SHORT[carryFrom.month - 1]} ${carryFrom.year}` : "the annual assignment") : "";
@@ -71,7 +78,7 @@ export const BalanceOverviewPanel = ({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
       <Box sx={{ display: "flex", gap: 0.6 }}>
-        {["VL", "SL"].map((code) => {
+        {["VL", "SL", "SC", "CTO"].map((code) => {
           const active = selectedPool === code;
           return (
             <Box
@@ -96,14 +103,14 @@ export const BalanceOverviewPanel = ({
         <>
           <Box sx={{ borderRadius: "14px", p: 1.75, color: "#fff", background: "linear-gradient(135deg,#5e1420,#a52f40)" }}>
             <Typography sx={{ fontSize: "0.7rem", opacity: 0.8, fontFamily: T.poppins }}>
-              {year} annual · {selectedPool}
+              {isCredit ? `${year} · ${POOL_META[selectedPool]?.label || selectedPool}` : `${year} annual · ${selectedPool}`}
             </Typography>
             <Typography sx={{ fontSize: "1.75rem", fontWeight: 800, lineHeight: 1.2, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-              {last ? fmt(last.remaining) : "—"} {last ? u : ""}
+              {headHours != null ? fmt(headHours) : "—"} {headHours != null ? u : ""}
             </Typography>
             <Box sx={{ display: "flex", gap: 1.75, mt: 1, flexWrap: "wrap", fontSize: "0.7rem", fontFamily: T.poppins }}>
               {[
-                ["Before", first ? fmt(first.allocated) : "—"],
+                ["Before", first ? fmt(first.allocated) : isCredit ? fmt(0) : "—"],
                 ["Deducted", signed("−", totals.used)],
                 ["Earned", signed("+", totals.earned)],
               ].map(([k, v]) => (

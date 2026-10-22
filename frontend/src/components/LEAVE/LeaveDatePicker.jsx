@@ -112,10 +112,20 @@ const LeaveDatePicker = ({
   // Called with [{ date, reason }] for selected dates that have no official time schedule
   // (still selectable — the form shows a warning).
   onUnscheduledChange = null,
+  // YYYY-MM-DD (or Date): month the calendar opens on, e.g. the DTR month being reviewed.
+  initialMonth = null,
 }) => {
   const T = makeTheme(accentColor, accentDark, primaryColor);
 
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const startMonth = () => {
+    if (!initialMonth) return new Date();
+    const d = initialMonth instanceof Date ? initialMonth : new Date(`${String(initialMonth).slice(0, 10)}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? new Date() : new Date(d.getFullYear(), d.getMonth(), 1);
+  };
+  const [currentMonth, setCurrentMonth] = useState(startMonth);
+  useEffect(() => {
+    if (open && initialMonth) setCurrentMonth(startMonth());
+  }, [open, initialMonth]); // eslint-disable-line react-hooks/exhaustive-deps
   const [workCal, setWorkCal] = useState(null); // { workingWeekdays: string[] | null, holidays: Map }
 
   useEffect(() => {

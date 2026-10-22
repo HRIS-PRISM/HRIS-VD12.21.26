@@ -71,7 +71,11 @@ import {
   Avatar,
   CircularProgress,
 } from '@mui/material';
-import { Male as MaleIcon, Female as FemaleIcon } from '@mui/icons-material';
+import {
+  Male as MaleIcon,
+  Female as FemaleIcon,
+  EventNote as EventNoteIcon,
+} from '@mui/icons-material';
 import { DeptBadge, EmpCatBadge } from '../LEAVE/EARNINGS/RecordsList';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { alpha } from '@mui/material/styles';
@@ -114,6 +118,7 @@ import useAttendanceWorkflow from '../../hooks/useAttendanceWorkflow';
 import AttendanceWorkflowNav from './AttendanceWorkflowNav';
 import AttendanceModification from './AttendanceModification';
 import OfficialTimeForm from './OfficialTimeForm';
+import LeaveRequest from '../LEAVE/LeaveRequest';
 import DtrSavedSummaryPanel from './DtrSavedSummaryPanel';
 import AttendanceComputationDrawer from './AttendanceComputationDrawer';
 import { readAttendanceWorkflow } from '../../utils/attendanceWorkflow';
@@ -275,6 +280,7 @@ const groupOfficialTimeBlocks = (rows) => {
 const isHubDrawerOpen = (drawer) =>
   drawer === 'modification' ||
   drawer === 'officialTime' ||
+  drawer === 'leaveRequest' ||
   COMPUTATION_DRAWER_KEYS.has(drawer);
 
 // ─── Theme tokens ──────────────────────────────────────────────────────────
@@ -989,6 +995,8 @@ const DailyTimeRecordFaculty = ({
   const [registrationStatusFilter, setRegistrationStatusFilter] = useState('');
   const [departments, setDepartments] = useState([]);
   const [approvedLeaves, setApprovedLeaves] = useState([]);
+  // Filed but not yet HR-approved (status 0 / 1). Shown on the on-screen DTR only; never printed.
+  const [pendingLeaves, setPendingLeaves] = useState([]);
 
   const [singlePrintLoading, setSinglePrintLoading] = useState(false);
   const [singlePrintStatus, setSinglePrintStatus] = useState('');
@@ -1247,6 +1255,7 @@ const DailyTimeRecordFaculty = ({
     setEmployeeName('');
     setOfficialTimes({});
     setApprovedLeaves([]);
+    setPendingLeaves([]);
     setMonthLoading(false);
     setAllUsersDTR([]);
     setBatchOfficialTimesMap({});
@@ -1547,15 +1556,16 @@ const DailyTimeRecordFaculty = ({
           : `${API_BASE_URL}/leaveRoute/leave_request/${encodeURIComponent(empID)}`,
         getAuthHeaders(),
       );
-      setApprovedLeaves(
-        r.data.filter(
-          (req) =>
-            String(req.status) === '2' &&
-            String(req.employeeNumber) === String(empID),
-        ),
+      const own = (Array.isArray(r.data) ? r.data : []).filter(
+        (req) => String(req.employeeNumber) === String(empID),
+      );
+      setApprovedLeaves(own.filter((req) => String(req.status) === '2'));
+      setPendingLeaves(
+        own.filter((req) => ['0', '1'].includes(String(req.status))),
       );
     } catch {
       setApprovedLeaves([]);
+      setPendingLeaves([]);
     }
   }, [isSupervisorView]);
 
@@ -1922,6 +1932,13 @@ const DailyTimeRecordFaculty = ({
         }
       }
       await Promise.allSettled(jobs);
+      // Schedule / punch / leave edits change the late & undertime inputs. The
+      // auto-compute only runs once per employee+period, so force a recompute
+      // here — otherwise the DTR keeps stale totals until a full page reload.
+      if (dtrType === 'regular') {
+        await applyLateFromEmploymentCategory(personID, { force: true });
+        setSummaryRefreshKey((k) => k + 1);
+      }
     },
     [
       personID,
@@ -1930,6 +1947,7 @@ const DailyTimeRecordFaculty = ({
       dtrType,
       fetchOfficialTimes,
       loadComputedLateForEmployee,
+      applyLateFromEmploymentCategory,
     ],
   );
 
@@ -1942,7 +1960,11 @@ const DailyTimeRecordFaculty = ({
   );
 
   const openHubToolFromModule = useCallback((toolKey) => {
-    if (toolKey === 'officialTime' || toolKey === 'modification') {
+    if (
+      toolKey === 'officialTime' ||
+      toolKey === 'modification' ||
+      toolKey === 'leaveRequest'
+    ) {
       setModuleDrawer(toolKey);
       return;
     }
@@ -4287,6 +4309,12 @@ const DailyTimeRecordFaculty = ({
         employmentCategory,
         employeeBranch,
       )}
+      // On-screen only: print / PDF build their pages through buildDtrPrintPages, which never sets this.
+      pendingLeaves={
+        String(employeeNumber ?? personID) === String(personID)
+          ? pendingLeaves
+          : []
+      }
     />
   );
 
@@ -5785,6 +5813,35 @@ const DailyTimeRecordFaculty = ({
                                     }}
                                   >
                                     Modification
+                                  </AccentButton>
+                                </span>
+                              </Tooltip>
+                              <Tooltip
+                                title="Review and approve this employee's leave requests without leaving this page"
+                                placement="top"
+                              >
+                                <span>
+                                  <AccentButton
+                                    variant="contained"
+                                    size="small"
+                                    startIcon={
+                                      <EventNoteIcon
+                                        sx={{ fontSize: '15px !important' }}
+                                      />
+                                    }
+                                    onClick={() => setModuleDrawer('leaveRequest')}
+                                    sx={{
+                                      height: 32,
+                                      fontSize: '0.75rem',
+                                      fontWeight: 700,
+                                      px: 1.5,
+                                      bgcolor: T.accent,
+                                      color: '#fff',
+                                      boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}`,
+                                      '&:hover': { bgcolor: T.accentDark },
+                                    }}
+                                  >
+                                    Leave Request
                                   </AccentButton>
                                 </span>
                               </Tooltip>
@@ -8896,6 +8953,42 @@ const DailyTimeRecordFaculty = ({
                       fullName: employeeName || '',
                     }
                   : null),
+              }}
+            />
+          </Box>
+        )}
+        {moduleDrawer === 'leaveRequest' && (
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              minWidth: 0,
+              width: '100%',
+              height: '100%',
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            <LeaveRequest
+              key={`leave-drawer-${personID || 'none'}`}
+              embedded
+              auditSource="Daily Time Record (Overall)"
+              initialContext={{
+                employeeNumber: personID || '',
+                startDate: startDate || '',
+                endDate: endDate || '',
+              }}
+              onClose={() => {
+                if (personID) void fetchApprovedLeaves(personID);
+                closeHubDrawer({ bumpRevision: true, refetchRecords: true });
+              }}
+              onChanged={() => {
+                if (personID) void fetchApprovedLeaves(personID);
+                void refreshHubAfterDrawerChange({
+                  bumpRevision: true,
+                  refetchRecords: true,
+                });
               }}
             />
           </Box>

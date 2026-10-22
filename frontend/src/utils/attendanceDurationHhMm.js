@@ -281,6 +281,9 @@ export const computeAmPmMinuteBuckets = (
       return;
     }
 
+    // Pending HR half-day: the DTR leaves Late / U-time blank, so skip it here too.
+    if (isHalfDayPendingHrReview(row, reviewByDate, moduleType, calendarMaps)) return;
+
     const punchLate = getAmPmSlotLateMinuteSec(row);
     lateShortfallSecTotal += punchLate;
     lateTotalDisplaySec += punchLate;

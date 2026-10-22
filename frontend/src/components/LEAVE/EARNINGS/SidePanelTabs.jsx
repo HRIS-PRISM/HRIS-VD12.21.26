@@ -44,6 +44,57 @@ const fmtDay = (v) => {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+/** One attendance_result row: kind, credit used and amount up front; the dates, hours and status sit under Details. */
+const LogCard = ({ r, kind, hoursPerDay }) => {
+  const [open, setOpen] = useState(false);
+  const days = toNum(r.leave_hours_used || r.original_hours) / hoursPerDay;
+  const status = String(r.status || "").replace(/_/g, " ").toLowerCase();
+  const details = [
+    ["Date", fmtDay(r.result_date)],
+    ["Assessed", `${toNum(r.original_hours).toFixed(3)} h`],
+    ["Paid", `${toNum(r.paid_hours).toFixed(3)} h`],
+    status ? ["Status", status.charAt(0).toUpperCase() + status.slice(1)] : null,
+    r.processed_at ? ["Processed", fmtStamp(r.processed_at)] : null,
+  ].filter(Boolean);
+  return (
+    <Box sx={{ border: `1px solid ${T.line}`, borderRadius: "12px", bgcolor: "#fff", p: "9px 12px", fontFamily: T.poppins }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.9, flexWrap: "wrap" }}>
+        <Box component="span" sx={{ fontSize: "0.64rem", fontWeight: 600, px: 1, borderRadius: 99, ...(kind === "Absent" ? { bgcolor: "#fdeaed", color: "#c4324a" } : { bgcolor: "#fdebc8", color: "#8a5d06" }) }}>
+          {kind}
+        </Box>
+        {r.leave_used && (
+          <Typography component="span" sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#185FA5", fontFamily: T.poppins }}>{r.leave_used}</Typography>
+        )}
+        <Typography component="b" sx={{ ml: "auto", fontSize: "0.8rem", fontWeight: 700, color: T.ok, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
+          {days.toFixed(3)} d
+        </Typography>
+      </Box>
+      {r.remarks && <Typography sx={{ fontSize: "0.74rem", my: "3px", fontFamily: T.poppins }}>{r.remarks}</Typography>}
+      <Box
+        component="button"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        sx={{ all: "unset", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 0.4, mt: 0.4, fontSize: "0.68rem", fontWeight: 700, color: T.accent, fontFamily: T.poppins, "&:focus-visible": { outline: `2px solid ${T.accent}`, outlineOffset: 2 } }}
+      >
+        Details
+        <Box component="span" aria-hidden="true" sx={{ display: "inline-block", fontSize: "0.6rem", transition: "transform .15s", transform: open ? "rotate(180deg)" : "none" }}>▾</Box>
+      </Box>
+      {open && (
+        <Box sx={{ mt: 0.6, pt: 0.6, borderTop: `1px dashed ${T.line}`, display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 1.5, rowGap: 0.25, fontSize: "0.68rem", fontFamily: T.poppins }}>
+          {details.map(([k, v]) => (
+            <React.Fragment key={k}>
+              <Box component="span" sx={{ color: T.muted }}>{k}</Box>
+              <Box component="span" sx={{ fontWeight: 600, color: T.text }}>{v}</Box>
+            </React.Fragment>
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
+
 /** Read-only attendance_result rows for the employee and month (absence / tardiness coverage log). */
 const AttendanceLogList = ({ employeeNumber, year, month, hoursPerDay = 8, refreshKey, onCount }) => {
   const [rows, setRows] = useState([]);
@@ -96,31 +147,7 @@ const AttendanceLogList = ({ employeeNumber, year, month, hoursPerDay = 8, refre
             No attendance logs for this month.
           </Typography>
         ) : (
-          shown.map((r) => {
-            const kind = kindOf(r);
-            const days = toNum(r.leave_hours_used || r.original_hours) / hoursPerDay;
-            const status = String(r.status || "").replace(/_/g, " ").toLowerCase();
-            return (
-              <Box key={r.id} sx={{ border: `1px solid ${T.line}`, borderRadius: "12px", bgcolor: "#fff", p: "9px 12px", fontFamily: T.poppins }}>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 0.9, flexWrap: "wrap" }}>
-                  <Typography component="b" sx={{ fontSize: "0.74rem", fontWeight: 700, fontFamily: T.poppins }}>#{r.id}</Typography>
-                  <Box component="span" sx={{ fontSize: "0.64rem", fontWeight: 600, px: 1, borderRadius: 99, ...(kind === "Absent" ? { bgcolor: "#fdeaed", color: "#c4324a" } : { bgcolor: "#fdebc8", color: "#8a5d06" }) }}>
-                    {kind}
-                  </Box>
-                  {r.leave_used && (
-                    <Typography component="span" sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#185FA5", fontFamily: T.poppins }}>{r.leave_used}</Typography>
-                  )}
-                  <Typography component="b" sx={{ ml: "auto", fontSize: "0.8rem", fontWeight: 700, color: T.ok, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-                    {days.toFixed(3)} d
-                  </Typography>
-                </Box>
-                {r.remarks && <Typography sx={{ fontSize: "0.74rem", my: "3px", fontFamily: T.poppins }}>{r.remarks}</Typography>}
-                <Typography sx={{ fontSize: "0.66rem", color: T.muted, fontFamily: T.poppins }}>
-                  For {fmtDay(r.result_date)} · paid {toNum(r.paid_hours).toFixed(3)} h{status ? ` · ${status}` : ""}{r.processed_at ? ` · ${fmtStamp(r.processed_at)}` : ""}
-                </Typography>
-              </Box>
-            );
-          })
+          shown.map((r) => <LogCard key={r.id} r={r} kind={kindOf(r)} hoursPerDay={hoursPerDay} />)
         )}
       </Box>
     </Box>

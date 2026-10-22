@@ -4915,6 +4915,8 @@ const EarningsManagement = () => {
                       unit={unit}
                       hoursPerDay={hoursPerDay}
                       selectedPool={balancePool}
+                      creditPeriods={periodData.creditPeriods}
+                      currentHours={{ SC: periodData.sc?.remainingHours, CTO: periodData.cto?.remainingHours }}
                       onSelectPool={setBalancePool}
                       onSelectMonth={handleMonthChange}
                     />

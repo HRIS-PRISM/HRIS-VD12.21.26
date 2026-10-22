@@ -87,24 +87,8 @@ import {
 /** Skip sentinel */
 const DEDUCTION_SKIP_VALUE = "__DEDUCTION_SKIP__";
 
-/** "Deduct first from": the order HR wants sources tried in, saved in this browser so it is picked only once. */
-const DEDUCT_ORDER_STORAGE_KEY = "hris.deductionSourceOrder.v1";
-const DEFAULT_DEDUCT_ORDER = ["CTO", "SC", "VL", "SL", "SALARY_DEDUCTION"];
-const readStoredDeductOrder = () => {
-  try {
-    const a = JSON.parse(localStorage.getItem(DEDUCT_ORDER_STORAGE_KEY) || "null");
-    return Array.isArray(a) && a.length ? a.map((c) => String(c).toUpperCase()) : null;
-  } catch {
-    return null;
-  }
-};
-const storeDeductOrder = (order) => {
-  try {
-    if (order) localStorage.setItem(DEDUCT_ORDER_STORAGE_KEY, JSON.stringify(order));
-    else localStorage.removeItem(DEDUCT_ORDER_STORAGE_KEY);
-  } catch { /* private window: the order still works for this session */ }
-};
-/** The sources offered, in the order they should be tried (saved order first, then the usual order). */
+const DEFAULT_DEDUCT_ORDER = ["SC", "CTO", "VL", "SL", "SALARY_DEDUCTION"]; // policy: Service Credits before CTO
+/** The sources offered, in the order they are tried when recommending where to deduct. */
 const effectiveDeductOrder = (saved, available) => {
   const avail = available.filter(Boolean);
   const seed = [...(saved || []), ...DEFAULT_DEDUCT_ORDER, ...avail];
@@ -176,14 +160,43 @@ const BalancePill = ({ text, color }) => (
  * Compact "charged to" picker: caption above, borderless-card select with the option's balance as a pill.
  * describe(o) → { text, color } for the pill, or null for none.
  */
-const ChargeSourceField = ({ id, label, value, onChange, disabled, options, skipValue, describe }) => {
+const ChargeSourceField = ({ id, label, value, onChange, disabled, options, skipValue, describe, recommended, onRecommend }) => {
   const selected = options.find((o) => o.value === value);
   const pill = selected && selected.value !== skipValue ? describe(selected) : null;
   return (
     <Box sx={{ minWidth: 0 }}>
-      <Typography component="label" htmlFor={id} sx={{ display: "block", mb: 0.4, fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: T.faint, fontFamily: T.poppins }}>
-        {label}
-      </Typography>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 0.4 }}>
+        <Typography component="label" htmlFor={id} sx={{ display: "block", fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: T.faint, fontFamily: T.poppins }}>
+          {label}
+        </Typography>
+        {recommended && (() => {
+          const applied = recommended.value === value;
+          return (
+            <Box
+              component="button"
+              type="button"
+              disabled={disabled || applied}
+              onClick={() => onRecommend(recommended.value)}
+              title={applied ? "Already using the recommended source" : `Use ${recommended.label}${recommended.balanceText ? " (" + recommended.balanceText + ")" : ""}`}
+              sx={{
+                all: "unset", boxSizing: "border-box", display: "inline-flex", alignItems: "center", gap: 0.5, px: 1, py: 0.2, borderRadius: 99,
+                fontFamily: T.poppins, fontSize: "0.64rem", fontWeight: 700, whiteSpace: "nowrap",
+                cursor: applied || disabled ? "default" : "pointer",
+                border: `1px solid ${applied ? "rgba(46,125,50,0.4)" : T.accent}`,
+                bgcolor: applied ? "rgba(46,125,50,0.08)" : T.accent,
+                color: applied ? "#1b5e20" : "#fff",
+                boxShadow: applied ? "none" : "0 1px 2px rgba(0,0,0,0.2)",
+                "&:not(:disabled):hover": { bgcolor: T.accentDark },
+                "&:not(:disabled):active": { transform: "translateY(1px)", boxShadow: "none" },
+                "&:focus-visible": { outline: `2px solid ${T.accent}`, outlineOffset: 2 },
+              }}
+            >
+              {applied ? "✓ Recommended" : "Recommended"}: {recommended.label}
+              {recommended.balanceText && <Box component="span" sx={{ opacity: 0.85, fontWeight: 600 }}>· {recommended.balanceText}</Box>}
+            </Box>
+          );
+        })()}
+      </Box>
       <Select
         id={id}
         fullWidth
@@ -280,54 +293,6 @@ const SourceFixRow = ({ title, detail, options, onPick, disabled }) => (
         </Box>
       ))}
     </Box>
-  </Box>
-);
-
-/** Step 2 header row: pick what to deduct first once; both pickers below are then filled automatically. */
-const DeductOrderBar = ({ order, saved, onPick, onClear }) => (
-  <Box sx={{ px: 1.6, py: 1, borderBottom: "1px solid rgba(0,0,0,0.06)", bgcolor: "rgba(109,35,35,0.025)" }}>
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
-      <Typography sx={{ fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: T.faint, fontFamily: T.poppins, mr: 0.25 }}>
-        Deduct first from
-      </Typography>
-      {order.map((code, i) => {
-        const first = saved && i === 0;
-        return (
-          <Box
-            key={code}
-            role="button"
-            tabIndex={0}
-            onClick={() => onPick(code)}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(code); } }}
-            title={first ? "Deducted first" : "Click to deduct from this one first"}
-            sx={{
-              display: "inline-flex", alignItems: "center", gap: 0.5, px: 1, py: 0.25, borderRadius: 99, cursor: "pointer", userSelect: "none",
-              fontSize: "0.7rem", fontWeight: 700, fontFamily: T.poppins,
-              border: `1px solid ${first ? T.accent : T.divider}`, color: first ? "#fff" : T.text, bgcolor: first ? T.accent : "#fff",
-              "&:hover": { borderColor: T.accent },
-            }}
-          >
-            {saved && <Box component="span" sx={{ opacity: 0.7, fontSize: "0.62rem" }}>{i + 1}</Box>}
-            {humanizeDeductionCharge(code)}
-          </Box>
-        );
-      })}
-      {saved && (
-        <Typography
-          component="button"
-          type="button"
-          onClick={onClear}
-          sx={{ ml: "auto", border: 0, bgcolor: "transparent", cursor: "pointer", p: 0, fontSize: "0.64rem", color: T.muted, textDecoration: "underline", fontFamily: T.poppins }}
-        >
-          Choose by hand
-        </Typography>
-      )}
-    </Box>
-    <Typography sx={{ mt: 0.5, fontSize: "0.62rem", color: T.muted, fontFamily: T.poppins, lineHeight: 1.45 }}>
-      {saved
-        ? "Absences and tardiness are filled in this order, moving to the next source when a balance is not enough. Saved for next time; you can still change either picker below."
-        : "Pick what to deduct first and it is chosen for you every time, so you do not have to select it again. You can still change it below."}
-    </Typography>
   </Box>
 );
 
@@ -456,13 +421,21 @@ const CollapsibleLedger = ({
   return (
     <Box sx={{ border:`1px solid ${borderColor}`, borderRadius:1.5, overflow:"hidden", flex:1, minWidth:0, bgcolor:"#fff", display:"flex", flexDirection:"column" }}>
       <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
         onClick={toggle}
+        onKeyDown={(e)=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); toggle(); } }}
         sx={{
-          px:1.4, py:0.9, bgcolor:headerBg,
+          px:1.4, py:1.1, bgcolor:headerBg,
           borderBottom: open ? `1px solid ${borderColor}` : "none",
           display:"flex", alignItems:"center", gap:1,
-          cursor:"pointer", userSelect:"none", transition:"background 0.14s",
-          "&:hover": { bgcolor: open ? headerBg : "rgba(0,0,0,0.04)" },
+          cursor:"pointer", userSelect:"none",
+          boxShadow: open ? "none" : "0 1px 2px rgba(0,0,0,0.12), inset 0 -2px 0 rgba(0,0,0,0.06)",
+          transition:"background 0.14s, box-shadow 0.14s, transform 0.1s",
+          "&:hover": { bgcolor: "rgba(109,35,35,0.07)", boxShadow: open ? "none" : "0 3px 8px rgba(109,35,35,0.18), inset 0 -2px 0 rgba(109,35,35,0.12)" },
+          "&:active": { transform:"translateY(1px)", boxShadow:"none" },
+          "&:focus-visible": { outline:"2px solid #6d2323", outlineOffset:-2 },
         }}
       >
         <Box sx={{ flex:1, minWidth:0 }}>
@@ -474,10 +447,12 @@ const CollapsibleLedger = ({
         <Typography sx={{ fontSize:"0.85rem", fontWeight:900, color:valueColor||T.text, fontFamily:T.poppins, flexShrink:0, mr:0.5 }}>
           {valueLabel}
         </Typography>
-        {open
-          ? <ExpandLessIcon sx={{ fontSize:15, color:T.faint, flexShrink:0 }} />
-          : <ExpandMoreIcon sx={{ fontSize:15, color:T.faint, flexShrink:0 }} />
-        }
+        <Box sx={{ width:22, height:22, borderRadius:"50%", bgcolor:"#fff", border:"1px solid rgba(109,35,35,0.3)", display:"grid", placeItems:"center", flexShrink:0 }}>
+          {open
+            ? <ExpandLessIcon sx={{ fontSize:16, color:"#6d2323" }} />
+            : <ExpandMoreIcon sx={{ fontSize:16, color:"#6d2323" }} />
+          }
+        </Box>
       </Box>
       {/* Body stretches to the card height so the footer (new balance) sits at the bottom, level with its neighbour. */}
       <Collapse
@@ -542,8 +517,6 @@ const CTODeductionReceipt = ({
   const [tardinessDeductionOptions, setTardinessDeductionOptions] = useState([]);
   const [absenceSource, setAbsenceSource] = useState("CTO");
   const [tardinessSource, setTardinessSource] = useState("VL");
-  const [sourceOrder, setSourceOrder] = useState(readStoredDeductOrder); // null = choose by hand, as before
-  const [autoPickedKey, setAutoPickedKey] = useState("");
   // "Use what the balance has left, then charge the rest to salary / pending credits settlement" — per side, per confirm dialog
   const [splitSides, setSplitSides] = useState({ absence: false, tardiness: false });
   const [deductionOptionsLoading, setDeductionOptionsLoading] = useState(false);
@@ -560,6 +533,8 @@ const CTODeductionReceipt = ({
   const [deductSuccess, setDeductSuccess] = useState("");
   const [remark, setRemark] = useState("");
   const [policySelection, setPolicySelection] = useState(null);
+  // Once HR picks a source in Step 2, that choice rules; the "SC first" policy preview/apply no longer overrides it.
+  const [manualPick, setManualPick] = useState(false);
   const [ctoBalance, setCtoBalance] = useState(null);
   const [vlBalance, setVlBalance] = useState(null);
   const [scBuffer, setScBuffer] = useState(0);
@@ -767,6 +742,9 @@ const CTODeductionReceipt = ({
     // Force VL if missing
     if(!list.some((o)=>String(o?.value||"").toUpperCase()==="VL"))
       list.unshift({value:"VL",label:"Vacation Leave (VL)",leave_type_id:null});
+    // Salary Deduction must be pickable here too (and recommendable when no credit covers the tardiness)
+    if(!list.some((o)=>String(o?.value||"").toUpperCase()==="SALARY_DEDUCTION"))
+      list.push({value:"SALARY_DEDUCTION",label:"Salary Deduction",leave_type_id:null});
     const sal=list.filter((o)=>String(o?.value||"").toUpperCase()==="SALARY_DEDUCTION");
     const rest=list.filter((o)=>String(o?.value||"").toUpperCase()!=="SALARY_DEDUCTION");
     const skipOpt={value:DEDUCTION_SKIP_VALUE,label:"Select...",leave_type_id:null};
@@ -909,7 +887,7 @@ const CTODeductionReceipt = ({
   const allowScNegZero=ctoBal<=0;
 
   const bothDone=(absentDays===0||absenceCoveredBySC||absenceFullyDeducted||remainingAbsenceForSalaryApply<=1e-5)&&(tardDays===0||tardinessFullyDeducted||remainingTardinessForSalaryApply<=1e-5);
-  const showScWarningButtons=scBuffer>0&&absentDays>0&&!absenceCoveredBySC&&alreadyScDeductedAbsenceOnly<absentDays;
+  const showScWarningButtons=!manualPick&&scBuffer>0&&absentDays>0&&!absenceCoveredBySC&&alreadyScDeductedAbsenceOnly<absentDays;
 
   const willApplyAbsence=!absenceIsSkipped&&absenceSource!=="SALARY_DEDUCTION"&&remainingAbsence>0&&canApplyAttendanceDeductionToCreditSource(absenceSource,remainingAbsence,deductionCreditCtxAbsence);
   // Posting order is absences first, then tardiness (handleDeduct). When both hit the same pool,
@@ -935,39 +913,23 @@ const CTODeductionReceipt = ({
   const tardinessCreditSelectedButBlocked=!tardinessIsSkipped&&remainingTardiness>1e-5&&String(tardinessSource||"").toUpperCase()!=="SALARY_DEDUCTION"&&!(tardinessPending||tardinessApproved)&&!tardinessFullyDeducted&&!canApplyAttendanceDeductionToCreditSource(tardinessSource,remainingTardiness,deductionCreditCtxTardiness);
   const showDeductFromSalaryButton=(absenceCreditSelectedButBlocked&&remainingAbsenceForSalaryApply>1e-5)||(tardinessCreditSelectedButBlocked&&remainingTardinessForSalaryApply>1e-5);
 
-  // ── "Deduct first from": fill both pickers from the saved order, once per employee / period / order ──
+  // ── Recommended source per side: first in the usual order that can take the whole amount (absences post first) ──
   const absenceNeedsChoice=absentDays>0&&!absenceCoveredBySC&&!absenceFullyDeducted&&remainingAbsenceForSalaryApply>1e-5&&!(absencePending||absenceApproved);
   const tardinessNeedsChoice=tardDays>0.0001&&!tardinessFullyDeducted&&!(tardinessPending||tardinessApproved)&&remainingTardiness>0.0001;
   const sourceCodesOffered=[...new Set([...absenceOptionsUi,...tardinessOptionsUi]
     .filter((o)=>o.value!==DEDUCTION_SKIP_VALUE&&!o.existingBalanceOnly)
     .map((o)=>String(o.value||"").toUpperCase()))];
-  const deductOrderUi=effectiveDeductOrder(sourceOrder,sourceCodesOffered);
-  const orderKey=sourceOrder?`${employee?.employeeNumber}|${year}|${month}|${sourceOrder.join(",")}`:"";
-  useEffect(()=>{
-    if(!sourceOrder||!orderKey||autoPickedKey===orderKey)return;
-    if(deductionOptionsLoading||balLoading||deductionsLoading)return;
-    if(!absenceOptionsUi.length||!tardinessOptionsUi.length)return;
-    const order=effectiveDeductOrder(sourceOrder,sourceCodesOffered);
-    let absChosen=String(absenceSource||"").toUpperCase();
-    if(absenceNeedsChoice){
-      const pick=pickSourceFromOrder(order,absenceOptionsUi,deductionCreditCtxAbsence,remainingAbsence);
-      if(pick!=null){setAbsenceSource(pick);absChosen=String(pick).toUpperCase();}
-    }
-    if(tardinessNeedsChoice){
-      // absences post first, so tardiness is checked against what is left in the same pool
-      const taken=absenceNeedsChoice&&absChosen&&absChosen!=="SALARY_DEDUCTION"?{[absChosen]:remainingAbsence}:{};
-      const pick=pickSourceFromOrder(order,tardinessOptionsUi,deductionCreditCtxTardiness,remainingTardiness,taken);
-      if(pick!=null)setTardinessSource(pick);
-    }
-    setAutoPickedKey(orderKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[orderKey,autoPickedKey,deductionOptionsLoading,balLoading,deductionsLoading,absenceOptionsUi,tardinessOptionsUi,absenceNeedsChoice,tardinessNeedsChoice,remainingAbsence,remainingTardiness,deductionCreditCtxAbsence,deductionCreditCtxTardiness]);
-  const pickDeductFirst=(code)=>{
-    const next=[code,...deductOrderUi.filter((c)=>c!==code)];
-    storeDeductOrder(next);
-    setSourceOrder(next);
+  const deductOrderUi=effectiveDeductOrder(null,sourceCodesOffered);
+  const recommendedFor=(opts,ctx,need,taken)=>{
+    if(!opts.length||balLoading||deductionOptionsLoading)return null;
+    const v=pickSourceFromOrder(deductOrderUi,opts,ctx,need,taken);
+    if(v==null)return null;
+    const bal=String(v).toUpperCase()==="SALARY_DEDUCTION"?null:getDeductionSourceBalanceDays(v,ctx);
+    return{value:v,label:humanizeDeductionCharge(v),balanceText:bal==null?"":`${bal.toFixed(3)} d`};
   };
-  const clearDeductOrder=()=>{storeDeductOrder(null);setSourceOrder(null);setAutoPickedKey("");};
+  const recommendedAbsence=absenceNeedsChoice?recommendedFor(absenceOptionsUi,deductionCreditCtxAbsence,remainingAbsence,{}):null;
+  const absTakenCode=String(absenceSource||"").toUpperCase();
+  const recommendedTardiness=tardinessNeedsChoice?recommendedFor(tardinessOptionsUi,deductionCreditCtxTardiness,remainingTardiness,absenceNeedsChoice&&!absenceIsSkipped&&absTakenCode&&absTakenCode!=="SALARY_DEDUCTION"?{[absTakenCode]:remainingAbsence}:{}):null;
 
   // A side the picked source cannot take in full (the test handleDeduct refuses on). HR can switch it to another
   // source, or "use what is left" there and charge the rest to salary / pending credits settlement (split).
@@ -1511,9 +1473,6 @@ const CTODeductionReceipt = ({
                 </Typography>
               </Box>
             </Box>
-            {deductOrderUi.length>1&&(
-              <DeductOrderBar order={deductOrderUi} saved={Boolean(sourceOrder)} onPick={pickDeductFirst} onClear={clearDeductOrder} />
-            )}
             <Box sx={{ px:1.6, py:1.1 }}>
               <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", sm:"1fr 1fr" }, gap:1 }}>
                 {/* Absence source selector */}
@@ -1522,7 +1481,7 @@ const CTODeductionReceipt = ({
                     id="cto-absence-deduction-src"
                     label="Absences charged to"
                     value={absenceSource}
-                    onChange={(e)=>setAbsenceSource(e.target.value)}
+                    onChange={(e)=>{setManualPick(true);setAbsenceSource(e.target.value);}} recommended={recommendedAbsence} onRecommend={(v)=>{setManualPick(true);setAbsenceSource(v);}}
                     disabled={deductionOptionsLoading||absenceOptionsUi.length===0}
                     options={absenceOptionsUi}
                     skipValue={DEDUCTION_SKIP_VALUE}
@@ -1549,7 +1508,7 @@ const CTODeductionReceipt = ({
                     id="cto-tardiness-deduction-src"
                     label="Tardiness charged to"
                     value={tardinessSource}
-                    onChange={(e)=>setTardinessSource(e.target.value)}
+                    onChange={(e)=>{setManualPick(true);setTardinessSource(e.target.value);}} recommended={recommendedTardiness} onRecommend={(v)=>{setManualPick(true);setTardinessSource(v);}}
                     disabled={deductionOptionsLoading||tardinessOptionsUi.length===0||remainingTardiness<=0.0001||tardinessPending||tardinessApproved}
                     options={tardinessOptionsUi}
                     skipValue={DEDUCTION_SKIP_VALUE}
@@ -1817,14 +1776,14 @@ const CTODeductionReceipt = ({
   busy={deducting}
   width={540}
   title={two?"Absence & tardiness deduction":cols[0]?.kind==="tardiness"?"Tardiness deduction":"Absence deduction"}
-  subtitle={`${monthName(month)} ${year} · Charged to ${pools.join(" and ")||"—"}`}
+  subtitle={`${monthName(month)} ${year} · Charged to ${(borrowChoice&&pools.includes("Salary")?pools.map((x)=>x==="Salary"?(borrowChoice.days>=salaryDaysInDialog-1e-5?`Pending ${borrowChoice.code} settlement`:`Pending ${borrowChoice.code} and Salary`):x):pools).join(" and ")||"—"}`}
   footer={
     <DialogFooter
       onCancel={closeConfirm}
       onConfirm={handleDeduct}
       busy={deducting}
       disabled={!confirmDeductionAcknowledged||cols.length===0||absBlockedInline||tardBlockedInline}
-      confirmLabel={deductSource==="normal"&&applyIsSalaryOnly?"Apply to salary":"Confirm deduction"}
+      confirmLabel={borrowChoice?"Confirm settlement":deductSource==="normal"&&applyIsSalaryOnly?"Apply to salary":"Confirm deduction"}
     />
   }
 >
@@ -1835,42 +1794,59 @@ const CTODeductionReceipt = ({
     />
   </DSection>
 
-  <Box sx={{ px:"22px",py:"16px",borderBottom:"1px solid "+D.line,background:"linear-gradient(135deg,#fdf5f5,#f6e4e4)" }}>
-    <Typography sx={{ fontSize:"0.7rem",fontWeight:600,color:D.mute,fontFamily:D.font,mb:0.5 }}>Total to deduct</Typography>
-    <Box sx={{ display:"flex",alignItems:"baseline",gap:1,flexWrap:"wrap" }}>
-      <Typography component="span" sx={{ fontSize:"2.1rem",fontWeight:800,color:D.brand,lineHeight:1,fontFamily:D.font,fontVariantNumeric:"tabular-nums" }}>{total.toFixed(3)}</Typography>
-      <Typography component="span" sx={{ fontSize:"0.9rem",fontWeight:600,color:D.brand,fontFamily:D.font }}>{Math.abs(total-1)<1e-9?"day":"days"}</Typography>
-      <Typography component="span" sx={{ fontSize:"0.75rem",color:D.mute,ml:"auto",fontFamily:D.font }}>{(total*8).toFixed(3)} hrs</Typography>
+  {poolRows.length===0&&(
+  <Box sx={{ px:"22px",py:"14px",borderBottom:"1px solid "+D.line,display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5 }}>
+    <Box sx={{ minWidth:0 }}>
+      <Typography sx={{ fontSize:"0.9rem",fontWeight:700,fontFamily:D.font }}>{absTotal>1e-5&&tardTotal>1e-5?"Absence & tardiness":tardTotal>1e-5?"Tardiness":"Absence"}</Typography>
+      <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font }}>{(total*8).toFixed(3)} hrs · no credit used</Typography>
     </Box>
-    {cols.length>0&&(()=>{
-      const HATCH="repeating-linear-gradient(45deg,#f0b35a,#f0b35a 5px,#f7cf8f 5px,#f7cf8f 10px)";
-      // Per credit pool: what is used (red), then what is still left (green). Then the part no credit covers (hatched).
-      const segs=[];
-      poolRows.forEach((r)=>{
-        creditCols.filter((c)=>c.pool===r.pool).forEach((c)=>segs.push({key:c.key,amount:c.amount,title:c.kind==="absence"?"Absence":"Tardiness",sub:"used · ",bg:c.kind==="absence"?"#c62828":"#e57373",line:"#c62828",txt:"#a32020"}));
-        if(r.after>5e-4)segs.push({key:"left-"+r.pool,amount:r.after,title:r.pool+" left",sub:"remaining · ",bg:"#2e8b4f",line:"#2e8b4f",txt:"#1e6b3a"});
-      });
-      cols.filter((c)=>c.before==null).forEach((c)=>segs.push({key:c.key,amount:c.amount,title:c.kind==="absence"?"Absence":"Tardiness",sub:"not covered · ",bg:HATCH,line:"#e0a040",txt:"#8a5d06"}));
-      const sum=segs.reduce((x,g)=>x+g.amount,0)||1;
-      const w=(g)=>(g.amount/sum*100).toFixed(2)+"%";
+    <Typography sx={{ fontSize:"1.6rem",fontWeight:800,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {total.toFixed(3)} d</Typography>
+  </Box>
+  )}
+  {poolRows.length>0&&(
+  <Box sx={{ px:"22px",py:"16px",borderBottom:"1px solid "+D.line,background:"linear-gradient(135deg,#fdf5f5,#f6e4e4)" }}>
+    {poolRows.map((r)=>{
+      const used=creditCols.filter((c)=>c.pool===r.pool).reduce((a,c)=>a+c.amount,0);
+      const keptPct=r.before>0?Math.max(0,Math.min(100,(Math.max(0,r.after)/r.before)*100)):0;
+      const cutPct=r.before>0?Math.max(0,Math.min(100-keptPct,(used/r.before)*100)):0;
+      const tile=(label,value,color,bg)=>(
+        <Box sx={{ flex:1,minWidth:0,textAlign:"center",bgcolor:bg,borderRadius:"12px",px:1,py:1.1 }}>
+          <Typography sx={{ fontSize:"0.68rem",fontWeight:600,color:D.mute,fontFamily:D.font }}>{label}</Typography>
+          <Typography sx={{ fontSize:"1.35rem",fontWeight:800,color,lineHeight:1.2,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>{value}</Typography>
+        </Box>
+      );
       return(
-        <Box sx={{ mt:1.5 }}>
-          <Box aria-hidden="true" sx={{ display:"flex",gap:"2px",height:12,borderRadius:"6px",overflow:"hidden",bgcolor:"#eee" }}>
-            {segs.map((g)=>(<Box key={g.key} sx={{ height:"100%",width:w(g),background:g.bg }} />))}
+        <Box key={r.pool} sx={{ mb:poolRows.length>1?1.75:0 }}>
+          <Typography sx={{ fontSize:"0.74rem",fontWeight:700,color:D.brand,fontFamily:D.font,mb:0.75 }}>{r.pool}</Typography>
+          <Box sx={{ display:"flex",alignItems:"center",gap:0.75 }}>
+            {tile("Balance now",r.before.toFixed(3)+" d",D.ink,"#fff")}
+            <Typography sx={{ color:D.mute,fontSize:"1rem" }}>−</Typography>
+            {tile("To be deducted",used.toFixed(3)+" d",D.bad,D.badBg)}
+            <Typography sx={{ color:D.mute,fontSize:"1rem" }}>=</Typography>
+            {tile("Balance after",r.after.toFixed(3)+" d",r.after<0?D.bad:D.ok,"#fff")}
           </Box>
-          <Box sx={{ display:"flex",gap:"2px",mt:0.75 }}>
-            {segs.map((g)=>(
-              <Box key={g.key} title={g.title+" · "+g.sub+g.amount.toFixed(3)+" d"} sx={{ width:w(g),minWidth:0,textAlign:"center",borderTop:"2px solid "+g.line,position:"relative",pt:0.5,"&::before,&::after":{ content:'""',position:"absolute",top:-1,width:2,height:6,bgcolor:g.line },"&::before":{ left:0 },"&::after":{ right:0 } }}>
-                <Typography noWrap sx={{ fontSize:"0.64rem",fontWeight:600,color:D.ink,fontFamily:D.font,lineHeight:1.3 }}>{g.title}</Typography>
-                <Typography noWrap sx={{ fontSize:"0.6rem",color:g.txt,fontFamily:D.font,lineHeight:1.3 }}>{g.sub}{g.amount.toFixed(3)} d</Typography>
-              </Box>
-            ))}
+          <Box aria-hidden="true" sx={{ display:"flex",height:10,borderRadius:"5px",overflow:"hidden",bgcolor:"#eee",mt:1.25 }}>
+            <Box sx={{ width:keptPct+"%",bgcolor:"#2e8b4f",transition:"width .5s" }} />
+            <Box sx={{ width:cutPct+"%",bgcolor:"#c62828",transition:"width .5s" }} />
+          </Box>
+          <Box sx={{ display:"flex",justifyContent:"space-between",mt:0.5,fontSize:"0.66rem",fontFamily:D.font }}>
+            <span style={{ color:"#1e6b3a" }}>Remaining</span>
+            <span style={{ color:"#a32020" }}>Deducted</span>
           </Box>
         </Box>
       );
-    })()}
+    })}
+    {restDays>1e-5&&(
+      <Box sx={{ mt:poolRows.length>0?1.25:0,display:"flex",justifyContent:"space-between",alignItems:"baseline",px:1.5,py:1,borderRadius:"10px",bgcolor:"#fff4dc",fontFamily:D.font }}>
+        <span style={{ fontSize:"0.8rem",color:"#5c3d04" }}>Not covered by credits</span>
+        <span style={{ fontSize:"1.05rem",fontWeight:800,color:"#8a5d06",fontVariantNumeric:"tabular-nums" }}>{restDays.toFixed(3)} d</span>
+      </Box>
+    )}
+    <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font,mt:1,textAlign:"right" }}>Total {total.toFixed(3)} {Math.abs(total-1)<1e-9?"day":"days"} · {(total*8).toFixed(3)} hrs</Typography>
   </Box>
+  )}
 
+  {two&&(
   <Box sx={{ px:"22px",py:"14px",borderBottom:"1px solid "+D.line }}>
     {cols.map((c,i)=>(
       <Box key={c.key} sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:0.9,borderTop:i>0?"1px dashed "+D.line:"none" }}>
@@ -1883,20 +1859,15 @@ const CTODeductionReceipt = ({
         <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {c.amount.toFixed(3)} d</Typography>
       </Box>
     ))}
-    {poolRows.map((r)=>(
-      <Box key={r.pool} sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",mt:1.25,px:1.5,py:1,borderRadius:"10px",bgcolor:D.soft,fontFamily:D.font,fontSize:"0.8rem",color:D.ink }}>
-        <span>{r.pool} balance</span>
-        <span style={{ fontWeight:700,fontVariantNumeric:"tabular-nums" }}>{r.before.toFixed(3)} d → <span style={{ color:r.after<0?D.bad:D.ok }}>{r.after.toFixed(3)} d</span></span>
-      </Box>
-    ))}
-    {deductSource==="cto"&&(
-      <Typography sx={{ fontSize:"0.72rem",color:"#bf360c",fontFamily:D.font,mt:1 }}>SC still has {scBuffer.toFixed(3)} d; deducting from CTO instead.</Typography>
-    )}
   </Box>
+  )}
+  {deductSource==="cto"&&(
+    <Typography sx={{ fontSize:"0.72rem",color:"#bf360c",fontFamily:D.font,px:"22px",py:1 }}>SC still has {scBuffer.toFixed(3)} d; deducting from CTO instead.</Typography>
+  )}
 
   {(absBlockedInline||tardBlockedInline||(deductSource==="normal"&&salaryDaysInDialog>1e-5))&&(
     <Box sx={{ px:"22px",py:"16px",bgcolor:"#fff4dc",borderBottom:"1px solid #f0d9a6" }}>
-      <Typography sx={{ fontSize:"0.64rem",fontWeight:700,letterSpacing:"0.07em",textTransform:"uppercase",color:"#8a5d06",fontFamily:D.font,mb:1 }}>Needs your decision</Typography>
+      <Typography sx={{ fontSize:"0.82rem",fontWeight:700,color:"#8a5d06",fontFamily:D.font,mb:1 }}>{salaryDaysInDialog>1e-5&&!absBlockedInline&&!tardBlockedInline?"How should the "+salaryDaysInDialog.toFixed(3)+" d be covered?":"Needs your decision"}</Typography>
       {(absBlockedInline||tardBlockedInline)&&(
         <Box sx={{ mb:deductSource==="normal"&&salaryDaysInDialog>1e-5?1.75:0 }}>
           {absBlockedInline&&(
@@ -1923,7 +1894,6 @@ const CTODeductionReceipt = ({
       )}
       {deductSource==="normal"&&salaryDaysInDialog>1e-5&&(
         <>
-          <Typography sx={{ mb:1.25,fontSize:"0.88rem",fontWeight:700,color:"#5c3d04",fontFamily:D.font }}>Remaining {salaryDaysInDialog.toFixed(3)} d</Typography>
           <BorrowChoice
             employeeNumber={employee?.employeeNumber}
             year={parseInt(year,10)}

@@ -2098,7 +2098,23 @@ const EmployeeProfileCard = ({ employee, deptMap = {}, empCatMap = {}, sexMap = 
 };
 
 // ─── Main component ────────────────────────────────────────────────────────────
-const LeaveRequest = () => {
+/** Add-request form: the left column on the page, a centred modal inside the DTR panel. */
+const AddFormShell = ({ embedded, open, onClose, children }) => (embedded ? (
+  <Modal open={open} onClose={onClose} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}>
+    <Box sx={{ width: '100%', maxWidth: 560, outline: 'none' }}>{children}</Box>
+  </Modal>
+) : (
+  <Grid item xs={12} lg={4}>{children}</Grid>
+));
+
+/**
+ * @param {{ embedded?: boolean, auditSource?: string|null, initialContext?: object|null,
+ *   onClose?: () => void, onChanged?: () => void }} props
+ * embedded: rendered inside the DTR hub drawer (records list + approval only, no page chrome).
+ * auditSource: the page approvals were made from; stored on the transaction log and audit trail.
+ * onChanged: called after a status change / deduction so the host can refresh.
+ */
+const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = null, onClose, onChanged } = {}) => {
   const { hasAccess, loading: accessLoading } = usePageAccess('leave-request');
   const { socket, connected } = useSocket();
   const refreshRef = useRef(null);
@@ -2111,10 +2127,24 @@ const LeaveRequest = () => {
   const [deptMap,          setDeptMap]          = useState({});
   const [empCatMap,        setEmpCatMap]        = useState({});
   const [sexMap,           setSexMap]           = useState({});
-  const [newRequest,       setNewRequest]       = useState({ employeeNumber: '', leave_code: '', leave_date: '', status: '0' });
+  const [newRequest,       setNewRequest]       = useState({ employeeNumber: String(initialContext?.employeeNumber || ''), leave_code: '', leave_date: '', status: '0' });
   const [viewRequest,      setViewRequest]      = useState(null);
   const [statusUpdating,   setStatusUpdating]   = useState(false);
   const [searchTerm,       setSearchTerm]       = useState('');
+  // Embedded in the DTR: records are scoped to that employee and DTR period; HR can widen either.
+  const ctxEmployee   = String(initialContext?.employeeNumber || '').trim();
+  const ctxStart      = String(initialContext?.startDate || '').slice(0, 10);
+  const ctxEnd        = String(initialContext?.endDate || '').slice(0, 10);
+  const [periodOnly,   setPeriodOnly]   = useState(true);
+  const [employeeOnly, setEmployeeOnly] = useState(true);
+  const [addOpen,      setAddOpen]      = useState(false);
+  const periodScoped   = embedded && Boolean(ctxStart && ctxEnd) && periodOnly;
+  const employeeScoped = embedded && Boolean(ctxEmployee) && employeeOnly;
+  const periodLabel = useMemo(() => {
+    if (!ctxStart) return '';
+    const d = new Date(`${ctxStart}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }, [ctxStart]);
   const deferredSearch                          = useDeferredValue(searchTerm);
   const [loading,          setLoading]          = useState(false);
   const [pageLoading,      setPageLoading]      = useState(true);
@@ -2407,12 +2437,14 @@ const LeaveRequest = () => {
 
   const submitNewRequest = async (payload) => {
     await axios.post(`${API_BASE_URL}/leaveRoute/leave_request`, payload, getAuthHeaders());
-    setNewRequest({ employeeNumber: '', leave_code: '', leave_date: '', status: '0' });
+    setNewRequest({ employeeNumber: embedded ? ctxEmployee : '', leave_code: '', leave_date: '', status: '0' });
     setSelectedDates([]);
+    setAddOpen(false);
     setSuccessAction('adding');
     setSuccessOpen(true);
     setTimeout(() => setSuccessOpen(false), 2000);
     fetchAll();
+    onChanged?.();
   };
 
   const confirmNonWorkingOverride = async () => {
@@ -2469,10 +2501,13 @@ const LeaveRequest = () => {
         setConfirmModal((p) => ({ ...p, loading: true }));
         setStatusUpdating(true);
         try {
-          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/${req.id}`, { employeeNumber: req.employeeNumber, leave_code: req.leave_code, leave_date: req.leave_date, status: Number(newStatus) }, getAuthHeaders());
+          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/${req.id}`, {
+            employeeNumber: req.employeeNumber, leave_code: req.leave_code, leave_date: req.leave_date, status: Number(newStatus),
+            ...(auditSource ? { decision_context: { audit_source: auditSource } } : {}),
+          }, getAuthHeaders());
           setViewRequest(null);
           setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-          fetchAll();
+          fetchAll(); onChanged?.();
         } catch (e) { showError('Update Failed', e.response?.data?.error || 'Could not update status. Please try again.'); }
         finally { setStatusUpdating(false); closeConfirm(); }
       },
@@ -2506,6 +2541,7 @@ const LeaveRequest = () => {
       // Bulk rows can be different leave types: each row gets its own suggestion and charge on the server.
       system_recommendation: isBulk ? null : hrApproveModal.suggestion || null,
       charge_to: isBulk ? null : hrApproveModal.chargeTo || null,
+      ...(auditSource ? { audit_source: auditSource } : {}),
     };
     setHrApproveModal((p) => ({ ...p, loading: true }));
     try {
@@ -2517,7 +2553,7 @@ const LeaveRequest = () => {
           decision_context: decisionContext,
         }, getAuthHeaders());
         setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-        setSelectedRequests([]); setSelectMode(false); fetchAll(); closeHrApproveModal();
+        setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.(); closeHrApproveModal();
       } else {
         const base = hrApproveModal.pendingRequest;
         if (!base) { closeHrApproveModal(); return; }
@@ -2529,7 +2565,7 @@ const LeaveRequest = () => {
           decision_context: decisionContext,
         }, getAuthHeaders());
         setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-        fetchAll(); setViewRequest(null); closeHrApproveModal();
+        fetchAll(); onChanged?.(); setViewRequest(null); closeHrApproveModal();
       }
     } catch (e) {
       showError('HR Approval Failed', e.response?.data?.error || e.response?.data?.message || e.message);
@@ -2563,9 +2599,12 @@ const LeaveRequest = () => {
       onConfirm: async () => {
         setBulkLoading(true); setConfirmModal((p) => ({ ...p, loading: true }));
         try {
-          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/bulk-update`, { ids: selectedRequests, status: newStatus }, getAuthHeaders());
+          await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/bulk-update`, {
+            ids: selectedRequests, status: newStatus,
+            ...(auditSource ? { decision_context: { audit_source: auditSource } } : {}),
+          }, getAuthHeaders());
           setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-          setSelectedRequests([]); setSelectMode(false); fetchAll();
+          setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.();
         } catch (e) { showError('Bulk Update Failed', 'Error updating requests: ' + (e.response?.data?.error || e.message)); }
         finally { setBulkLoading(false); closeConfirm(); }
       },
@@ -2610,12 +2649,25 @@ const LeaveRequest = () => {
   useEffect(() => { if (rightTab === 'history') fetchTxLogs(); }, [rightTab]); // eslint-disable-line
   useEffect(() => { setHistPage(1); }, [histSearch, histAction, histLeave, histDate]);
 
+  // DTR panel: only this employee's requests that touch the DTR period (when those scopes are on)
+  const scopedRequests = useMemo(() => {
+    let data = Array.isArray(leaveRequests) ? leaveRequests : [];
+    if (employeeScoped) data = data.filter((r) => String(r.employeeNumber) === ctxEmployee);
+    if (periodScoped) {
+      data = data.filter((r) => {
+        const dates = Array.isArray(r.leave_date) ? r.leave_date : String(r.leave_date || '').split(',');
+        return dates.some((d) => { const ymd = String(d).trim().slice(0, 10); return ymd >= ctxStart && ymd <= ctxEnd; });
+      });
+    }
+    return data;
+  }, [leaveRequests, employeeScoped, periodScoped, ctxEmployee, ctxStart, ctxEnd]);
+
   const filtered = useMemo(() => {
     const now = new Date();
     const [ty, tm, td] = [now.getFullYear(), now.getMonth(), now.getDate()];
     const todayTime = new Date(ty, tm, td).getTime();
     const last7Time = new Date(ty, tm, td - 6).getTime();
-    let data = Array.isArray(leaveRequests) ? leaveRequests : [];
+    let data = scopedRequests;
     if (dateRangeFilter !== 'all') {
       data = data.filter((r) => {
         const raw = Array.isArray(r.leave_date) ? r.leave_date[0] : String(r.leave_date || '').split(',')[0].trim();
@@ -2640,10 +2692,10 @@ const LeaveRequest = () => {
     const s = (deferredSearch || '').toLowerCase().trim();
     if (s) data = data.filter((r) => (employeeNames[r.employeeNumber] || '').toLowerCase().includes(s) || (r.employeeNumber || '').toLowerCase().includes(s));
     return sortEmployeesByLastName(data, (r) => employeeNames[r.employeeNumber] || r);
-  }, [leaveRequests, deferredSearch, employeeNames, statusFilter, leaveTypeFilter, dateRangeFilter, dateFiledFilter]);
+  }, [scopedRequests, deferredSearch, employeeNames, statusFilter, leaveTypeFilter, dateRangeFilter, dateFiledFilter]);
 
   const paged  = filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-  const requestList = Array.isArray(leaveRequests) ? leaveRequests : [];
+  const requestList = scopedRequests;
   const counts = {
     all: requestList.length,
     '0': requestList.filter((r) => String(r.status) === '0').length,
@@ -2851,7 +2903,10 @@ const LeaveRequest = () => {
 
   return (
     <Fade in timeout={400}>
-      <Box sx={{ py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 },
+      <Box sx={{
+        ...(embedded
+          ? { py: 1.5, px: { xs: 1.5, sm: 2.5 }, width: '100%', height: '100%', minHeight: 0, overflowY: 'auto', boxSizing: 'border-box', bgcolor: '#f7f8fa' }
+          : { py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 } }),
         fontFamily: LR.font, '& .MuiTypography-root, & .MuiButton-root, & .MuiInputBase-root, & .MuiTab-root, & .MuiMenuItem-root': { fontFamily: 'inherit' } }}>
         <LoadingOverlay open={loading} message="Processing leave request…" />
         <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
@@ -2878,16 +2933,44 @@ const LeaveRequest = () => {
                 <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 400 }}>Administrative panel · Submit and manage employee leave requests</Typography>
               </Box>
             </Box>
-            <Box sx={{ px: 2, py: 0.6, borderRadius: 999, bgcolor: '#e6cfcf', border: `1px solid ${alpha(T.accent, 0.2)}`, flexShrink: 0 }}>
-              <Typography sx={{ fontSize: '0.76rem', color: T.accentDark, fontWeight: 600 }}>{leaveRequests.length} {leaveRequests.length === 1 ? 'record' : 'records'}</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+              <Box sx={{ px: 2, py: 0.6, borderRadius: 999, bgcolor: '#e6cfcf', border: `1px solid ${alpha(T.accent, 0.2)}` }}>
+                <Typography sx={{ fontSize: '0.76rem', color: T.accentDark, fontWeight: 600 }}>{leaveRequests.length} {leaveRequests.length === 1 ? 'record' : 'records'}</Typography>
+              </Box>
+              {embedded && onClose && (
+                <IconButton size="small" onClick={onClose} aria-label="Close leave requests" sx={{ color: T.accentDark }}>
+                  <Close sx={{ fontSize: 20 }} />
+                </IconButton>
+              )}
             </Box>
           </Box>
         </SectionCard>
 
+        {embedded && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
+            {periodLabel && (
+              <FilterPill active={periodOnly} onClick={() => setPeriodOnly((v) => !v)}>
+                {periodOnly ? `DTR month: ${periodLabel}` : 'All months'}
+              </FilterPill>
+            )}
+            {ctxEmployee && (
+              <FilterPill active={employeeOnly} onClick={() => setEmployeeOnly((v) => !v)}>
+                {employeeOnly ? `Employee #${ctxEmployee}` : 'All employees'}
+              </FilterPill>
+            )}
+            <Box sx={{ flex: 1 }} />
+            <AccentButton variant="contained" size="small" startIcon={<AddIcon sx={{ fontSize: '16px !important' }} />}
+              onClick={() => setAddOpen(true)}
+              sx={{ height: 34, bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>
+              File leave request
+            </AccentButton>
+          </Box>
+        )}
+
         <Grid container spacing={2}>
           {/* LEFT: Add New Request */}
-          <Grid item xs={12} lg={4}>
-            <SectionCard sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
+          <AddFormShell embedded={embedded} open={addOpen} onClose={() => setAddOpen(false)}>
+            <SectionCard sx={{ height: embedded ? 'min(86dvh, 760px)' : 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
               <Box sx={{ px: 2.5, py: 1.75, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1.25, bgcolor: '#f8eeee' }}>
                 <Box sx={{ width: 28, height: 28, borderRadius: '8px', bgcolor: LR.tile, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <AddIcon sx={{ fontSize: 16, color: T.accent }} />
@@ -2895,6 +2978,9 @@ const LeaveRequest = () => {
                 <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: LR.title }}>Add new leave request</Typography>
                 <Box sx={{ flex: 1 }} />
                 <Typography sx={{ fontSize: '0.68rem', color: T.muted }}><Box component="span" sx={{ color: '#c62828' }}>*</Box> required</Typography>
+                {embedded && (
+                  <IconButton size="small" onClick={() => setAddOpen(false)} aria-label="Close form" sx={{ ml: 0.5 }}><Close sx={{ fontSize: 18 }} /></IconButton>
+                )}
               </Box>
               <Box sx={{ px: 2.5, py: 2.5, flexGrow: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0, '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                 <FormSectionLabel icon={PersonIcon}>Employee</FormSectionLabel>
@@ -3006,6 +3092,7 @@ const LeaveRequest = () => {
                     selectedDates={selectedDates} setSelectedDates={setSelectedDates}
                     accentColor={T.accent} accentDark={T.accentDark} primaryColor="#fdf5f5" secondaryColor="#f0dede"
                     allowPastDates={true} adminOverride={isPrivilegedRole}
+                    initialMonth={embedded ? ctxStart || null : null}
                     employeeNumber={newRequest.employeeNumber || null} allowNonWorkingDays={isPrivilegedRole}
                     onUnscheduledChange={setUnscheduledDates} />
                   {unscheduledDates.length > 0 && (
@@ -3051,10 +3138,10 @@ const LeaveRequest = () => {
                 </Box>
               </Box>
             </SectionCard>
-          </Grid>
+          </AddFormShell>
 
           {/* RIGHT: Records */}
-          <Grid item xs={12} lg={8}>
+          <Grid item xs={12} lg={embedded ? 12 : 8}>
             {txPanelOpen ? (
               <TransactionLogsSurface variant="panel"
                 logs={filteredTxLogs} totalCount={txLogs.length} filteredTotal={filteredTxLogs.length}
@@ -3070,7 +3157,7 @@ const LeaveRequest = () => {
                 onExpandPanel={() => {}}
               />
             ) : (
-              <Box sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <Box sx={{ height: embedded ? 'calc(100dvh - 250px)' : 'calc(100vh - 280px)', minHeight: embedded ? 420 : undefined, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <Tabs
                   value={rightTab}
                   onChange={(_, v) => setRightTab(v)}
@@ -3172,9 +3259,22 @@ const LeaveRequest = () => {
                       <Box sx={{ width: 54, height: 54, borderRadius: '50%', bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', mb: 2 }}>
                         <EventNote sx={{ fontSize: 26, color: alpha(T.accent, 0.35) }} />
                       </Box>
-                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.text, mb: 0.5 }}>{leaveRequests.length === 0 ? 'No leave requests yet' : 'No records match your search'}</Typography>
-                      <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>{leaveRequests.length === 0 ? 'Use the form on the left to add a request.' : 'Try a different filter or search term.'}</Typography>
-                      {leaveRequests.length > 0 && (
+                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.text, mb: 0.5 }}>
+                        {embedded && requestList.length === 0
+                          ? `No leave requests${periodScoped && periodLabel ? ` in ${periodLabel}` : ''}${employeeScoped ? ` for #${ctxEmployee}` : ''}`
+                          : leaveRequests.length === 0 ? 'No leave requests yet' : 'No records match your search'}
+                      </Typography>
+                      <Typography sx={{ fontSize: '0.78rem', color: T.muted }}>
+                        {embedded && requestList.length === 0
+                          ? 'You can file one directly from here.'
+                          : leaveRequests.length === 0 ? 'Use the form on the left to add a request.' : 'Try a different filter or search term.'}
+                      </Typography>
+                      {embedded && requestList.length === 0 && (
+                        <Button onClick={() => setAddOpen(true)} startIcon={<AddIcon />} sx={{ mt: 2, px: 2.5, height: 36, borderRadius: '10px', textTransform: 'none', fontSize: '0.78rem', fontWeight: 700, color: '#fff', bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>
+                          File leave request
+                        </Button>
+                      )}
+                      {requestList.length > 0 && (
                         <Button onClick={resetRecordFilters} sx={{ mt: 2, px: 2.5, height: 36, borderRadius: '10px', textTransform: 'none', fontSize: '0.78rem', fontWeight: 700, color: '#fff', bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>
                           Reset filters
                         </Button>
