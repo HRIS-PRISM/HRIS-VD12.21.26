@@ -2096,10 +2096,23 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
                     {row.PersonName || `Person #${row.PersonID}`}
                   </Typography>
                   <Typography sx={{ fontSize: "0.62rem", color: T.faint }}>
-                    ID: {row.PersonID} · {formatFrDate(row.AttendanceDateTime)}{" "}
-                    {formatFrTime(row.AttendanceDateTime)}
+                    ID: {row.PersonID} · {formatFrDate(row.AttendanceDateTime)}
                   </Typography>
                 </Box>
+
+                <Typography
+                  sx={{
+                    flexShrink: 0,
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    color: T.text,
+                    textAlign: "center",
+                    whiteSpace: "nowrap",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {formatFrTime(row.AttendanceDateTime)}
+                </Typography>
 
                 <Box
                   sx={{
