@@ -25,6 +25,7 @@ import {
   TaskAlt,
   Schedule,
   PersonOff,
+  EventBusy,
   Sensors,
   Groups,
   Login,
@@ -933,6 +934,12 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const presentSet = useMemo(() => new Set(people.map((p) => p.employeeNumber)), [people]);
   const notIn = useMemo(() => roster.filter((u) => !presentSet.has(u.employeeNumber)), [roster, presentSet]);
 
+  // Employees whose schedule has loaded but has no official time-in for today's weekday
+  const noOfficial = useMemo(
+    () => roster.filter((u) => officialTimes?.[u.employeeNumber] !== undefined && schedMinutes(officialTimes[u.employeeNumber]?.[weekday]?.officialTimeIN) == null),
+    [roster, officialTimes, weekday],
+  );
+
   const counts = useMemo(() => {
     const c = { onTime: 0, late: 0, onBreak: 0, special: 0, timedOut: 0 };
     people.forEach((p) => {
@@ -1131,7 +1138,16 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     [notIn, search, dept],
   );
 
-  const activeList = view === 'recent' ? filteredEvents : view === 'summary' ? filteredPeople : filteredNotIn;
+  const filteredNoOfficial = useMemo(
+    () =>
+      noOfficial
+        .filter((u) => matchesSearch(u) && matchesDept(u.department))
+        .sort((a, b) => String(a.fullName).localeCompare(String(b.fullName))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [noOfficial, search, dept],
+  );
+
+  const activeList = view === 'recent' ? filteredEvents : view === 'summary' ? filteredPeople : view === 'noofficial' ? filteredNoOfficial : filteredNotIn;
   const totalPages = Math.max(1, Math.ceil(activeList.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = activeList.slice((safePage - 1) * pageSize, safePage * pageSize);
@@ -1216,6 +1232,17 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
           ],
           rows: filteredNotIn,
         },
+        {
+          sheetName: 'No Official Time',
+          title: 'Facial Recognition Device - No Official Time',
+          ...common,
+          columns: [
+            { key: 'employeeNumber', header: 'Employee No.', width: 110, kind: 'mono' },
+            { key: 'fullName', header: 'Full Name', width: 220 },
+            { key: 'department', header: 'Department', width: 110 },
+          ],
+          rows: filteredNoOfficial,
+        },
       ],
     });
     logDownloadAudit({
@@ -1233,6 +1260,11 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   const asRow = (item) => {
     if (view === 'recent') return { time: item.time, type: item.type, device: item.deviceName };
     if (view === 'summary') return { time: item.last?.time, type: item.last?.type, device: item.last?.deviceName };
+    if (view === 'noofficial') {
+      // Show today's latest detection when they were seen; otherwise they are still not in
+      const seen = people.find((p) => p.employeeNumber === item.employeeNumber);
+      return { time: seen?.last?.time, type: seen?.last?.type, device: seen?.last?.deviceName };
+    }
     return { time: '', type: null, device: '' };
   };
 
@@ -1503,6 +1535,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
               { v: 'recent', label: 'Recent Activity', n: listEvents.length, icon: <History sx={{ fontSize: 16 }} /> },
               { v: 'summary', label: 'Daily Summary', n: listPeople.length, icon: <TableChartIcon sx={{ fontSize: 16 }} /> },
               { v: 'notin', label: 'Not Yet In', n: notIn.length, icon: <PersonOff sx={{ fontSize: 16 }} /> },
+              { v: 'noofficial', label: 'No Official Time', n: noOfficial.length, icon: <EventBusy sx={{ fontSize: 16 }} /> },
             ].map((t) => (
               <Tab
                 key={t.v}
@@ -1640,7 +1673,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                           <Box component="td" sx={cellSx}><DeptChip code={item.department} /></Box>
                           <Box component="td" sx={cellSx}>
                             {r.type ? <PunchPill type={r.type} /> : (
-                              <Box component="span" sx={{ display: 'inline-flex', px: 1, py: 0.2, borderRadius: 6, fontSize: '0.68rem', fontWeight: 700, color: T.muted, bgcolor: '#eeeeee', whiteSpace: 'nowrap' }}>Not yet in</Box>
+                              <Box component="span" sx={{ display: 'inline-flex', px: 1, py: 0.2, borderRadius: 6, fontSize: '0.68rem', fontWeight: 700, color: T.muted, bgcolor: '#eeeeee', whiteSpace: 'nowrap' }}>{view === 'noofficial' ? 'No official time' : 'Not yet in'}</Box>
                             )}
                           </Box>
                           <Box component="td" sx={{ ...cellSx, color: T.muted }}>{r.device || '—'}</Box>
@@ -1654,7 +1687,7 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
             </Box>
             {!loading && activeList.length === 0 && (
               <Box sx={{ py: 8, textAlign: 'center' }}>
-                <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted }}>No detections found</Typography>
+                <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: T.muted }}>{view === 'noofficial' ? 'Everyone has an official time (or schedules are still loading)' : 'No detections found'}</Typography>
                 <Typography sx={{ fontSize: '0.78rem', color: T.faint }}>Clear the filters or wait for new detections.</Typography>
               </Box>
             )}

@@ -149,8 +149,14 @@ export default function FacialRecognitionDevice() {
 
   // Official time-in of everyone detected today decides who is on time
   useEffect(() => {
-    if (!dateLabel || events.length === 0) return;
-    const wanted = [...new Set(events.map((e) => String(e.employeeNumber)))].filter((id) => !officialFetchedRef.current.has(id));
+    if (!dateLabel || (events.length === 0 && rosterUsers.length === 0)) return;
+    // Detected employees plus the whole roster, so the "No Official Time" tab can list who has no schedule
+    const wanted = [
+      ...new Set([
+        ...events.map((e) => String(e.employeeNumber)),
+        ...rosterUsers.map((u) => String(u.employeeNumber)),
+      ]),
+    ].filter((id) => id && !officialFetchedRef.current.has(id));
     if (wanted.length === 0) return;
     wanted.forEach((id) => officialFetchedRef.current.add(id));
     fetchOfficialTimesBatch(wanted, dateLabel, dateLabel, getAuthHeaders)
@@ -159,7 +165,7 @@ export default function FacialRecognitionDevice() {
         wanted.forEach((id) => officialFetchedRef.current.delete(id));
         console.warn('Official times unavailable, using 8:00 AM default:', err?.message || err);
       });
-  }, [events, dateLabel]);
+  }, [events, rosterUsers, dateLabel]);
 
   // Official time-in of everyone detected in the selected month decides who is late each day
   useEffect(() => {
