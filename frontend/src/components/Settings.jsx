@@ -31,6 +31,7 @@ import {
 import { useSystemSettings } from "../contexts/SystemSettingsContext";
 import RichTextEditor from "./shared/RichTextEditor";
 import { toEditorHtml } from "../utils/richText";
+import useSupportCounts, { notifySupportCountsChanged } from "../hooks/useSupportCounts";
 import { useSocket } from "../contexts/SocketContext";
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -260,10 +261,10 @@ const Tag = ({ label, color }) => {
   );
 };
 
-const STATUS_LABELS = { new: "New", on_process: "On Process", read: "Read", replied: "Replied", resolved: "Resolved" };
+const STATUS_LABELS = { new: "New", on_process: "Processing", read: "Read", replied: "Replied", resolved: "Resolved" };
 const STATUS_OPTIONS = [
   { value: "new", label: "New" }, { value: "read", label: "Read" },
-  { value: "replied", label: "Replied" }, { value: "on_process", label: "On Process" },
+  { value: "replied", label: "Replied" }, { value: "on_process", label: "Processing" },
   { value: "resolved", label: "Resolved" },
 ];
 
@@ -475,7 +476,15 @@ const FilterChip = ({ active, label, count, onClick }) => (
 /* ─────────────────────────────────────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────────────────────── */
-const Settings = () => {
+const ADMIN_ROLES = ["superadmin", "administrator", "technical"];
+const CONTENT_SECTIONS = ["about", "faqs", "policy", "contact", "messages"];
+
+// scope "account": personal settings (staff also see the read-only Information pages here)
+// scope "admin":   Content & Support — the setup side for administrator / superadmin / technical
+const Settings = ({ scope = "account" } = {}) => {
+  const isAdminScope = scope === "admin";
+  const isAdminRole = ADMIN_ROLES.includes(String(getUserInfo()?.role || "").toLowerCase());
+  const supportCounts = useSupportCounts(isAdminRole);
   const { settings: sys } = useSystemSettings();
   const { socket, connected } = useSocket();
   const navigate   = useNavigate();
@@ -484,7 +493,7 @@ const Settings = () => {
   const _pendingFromNotification = useRef(false);
 
   const [currentStep, setCurrentStep]               = useState(0);
-  const [activeSection, setActiveSection]           = useState("password");
+  const [activeSection, setActiveSection]           = useState(scope === "admin" ? "about" : "password");
   const [formData, setFormData]                     = useState({ currentPassword: "", verificationCode: "", newPassword: "", confirmPassword: "" });
   const [showPw, setShowPw]                         = useState({ current: false, new: false, confirm: false });
   const [loading, setLoading]                       = useState(false);
@@ -544,6 +553,8 @@ const Settings = () => {
   const [chatConvos, setChatConvos]                 = useState([]);
   const [chatUsers, setChatUsers]                   = useState([]);
   const [chatPeer, setChatPeer]                     = useState(null);
+  const [newChatOpen, setNewChatOpen]               = useState(false);
+  const [chatSearch, setChatSearch]                 = useState("");
   const [chatMessages, setChatMessages]             = useState([]);
   const [chatText, setChatText]                     = useState("");
   const [chatAttachment, setChatAttachment]         = useState(null);
@@ -563,6 +574,10 @@ const Settings = () => {
     if (pageLoading) return;
     const { section, ticketId } = location.state || {};
     if (!section) return;
+    if (!isAdminScope && isAdminRole && CONTENT_SECTIONS.includes(section)) {
+      navigate("/admin-content", { replace: true, state: location.state });
+      return;
+    }
     if (ticketId) _pendingTicketId.current = Number(ticketId);
     if (section === "contact") _pendingFromNotification.current = true;
     if (section === "contact") setContactStatusFilter("all");
@@ -756,7 +771,7 @@ const handleRequestCode = async (e) => {
         notify("Message submitted."); setContactForm(p => ({ ...p, subject: "", message: "" })); setContactAttachment(null);
         await fetchTickets(res.data?.id); setContactView("thread");
       }
-    } catch { setErrMsg("Connection error."); } finally { setLoading(false); }
+    } catch (err) { setErrMsg(err.response?.data?.error || "Connection error."); } finally { setLoading(false); }
   };
 
   const fetchTickets = async (selectId = null) => {
@@ -769,6 +784,7 @@ const handleRequestCode = async (e) => {
         return ar !== br ? ar - br : new Date(b.created_at || 0) - new Date(a.created_at || 0);
       });
       setContactSubmissions(list);
+      notifySupportCountsChanged();
       if (selectId) { const match = list.find(s => String(s.id) === String(selectId)); if (match) { setSelectedSub(match); setContactView("thread"); return; } }
       const pendingId = _pendingTicketId.current;
       if (pendingId) {
@@ -921,7 +937,7 @@ const handleRequestCode = async (e) => {
   const chatAuth = () => ({ headers: { Authorization: `Bearer ${tok()}` } });
 
   const fetchChatConvos = async () => {
-    try { const r = await axios.get(`${API_BASE_URL}/api/chat/conversations`, chatAuth()); setChatConvos(r.data.data || []); } catch {}
+    try { const r = await axios.get(`${API_BASE_URL}/api/chat/conversations`, chatAuth()); setChatConvos(r.data.data || []); notifySupportCountsChanged(); } catch {}
   };
   const fetchChatMessages = async (peerId) => {
     if (!peerId) { setChatMessages([]); return; }
@@ -1118,6 +1134,32 @@ const handleRequestCode = async (e) => {
     }
   };
 
+  /* ── Support tickets | Messages tabs (admin scope), shown under the page banner ── */
+  const supportTabs = isAdminScope && canChat ? (
+    <Box sx={{ display: "flex", gap: 0.5, mt: 2.5, mb: 0.5, borderBottom: `1px solid ${BD}` }}>
+      {[{ v: "contact", label: "Support tickets", Icon: ContactSupport, n: supportCounts.tickets }, { v: "messages", label: "Messages", Icon: ForumOutlined, n: supportCounts.messages }].map(({ v, label, Icon, n }) => {
+        const on = activeSection === v;
+        return (
+          <Box key={v} onClick={() => setActiveSection(v)} sx={{
+            display: "flex", alignItems: "center", gap: 0.9, px: 2, py: 1, cursor: "pointer",
+            fontSize: "0.84rem", fontWeight: on ? 700 : 500, color: on ? T.accent : MUTED,
+            bgcolor: on ? alpha(T.accent, 0.07) : "transparent",
+            border: `1px solid ${on ? alpha(T.accent, 0.22) : "transparent"}`,
+            borderBottom: `2px solid ${on ? T.accent : "transparent"}`,
+            borderRadius: "8px 8px 0 0", mb: "-1px",
+            transition: "all 0.15s ease",
+            "&:hover": { color: T.accent, bgcolor: on ? alpha(T.accent, 0.07) : alpha(T.accent, 0.04) },
+          }}>
+            <Icon sx={{ fontSize: 16 }} />{label}
+            {n > 0 && (
+              <Box component="span" sx={{ minWidth: 18, height: 18, px: 0.6, borderRadius: 9, bgcolor: "#d32f2f", color: "#fff", fontSize: "0.64rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{n > 99 ? "99+" : n}</Box>
+            )}
+          </Box>
+        );
+      })}
+    </Box>
+  ) : null;
+
   /* ── Sidebar NavItem ── */
   const NavItem = ({ section, icon: Icon, label }) => {
     const active = activeSection === section;
@@ -1161,7 +1203,6 @@ const handleRequestCode = async (e) => {
         pt: 2, pb: 10,
       }}>
 
-        {errMsg && <Alert severity="error" sx={{ mb: 3, borderRadius: 2, fontWeight: 500, fontSize: "0.84rem" }} onClose={() => setErrMsg("")}>{errMsg}</Alert>}
 
         {/* ── CHANGE PASSWORD ── */}
         {activeSection === "password" && (
@@ -1748,32 +1789,58 @@ const handleRequestCode = async (e) => {
                 { label: "Unread", value: unreadTotal },
                 { label: "People you can message", value: chatUsers.length },
               ]} />
+              {supportTabs}
               <AbHeading>Your chats</AbHeading>
               <Box sx={{
                 display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "16px", overflow: "hidden",
-                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: "max(360px, calc(100vh - 410px))" },
+                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: `max(360px, calc(100vh - ${isAdminScope && canChat ? 452 : 420}px))` },
               }}>
                 {/* Left: people + conversations */}
                 <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: { xs: 360, lg: "none" } }}>
                   <Box sx={{ p: 2, borderBottom: `1px solid ${BD}` }}>
-                    <Autocomplete size="small" options={chatUsers} value={null} blurOnSelect clearOnBlur
-                      getOptionLabel={(u) => `${u.name} ${u.department || ""} ${u.employeeNumber}`}
-                      noOptionsText="No one available"
-                      onChange={(e, u) => { if (u) openPeer(u.employeeNumber, u.name, u.role, u.department); }}
-                      renderOption={(props, u) => (
-                        <Box component="li" {...props} key={u.employeeNumber} sx={{ display: "flex", gap: 1.25, alignItems: "center" }}>
-                          <Av name={u.name} />
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography sx={{ fontSize: "0.81rem", fontWeight: 600, color: TXT }}>{u.name}</Typography>
-                            <Typography sx={{ fontSize: "0.69rem", color: MUTED }}>{u.department || "No department"}</Typography>
-                          </Box>
-                        </Box>
-                      )}
-                      renderInput={(params) => (
-                        <FieldInput {...params} placeholder="Start a chat — choose a person…"
-                          InputProps={{ ...params.InputProps, startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 16, color: MUTED }} /></InputAdornment> }} />
-                      )} />
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+                      <Typography sx={{ fontSize: "0.9rem", fontWeight: 800, color: TXT }}>Chats</Typography>
+                      <Box onClick={() => { setNewChatOpen((o) => !o); setChatSearch(""); }} sx={{
+                        display: "inline-flex", alignItems: "center", gap: 0.6, px: 1.5, py: 0.7, borderRadius: "9px", cursor: "pointer",
+                        fontSize: "0.78rem", fontWeight: 700, userSelect: "none",
+                        bgcolor: newChatOpen ? "#fff" : T.accent, color: newChatOpen ? T.accent : "#fff",
+                        border: `1px solid ${T.accent}`, boxShadow: newChatOpen ? "none" : `0 2px 8px ${alpha(T.accent, 0.3)}`,
+                        "&:hover": { bgcolor: newChatOpen ? alpha(T.accent, 0.06) : T.accentDark },
+                      }}>
+                        {newChatOpen ? <Close sx={{ fontSize: 15 }} /> : <Add sx={{ fontSize: 16 }} />}
+                        {newChatOpen ? "Cancel" : "New message"}
+                      </Box>
+                    </Box>
+                    {newChatOpen && (
+                      <Box sx={{ mt: 1.5 }}>
+                        <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.accentMid, mb: 0.6, letterSpacing: "0.04em", textTransform: "uppercase" }}>Who do you want to message?</Typography>
+                        <FieldInput autoFocus size="small" fullWidth value={chatSearch} onChange={(e) => setChatSearch(e.target.value)}
+                          placeholder="Search a name or department…"
+                          InputProps={{ startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 16, color: MUTED }} /></InputAdornment> }} />
+                      </Box>
+                    )}
                   </Box>
+                  {newChatOpen ? (
+                    <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                      {(() => {
+                        const q = chatSearch.trim().toLowerCase();
+                        const list = chatUsers.filter((u) => !q || `${u.name} ${u.department || ""} ${u.employeeNumber}`.toLowerCase().includes(q));
+                        if (list.length === 0) {
+                          return <Typography sx={{ py: 5, textAlign: "center", color: MUTED, fontSize: "0.81rem" }}>{chatUsers.length === 0 ? "No one available." : "No one matches your search."}</Typography>;
+                        }
+                        return list.map((u) => (
+                          <Box key={u.employeeNumber} onClick={() => { openPeer(u.employeeNumber, u.name, u.role, u.department); setNewChatOpen(false); setChatSearch(""); }}
+                            sx={{ display: "flex", gap: 1.25, alignItems: "center", px: 2, py: 1.25, cursor: "pointer", borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, "&:hover": { bgcolor: T.accentFaint } }}>
+                            <Av name={u.name} />
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography sx={{ fontSize: "0.81rem", fontWeight: 600, color: TXT }} noWrap>{u.name}</Typography>
+                              <Typography sx={{ fontSize: "0.69rem", color: MUTED }} noWrap>{u.department || "No department"}</Typography>
+                            </Box>
+                          </Box>
+                        ));
+                      })()}
+                    </Box>
+                  ) : (
                   <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                     {chatConvos.map(c => {
                       const active = chatPeer?.peer === c.peer;
@@ -1804,10 +1871,11 @@ const handleRequestCode = async (e) => {
                         <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
                           <ForumOutlined sx={{ fontSize: 26, color: alpha(T.accent, 0.4) }} />
                         </Box>
-                        <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>No chats yet. Choose a person above to start.</Typography>
+                        <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>No chats yet. Click <b>New message</b> above to start one.</Typography>
                       </Box>
                     )}
                   </Box>
+                  )}
                 </Box>
 
                 {/* Right: thread */}
@@ -1862,7 +1930,10 @@ const handleRequestCode = async (e) => {
                         <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
                           <ForumOutlined sx={{ fontSize: 32, color: alpha(T.accent, 0.4) }} />
                         </Box>
-                        <Typography sx={{ color: MUTED, fontSize: "0.84rem" }}>Select a chat or search for someone to message</Typography>
+                        <Typography sx={{ color: MUTED, fontSize: "0.84rem", mb: 1.5 }}>Select a chat on the left, or start a new one.</Typography>
+                        <Box onClick={() => setNewChatOpen(true)} sx={{ display: "inline-flex", alignItems: "center", gap: 0.6, px: 2, py: 0.9, borderRadius: "9px", cursor: "pointer", fontSize: "0.82rem", fontWeight: 700, bgcolor: T.accent, color: "#fff", boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}`, "&:hover": { bgcolor: T.accentDark } }}>
+                          <Add sx={{ fontSize: 17 }} />New message
+                        </Box>
                       </Box>
                     </Box>
                   )}
@@ -2054,8 +2125,15 @@ const handleRequestCode = async (e) => {
           const q = contactSearch.trim().toLowerCase();
           const listed = filteredContactSubmissions.filter(s => !q || `${s.name || ""} ${s.subject || ""} ${s.employee_number || ""}`.toLowerCase().includes(q));
           const openCount = contactSubmissions.filter(s => (s.status || "new") !== "resolved").length;
-          const TRACK = ["New", "Read", "Replied", "Resolved"];
-          const trackIdx = (st) => ({ new: 0, read: 1, on_process: 2, replied: 2, resolved: 3 }[st || "new"] ?? 0);
+          const TRACK = ["New", "Read", "Replied", "Processing", "Resolved"];
+          const trackIdx = (st) => ({ new: 0, read: 1, replied: 2, on_process: 3, resolved: 4 }[st || "new"] ?? 0);
+          const TRACK_NOTE = {
+            new: "Your message was received and is waiting to be opened by the support team.",
+            read: "The support team has opened your message.",
+            on_process: "The support team is working on your concern.",
+            replied: "The support team replied. Check the conversation below.",
+            resolved: "This concern has been resolved.",
+          };
           const resolved = selectedSub?.status === "resolved";
           return (
             <>
@@ -2066,11 +2144,12 @@ const handleRequestCode = async (e) => {
                 { label: "Open", value: openCount },
                 { label: "Resolved", value: contactSubmissions.length - openCount },
               ]} />
+              {supportTabs}
               <AbHeading>Your conversations</AbHeading>
 
               <Box sx={{
                 display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "16px", overflow: "hidden",
-                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: "max(360px, calc(100vh - 410px))" },
+                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", ...(contactView === "compose" ? { minHeight: { lg: "max(360px, calc(100vh - 420px))" } } : { height: { xs: "auto", lg: `max(360px, calc(100vh - ${isAdminScope && canChat ? 452 : 420}px))` } }),
               }}>
                 {/* Left: list */}
                 <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: { xs: 360, lg: "none" } }}>
@@ -2135,15 +2214,11 @@ const handleRequestCode = async (e) => {
                         <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT }}>New Message</Typography>
                         <Typography sx={{ fontSize: "0.75rem", color: MUTED, mt: "2px" }}>Tell the support team what you need help with.</Typography>
                       </Box>
-                      <Box sx={{ p: 3.5, flex: 1, overflowY: "auto" }}>
-                        <Box sx={{ mb: 2.5, px: 1.5, py: 1.1, bgcolor: T.accentFaint, border: `1px solid ${BD}`, borderRadius: "8px", display: "flex", alignItems: "center", gap: 1.25 }}>
-                          <LockOutlined sx={{ fontSize: 15, color: alpha(T.accent, 0.5) }} />
-                          <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>Sender identity is locked to your account.</Typography>
-                        </Box>
+                      <Box sx={{ p: 3.5, flex: 1 }}>
                         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" }, gap: 2.5, mb: 2.5 }}>
-                          <Box><FL>Full Name</FL><FieldInput fullWidth size="small" value={displayName} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Box>
-                          <Box><FL>Employee No.</FL><FieldInput fullWidth size="small" value={displayEmpNo} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} sx={{ "& .MuiInputBase-input.Mui-disabled": { fontFamily: "'JetBrains Mono', monospace" } }} /></Box>
-                          <Box><FL>Email Address</FL><FieldInput fullWidth size="small" value={displayEmail} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Box>
+                          <Box><FL>Full Name</FL><Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1.75, py: 1.15, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.875rem", minHeight: 40, boxSizing: "border-box", cursor: "default", userSelect: "none" }}><Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayName}</Box><LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} /></Box></Box>
+                          <Box><FL>Employee No.</FL><Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1.75, py: 1.15, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.875rem", minHeight: 40, boxSizing: "border-box", cursor: "default", userSelect: "none", fontFamily: "'JetBrains Mono', monospace" }}><Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayEmpNo}</Box><LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} /></Box></Box>
+                          <Box><FL>Email Address</FL><Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1.75, py: 1.15, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.875rem", minHeight: 40, boxSizing: "border-box", cursor: "default", userSelect: "none" }}><Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayEmail}</Box><LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} /></Box></Box>
                         </Box>
                         <Box sx={{ mb: 2.5 }}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Box>
                         <Box>
@@ -2156,7 +2231,9 @@ const handleRequestCode = async (e) => {
                           </Box>
                           {contactAttachment && <Chip size="small" label={contactAttachment.name} onDelete={() => setContactAttachment(null)} sx={{ mt: 1, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
                         </Box>
-                        <Box sx={{ mt: 3, display: "flex", gap: 1 }}>
+                      </Box>
+                      <Box sx={{ px: 3.5, py: 1.75, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                        <Box sx={{ display: "flex", gap: 1 }}>
                           <Btn outline onClick={() => { setContactView("thread"); if (!selectedSub && contactSubmissions[0]) setSelectedSub(contactSubmissions[0]); }}>Cancel</Btn>
                           <Btn onClick={handleContactSubmit} disabled={loading || (!contactForm.message.trim() && !contactAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Message"}</Btn>
                         </Box>
@@ -2166,7 +2243,7 @@ const handleRequestCode = async (e) => {
 
                   {contactView === "thread" && selectedSub && (
                     <>
-                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
+                      <Box sx={{ px: 3.5, pt: 1.75, pb: 1.5, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
                         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2 }}>
                           <Box sx={{ minWidth: 0 }}>
                             <Typography sx={{ fontSize: "0.69rem", color: MUTED, letterSpacing: "0.05em", fontFamily: "'JetBrains Mono', monospace" }}>TICKET #{String(selectedSub.id).padStart(4, "0")}</Typography>
@@ -2177,16 +2254,16 @@ const handleRequestCode = async (e) => {
                           </Box>
                           <StatusBadge status={selectedSub.status || "new"} />
                         </Box>
-                        <Box sx={{ display: "flex", mt: 2.25 }}>
+                        <Box sx={{ display: "flex", mt: 1.5 }}>
                           {TRACK.map((lbl, i) => {
                             const cur = trackIdx(selectedSub.status), on = i <= cur, done = i < cur;
                             return (
                               <Box key={lbl} sx={{
-                                flex: 1, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "6px", position: "relative",
-                                fontSize: "0.69rem", fontWeight: 600, color: on ? T.accent : MUTED,
-                                "&::before": i < TRACK.length - 1 ? { content: '""', position: "absolute", left: 20, right: 0, top: 9, height: 2, bgcolor: done ? T.accent : "#e2d3d3" } : {},
+                                flex: 1, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "4px", position: "relative",
+                                fontSize: "0.66rem", fontWeight: on ? 700 : 600, color: on ? T.accent : MUTED,
+                                "&::before": i < TRACK.length - 1 ? { content: '""', position: "absolute", left: 18, right: 0, top: 8, height: 2, bgcolor: done ? T.accent : "#e2d3d3" } : {},
                               }}>
-                                <Box sx={{ width: 20, height: 20, borderRadius: "50%", bgcolor: on ? T.accent : "#e2d3d3", color: "#fff", display: "grid", placeItems: "center", position: "relative", zIndex: 1 }}>
+                                <Box sx={{ width: 18, height: 18, borderRadius: "50%", bgcolor: on ? T.accent : "#e2d3d3", color: "#fff", display: "grid", placeItems: "center", position: "relative", zIndex: 1 }}>
                                   <Check sx={{ fontSize: 12 }} />
                                 </Box>
                                 {lbl}
@@ -2194,6 +2271,7 @@ const handleRequestCode = async (e) => {
                             );
                           })}
                         </Box>
+                        <Typography sx={{ mt: 1.1, fontSize: "0.72rem", color: MUTED }}>{TRACK_NOTE[selectedSub.status || "new"] || ""}</Typography>
                       </Box>
 
                       <Box ref={threadScrollRef} sx={{ flex: 1, overflowY: "auto", px: 3.5, py: 2.75, minHeight: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
@@ -2247,6 +2325,7 @@ const handleRequestCode = async (e) => {
                               </IconButton>
                               {replyAttachment && <Chip size="small" label={replyAttachment.name} onDelete={() => setReplyAttachment(null)} sx={{ maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
                               <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
+                                {isAdmin && ["new", "read", "replied"].includes(selectedSub.status || "new") && <Btn outline sm onClick={() => handleUpdateSubStatus(selectedSub.id, "on_process", null)} disabled={loading}>Start Processing</Btn>}
                                 {isAdmin && <Btn outline sm onClick={() => handleUpdateSubStatus(selectedSub.id, "resolved", adminReply || null)} disabled={loading}>Mark Resolved</Btn>}
                                 <Btn sm onClick={handleSendThreadMessage} disabled={loading || (!adminReply.trim() && !replyAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Reply"}</Btn>
                               </Box>
@@ -2284,12 +2363,12 @@ const handleRequestCode = async (e) => {
         overflowY: "auto", zIndex: 1200,
       }}>
         <Box sx={{ flex: 1, pt: 9 }}>
-          <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 0.75 }}>Account</Typography>
+          {!isAdminScope && <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 0.75 }}>Account</Typography>}
 
           {(() => {
             const P = sys?.primaryColor || T.accent;
             const NavItem = ({ section, icon: Icon, label }) => {
-              const active = activeSection === section;
+              const active = activeSection === section || (section === "contact" && activeSection === "messages");
               return (
                 <Box onClick={() => setActiveSection(section)} sx={{
                   display: "flex", alignItems: "center", gap: 1.5,
@@ -2301,24 +2380,34 @@ const handleRequestCode = async (e) => {
                 }}>
                   <Icon sx={{ fontSize: 15, color: active ? P : MUTED, flexShrink: 0 }} />
                   <Typography sx={{ fontSize: "0.84rem", fontWeight: active ? 600 : 400, color: active ? TXT : MUTED, flex: 1 }}>{label}</Typography>
+                  {isAdminScope && section === "contact" && supportCounts.total > 0 && (
+                    <Box component="span" sx={{ minWidth: 18, height: 18, px: 0.6, borderRadius: 9, bgcolor: "#d32f2f", color: "#fff", fontSize: "0.64rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{supportCounts.total > 99 ? "99+" : supportCounts.total}</Box>
+                  )}
                 </Box>
               );
             };
             return (
               <>
-                <NavItem section="password" icon={VpnKey}        label="Change Password" />
-                <NavItem section="email"    icon={EmailIcon}     label="Email Settings"  />
-                <NavItem section="security" icon={Shield}        label="Two-Factor Auth"  />
-                <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Security</Typography>
-                <NavItem section="sessions" icon={Devices}       label="Active Sessions" />
-                <NavItem section="activity" icon={History}       label="Login Activity"  />
-                <NavItem section="alerts"   icon={Notifications} label="Alerts & Privacy" />
-                <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Information</Typography>
-                <NavItem section="about"   icon={Business}       label="About Us"        />
-                <NavItem section="faqs"    icon={QuestionAnswer} label="FAQs"             />
-                <NavItem section="policy"  icon={Policy}         label="Policies"         />
-                <NavItem section="contact" icon={ContactSupport} label="Contact Support"  />
-                {canChat && <NavItem section="messages" icon={ForumOutlined} label="Messages" />}
+                {!isAdminScope && (
+                  <>
+                    <NavItem section="password" icon={VpnKey}        label="Change Password" />
+                    <NavItem section="email"    icon={EmailIcon}     label="Email Settings"  />
+                    <NavItem section="security" icon={Shield}        label="Two-Factor Auth"  />
+                    <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Security</Typography>
+                    <NavItem section="sessions" icon={Devices}       label="Active Sessions" />
+                    <NavItem section="activity" icon={History}       label="Login Activity"  />
+                    <NavItem section="alerts"   icon={Notifications} label="Alerts & Privacy" />
+                  </>
+                )}
+                {(isAdminScope || !isAdminRole) && (
+                  <>
+                    <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: isAdminScope ? 0.75 : 1.5 }}>{isAdminScope ? "Content & Support" : "Information"}</Typography>
+                    <NavItem section="about"   icon={Business}       label="About Us"        />
+                    <NavItem section="faqs"    icon={QuestionAnswer} label="FAQs"             />
+                    <NavItem section="policy"  icon={Policy}         label="Policies"         />
+                    <NavItem section="contact" icon={ContactSupport} label={isAdminScope && canChat ? "Support & Messages" : "Contact Support"} />
+                  </>
+                )}
               </>
             );
           })()}
@@ -2494,6 +2583,11 @@ const handleRequestCode = async (e) => {
           <Typography sx={{ fontSize: "0.78rem", fontWeight: 500, color: "rgba(255,255,255,0.4)", letterSpacing: "0.12em", textTransform: "uppercase", animation: "logout-fade 1.5s ease-in-out infinite" }}>Signing out…</Typography>
         </Box>
       )}
+
+      {/* Errors: bottom-right toast like the other modules */}
+      <Snackbar open={!!errMsg} autoHideDuration={6000} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} onClose={(e, reason) => { if (reason !== "clickaway") setErrMsg(""); }}>
+        <Alert severity="error" variant="filled" onClose={() => setErrMsg("")} sx={{ width: "100%" }}>{errMsg}</Alert>
+      </Snackbar>
 
       {/* Toast: same Snackbar as the other modules, gone after 4 seconds */}
       <Snackbar open={toast.open} autoHideDuration={4000} onClose={(e, reason) => { if (reason !== "clickaway") setToast((p) => ({ ...p, open: false })); }}>

@@ -943,6 +943,14 @@ function App() {
               }
             />
             <Route
+              path="/admin-content"
+              element={
+                <ProtectedRoute allowedRoles={["administrator", "superadmin", "technical"]}>
+                  <Settings scope="admin" />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="/settings"
               element={
                 <ProtectedRoute

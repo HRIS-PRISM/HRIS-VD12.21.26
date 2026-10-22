@@ -76,6 +76,7 @@ import {
   Assessment,
   Settings,
   AdminPanelSettings,
+  Forum as ForumIcon,
   ContactPage,
   PointOfSale,
   LibraryBooks,
@@ -108,6 +109,7 @@ import {
 } from "../utils/routeToComponentMapping";
 import { normalizeRole } from "../utils/pageAccessUtils";
 import { useSocket } from "../contexts/SocketContext";
+import useSupportCounts from "../hooks/useSupportCounts";
 
 const useSystemSettings = () => {
   const [settings, setSettings] = useState({
@@ -247,6 +249,7 @@ const Sidebar = ({
 
   const bypassPageAccessRoles = ["superadmin", "technical"];
   const normalizedUserRole = normalizeRole(userRole);
+  const supportCounts = useSupportCounts(["administrator", "superadmin", "technical"].includes(normalizedUserRole));
   const accessMapReady = Object.keys(accessMap).length > 0;
 
   // Job Order / Contract of Service employees: Regular DTR only, and no leave
@@ -383,6 +386,7 @@ const Sidebar = ({
     "department-assignment",
     "payroll-formulas",
     "admin-security",
+    "admin-content",
     "pds-templates",
     "system-settings",
   ];
@@ -683,6 +687,8 @@ const Sidebar = ({
       setSelectedItem("settings");
     } else if (currentPath === "/payroll-formulas") {
       setSelectedItem("payroll-formulas");
+    } else if (currentPath === "/admin-content") {
+      setSelectedItem("admin-content");
     } else if (currentPath === "/admin-security") {
       setSelectedItem("admin-security");
     } else if (currentPath === "/system-settings") {
@@ -2188,10 +2194,13 @@ const Sidebar = ({
                     cursor: "pointer",
                   }}
                 >
-                  <ListItemIcon>
+                  <ListItemIcon sx={{ position: "relative" }}>
                     <AdminPanelSettings
                       sx={{ color: settings.textSecondaryColor }}
                     />
+                    {supportCounts.total > 0 && !openSystemAdmin && (
+                      <Box component="span" sx={{ position: "absolute", top: 0, left: 20, width: 9, height: 9, borderRadius: "50%", bgcolor: "#ff5252", boxShadow: "0 0 0 2px rgba(0,0,0,0.25)", pointerEvents: "none" }} />
+                    )}
                   </ListItemIcon>
 
                   <ListItemText
@@ -2749,6 +2758,64 @@ const Sidebar = ({
                             primary="System Configuration"
                             sx={{ marginLeft: "-10px" }}
                           />
+                        </ListItem>
+                      )}
+
+                    {shouldShowMenuItem("/admin-content") && (
+                        <ListItem
+                          button
+                          component={Link}
+                          to="/admin-content"
+                          onClick={() => handleItemClick("admin-content")}
+                          sx={{
+                            bgcolor:
+                              selectedItem === "admin-content"
+                                ? settings.accentColor || "#FEF9E1"
+                                : "inherit",
+                            color:
+                              selectedItem === "admin-content"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color:
+                                selectedItem === "admin-content"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color:
+                                selectedItem === "admin-content"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "&:hover": {
+                              bgcolor: settings.hoverColor || "#6D2323",
+                              color: settings.textSecondaryColor,
+                              "& .MuiListItemIcon-root": {
+                                color: settings.textSecondaryColor,
+                              },
+                              "& .MuiListItemText-primary": {
+                                color: settings.textSecondaryColor,
+                              },
+                            },
+                            borderTopRightRadius:
+                              selectedItem === "admin-content" ? "15px" : 0,
+                            borderBottomRightRadius:
+                              selectedItem === "admin-content" ? "15px" : 0,
+                          }}
+                        >
+                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                            <ForumIcon />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary="Content & Support"
+                            sx={{ marginLeft: "-10px" }}
+                          />
+                          {supportCounts.total > 0 && (
+                            <Box component="span" sx={{ ml: 1, minWidth: 20, height: 20, px: 0.75, borderRadius: 10, bgcolor: "#d32f2f", color: "#fff", fontSize: "0.68rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px rgba(255,255,255,0.85)" }}>
+                              {supportCounts.total > 99 ? "99+" : supportCounts.total}
+                            </Box>
+                          )}
                         </ListItem>
                       )}
 

@@ -451,14 +451,17 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
 
 // POST create contact message (public - anyone can submit)
 router.post('/api/contact-us', authenticateToken, upload.single('attachment'), (req, res) => {
-  const { name, email, subject, message } = req.body;
+  const { subject, message } = req.body;
   const attachment = req.file ? `/uploads/${req.file.filename}` : null;
   const employeeNumber = req.user?.employeeNumber || null;
-  const senderRole = req.user?.role || 'staff';
+  const senderRole = req.user?.role || 'staff'; // eslint-disable-line no-unused-vars
 
-  if (!name || !email || (!message && !attachment)) {
-    return res.status(400).json({ error: 'Name, email, and message or attachment are required' });
+  if (!message && !attachment) {
+    return res.status(400).json({ error: 'A message or attachment is required' });
   }
+
+  // The sign-in token may carry no email (none linked to the account): fall back to the account record
+  const submit = (name, email) => {
 
   const query = `
     INSERT INTO contact_us (name, email, subject, message, employee_number)
@@ -555,6 +558,18 @@ router.post('/api/contact-us', authenticateToken, upload.single('attachment'), (
       );
     }
   );
+  };
+
+  const bodyName = String(req.body.name || '').trim();
+  const bodyEmail = String(req.body.email || '').trim();
+  if (bodyName && bodyEmail) return submit(bodyName, bodyEmail);
+  db.query('SELECT username, email FROM users WHERE employeeNumber = ? LIMIT 1', [employeeNumber], (lookupErr, rows) => {
+    const u = (!lookupErr && rows && rows[0]) || {};
+    return submit(
+      bodyName || u.username || String(employeeNumber || '') || 'Employee',
+      bodyEmail || u.email || '',
+    );
+  });
 });
 
 // GET all contact messages (admin only)
