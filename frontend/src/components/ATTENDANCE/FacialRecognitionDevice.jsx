@@ -318,7 +318,7 @@ export default function FacialRecognitionDevice() {
             variant="outlined"
             startIcon={<Download sx={{ fontSize: '15px !important' }} />}
             onClick={() => boardRef.current?.exportReport()}
-            disabled={loading || events.length === 0}
+            disabled={loading || (events.length === 0 && rosterUsers.length === 0)}
             sx={headerBtnSx}
           >
             Export CSV

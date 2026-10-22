@@ -26,6 +26,7 @@ import {
   Schedule,
   PersonOff,
   EventBusy,
+  Download,
   Sensors,
   Groups,
   Login,
@@ -289,6 +290,9 @@ const Panel = ({ title, icon, hint, children, sx = {} }) => (
   </Box>
 );
 
+
+// Module-level so the picker's option list keeps a stable identity across the board's live refreshes
+const UNASSIGNED_OPTION = [{ value: '__none__', label: 'Unassigned' }];
 
 const FIELD_H = 38;
 const menuPaperSx = {
@@ -940,6 +944,18 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
     [roster, officialTimes, weekday],
   );
 
+  // Per-department tally for the department picker ('' = all, '__none__' = unassigned)
+  const tallyByDept = (list) => {
+    const c = { '': list.length };
+    list.forEach((u) => {
+      const k = u.department || '__none__';
+      c[k] = (c[k] || 0) + 1;
+    });
+    return c;
+  };
+  const noOfficialByDept = useMemo(() => tallyByDept(noOfficial), [noOfficial]);
+  const notInByDept = useMemo(() => tallyByDept(notIn), [notIn]);
+
   const counts = useMemo(() => {
     const c = { onTime: 0, late: 0, onBreak: 0, special: 0, timedOut: 0 };
     people.forEach((p) => {
@@ -1024,10 +1040,16 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
       .sort((a, b) => b.pct - a.pct || b.active - a.active);
   }, [roster, people]);
 
-  const deptOptions = useMemo(
-    () => [...new Set([...roster.map((u) => u.department), ...people.map((p) => p.department)].filter(Boolean))].sort(),
-    [roster, people],
-  );
+  // Keep the same array while the department codes are unchanged. The board refreshes live, and a new
+  // option list makes the open dropdown jump back to the selected item while scrolling.
+  const deptOptionsRef = useRef([]);
+  const deptOptions = useMemo(() => {
+    const next = [...new Set([...roster.map((u) => u.department), ...people.map((p) => p.department)].filter(Boolean))].sort();
+    const prev = deptOptionsRef.current;
+    if (prev.length === next.length && prev.every((c, i) => c === next[i])) return prev;
+    deptOptionsRef.current = next;
+    return next;
+  }, [roster, people]);
 
   const statusLabel = (key) => STATUS_META.find((s) => s.key === key)?.label || key;
   // Arrivals / Status / Department charts open a centered pop-up (chart on the left, names on the right)
@@ -1094,10 +1116,12 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
   if (panelData) lastPanelRef.current = panelData;
   const shownPanel = panelData || lastPanelRef.current;
 
+  const departmentListKey = departmentList.map((d) => `${d.code}|${d.description}`).join(';');
   const deptPickerOptions = useMemo(() => {
     const desc = new Map(departmentList.map((d) => [d.code, d.description]));
     return deptOptions.map((code) => ({ code, description: desc.get(code) || '' }));
-  }, [deptOptions, departmentList]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deptOptions, departmentListKey]);
 
   const matchesDept = (code) => !dept || (dept === '__none__' ? !code : code === dept);
   const matchesSearch = (r) => {
@@ -1175,18 +1199,17 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
       .filter(Boolean)
       .join(' | ') || 'None';
 
-  const handleExport = () => {
+  const TAB_SHEETS = { recent: 'Recent Activity', summary: 'Daily Summary', notin: 'Not Yet In', noofficial: 'No Official Time' };
+
+  // onlyView: export just that tab ('recent' | 'summary' | 'notin' | 'noofficial'); omitted → every tab
+  const handleExport = (onlyView) => {
+    const only = typeof onlyView === 'string' && TAB_SHEETS[onlyView] ? onlyView : null;
     const stamp = month || dateLabel || new Date().toISOString().slice(0, 10);
-    const filename = `Facial-Live-Detections_${stamp}.xlsx`;
+    const filename = only
+      ? `Facial-Live-${TAB_SHEETS[only].replace(/\s+/g, '-')}_${stamp}.xlsx`
+      : `Facial-Live-Detections_${stamp}.xlsx`;
     const common = { subtitle: `Facial Recognition Device · ${month || dateLabel || 'Today'}`, filtersLabel };
-    downloadStyledExcel({
-      filename,
-      sheetName: 'Recent Activity',
-      title: 'Facial Recognition Device Detections',
-      generatedAt: excelTimestamp(),
-      exportedBy: excelExporterName(getUserInfo()),
-      ...common,
-      sheets: [
+    const allSheets = [
         {
           sheetName: 'Recent Activity',
           title: 'Facial Recognition Device Detections',
@@ -1243,17 +1266,27 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
           ],
           rows: filteredNoOfficial,
         },
-      ],
+    ];
+    const sheets = only ? allSheets.filter((s) => s.sheetName === TAB_SHEETS[only]) : allSheets;
+    downloadStyledExcel({
+      filename,
+      sheetName: sheets[0].sheetName,
+      title: sheets[0].title,
+      generatedAt: excelTimestamp(),
+      exportedBy: excelExporterName(getUserInfo()),
+      ...common,
+      sheets,
     });
     logDownloadAudit({
       module: 'Attendance',
-      item: 'Facial Recognition Device Detections',
+      item: only ? `Facial Recognition Device - ${TAB_SHEETS[only]}` : 'Facial Recognition Device Detections',
       format: 'Excel',
       fileName: filename,
     });
   };
 
-  useImperativeHandle(ref, () => ({ exportReport: handleExport, canExport: events.length > 0 }));
+  // The page-header button calls exportReport() with no argument → every tab
+  useImperativeHandle(ref, () => ({ exportReport: () => handleExport(), canExport: events.length > 0 || roster.length > 0 }));
 
   const headers = ['Time', 'Employee No.', 'Full Name', 'Department', 'Punch', 'Device', 'Date'];
   // Every tab renders the same columns; Daily Summary shows each employee's latest detection
@@ -1558,6 +1591,16 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
           <Button
             size="small"
             variant="outlined"
+            startIcon={<Download sx={{ fontSize: '15px !important' }} />}
+            onClick={() => handleExport(view)}
+            disabled={activeList.length === 0}
+            sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.75rem', borderRadius: '8px', whiteSpace: 'nowrap', color: T.accent, borderColor: T.accentBorder, bgcolor: '#fff', '&:hover': { borderColor: T.accent, bgcolor: T.accentFaint } }}
+          >
+            Export this tab
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
             startIcon={<FilterAltOff sx={{ fontSize: '15px !important' }} />}
             onClick={resetFilters}
             sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.75rem', borderRadius: '8px', whiteSpace: 'nowrap', color: T.accent, borderColor: T.accentBorder, bgcolor: '#fff', '&:hover': { borderColor: T.accent, bgcolor: T.accentFaint } }}
@@ -1596,7 +1639,9 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                 onChange={(v) => { setDept(v); setPage(1); }}
                 departments={deptPickerOptions}
                 allLabel="All departments"
-                extraOptions={[{ value: '__none__', label: 'Unassigned' }]}
+                extraOptions={UNASSIGNED_OPTION}
+                counts={view === 'noofficial' ? noOfficialByDept : view === 'notin' ? notInByDept : undefined}
+                countLabel={view === 'notin' ? 'not yet in' : 'no official time'}
                 placeholder="Search department…"
                 fontSize="0.8rem"
                 startIcon={<Business sx={{ fontSize: 16, color: dept ? T.accent : T.muted, mr: 0.75 }} />}
