@@ -11,6 +11,7 @@ import Alert from '@mui/material/Alert';
 import axios from 'axios';
 import { getAuthHeaders } from '../../utils/auth';
 import { sortEmployeesByLastName } from '../../utils/sortEmployeesByLastName';
+import { formatEmployeeName as formatPersonName } from '../../utils/nameFormat';
 import { useSocket } from '../../contexts/SocketContext';
 import {
   Button,
@@ -860,17 +861,7 @@ const EmployeeAutocomplete = ({
     if (!emp) return '';
     if (emp.name) return emp.name;
 
-    const lastName = String(emp.lastName || '').trim();
-    const firstName = String(emp.firstName || '').trim();
-    const middleName = String(emp.middleName || '').trim();
-    const nameExtension = String(emp.nameExtension || '').trim();
-    const middleInitial = middleName ? `${middleName.charAt(0).toUpperCase()}.` : '';
-
-    return [lastName, firstName, middleInitial, nameExtension]
-      .filter(Boolean)
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    return formatPersonName(emp);
   };
 
   const normalizeEmployee = (emp) => ({
@@ -2498,7 +2489,7 @@ const PersonTable = () => {
                               }}
                               noWrap
                             >
-                              {person.firstName} {person.lastName}
+                              {formatPersonName(person)}
                             </Typography>
                           </Box>
                         </Grid>
@@ -2566,7 +2557,7 @@ const PersonTable = () => {
                             }}
                             noWrap
                           >
-                            {person.firstName} {person.lastName}
+                            {formatPersonName(person)}
                           </Typography>
                         </Box>
                       ))}
@@ -2683,7 +2674,7 @@ const PersonTable = () => {
                             fontFamily: T.poppins,
                           }}
                         >
-                          {`${editPerson.firstName || ''} ${editPerson.lastName || ''}`.trim() ||
+                          {formatPersonName(editPerson) ||
                             'Unnamed Employee'}
                         </Typography>
                         <Typography

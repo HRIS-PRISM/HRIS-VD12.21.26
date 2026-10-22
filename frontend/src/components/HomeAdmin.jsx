@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { formatEmployeeName } from "../utils/nameFormat";
 import { RichTextView } from "./shared/RichTextEditor";
 import { richTextToPlain } from "../utils/richText";
 import { EVENT_TYPE_COLORS, withAlpha } from "../constants/eventTypeColors";
@@ -766,7 +767,7 @@ const useAuth = () => {
         if (match) {
           if (match.profile_picture) setProfilePicture(match.profile_picture);
           const fullNameFromPerson =
-            `${match.firstName || ""} ${match.middleName || ""} ${match.lastName || ""} ${match.nameExtension || ""}`.trim();
+            formatEmployeeName(match, { initialOnly: false });
           if (fullNameFromPerson) setFullName(fullNameFromPerson);
         }
       } catch (err) {

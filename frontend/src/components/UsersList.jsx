@@ -132,6 +132,7 @@ import FacialUserComparePanel, {
   prefetchFacialUsers,
 } from "./FacialUserCompareDialog";
 import DepartmentAutocomplete from './shared/DepartmentAutocomplete';
+import { formatEmployeeName } from "../utils/nameFormat";
 
 /** Display name as "Surname, First M." (middle name → initial). */
 function formatSurnameFirstName({
@@ -141,19 +142,8 @@ function formatSurnameFirstName({
   nameExtension,
   fullName,
 } = {}) {
-  const last = String(lastName || "").trim();
-  const first = String(firstName || "").trim();
-  const middleRaw = String(middleName || "").trim();
-  const ext = String(nameExtension || "").trim();
-  if (last || first) {
-    const middle = middleRaw
-      ? `${middleRaw.replace(/\./g, "").charAt(0).toUpperCase()}.`
-      : "";
-    const given = [first, middle].filter(Boolean).join(" ");
-    let name = last && given ? `${last}, ${given}` : last || given;
-    if (ext && name) name = `${name} ${ext}`;
-    else if (ext) name = ext;
-    return name;
+  if (String(lastName || "").trim() || String(firstName || "").trim()) {
+    return formatEmployeeName({ firstName, middleName, lastName, nameExtension });
   }
   const raw = String(fullName || "").trim();
   if (!raw) return "";
