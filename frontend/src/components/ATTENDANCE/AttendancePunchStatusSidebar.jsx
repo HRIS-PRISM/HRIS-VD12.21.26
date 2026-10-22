@@ -253,6 +253,7 @@ const AttendancePunchStatusSidebar = ({
   reviewFocusToken = 0,
   reviewFocusDate = '',
   reviewFocusRowKey = '',
+  readOnly = false,
 }) => {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -846,7 +847,7 @@ const AttendancePunchStatusSidebar = ({
                     <AttendanceStatusChip
                       value={state}
                       saving={savingStatusKey === record._rowKey}
-                      editable={canEdit}
+                      editable={canEdit && !readOnly}
                       onOpenMenu={(e) => handleStatusMenuOpen(e, record)}
                     />
                   </Box>
@@ -934,7 +935,9 @@ const AttendancePunchStatusSidebar = ({
         }}
       >
         <Typography sx={{ fontSize: '0.64rem', color: T.faint, lineHeight: 1.4 }}>
-          Punches that need review stay at the top and stay highlighted. Click a status chip to correct them — the daily record rebuilds after you save.
+          {readOnly
+            ? 'Punches that need review stay at the top and stay highlighted. Contact HR if a punch needs to be corrected.'
+            : 'Punches that need review stay at the top and stay highlighted. Click a status chip to correct them — the daily record rebuilds after you save.'}
         </Typography>
       </Box>
 

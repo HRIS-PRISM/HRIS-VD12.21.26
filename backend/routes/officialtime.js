@@ -4559,7 +4559,7 @@ router.get("/officialtime/past-periods", authenticateToken, (req, res) => {
     req.user?.employeeNumber || req.user?.employeeID || req.user?.id;
 
   db.query(
-    `SELECT sa.id, sa.departmentCode, dt.description AS department, sa.start, sa.end, sa.status
+    `SELECT sa.id, sa.departmentCode, dt.description AS department, sa.start, sa.end, sa.status, sa.createdAt, sa.updatedAt
      FROM supervisor_assignment sa
      LEFT JOIN department_table dt ON dt.code = sa.departmentCode
      WHERE sa.supervisorEmployeeNumber = ?
@@ -4582,6 +4582,9 @@ router.get("/officialtime/past-periods", authenticateToken, (req, res) => {
             department: r.department || r.departmentCode,
             startDate: r.start,
             endDate: r.end,
+            // fallback period for assignments saved without start/end dates
+            assignedAt: r.createdAt,
+            endedAt: Number(r.status) === 0 ? null : r.updatedAt,
             active: isCurrentlyActive,
           };
         }),

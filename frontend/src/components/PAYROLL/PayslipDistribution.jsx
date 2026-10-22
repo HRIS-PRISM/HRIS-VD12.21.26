@@ -6,11 +6,17 @@ import {
   styled, alpha, IconButton, Tooltip, Grid, InputAdornment,
   Alert, Snackbar, Modal,
   Checkbox,
+  Portal, Slide,
+  Table, TableHead, TableBody, TableRow, TableCell, TableContainer, TablePagination,
 } from "@mui/material";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import PeopleIcon from "@mui/icons-material/People";
+import EventAvailableIcon from "@mui/icons-material/EventAvailable";
 import WorkIcon from "@mui/icons-material/Work";
 import Search from "@mui/icons-material/Search";
 import Refresh from "@mui/icons-material/Refresh";
 import Send from "@mui/icons-material/Send";
+import Email from "@mui/icons-material/Email";
 import Download from "@mui/icons-material/Download";
 import Person from "@mui/icons-material/Person";
 import CalendarToday from "@mui/icons-material/CalendarToday";
@@ -407,6 +413,8 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [filteredPayroll, setFilteredPayroll] = useState([]);
   const [selectedEmployees, setSelectedEmployees] = useState([]);
+  const [bulkPage, setBulkPage] = useState(0);
+  const [bulkRowsPerPage, setBulkRowsPerPage] = useState(10);
 
   // Payslip modal (bulk)
   const [payslipModal, setPayslipModal] = useState({ open: false, emp: null });
@@ -482,12 +490,13 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
 
   useEffect(() => {
     let result = [...allPayroll];
-    if (selectedMonth) {
-      const monthIndex = months.indexOf(selectedMonth);
+    if (selectedMonth || selectedYear !== "") {
+      const monthIndex = selectedMonth ? months.indexOf(selectedMonth) : -1;
       result = result.filter((emp) => {
         if (!emp.startDate) return false;
         const d = new Date(emp.startDate);
-        return d.getMonth() === monthIndex && d.getFullYear() === selectedYear;
+        if (selectedYear !== "" && d.getFullYear() !== Number(selectedYear)) return false;
+        return monthIndex < 0 || d.getMonth() === monthIndex;
       });
     }
     if (searchQuery.trim()) {
@@ -496,10 +505,20 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
     }
     setFilteredPayroll(result);
     setSelectedEmployees([]);
+    setBulkPage(0);
   }, [selectedMonth, selectedYear, searchQuery, allPayroll]); // eslint-disable-line
 
   const allSelected = filteredPayroll.length > 0 && selectedEmployees.length === filteredPayroll.length;
   const someSelected = selectedEmployees.length > 0 && selectedEmployees.length < filteredPayroll.length;
+  const bulkPageRows = filteredPayroll.slice(bulkPage * bulkRowsPerPage, bulkPage * bulkRowsPerPage + bulkRowsPerPage);
+  const hasBulkFilters = !!(searchQuery.trim() || selectedMonth || selectedYear !== "");
+  const clearBulkFilters = () => { setSearchQuery(""); setSelectedMonth(""); setSelectedYear(""); };
+  const bulkStatCards = [
+    { label: "Total Records", value: filteredPayroll.length, icon: CheckCircleIcon, color: "#4caf50" },
+    { label: "Total Employees", value: new Set(filteredPayroll.map((e) => e.employeeNumber)).size, icon: PeopleIcon, color: T.accent },
+    { label: "Ready to Send", value: filteredPayroll.filter((e) => e.startDate).length, icon: EventAvailableIcon, color: "#2e7d32" },
+    { label: "Selected", value: selectedEmployees.length, icon: Send, color: T.accent },
+  ];
   const handleSelectAll = (e) => setSelectedEmployees(e.target.checked ? filteredPayroll.map((e) => e.employeeNumber) : []);
   const handleSelectOne = (id) => setSelectedEmployees((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
 
@@ -749,153 +768,230 @@ const PayslipDistribution = forwardRef(({ employee }, ref) => {
 
         {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>{error}</Alert>}
 
+        {/* ── Floating action bar: appears when employees are checked ── */}
+        <Portal>
+          <Box sx={{ position: "fixed", bottom: { xs: "58px", md: "56px" }, left: 0, right: 0, display: "flex", justifyContent: "center", zIndex: 1300, pointerEvents: "none" }}>
+            <Slide direction="up" in={viewMode === "bulk" && selectedEmployees.length > 0} mountOnEnter unmountOnExit>
+              <Box sx={{ pointerEvents: "auto", width: "min(720px, calc(100vw - 32px))", display: "flex", justifyContent: "center", alignItems: "center", gap: 1.5, flexWrap: "wrap", px: 2.5, py: 2, borderRadius: "16px 16px 0 0", border: `1px solid ${T.accentBorder}`, borderBottom: "none", bgcolor: T.surface, boxShadow: `0 -4px 24px ${alpha(T.accent, 0.12)}` }}>
+                <Box sx={{ px: 1.5, py: 0.5, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: "20px" }}>
+                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: T.accent }}>Selected: {selectedEmployees.length}</Typography>
+                </Box>
+                <Box sx={{ flex: 1 }} />
+                <AccentButton variant="outlined" onClick={() => setSelectedEmployees([])}
+                  sx={{ borderColor: T.accentBorder, color: T.muted, fontSize: "0.82rem", px: 2, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent } }}>
+                  Cancel
+                </AccentButton>
+                <AccentButton variant="contained" onClick={sendSelectedPayslips} startIcon={<Email sx={{ fontSize: "16px !important" }} />}
+                  sx={{ bgcolor: T.accent, color: "#fff", px: 2.5, fontWeight: 700, boxShadow: `0 4px 14px ${alpha(T.accent, 0.35)}`, "&:hover": { bgcolor: T.accentDark } }}>
+                  Distribute Payslips via Emails
+                </AccentButton>
+              </Box>
+            </Slide>
+          </Box>
+        </Portal>
+
         {/* ══════════════ BULK VIEW ══════════════ */}
         {viewMode === "bulk" && (
           <Fade in timeout={250}>
-            <Grid container spacing={2}>
+            <Box sx={{ pb: selectedEmployees.length > 0 ? 10 : 0 }}>
+              {/* ── Stats Strip ── */}
+              <Box sx={{ mb: 2, display: "grid", gridTemplateColumns: { xs: "repeat(2,1fr)", md: "repeat(4,1fr)" }, gap: 1.5 }}>
+                {bulkStatCards.map((stat) => {
+                  const StatIcon = stat.icon;
+                  return (
+                    <SectionCard key={stat.label}>
+                      <Box sx={{ px: 2.5, py: 2, display: "flex", alignItems: "center", gap: 1.75 }}>
+                        <Box sx={{ width: 38, height: 38, borderRadius: 2, bgcolor: alpha(stat.color, 0.1), display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                          <StatIcon sx={{ fontSize: 18, color: stat.color }} />
+                        </Box>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontWeight: 900, fontSize: "1.35rem", color: T.text, lineHeight: 1 }}>{stat.value}</Typography>
+                          <Typography sx={{ fontSize: "0.7rem", color: T.muted, mt: 0.3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{stat.label}</Typography>
+                        </Box>
+                      </Box>
+                    </SectionCard>
+                  );
+                })}
+              </Box>
 
-              {/* LEFT: Filter sidebar */}
-              <Grid item xs={12} lg={3}>
-                <SectionCard sx={{ height: "calc(100vh - 280px)", display: "flex", flexDirection: "column" }}>
-                  <Box sx={{ px: 3.5, py: 1.25, borderBottom: `1px solid ${T.divider}`, display: "flex", alignItems: "center", gap: 1.5, bgcolor: T.accentFaint }}>
-                    <FilterListIcon sx={{ fontSize: 15, color: T.accent }} />
-                    <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>Filters</Typography>
-                  </Box>
-
-                  <Box sx={{ px: 3.5, py: 3, flexGrow: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                    <FormSectionLabel icon={Search}>Search</FormSectionLabel>
-                    <Box sx={{ mb: 2.5 }}>
-                      <FieldInput fullWidth size="small" placeholder="Name or ID…" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
-                        InputProps={{ startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 14, color: T.faint }} /></InputAdornment> }} />
-                    </Box>
-
-                    <FormSectionLabel icon={CalendarToday}>Year</FormSectionLabel>
-                    <Box sx={{ mb: 1.25 }}>
-                      <FieldInput fullWidth size="small" select value={selectedYear} onChange={(e) => setSelectedYear(e.target.value)}
-                        sx={{ "& .MuiOutlinedInput-root": { fontSize: "0.82rem" } }}>
-                        {years.map((y) => <MenuItem key={y} value={y} sx={{ fontSize: "0.82rem" }}>{y}</MenuItem>)}
-                      </FieldInput>
-                    </Box>
-
-                    <AttendanceFilterMonthHeader
-                      showClear={!!selectedMonth}
-                      onClear={() => setSelectedMonth("")}
-                    />
-                    <AttendanceFilterMonthGrid
-                      months={MONTHS_SHORT}
-                      selectedMonth={selectedMonth ? months.indexOf(selectedMonth) : null}
-                      onMonthClick={(idx) => {
-                        const m = months[idx];
-                        setSelectedMonth(m === selectedMonth ? "" : m);
-                      }}
-                    />
-
-                    <Box sx={{ mt: 1.5 }}>
-                      <AttendanceFilterSummaryBox
-                        title="Total Records"
-                        primary={`${selectedMonth ? filteredPayroll.length : 0} ${(selectedMonth ? filteredPayroll.length : 0) === 1 ? "record" : "records"} found`}
-                        secondary="Counts loaded payroll entries for the selected filters."
-                      />
-                    </Box>
-                  </Box>
-                </SectionCard>
-              </Grid>
-
-              {/* RIGHT: Records table */}
-              <Grid item xs={12} lg={9}>
-                <SectionCard sx={{ height: "calc(100vh - 280px)", display: "flex", flexDirection: "column" }}>
-                  <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint }}>
-                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                        <Send sx={{ fontSize: 15, color: T.accent }} />
-                        <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: T.text }}>
-                          {selectedMonth ? `${selectedMonth} ${selectedYear}` : "Payroll Records"}
+              {/* ── Search & Filter ── */}
+              <SectionCard sx={{ mb: 2 }}>
+                <Box sx={{ px: 3.5, py: 1.5, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+                    <FilterListIcon sx={{ fontSize: 14, color: T.accent }} />
+                    <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>Search & Filter</Typography>
+                    {hasBulkFilters && (
+                      <Box sx={{ px: 1, py: 0.2, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${T.accentBorder}`, borderRadius: "20px" }}>
+                        <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: T.accent }}>
+                          {[searchQuery.trim(), selectedMonth, selectedYear !== "" ? "year" : ""].filter(Boolean).length} active
                         </Typography>
+                      </Box>
+                    )}
+                  </Box>
+                  {hasBulkFilters && (
+                    <AccentButton size="small" onClick={clearBulkFilters} startIcon={<Close sx={{ fontSize: 13 }} />}
+                      sx={{ fontSize: "0.72rem", color: "#d32f2f", border: "1px solid rgba(211,47,47,0.3)", px: 1.25, py: 0.3, height: 26, "&:hover": { bgcolor: alpha("#d32f2f", 0.06), transform: "none" } }}>
+                      Clear all
+                    </AccentButton>
+                  )}
+                </Box>
+
+                <Box sx={{ px: 3.5, py: 2.5 }}>
+                  <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <FieldInput size="small" placeholder="Search by employee name or number…" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+                      sx={{ minWidth: 220, flex: 1 }}
+                      InputProps={{ startAdornment: <InputAdornment position="start"><Search sx={{ color: T.faint, fontSize: 18 }} /></InputAdornment> }} />
+                    <FieldInput size="small" select label="Year" value={selectedYear} onChange={(e) => setSelectedYear(e.target.value)}
+                      sx={{ minWidth: 120, flex: "0 0 auto", "& .MuiOutlinedInput-root": { fontSize: "0.82rem" } }}>
+                      <MenuItem value="" sx={{ fontSize: "0.82rem" }}><em>All Years</em></MenuItem>
+                      {years.map((y) => <MenuItem key={y} value={y} sx={{ fontSize: "0.82rem" }}>{y}</MenuItem>)}
+                    </FieldInput>
+                  </Box>
+
+                  {/* Quick month filter */}
+                  <Box sx={{ mt: 2, pt: 2, borderTop: `1px dashed ${alpha(T.accent, 0.15)}` }}>
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1.5, flexWrap: "wrap", gap: 1 }}>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <CalendarToday sx={{ fontSize: 13, color: T.accent }} />
+                        <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: T.accent, letterSpacing: "0.05em", textTransform: "uppercase" }}>Quick Month Filter</Typography>
                         {selectedMonth && (
-                          <Box sx={{ px: 1, py: 0.2, borderRadius: "5px", bgcolor: alpha(T.accent, 0.1), border: `1px solid ${T.accentBorder}` }}>
-                            <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: T.accent }}>{filteredPayroll.length} employee{filteredPayroll.length !== 1 ? "s" : ""}</Typography>
+                          <Box sx={{ px: 1, py: 0.2, borderRadius: "12px", bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
+                            <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: T.accent }}>{selectedMonth}{selectedYear !== "" ? ` ${selectedYear}` : ""}</Typography>
                           </Box>
                         )}
                       </Box>
-                      {selectedEmployees.length > 0 && (
-                        <AccentButton variant="contained" size="small"
-                          startIcon={<Send sx={{ fontSize: "13px !important" }} />}
-                          onClick={sendSelectedPayslips}
-                          sx={{ fontSize: "0.78rem", bgcolor: T.accent, color: "#fff", "&:hover": { bgcolor: T.accentDark }, boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}` }}>
-                          Send {selectedEmployees.length} Payslip{selectedEmployees.length !== 1 ? "s" : ""}
+                      {selectedMonth && (
+                        <AccentButton size="small" onClick={() => setSelectedMonth("")} startIcon={<Close sx={{ fontSize: 12 }} />}
+                          sx={{ fontSize: "0.7rem", color: "#d32f2f", border: "1px solid rgba(211,47,47,0.3)", px: 1, py: 0.25, height: 26, "&:hover": { bgcolor: alpha("#d32f2f", 0.06), transform: "none" } }}>
+                          Clear month
                         </AccentButton>
                       )}
                     </Box>
-                  </Box>
-
-                  <Box sx={{ flexGrow: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                    {!selectedMonth ? (
-                      <Box sx={{ py: 10, textAlign: "center" }}>
-                        <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
-                          <CalendarToday sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                        </Box>
-                        <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, color: T.muted, mb: 0.5 }}>Select a Month</Typography>
-                        <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>Choose a month from the left panel to load employee records.</Typography>
-                      </Box>
-                    ) : filteredPayroll.length === 0 ? (
-                      <Box sx={{ py: 10, textAlign: "center" }}>
-                        <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
-                          <Search sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
-                        </Box>
-                        <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, color: T.muted, mb: 0.5 }}>No Records Found</Typography>
-                        <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>No employees match your search for {selectedMonth}.</Typography>
-                      </Box>
-                    ) : (
-                      <>
-                        <Box sx={{ px: 2, py: 1, display: "grid", gridTemplateColumns: "36px 1fr 160px 110px 110px", gap: 1, alignItems: "center", bgcolor: alpha(T.accent, 0.04), borderBottom: `1px solid ${T.divider}` }}>
-                          <Checkbox checked={allSelected} indeterminate={someSelected} onChange={handleSelectAll} size="small" sx={{ p: 0.25, color: T.accent }} />
-                          {["Employee Name", "ID Number", "Status", ""].map((col, i) => (
-                            <Typography key={i} sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.07em" }}>{col}</Typography>
-                          ))}
-                        </Box>
-                        {filteredPayroll.map((emp, idx) => (
-                          <Box key={emp.employeeNumber} sx={{
-                            px: 2, py: 1.25,
-                            display: "grid", gridTemplateColumns: "36px 1fr 160px 110px 110px", gap: 1, alignItems: "center",
-                            bgcolor: idx % 2 !== 0 ? T.rowOdd : T.rowEven,
-                            borderBottom: `1px solid ${T.divider}`,
-                            transition: "background 0.1s",
-                            "&:hover": { bgcolor: T.rowHover },
-                            "&:last-child": { borderBottom: "none" },
-                          }}>
-                            <Checkbox checked={selectedEmployees.includes(emp.employeeNumber)} onChange={() => handleSelectOne(emp.employeeNumber)} size="small" sx={{ p: 0.25, color: T.accent }} />
-                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
-                              <Avatar sx={{ width: 28, height: 28, bgcolor: alpha(T.accent, 0.1), color: T.accent, fontSize: "0.7rem", fontWeight: 700, flexShrink: 0 }}>
-                                {(emp.name?.[0] || "?").toUpperCase()}
-                              </Avatar>
-                              <Typography noWrap sx={{ fontSize: "0.82rem", fontWeight: 600, color: T.text }}>{emp.name}</Typography>
-                            </Box>
-                            <Typography sx={{ fontSize: "0.75rem", color: T.muted, fontWeight: 500 }}>#{emp.employeeNumber}</Typography>
-                            <Box>
-                              {emp.startDate ? (
-                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4, px: "7px", py: "3px", borderRadius: "5px", bgcolor: "rgba(46,125,50,0.08)", border: "0.5px solid rgba(46,125,50,0.3)" }}>
-                                  <Box sx={{ width: 5, height: 5, borderRadius: "50%", bgcolor: "#2e7d32" }} />
-                                  <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: "#2e7d32" }}>Ready</Typography>
-                                </Box>
-                              ) : (
-                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4, px: "7px", py: "3px", borderRadius: "5px", bgcolor: "rgba(198,40,40,0.08)", border: "0.5px solid rgba(198,40,40,0.3)" }}>
-                                  <Box sx={{ width: 5, height: 5, borderRadius: "50%", bgcolor: "#c62828" }} />
-                                  <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: "#c62828" }}>No Data</Typography>
-                                </Box>
-                              )}
-                            </Box>
-                            <AccentButton size="small" startIcon={<Visibility sx={{ fontSize: "12px !important" }} />} onClick={() => openPayslipModal(emp)}
-                              sx={{ fontSize: "0.72rem", px: 1.25, py: 0.4, border: `1px solid ${T.accentBorder}`, color: T.accent, bgcolor: T.accentFaint, "&:hover": { bgcolor: T.accentHover } }}>
-                              View
-                            </AccentButton>
+                    <Box sx={{ p: 1.75, borderRadius: 2, border: `2px dashed ${T.accentBorder}`, bgcolor: T.accentFaint, display: "flex", flexWrap: "wrap", gap: 0.75, justifyContent: "center" }}>
+                      {months.map((m) => {
+                        const isSelected = selectedMonth === m;
+                        return (
+                          <Box key={m} onClick={() => setSelectedMonth(isSelected ? "" : m)}
+                            sx={{
+                              px: 1.5, py: 0.85, borderRadius: "6px", cursor: "pointer", userSelect: "none", minWidth: 46, textAlign: "center",
+                              bgcolor: isSelected ? T.accent : "#fff",
+                              border: `1px solid ${isSelected ? T.accent : T.accentBorder}`,
+                              color: isSelected ? "#fff" : T.accent,
+                              fontWeight: 700, letterSpacing: "0.04em", transition: "all 0.15s ease",
+                              boxShadow: isSelected ? `0 2px 8px ${alpha(T.accent, 0.28)}` : "none",
+                              "&:hover": { bgcolor: isSelected ? T.accentDark : T.accentFaint, borderColor: T.accent, boxShadow: `0 2px 8px ${alpha(T.accent, 0.15)}` },
+                            }}>
+                            <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, lineHeight: 1, color: "inherit" }}>{m}</Typography>
                           </Box>
-                        ))}
-                      </>
-                    )}
+                        );
+                      })}
+                    </Box>
                   </Box>
-                </SectionCard>
-              </Grid>
-            </Grid>
+                </Box>
+              </SectionCard>
+
+              {/* ── Records table ── */}
+              <SectionCard sx={{ mb: 2 }}>
+                <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1.5 }}>
+                  <Box>
+                    <Typography sx={{ fontWeight: 700, fontSize: "0.88rem", color: T.text }}>Employee Payslip Distribution</Typography>
+                    <Typography sx={{ fontSize: "0.72rem", color: T.faint, mt: 0.1 }}>
+                      Total {filteredPayroll.length} records · {selectedEmployees.length} selected
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                    <AccentButton variant="outlined" size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />} onClick={fetchPayrollData}
+                      sx={{ fontSize: "0.72rem", px: 1.25, py: 0.35, height: 28, borderColor: T.accentBorder, color: T.accent, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent, transform: "none" } }}>
+                      Refresh
+                    </AccentButton>
+                  </Box>
+                </Box>
+
+                {filteredPayroll.length === 0 ? (
+                  <Box sx={{ mx: 3.5, my: 2, py: 7, px: 2, border: `1px solid ${T.divider}`, borderRadius: 2, bgcolor: "#fff", textAlign: "center" }}>
+                    <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
+                      <Search sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
+                    </Box>
+                    <Typography sx={{ fontWeight: 700, fontSize: "1rem", color: T.muted, mb: 0.5 }}>No Records Found</Typography>
+                    <Typography sx={{ fontSize: "0.86rem", color: T.faint }}>No released payroll records match your current filters. Try adjusting your filters.</Typography>
+                  </Box>
+                ) : (
+                  <>
+                    <Box sx={{ overflowX: "auto", "&::-webkit-scrollbar": { height: 8 }, "&::-webkit-scrollbar-track": { background: T.accentFaint, borderRadius: 4 }, "&::-webkit-scrollbar-thumb": { background: alpha(T.accent, 0.35), borderRadius: 4, "&:hover": { background: alpha(T.accent, 0.55) } } }}>
+                      <TableContainer component={Paper} elevation={0} sx={{ overflow: "visible", width: "max-content", minWidth: "100%", borderRadius: 0 }}>
+                        <Table sx={{ minWidth: "max-content", tableLayout: "auto", borderCollapse: "separate", borderSpacing: 0 }}>
+                          <TableHead>
+                            <TableRow sx={{ bgcolor: T.accent }}>
+                              <TableCell padding="checkbox" sx={{ borderBottom: `2px solid ${alpha("#fff", 0.25)}`, bgcolor: T.accent, py: 1.5, px: 2, height: 56 }}>
+                                <Checkbox size="small" checked={allSelected} indeterminate={someSelected} onChange={handleSelectAll}
+                                  sx={{ color: "#fff", "&.Mui-checked": { color: "#fff" }, "&.MuiCheckbox-indeterminate": { color: "#fff" }, p: 0 }} />
+                              </TableCell>
+                              {["No.", "Employee Number", "Name", "Department", "Position", "Start Date", "End Date", "Net Salary", "Status", ""].map((h, i) => (
+                                <TableCell key={`${h}-${i}`} sx={{ borderBottom: `2px solid ${alpha("#fff", 0.25)}`, py: 1.5, px: 2, fontSize: "0.62rem", fontWeight: 700, color: "#fff", textTransform: "uppercase", letterSpacing: "0.08em", whiteSpace: "nowrap", bgcolor: T.accent, height: 56 }}>
+                                  {h}
+                                </TableCell>
+                              ))}
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {bulkPageRows.map((emp, index) => {
+                              const rowBg = index % 2 === 0 ? T.rowEven : T.rowOdd;
+                              return (
+                                <TableRow key={`${emp.employeeNumber}-${emp.startDate}`} sx={{ height: 56, bgcolor: rowBg, "&:hover": { bgcolor: `${T.rowHover} !important` }, transition: "background-color 0.12s", borderBottom: `1px solid ${T.divider}` }}>
+                                  <TableCell padding="checkbox" sx={{ borderBottom: "none", py: 1.5, px: 2 }}>
+                                    <Checkbox size="small" checked={selectedEmployees.includes(emp.employeeNumber)} onChange={() => handleSelectOne(emp.employeeNumber)}
+                                      sx={{ color: T.accentBorder, "&.Mui-checked": { color: T.accent }, p: 0 }} />
+                                  </TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", color: T.muted, whiteSpace: "nowrap", px: 2 }}>{bulkPage * bulkRowsPerPage + index + 1}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", fontFamily: "monospace", fontWeight: 600, whiteSpace: "nowrap", px: 2 }}>{emp.employeeNumber}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.82rem", fontWeight: 600, color: T.text, whiteSpace: "nowrap", px: 2 }}>{emp.name}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", whiteSpace: "nowrap", px: 2 }}>{emp.department || ""}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", whiteSpace: "nowrap", px: 2 }}>{emp.position || ""}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", whiteSpace: "nowrap", px: 2 }}>{emp.startDate ? String(emp.startDate).split("T")[0] : ""}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", whiteSpace: "nowrap", px: 2 }}>{emp.endDate ? String(emp.endDate).split("T")[0] : ""}</TableCell>
+                                  <TableCell sx={{ borderBottom: "none", fontSize: "0.78rem", fontWeight: 600, color: "#2e7d32", whiteSpace: "nowrap", px: 2 }}>
+                                    {emp.netSalary ? Number(emp.netSalary).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}
+                                  </TableCell>
+                                  <TableCell sx={{ borderBottom: "none", px: 2 }}>
+                                    {emp.startDate ? (
+                                      <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4, px: "7px", py: "3px", borderRadius: "5px", bgcolor: "rgba(46,125,50,0.08)", border: "0.5px solid rgba(46,125,50,0.3)" }}>
+                                        <Box sx={{ width: 5, height: 5, borderRadius: "50%", bgcolor: "#2e7d32" }} />
+                                        <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: "#2e7d32" }}>Ready</Typography>
+                                      </Box>
+                                    ) : (
+                                      <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4, px: "7px", py: "3px", borderRadius: "5px", bgcolor: "rgba(198,40,40,0.08)", border: "0.5px solid rgba(198,40,40,0.3)" }}>
+                                        <Box sx={{ width: 5, height: 5, borderRadius: "50%", bgcolor: "#c62828" }} />
+                                        <Typography sx={{ fontSize: "0.62rem", fontWeight: 700, color: "#c62828" }}>No Data</Typography>
+                                      </Box>
+                                    )}
+                                  </TableCell>
+                                  <TableCell sx={{ borderBottom: "none", px: 2 }}>
+                                    <AccentButton size="small" startIcon={<Visibility sx={{ fontSize: "12px !important" }} />} onClick={() => openPayslipModal(emp)}
+                                      sx={{ fontSize: "0.72rem", px: 1.25, py: 0.4, border: `1px solid ${T.accentBorder}`, color: T.accent, bgcolor: T.accentFaint, "&:hover": { bgcolor: T.accentHover } }}>
+                                      View
+                                    </AccentButton>
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </Box>
+                    <TablePagination
+                      component="div"
+                      count={filteredPayroll.length}
+                      page={bulkPage}
+                      onPageChange={(_, p) => setBulkPage(p)}
+                      rowsPerPage={bulkRowsPerPage}
+                      onRowsPerPageChange={(e) => { setBulkRowsPerPage(parseInt(e.target.value, 10)); setBulkPage(0); }}
+                      rowsPerPageOptions={[10, 25, 50, 100]}
+                      sx={{ "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: "0.78rem", fontWeight: 600, color: T.muted } }}
+                    />
+                  </>
+                )}
+              </SectionCard>
+            </Box>
           </Fade>
         )}
 

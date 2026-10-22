@@ -287,6 +287,7 @@ const NOTIF_FILTERS = [
   { key: "unread",       label: "Unread" },
   { key: "payslip",      label: "Payslip" },
   { key: "contact",      label: "Tickets" },
+  { key: "chat",         label: "Messages" },
   { key: "announcement", label: "Announcements" },
   { key: "holiday",      label: "Holidays" },
   { key: "suspension",   label: "Suspensions" },

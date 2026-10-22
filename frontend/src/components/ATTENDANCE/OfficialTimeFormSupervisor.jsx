@@ -68,6 +68,7 @@ import {
   styled,
   Divider,
   Checkbox,
+  Radio,
   Autocomplete,
   Select,
   MenuItem,
@@ -91,6 +92,7 @@ import {
   EventAvailable,
   EventBusy,
   Add,
+  InfoOutlined,
   Delete,
   ClearAll,
   Edit,
@@ -681,7 +683,7 @@ const DepartmentEmployeeChecklist = ({
         </Box>
       </Box> */}
 
-      <Box sx={{ maxHeight: 180, overflowY: "auto", "&::-webkit-scrollbar": { width: "5px" }, "&::-webkit-scrollbar-thumb": { background: "#d0b8b8", borderRadius: "4px" } }}>
+      <Box sx={{ maxHeight: 340, overflowY: "auto", "&::-webkit-scrollbar": { width: "5px" }, "&::-webkit-scrollbar-thumb": { background: "#d0b8b8", borderRadius: "4px" } }}>
         {optionsLoading ? (
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, py: 3 }}>
             <CircularProgress size={16} sx={{ color: T.accent }} />
@@ -709,11 +711,11 @@ const DepartmentEmployeeChecklist = ({
                     "&:last-child": { borderBottom: "none" },
                   }}
                 >
-                  <Checkbox
+                  <Radio
                     size="small"
                     checked={isChecked}
                     onClick={(e) => e.stopPropagation()}
-                    onChange={() => (isChecked ? onClear() : onSelect(emp))}
+                    onChange={() => onSelect(emp)}
                     sx={{ p: 0.4, mr: 1, color: T.accentBorder, "&.Mui-checked": { color: T.accent } }}
                   />
                   <Avatar sx={{ width: 30, height: 30, fontSize: "0.68rem", bgcolor: avatarColorFor(emp.name || String(emp.employeeNumber)), color: "#fff", fontWeight: 700, mr: 1.25 }}>
@@ -1100,6 +1102,17 @@ const formatPeriodBoundary = (val) => {
     /\b\d{1,2}:\d{2}(?::\d{2})?\s*(AM|PM)\b/i.test(raw);
   if (hasTimeComponent) return formatDateTimeLong(val) || formatDateLong(val) || formatDateOnly(val);
   return formatDateLong(val) || formatDateOnly(val);
+};
+
+// Period shown on a Past Periods row; falls back to when the assignment was made/ended
+const pastPeriodText = (p) => {
+  const start = formatDateTimeLong(p.startDate);
+  const end = formatDateTimeLong(p.endDate);
+  if (start || end) return `${start || "No start date"} – ${end || "No end date"}`;
+  const from = formatDateTimeLong(p.assignedAt);
+  const to = formatDateTimeLong(p.endedAt);
+  if (!from && !to) return "No period set";
+  return `${from || "—"} – ${to || "Present"}`;
 };
 
 const formatDateTimeLong = (val) => {
@@ -1834,6 +1847,8 @@ const OfficialTimeFormSupervisor = ({
   const [modalScheduleView, setModalScheduleView] = useState("workDays");
   const [checkingOverlap, setCheckingOverlap] = useState(false);
 
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showUploadModal, setShowUploadModal] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
   // { items, proceed } while the upload discrepancy warning is open
@@ -3102,7 +3117,25 @@ const handleSelectChangedEmployee = useCallback((emp) => {
               >
                 {/* ─── LEFT PANEL ─── */}
                 <SectionCard sx={{ position: embedded ? "relative" : { lg: "sticky" }, top: embedded ? undefined : { lg: 16 }, minHeight: embedded ? 0 : { lg: "calc(100vh - 295px)" }, height: "100%", display: "flex", flexDirection: "column", overflow: embedded ? "auto" : undefined }}>
-                  <PanelHeader icon={Person} title="Step 1 — Search employee (your department)" />
+                  {/* Progress stepper: pick an employee, then create or upload */}
+                  <Box sx={{ display: "flex", alignItems: "center", px: 2.5, py: 1.75, borderBottom: `1px solid ${T.divider}`, bgcolor: "#fff" }}>
+                    {[
+                      { n: 1, label: "Select employee", done: !!selectedEmployee, active: !selectedEmployee },
+                      { n: 2, label: "Create or upload", done: false, active: !!selectedEmployee },
+                    ].map((st, i) => (
+                      <React.Fragment key={st.n}>
+                        {i > 0 && <Box sx={{ flex: 1, height: 2, mx: 1, borderRadius: 1, bgcolor: selectedEmployee ? T.accent : T.accentBorder, transition: "background-color 0.2s" }} />}
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.9 }}>
+                          <Box sx={{ width: 24, height: 24, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.72rem", fontWeight: 700, transition: "all 0.2s",
+                            bgcolor: st.done || st.active ? T.accent : "#fff", color: st.done || st.active ? "#fff" : T.faint, border: `1.5px solid ${st.done || st.active ? T.accent : T.accentBorder}`,
+                            boxShadow: st.active ? `0 0 0 3px ${alpha(T.accent, 0.15)}` : "none" }}>
+                            {st.done ? <CheckCircleIcon sx={{ fontSize: 16 }} /> : st.n}
+                          </Box>
+                          <Typography sx={{ fontSize: "0.74rem", fontWeight: st.active || st.done ? 700 : 500, color: st.active || st.done ? T.text : T.faint, whiteSpace: "nowrap" }}>{st.label}</Typography>
+                        </Box>
+                      </React.Fragment>
+                    ))}
+                  </Box>
                   <Box sx={{ p: 2.5 }}>
                     <DepartmentEmployeeChecklist
                       onSelect={handleEmployeeSelect}
@@ -3129,81 +3162,36 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                   </Box>
 
                   <Divider sx={{ borderColor: T.divider }} />
-                  {canEdit ? (
-                    <>
-                      <PanelHeader icon={Add} title="Create new schedule" rightContent={<Typography sx={{ fontSize: "0.7rem", color: "#2e7d32", fontWeight: 700 }}>Status: Active</Typography>} />
-                      <Box sx={{ p: 2.5 }}>
-                        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, mb: 1.5 }}>
-                          <AcademicYearAutocomplete value={draftAcademicYear} onChange={setDraftAcademicYear} />
-                          <Autocomplete
-                            freeSolo
-                            options={["1st Semester","2nd Semester","Summer","Vacation","Christmas break","Midyear","Enrollment period"]}
-                            value={draftSemester || null}
-                            onInputChange={(_, v) => setDraftSemester(v ?? "")}
-                            onChange={(_, v) => setDraftSemester(typeof v === "string" ? v : "")}
-                            renderInput={(params) => (
-                              <TextField {...params} size="small" label="Semester" placeholder="e.g. 1st Semester"
-                                sx={{ bgcolor: "#fff", "& .MuiOutlinedInput-root": { borderRadius: "8px", "&:hover fieldset": { borderColor: T.accent }, "&.Mui-focused fieldset": { borderColor: T.accent } }, "& label.Mui-focused": { color: T.accent } }}
-                              />
-                            )}
-                          />
-                          <ModernTextField fullWidth size="small" label="Status" value="Active" disabled />
-                          <ModernTextField fullWidth size="small" label="Start Date" type="date" InputLabelProps={{ shrink: true }} value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} />
-                          <ModernTextField fullWidth size="small" label="End Date" type="date" InputLabelProps={{ shrink: true }} value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} />
-                        </Box>
-                        <Button
-                          fullWidth variant="contained"
-                          onClick={openCreateScheduleModal}
-                          disabled={!selectedEmployee || !draftAcademicYear || !draftStartDate || !draftEndDate}
-                          startIcon={<Schedule sx={{ fontSize: 16 }} />}
-                          sx={{ bgcolor: T.accent, color: "#fff", borderRadius: "8px", fontWeight: 600, textTransform: "none", py: 1, boxShadow: `0 2px 10px ${alpha(T.accent, 0.35)}`, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
-                        >
-                          Create Schedule
-                        </Button>
-                      </Box>
-                    </>
-                  ) : (
-                    <Box sx={{ p: 2.5 }}>
-                      <UploadRestrictionNotice message="Your supervisor assignment has expired. You can view schedules but can no longer create or edit them." />
-                    </Box>
-                  )}
-                  <Divider sx={{ borderColor: T.divider }} />
-
-                  <PanelHeader icon={CloudUploadIcon} title="Excel upload" rightContent={<Typography sx={{ fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>optional</Typography>} />
-                  <Box sx={{ p: 2.5 }}>
-                    {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-                      <input type="file" accept=".xlsx,.xls" id="upload-button" style={{ display: "none" }}
-                        disabled={!canUploadExcel}
-                        onChange={(e) => setFile(e.target.files[0] || null)} />
-                      <label htmlFor="upload-button">
-                        <Button variant="outlined" component="span" size="small" startIcon={<CloudUploadIcon />}
-                          disabled={!canUploadExcel}
-                          sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}>
-                          Choose file
-                        </Button>
-                      </label>
-                      {file && (
-                        <Typography variant="body2" sx={{ color: T.muted, bgcolor: T.accentFaint, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, px: 1.25, py: 0.5, fontSize: "0.8rem" }}>
-                          {file.name}
-                        </Typography>
-                      )}
-                      <Button variant="contained" size="small" onClick={handleAnalyzeFile}
-                        disabled={!file || analyzing || confirming || !canUploadExcel}
-                        startIcon={analyzing ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <SearchIcon />}
-                        sx={{ bgcolor: T.accent, color: "#fff", textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentDark } }}>
-                        {analyzing ? "Validating…" : "Validate"}
+                  <Box sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 1.25 }}>
+                    {canEdit ? (
+                      <Button
+                        fullWidth variant="contained"
+                        onClick={() => setShowCreateModal(true)}
+                        disabled={!selectedEmployee}
+                        startIcon={<Add sx={{ fontSize: 18 }} />}
+                        sx={{ bgcolor: T.accent, color: "#fff", borderRadius: "8px", fontWeight: 600, textTransform: "none", py: 1, boxShadow: `0 2px 10px ${alpha(T.accent, 0.35)}`, "&:hover": { bgcolor: T.accentDark }, "&:disabled": { bgcolor: alpha(T.accent, 0.35), color: "#fff" } }}
+                      >
+                        Create Schedule
                       </Button>
-                    </Box>
-                    {file && !analyzing && (
-                      <Typography sx={{ mt: 1, fontSize: "0.71rem", color: T.faint }}>
-                        Click <strong>Validate</strong> to preview before uploading.
-                      </Typography>
+                    ) : (
+                      <UploadRestrictionNotice message="Your supervisor assignment has expired. You can view schedules but can no longer create or edit them." />
                     )}
-                    {/* [CHANGE I] Readability note for the optional Name column */}
-                    <Typography sx={{ mt: 1, fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>
-                      An optional "Name" column is supported for readability only — matching is always done by Employee Number.
-                    </Typography>
+                    <Button
+                      fullWidth variant="outlined"
+                      onClick={() => setShowUploadModal(true)}
+                      startIcon={<CloudUploadIcon />}
+                      sx={{ borderColor: T.accentBorder, color: T.accent, borderRadius: "8px", fontWeight: 600, textTransform: "none", py: 1, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
+                    >
+                      Excel Upload
+                    </Button>
+                    {!selectedEmployee && (
+                      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, px: 1.5, py: 1, borderRadius: "8px", bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
+                        <InfoOutlined sx={{ fontSize: 16, color: T.accent, mt: "1px", flexShrink: 0 }} />
+                        <Typography sx={{ fontSize: "0.74rem", color: T.muted, lineHeight: 1.5 }}>
+                          <strong style={{ color: T.accent }}>Tip:</strong> select an employee from the list above first to create a schedule or upload.
+                        </Typography>
+                      </Box>
+                    )}
                   </Box>
                 </SectionCard>
 
@@ -3385,7 +3373,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                   )}
                 </SectionCard>
 
-                <SectionCard sx={{ position: { lg: "sticky" }, top: { lg: 16 }, minHeight: { lg: "calc(100vh - 295px)" }, maxHeight: { lg: "calc(100vh - 295px)" }, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                <SectionCard sx={{ minHeight: { lg: "calc(100vh - 295px)" }, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
     <PanelHeader icon={AccessTime} title="Past Periods" rightContent={pastPeriods.length > 0 && <Chip label={pastPeriods.length} size="small" />} />
     <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehaviorY: "contain" }}>
       {pastPeriodsLoading ? (
@@ -3416,7 +3404,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                   </Box>
                 </Box>
                 <Typography sx={{ fontSize: "0.75rem", color: T.muted, mt: 0.25 }}>
-                  {formatDateTimeLong(p.startDate)} – {formatDateTimeLong(p.endDate)}
+                  {pastPeriodText(p)}
                 </Typography>
               </Box>
             </ListItem>
@@ -4052,6 +4040,94 @@ const handleSelectChangedEmployee = useCallback((emp) => {
           </Dialog>
 
           {/* ── Date Conflict ── */}
+          <Dialog open={showCreateModal} onClose={() => setShowCreateModal(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
+            <Box sx={dialogHeaderSx}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <Add sx={{ color: "#fff", fontSize: 20 }} />
+                <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "1rem" }}>Create new schedule</Typography>
+              </Box>
+              {dialogCloseBtn(() => setShowCreateModal(false))}
+            </Box>
+            <Box sx={{ bgcolor: "#fff" }}>
+                      <Box sx={{ p: 2.5 }}>
+                        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, mb: 1.5 }}>
+                          <AcademicYearAutocomplete value={draftAcademicYear} onChange={setDraftAcademicYear} />
+                          <Autocomplete
+                            freeSolo
+                            options={["1st Semester","2nd Semester","Summer","Vacation","Christmas break","Midyear","Enrollment period"]}
+                            value={draftSemester || null}
+                            onInputChange={(_, v) => setDraftSemester(v ?? "")}
+                            onChange={(_, v) => setDraftSemester(typeof v === "string" ? v : "")}
+                            renderInput={(params) => (
+                              <TextField {...params} size="small" label="Semester" placeholder="e.g. 1st Semester"
+                                sx={{ bgcolor: "#fff", "& .MuiOutlinedInput-root": { borderRadius: "8px", "&:hover fieldset": { borderColor: T.accent }, "&.Mui-focused fieldset": { borderColor: T.accent } }, "& label.Mui-focused": { color: T.accent } }}
+                              />
+                            )}
+                          />
+                          <ModernTextField fullWidth size="small" label="Status" value="Active" disabled />
+                          <ModernTextField fullWidth size="small" label="Start Date" type="date" InputLabelProps={{ shrink: true }} value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} />
+                          <ModernTextField fullWidth size="small" label="End Date" type="date" InputLabelProps={{ shrink: true }} value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} />
+                        </Box>
+                        <Button
+                          fullWidth variant="contained"
+                          onClick={() => { setShowCreateModal(false); openCreateScheduleModal(); }}
+                          disabled={!selectedEmployee || !draftAcademicYear || !draftStartDate || !draftEndDate}
+                          startIcon={<Schedule sx={{ fontSize: 16 }} />}
+                          sx={{ bgcolor: T.accent, color: "#fff", borderRadius: "8px", fontWeight: 600, textTransform: "none", py: 1, boxShadow: `0 2px 10px ${alpha(T.accent, 0.35)}`, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
+                        >
+                          Create Schedule
+                        </Button>
+                      </Box>
+            </Box>
+          </Dialog>
+
+          <Dialog open={showUploadModal} onClose={() => setShowUploadModal(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
+            <Box sx={dialogHeaderSx}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <CloudUploadIcon sx={{ color: "#fff", fontSize: 20 }} />
+                <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "1rem" }}>Excel upload</Typography>
+              </Box>
+              {dialogCloseBtn(() => setShowUploadModal(false))}
+            </Box>
+            <Box sx={{ bgcolor: "#fff" }}>
+                  <Box sx={{ p: 2.5 }}>
+                    {uploadRestrictionMessage && <UploadRestrictionNotice message={uploadRestrictionMessage} />}
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+                      <input type="file" accept=".xlsx,.xls" id="upload-button" style={{ display: "none" }}
+                        disabled={!canUploadExcel}
+                        onChange={(e) => setFile(e.target.files[0] || null)} />
+                      <label htmlFor="upload-button">
+                        <Button variant="outlined" component="span" size="small" startIcon={<CloudUploadIcon />}
+                          disabled={!canUploadExcel}
+                          sx={{ borderColor: T.accentBorder, color: T.accent, textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}>
+                          Choose file
+                        </Button>
+                      </label>
+                      {file && (
+                        <Typography variant="body2" sx={{ color: T.muted, bgcolor: T.accentFaint, border: `0.5px solid ${T.accentBorder}`, borderRadius: 1.5, px: 1.25, py: 0.5, fontSize: "0.8rem" }}>
+                          {file.name}
+                        </Typography>
+                      )}
+                      <Button variant="contained" size="small" onClick={() => { setShowUploadModal(false); handleAnalyzeFile(); }}
+                        disabled={!file || analyzing || confirming || !canUploadExcel}
+                        startIcon={analyzing ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : <SearchIcon />}
+                        sx={{ bgcolor: T.accent, color: "#fff", textTransform: "none", fontWeight: 600, "&:hover": { bgcolor: T.accentDark } }}>
+                        {analyzing ? "Validating…" : "Validate"}
+                      </Button>
+                    </Box>
+                    {file && !analyzing && (
+                      <Typography sx={{ mt: 1, fontSize: "0.71rem", color: T.faint }}>
+                        Click <strong>Validate</strong> to preview before uploading.
+                      </Typography>
+                    )}
+                    {/* [CHANGE I] Readability note for the optional Name column */}
+                    <Typography sx={{ mt: 1, fontSize: "0.7rem", color: T.faint, fontStyle: "italic" }}>
+                      An optional "Name" column is supported for readability only — matching is always done by Employee Number.
+                    </Typography>
+                  </Box>
+            </Box>
+          </Dialog>
+
           <Dialog open={showConflictModal} onClose={() => setShowConflictModal(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden" } }}>
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>

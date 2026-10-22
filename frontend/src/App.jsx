@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
+import { RichTextView } from "./components/shared/RichTextEditor";
+import { richTextToPlain } from "./utils/richText";
 import {
   BrowserRouter as Router,
   Routes,
@@ -23,6 +25,8 @@ import {
   Stack,
   Link,
   IconButton,
+  Snackbar,
+  Alert,
 } from "@mui/material";
 import { AccessTime, Lock, Logout, Email, Facebook, ContactSupport, LoginOutlined } from "@mui/icons-material";
 import axios from "axios";
@@ -589,6 +593,13 @@ function App() {
   const [idleWarningOpen, setIdleWarningOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [mailCopied, setMailCopied] = useState(false);
+  const [loginIntroUp, setLoginIntroUp] = useState(true); // the glass intro on the login page
+  useEffect(() => {
+    const h = (e) => setLoginIntroUp(!!e.detail);
+    window.addEventListener("hris-intro", h);
+    return () => window.removeEventListener("hris-intro", h);
+  }, []);
   const [timeLeft, setTimeLeft] = useState(0);
 
   const idleTimeoutRef = useRef(null);
@@ -2172,48 +2183,73 @@ function App() {
             zIndex: (theme) => theme.zIndex.drawer + 1,
             bgcolor: systemSettings.secondaryColor,
             color: systemSettings.textColor,
-            py: 1.5,
-            px: 2,
+            fontFamily: "Poppins, sans-serif",
+            px: 3,
+            height: "52px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            minHeight: "45px",
+            gap: 3,
             boxSizing: "border-box",
           }}
         >
-          <Box sx={{ width: "50px" }} />
 
-          <Typography
-            sx={{ fontWeight: "bold", textAlign: "center", flexGrow: 1 }}
-          >
-            {systemSettings.footerText}
-          </Typography>
+          <Box title={richTextToPlain(systemSettings.footerText)} sx={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", maxWidth: "calc(100% - 760px)", textAlign: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontSize: "0.72rem", fontWeight: 400, opacity: 0.92 }}>
+            <RichTextView value={systemSettings.footerText} accent="#fff" sx={{ fontSize: "inherit", fontWeight: "inherit", color: "inherit", lineHeight: "inherit", whiteSpace: "nowrap" }} />
+          </Box>
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+            {(location.pathname !== "/" || !loginIntroUp) && (
+              <>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 2.25, whiteSpace: "nowrap", flexShrink: 0 }}>
+                  {[["About us", "about"], ["Policies", "policy"], ["FAQs", "faqs"]].map(([label, key]) => (
+                    <Box
+                      key={key}
+                      component="button"
+                      onClick={() => {
+                        if (location.pathname === "/") window.dispatchEvent(new CustomEvent("hris-login-info", { detail: key === "faqs" ? "faq" : key }));
+                        else navigate("/settings", { state: { section: key } });
+                      }}
+                      sx={{ background: "none", border: 0, p: 0, color: "inherit", fontFamily: "Poppins, sans-serif", fontSize: "0.78rem", fontWeight: 600, cursor: "pointer", "&:hover": { textDecoration: "underline" } }}
+                    >
+                      {label}
+                    </Box>
+                  ))}
+                </Box>
+                <Box sx={{ width: "1px", height: 20, bgcolor: "rgba(255,255,255,0.35)", flexShrink: 0 }} />
+              </>
+            )}
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <IconButton
               onClick={() => {
-                window.location.href = "/settings?tab=contactus";
+                navigate("/settings", { state: { section: "contact" } });
               }}
-              color="inherit"
               size="small"
               title="Contact Us"
+              sx={{ width: 28, height: 28, flexShrink: 0, border: "1px solid rgba(255,255,255,0.55)", color: "inherit", "&:hover": { bgcolor: "rgba(255,255,255,0.12)" } }}
             >
-              <ContactSupport fontSize="small" />
+              <ContactSupport sx={{ fontSize: 18 }} />
             </IconButton>
             <IconButton
-              component="a"
-              href={`https://mail.google.com/mail/?view=cm&fs=1&to=${systemSettings.adminEmail}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              color="inherit"
+              onClick={() => {
+                const to = systemSettings.adminEmail || "hrinformationsystemhris@gmail.com";
+                // Gmail only pre-fills the full-page compose; the popup ignores the address, so copy it for pasting
+                try { navigator.clipboard?.writeText(to); setMailCopied(true); } catch { /* clipboard blocked: the popup still opens */ }
+                window.open("https://mail.google.com/mail/u/0/#inbox?compose=new", "_blank", "noopener,noreferrer");
+              }}
               size="small"
               title="Email Admin"
+              sx={{ width: 28, height: 28, flexShrink: 0, border: "1px solid rgba(255,255,255,0.55)", color: "inherit", "&:hover": { bgcolor: "rgba(255,255,255,0.12)" } }}
             >
-              <Email fontSize="small" />
+              <Email sx={{ fontSize: 18 }} />
             </IconButton>
+            </Box>
           </Box>
         </Box>
       )}
+      <Snackbar open={mailCopied} autoHideDuration={4000} onClose={(e, r) => { if (r !== "clickaway") setMailCopied(false); }}>
+        <Alert severity="info" variant="filled" onClose={() => setMailCopied(false)}>Admin email copied. Paste it in the To field.</Alert>
+      </Snackbar>
     </ThemeProvider>
   );
 }

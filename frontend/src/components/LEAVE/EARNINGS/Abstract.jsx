@@ -15,6 +15,7 @@ import {
   Chip,
   Tooltip,
   Snackbar,
+  Portal,
   Checkbox,
   IconButton,
   TextField,
@@ -1810,11 +1811,13 @@ export function Abstract({
         onDone={() => setReloadKey((k) => k + 1)}
       />
 
-      <Snackbar
+      <Portal>
+        <Snackbar
         open={snackbar.open}
         autoHideDuration={4000}
         onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        sx={{ bottom: { xs: "72px !important", md: "72px !important" } }}
       >
         <Alert
           onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
@@ -1824,6 +1827,7 @@ export function Abstract({
           {snackbar.message}
         </Alert>
       </Snackbar>
+      </Portal>
     </Box>
   );
 }

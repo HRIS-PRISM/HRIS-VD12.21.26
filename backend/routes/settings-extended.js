@@ -314,6 +314,53 @@ router.put('/api/user-preferences/:employeeNumber', authenticateToken, requireSe
 // ABOUT US ROUTES
 // ============================================
 
+/**
+ * About page blocks an admin can edit: mission, pillars, feature cards, banner subtitle.
+ * Returns a cleaned object, or null when nothing usable was sent.
+ */
+const cleanText = (v, max) => String(v ?? '').replace(/\u000d/g, '').trim().slice(0, max);
+const sanitizeAboutSections = (raw) => {
+  let input = raw;
+  if (typeof input === 'string') {
+    try { input = JSON.parse(input); } catch { return null; }
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const list = (arr, max) => (Array.isArray(arr) ? arr.slice(0, max) : []);
+  return {
+    subtitle: cleanText(input.subtitle, 300),
+    mission: {
+      headline: cleanText(input.mission?.headline, 160),
+      lines: list(input.mission?.lines, 6)
+        .map((l) => {
+          const color = /^#[0-9a-fA-F]{6}$/.test(String(l?.color || '')) ? String(l.color) : '';
+          return { text: cleanText(l?.text, 80), color, highlight: !!color || l?.highlight === true };
+        })
+        .filter((l) => l.text),
+      text: cleanText(input.mission?.text, 800),
+    },
+    pillars: list(input.pillars, 12)
+      .map((p) => ({
+        title: cleanText(p?.title, 60),
+        description: cleanText(p?.description, 200),
+        color: /^#[0-9a-fA-F]{6}$/.test(String(p?.color || '')) ? String(p.color) : '',
+        icon: /^[a-z0-9_-]{1,30}$/.test(String(p?.icon || '')) ? String(p.icon) : '',
+      }))
+      .filter((p) => p.title || p.description),
+    features: list(input.features, 24)
+      .map((f) => ({
+        title: cleanText(f?.title, 80),
+        description: cleanText(f?.description, 240),
+        icon: /^[a-z0-9_-]{1,30}$/.test(String(f?.icon || '')) ? String(f.icon) : '',
+        tags: list(f?.tags, 8).map((t) => cleanText(t, 30)).filter(Boolean),
+      }))
+      .filter((f) => f.title || f.description),
+  };
+};
+const parseAboutSections = (value) => {
+  if (!value) return null;
+  try { return JSON.parse(value); } catch { return null; }
+};
+
 // GET About Us content
 router.get('/api/about-us', (req, res) => {
   db.query('SELECT * FROM about_us ORDER BY id DESC LIMIT 1', (err, results) => {
@@ -330,7 +377,7 @@ router.get('/api/about-us', (req, res) => {
       });
     }
 
-    res.json(results[0]);
+    res.json({ ...results[0], sections: parseAboutSections(results[0].sections) });
   });
 });
 
@@ -342,6 +389,10 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
   }
 
   const { title, content, version } = req.body;
+  const maintainedBy = String(req.body.maintained_by || '').trim().slice(0, 255) || null;
+  const dataProtection = String(req.body.data_protection || '').trim().slice(0, 255) || null;
+  const cleanedSections = sanitizeAboutSections(req.body.sections);
+  const sectionsJson = cleanedSections ? JSON.stringify(cleanedSections) : null;
   const employeeNumber = req.user?.employeeNumber || 'system';
 
   if (!title || !content) {
@@ -358,8 +409,8 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
     if (results.length === 0) {
       // Insert new About Us
       db.query(
-        'INSERT INTO about_us (title, content, version, last_updated_by) VALUES (?, ?, ?, ?)',
-        [title, content, version || null, employeeNumber],
+        'INSERT INTO about_us (title, content, version, maintained_by, data_protection, sections, last_updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [title, content, version || null, maintainedBy, dataProtection, sectionsJson, employeeNumber],
         (err, result) => {
           if (err) {
             console.error('Error creating About Us:', err);
@@ -367,7 +418,7 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
           }
           settingsAudit(req, 'Updated About Us', 'About Us', result.insertId, {
             operation: 'create',
-            changes: fieldChanges(null, { title, version: version || null, content }, { title: 'Title', version: 'Version', content: 'Content' }),
+            changes: fieldChanges(null, { title, version: version || null, content, maintained_by: maintainedBy, data_protection: dataProtection }, { title: 'Title', version: 'Version', content: 'Content', maintained_by: 'Maintained by', data_protection: 'Data protection' }),
           });
           res.json({ id: result.insertId, message: 'About Us created successfully' });
         }
@@ -376,8 +427,8 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
       // Update existing About Us
       const id = results[0].id;
       db.query(
-        'UPDATE about_us SET title = ?, content = ?, version = ?, last_updated_by = ? WHERE id = ?',
-        [title, content, version || null, employeeNumber, id],
+        'UPDATE about_us SET title = ?, content = ?, version = ?, maintained_by = ?, data_protection = ?, sections = ?, last_updated_by = ? WHERE id = ?',
+        [title, content, version || null, maintainedBy, dataProtection, sectionsJson, employeeNumber, id],
         (err) => {
           if (err) {
             console.error('Error updating About Us:', err);
@@ -385,7 +436,7 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
           }
           settingsAudit(req, 'Updated About Us', 'About Us', id, {
             operation: 'update',
-            changes: fieldChanges(results[0], { title, version: version || null, content }, { title: 'Title', version: 'Version', content: 'Content' }),
+            changes: fieldChanges(results[0], { title, version: version || null, content, maintained_by: maintainedBy, data_protection: dataProtection }, { title: 'Title', version: 'Version', content: 'Content', maintained_by: 'Maintained by', data_protection: 'Data protection' }),
           });
           res.json({ message: 'About Us updated successfully' });
         }

@@ -279,6 +279,19 @@ db.query('ALTER TABLE audit_log ADD COLUMN details_json LONGTEXT NULL', (err) =>
   }
 });
 
+// About page fact cards ("Maintained by", "Data protection") are editable per organization
+[
+  'ALTER TABLE about_us ADD COLUMN maintained_by VARCHAR(255) NULL',
+  'ALTER TABLE about_us ADD COLUMN data_protection VARCHAR(255) NULL',
+  'ALTER TABLE about_us ADD COLUMN sections LONGTEXT NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME' && err.code !== 'ER_NO_SUCH_TABLE') {
+      console.error('about_us facts migration:', err.message);
+    }
+  });
+});
+
 // Attendance Summary edits require a remark (see migrations/add_overall_edit_remarks.sql)
 [
   'ALTER TABLE overall_attendance_record ADD COLUMN edit_remarks TEXT NULL',

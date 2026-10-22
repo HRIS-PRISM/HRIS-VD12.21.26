@@ -33,6 +33,7 @@ import {
   Checkbox,
   FormControlLabel,
   Snackbar,
+  Portal,
 } from "@mui/material";
 import { alpha, styled } from "@mui/material/styles";
 import {
@@ -5008,13 +5009,15 @@ const EarningsManagement = () => {
         onChargeToChange={handleVlHalfChargeChange}
       />
 
-      <Snackbar
+      <Portal>
+        <Snackbar
         open={manualAbstractSnackbar.open}
         autoHideDuration={4000}
         onClose={() =>
           setManualAbstractSnackbar((s) => ({ ...s, open: false }))
         }
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        sx={{ bottom: { xs: "72px !important", md: "72px !important" } }}
       >
         <Alert
           onClose={() =>
@@ -5031,6 +5034,7 @@ const EarningsManagement = () => {
           {manualAbstractSnackbar.message}
         </Alert>
       </Snackbar>
+      </Portal>
 
       {/* Floating buttons stack — bottom right */}
       <Box

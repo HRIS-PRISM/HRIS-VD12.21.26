@@ -314,7 +314,6 @@ const Sidebar = ({
     "attendance_form",
     "search_attendance",
     "daily_time_record_faculty",
-    "daily-time-record-supervisor",
     "attendance_module",
     "attendance_module_faculty",
     "attendance_module_faculty_40hrs",
@@ -333,8 +332,6 @@ const Sidebar = ({
     "remittance-table",
     "item-table",
     "salary-grade",
-    "department-table",
-    "department-assignment",
     "holiday",
     "philhealth",
     "payroll-formulas",
@@ -348,7 +345,6 @@ const Sidebar = ({
     "/leave-request",
     "/leave-commutation",
     "/leave-table",
-    "/supervisor-assignment",
   ];
 
   const leaveDropdownHasVisibleItems = () => {
@@ -382,6 +378,9 @@ const Sidebar = ({
     "registration",
     "employee-category",
     "reset-password",
+    "supervisor-assignment",
+    "department-table",
+    "department-assignment",
     "payroll-formulas",
     "admin-security",
     "pds-templates",
@@ -682,6 +681,8 @@ const Sidebar = ({
       setSelectedItem("users-list");
     } else if (currentPath === "/settings") {
       setSelectedItem("settings");
+    } else if (currentPath === "/payroll-formulas") {
+      setSelectedItem("payroll-formulas");
     } else if (currentPath === "/admin-security") {
       setSelectedItem("admin-security");
     } else if (currentPath === "/system-settings") {
@@ -2145,213 +2146,6 @@ const Sidebar = ({
               </>
             )}
 
-            {/* SUPERVISOR PANEL — visible to any role (staff, administrator,
-                superadmin, technical) that is currently tagged as a
-                supervisor in Supervisor Assignment, or has explicit page
-                access to these routes. */}
-            {showSupervisorPanel && (
-              <>
-                {drawerOpen ? (
-                  <List
-                    subheader={
-                      <ListSubheader
-                        component="div"
-                        sx={{
-                          bgcolor: "transparent",
-                          fontWeight: "bold",
-                          fontSize: "0.7rem",
-                          color: settings.textSecondaryColor || "white",
-                          fontFamily: "Poppins, sans-serif",
-                          textTransform: "uppercase",
-                          mt: -1,
-                          mb: -1.5,
-                        }}
-                      >
-                        Supervisor Panel
-                      </ListSubheader>
-                    }
-                  ></List>
-                ) : (
-                  <Divider
-                    sx={{ borderColor: "rgba(255,255,255,0.2)", mx: 1, my: 1 }}
-                  />
-                )}
-
-                {showSupervisorDTR && (
-                  <ListItem
-                    button
-                    component={Link}
-                    to="/daily-time-record-supervisor"
-                    onClick={() =>
-                      handleItemClick("daily-time-record-supervisor")
-                    }
-                    sx={{
-                      bgcolor:
-                        selectedItem === "daily-time-record-supervisor"
-                          ? settings.accentColor || "#FEF9E1"
-                          : "inherit",
-                      color:
-                        selectedItem === "daily-time-record-supervisor"
-                          ? settings.textPrimaryColor
-                          : settings.textSecondaryColor,
-                      "& .MuiListItemIcon-root": {
-                        color:
-                          selectedItem === "daily-time-record-supervisor"
-                            ? settings.textPrimaryColor
-                            : settings.textSecondaryColor,
-                      },
-                      "& .MuiListItemText-primary": {
-                        color:
-                          selectedItem === "daily-time-record-supervisor"
-                            ? settings.textPrimaryColor
-                            : settings.textSecondaryColor,
-                      },
-                      "&:hover": {
-                        bgcolor: settings.hoverColor || "#6D2323",
-                        color: settings.textSecondaryColor,
-                        "& .MuiListItemIcon-root": {
-                          color: settings.textSecondaryColor,
-                        },
-                        "& .MuiListItemText-primary": {
-                          color: settings.textSecondaryColor,
-                        },
-                      },
-                      borderTopRightRadius:
-                        selectedItem === "daily-time-record-supervisor"
-                          ? "15px"
-                          : 0,
-                      borderBottomRightRadius:
-                        selectedItem === "daily-time-record-supervisor"
-                          ? "15px"
-                          : 0,
-                    }}
-                  >
-                    <ListItemIcon>
-                      <SupervisedUserCircle />
-                    </ListItemIcon>
-                    <ListItemText
-                      primary="Department Daily Time Record (DTR)"
-                      sx={{ marginLeft: "-10px" }}
-                    />
-                  </ListItem>
-                )}
-
-                {showLeaveRequestSupervisor && (
-                  <ListItem
-                    button
-                    component={Link}
-                    to="/leave-request-supervisor"
-                    onClick={() =>
-                      handleItemClick("leave-request-supervisor")
-                    }
-                    sx={{
-                      bgcolor:
-                        selectedItem === "leave-request-supervisor"
-                          ? settings.accentColor || "#FEF9E1"
-                          : "inherit",
-                      color:
-                        selectedItem === "leave-request-supervisor"
-                          ? settings.textPrimaryColor
-                          : settings.textSecondaryColor,
-                      "& .MuiListItemIcon-root": {
-                        color:
-                          selectedItem === "leave-request-supervisor"
-                            ? settings.textPrimaryColor
-                            : settings.textSecondaryColor,
-                      },
-                      "& .MuiListItemText-primary": {
-                        color:
-                          selectedItem === "leave-request-supervisor"
-                            ? settings.textPrimaryColor
-                            : settings.textSecondaryColor,
-                      },
-                      "&:hover": {
-                        bgcolor: settings.hoverColor || "#6D2323",
-                        color: settings.textSecondaryColor,
-                        "& .MuiListItemIcon-root": {
-                          color: settings.textSecondaryColor,
-                        },
-                        "& .MuiListItemText-primary": {
-                          color: settings.textSecondaryColor,
-                        },
-                      },
-                      borderTopRightRadius:
-                        selectedItem === "leave-request-supervisor"
-                          ? "15px"
-                          : 0,
-                      borderBottomRightRadius:
-                        selectedItem === "leave-request-supervisor"
-                          ? "15px"
-                          : 0,
-                    }}
-                  >
-                    <ListItemIcon>
-                      <SupervisedUserCircle />
-                    </ListItemIcon>
-                    <ListItemText
-                      primary="Department Leave Requests"
-                      sx={{ marginLeft: "-10px" }}
-                    />
-                  </ListItem>
-                )}
-
-                {showSupervisorOfficialTime && (
-                  <ListItem
-                    button
-                    component={Link}
-                    to="/official_time_supervisor"
-                    onClick={() =>
-                      handleItemClick("official_time_supervisor")
-                    }
-                    sx={{
-                      bgcolor:
-                        selectedItem === "official_time_supervisor"
-                          ? settings.accentColor || "#FEF9E1"
-                          : "inherit",
-                      color:
-                        selectedItem === "official_time_supervisor"
-                          ? settings.textPrimaryColor
-                          : settings.textSecondaryColor,
-                      "& .MuiListItemIcon-root": {
-                        color:
-                          selectedItem === "official_time_supervisor"
-                            ? settings.textPrimaryColor
-                            : settings.textSecondaryColor,
-                      },
-                      "& .MuiListItemText-primary": {
-                        color:
-                          selectedItem === "official_time_supervisor"
-                            ? settings.textPrimaryColor
-                            : settings.textSecondaryColor,
-                      },
-                      "&:hover": {
-                        bgcolor: settings.hoverColor || "#6D2323",
-                        color: settings.textSecondaryColor,
-                        "& .MuiListItemIcon-root": {
-                          color: settings.textSecondaryColor,
-                        },
-                        "& .MuiListItemText-primary": {
-                          color: settings.textSecondaryColor,
-                        },
-                      },
-                      borderTopRightRadius:
-                        selectedItem === "official_time_supervisor" ? "15px" : 0,
-                      borderBottomRightRadius:
-                        selectedItem === "official_time_supervisor" ? "15px" : 0,
-                    }}
-                  >
-                    <ListItemIcon>
-                      <AccessAlarm />
-                    </ListItemIcon>
-                    <ListItemText
-                      primary="Official Time Form"
-                      sx={{ marginLeft: "-10px" }}
-                    />
-                  </ListItem>
-                )}
-              </>
-            )}
-
             <>
               {userRole !== "staff" &&
                 (drawerOpen ? (
@@ -2417,6 +2211,7 @@ const Sidebar = ({
 
                 <Collapse in={openSystemAdmin} timeout="auto" unmountOnExit>
                   <List component="div" disablePadding sx={{ pl: 5.4 }}>
+                    <ListItem sx={{ pl: "19px", pt: 0.5, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Users & Access</Typography></ListItem>
                     {shouldShowMenuItem("/users-list") && (
                         <ListItem
                           button
@@ -2525,60 +2320,6 @@ const Sidebar = ({
                       </ListItem>
                     )}
 
-                    {/* Employment Category */}
-                    {shouldShowMenuItem("/employee-category") && (
-                      <ListItem
-                        button
-                        component={Link}
-                        to="/employee-category"
-                        onClick={() => handleItemClick("employee-category")}
-                        sx={{
-                          bgcolor:
-                            selectedItem === "employee-category"
-                              ? settings.accentColor || "#FEF9E1"
-                              : "inherit",
-                          color:
-                            selectedItem === "employee-category"
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-                          "& .MuiListItemIcon-root": {
-                            color:
-                              selectedItem === "employee-category"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          "& .MuiListItemText-primary": {
-                            color:
-                              selectedItem === "employee-category"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          "&:hover": {
-                            bgcolor: settings.hoverColor || "#6D2323",
-                            color: settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color: settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-                          borderTopRightRadius:
-                            selectedItem === "employee-category" ? "15px" : 0,
-                          borderBottomRightRadius:
-                            selectedItem === "employee-category" ? "15px" : 0,
-                        }}
-                      >
-                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                          <CategoryIcon />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary="Employment Category"
-                          sx={{ marginLeft: "-10px" }}
-                        />
-                      </ListItem>
-                    )}
-
                     {/* Password Management */}
                     {shouldShowMenuItem("/reset-password") && (
                       <ListItem
@@ -2634,6 +2375,221 @@ const Sidebar = ({
                       </ListItem>
                     )}
 
+                      {/* Supervisor Assignment - Admin only */}
+                      {userRole !== "staff" &&
+                      shouldShowMenuItem("/supervisor-assignment") && (
+                        <ListItem
+                          button
+                          component={Link}
+                          to="/supervisor-assignment"
+                          onClick={() => handleItemClick("supervisor-assignment")}
+                          sx={{
+                            bgcolor:
+                              selectedItem === "supervisor-assignment"
+                                ? settings.accentColor || "#FEF9E1"
+                                : "inherit",
+                            color:
+                              selectedItem === "supervisor-assignment"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color:
+                                selectedItem === "supervisor-assignment"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color:
+                                selectedItem === "supervisor-assignment"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "&:hover": {
+                              bgcolor: settings.hoverColor || "#6D2323",
+                              color: settings.textSecondaryColor,
+                              borderTopRightRadius: "15px",
+                              borderBottomRightRadius: "15px",
+                              "& .MuiListItemIcon-root": {
+                                color: settings.textSecondaryColor,
+                              },
+                              "& .MuiListItemText-primary": {
+                                color: settings.textSecondaryColor,
+                              },
+                            },
+                            borderTopRightRadius:
+                              selectedItem === "supervisor-assignment" ? "15px" : 0,
+                            borderBottomRightRadius:
+                              selectedItem === "supervisor-assignment" ? "15px" : 0,
+                          }}
+                        >
+                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                            <ManageAccounts />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary="Supervisor Assignment"
+                            sx={{ marginLeft: "-10px" }}
+                          />
+                        </ListItem>
+                      )}
+
+                    <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Organization</Typography></ListItem>
+                    {/* Employment Category */}
+                    {shouldShowMenuItem("/employee-category") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/employee-category"
+                        onClick={() => handleItemClick("employee-category")}
+                        sx={{
+                          bgcolor:
+                            selectedItem === "employee-category"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          color:
+                            selectedItem === "employee-category"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+                          "& .MuiListItemIcon-root": {
+                            color:
+                              selectedItem === "employee-category"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          "& .MuiListItemText-primary": {
+                            color:
+                              selectedItem === "employee-category"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+                          borderTopRightRadius:
+                            selectedItem === "employee-category" ? "15px" : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "employee-category" ? "15px" : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <CategoryIcon />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Employment Category"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+                    )}
+
+                    {shouldShowMenuItem("/department-table") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/department-table"
+                        sx={{
+                          color:
+                            selectedItem === "department-table"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+                          bgcolor:
+                            selectedItem === "department-table"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            borderTopRightRadius: "15px",
+                            borderBottomRightRadius: "15px",
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+                          borderTopRightRadius:
+                            selectedItem === "department-table" ? "15px" : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "department-table" ? "15px" : 0,
+                        }}
+                        onClick={() => handleItemClick("department-table")}
+                      >
+                        <ListItemIcon
+                          sx={{
+                            marginRight: "-1rem",
+                            color:
+                              selectedItem === "department-table"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                            "&:hover": { color: settings.textSecondaryColor },
+                          }}
+                        >
+                          <BusinessIcon />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Department"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+                    )}
+
+                    {shouldShowMenuItem("/department-assignment") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/department-assignment"
+                        sx={{
+                          color:
+                            selectedItem === "department-assignment"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+                          bgcolor:
+                            selectedItem === "department-assignment"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            borderTopRightRadius: "15px",
+                            borderBottomRightRadius: "15px",
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+                          borderTopRightRadius:
+                            selectedItem === "department-assignment"
+                              ? "15px"
+                              : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "department-assignment"
+                              ? "15px"
+                              : 0,
+                        }}
+                        onClick={() => handleItemClick("department-assignment")}
+                      >
+                        <ListItemIcon
+                          sx={{
+                            marginRight: "-1rem",
+                            color:
+                              selectedItem === "department-assignment"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                            "&:hover": { color: settings.textSecondaryColor },
+                          }}
+                        >
+                          <BusinessCenterIcon />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Department Assignment"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+                    )}
+
+                    <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Payroll & Records</Typography></ListItem>
                     {shouldShowMenuItem("/payroll-formulas") && (
                         <ListItem
                           button
@@ -2682,59 +2638,6 @@ const Sidebar = ({
                           </ListItemIcon>
                           <ListItemText
                             primary="Payroll Formulations"
-                            sx={{ marginLeft: "-10px" }}
-                          />
-                        </ListItem>
-                      )}
-
-                    {shouldShowMenuItem("/admin-security") && (
-                        <ListItem
-                          button
-                          component={Link}
-                          to="/admin-security"
-                          onClick={() => handleItemClick("admin-security")}
-                          sx={{
-                            bgcolor:
-                              selectedItem === "admin-security"
-                                ? settings.accentColor || "#FEF9E1"
-                                : "inherit",
-                            color:
-                              selectedItem === "admin-security"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color:
-                                selectedItem === "admin-security"
-                                  ? settings.textPrimaryColor
-                                  : settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color:
-                                selectedItem === "admin-security"
-                                  ? settings.textPrimaryColor
-                                  : settings.textSecondaryColor,
-                            },
-                            "&:hover": {
-                              bgcolor: settings.hoverColor || "#6D2323",
-                              color: settings.textSecondaryColor,
-                              "& .MuiListItemIcon-root": {
-                                color: settings.textSecondaryColor,
-                              },
-                              "& .MuiListItemText-primary": {
-                                color: settings.textSecondaryColor,
-                              },
-                            },
-                            borderTopRightRadius:
-                              selectedItem === "admin-security" ? "15px" : 0,
-                            borderBottomRightRadius:
-                              selectedItem === "admin-security" ? "15px" : 0,
-                          }}
-                        >
-                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                            <AdminPanelSettings />
-                          </ListItemIcon>
-                          <ListItemText
-                            primary="System Configuration"
                             sx={{ marginLeft: "-10px" }}
                           />
                         </ListItem>
@@ -2790,6 +2693,60 @@ const Sidebar = ({
                           </ListItemIcon>
                           <ListItemText
                             primary="PDS Version Templates"
+                            sx={{ marginLeft: "-10px" }}
+                          />
+                        </ListItem>
+                      )}
+
+                    <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>System</Typography></ListItem>
+                    {shouldShowMenuItem("/admin-security") && (
+                        <ListItem
+                          button
+                          component={Link}
+                          to="/admin-security"
+                          onClick={() => handleItemClick("admin-security")}
+                          sx={{
+                            bgcolor:
+                              selectedItem === "admin-security"
+                                ? settings.accentColor || "#FEF9E1"
+                                : "inherit",
+                            color:
+                              selectedItem === "admin-security"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color:
+                                selectedItem === "admin-security"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color:
+                                selectedItem === "admin-security"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "&:hover": {
+                              bgcolor: settings.hoverColor || "#6D2323",
+                              color: settings.textSecondaryColor,
+                              "& .MuiListItemIcon-root": {
+                                color: settings.textSecondaryColor,
+                              },
+                              "& .MuiListItemText-primary": {
+                                color: settings.textSecondaryColor,
+                              },
+                            },
+                            borderTopRightRadius:
+                              selectedItem === "admin-security" ? "15px" : 0,
+                            borderBottomRightRadius:
+                              selectedItem === "admin-security" ? "15px" : 0,
+                          }}
+                        >
+                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                            <AdminPanelSettings />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary="System Configuration"
                             sx={{ marginLeft: "-10px" }}
                           />
                         </ListItem>
@@ -2895,6 +2852,7 @@ const Sidebar = ({
 
                   <Collapse in={open2} timeout="auto" unmountOnExit>
                     <List component="div" disablePadding sx={{ pl: 5.4 }}>
+                      <ListItem sx={{ pl: "19px", pt: 0.5, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Device Records</Typography></ListItem>
                       {/* DEVICE RECORD */}
                       <ListItem
                         button
@@ -3001,6 +2959,68 @@ const Sidebar = ({
                         </ListItemIcon>
                         <ListItemText
                           primary="Facial Device - Recent Activity"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Daily Attendance</Typography></ListItem>
+                      {/* OVERALL DAILY TIME RECORD */}
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/daily_time_record_faculty"
+                        onClick={() =>
+                          handleItemClick("daily_time_record_faculty")
+                        }
+                        sx={{
+                          bgcolor:
+                            selectedItem === "daily_time_record_faculty"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          color:
+                            selectedItem === "daily_time_record_faculty"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+
+                          "& .MuiListItemIcon-root": {
+                            color:
+                              selectedItem === "daily_time_record_faculty"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          "& .MuiListItemText-primary": {
+                            color:
+                              selectedItem === "daily_time_record_faculty"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+
+                          borderTopRightRadius:
+                            selectedItem === "daily_time_record_faculty"
+                              ? "15px"
+                              : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "daily_time_record_faculty"
+                              ? "15px"
+                              : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <BadgeRounded />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Overall Daily Time Record (DTR)"
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
@@ -3115,67 +3135,7 @@ const Sidebar = ({
                         />
                       </ListItem>
 
-                      {/* OVERALL DAILY TIME RECORD */}
-                      <ListItem
-                        button
-                        component={Link}
-                        to="/daily_time_record_faculty"
-                        onClick={() =>
-                          handleItemClick("daily_time_record_faculty")
-                        }
-                        sx={{
-                          bgcolor:
-                            selectedItem === "daily_time_record_faculty"
-                              ? settings.accentColor || "#FEF9E1"
-                              : "inherit",
-                          color:
-                            selectedItem === "daily_time_record_faculty"
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-
-                          "& .MuiListItemIcon-root": {
-                            color:
-                              selectedItem === "daily_time_record_faculty"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          "& .MuiListItemText-primary": {
-                            color:
-                              selectedItem === "daily_time_record_faculty"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-
-                          "&:hover": {
-                            bgcolor: settings.hoverColor || "#6D2323",
-                            color: settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color: settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-
-                          borderTopRightRadius:
-                            selectedItem === "daily_time_record_faculty"
-                              ? "15px"
-                              : 0,
-                          borderBottomRightRadius:
-                            selectedItem === "daily_time_record_faculty"
-                              ? "15px"
-                              : 0,
-                        }}
-                      >
-                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                          <BadgeRounded />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary="Overall Daily Time Record (DTR)"
-                          sx={{ marginLeft: "-10px" }}
-                        />
-                      </ListItem>
-
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Attendance Records | Computations</Typography></ListItem>
                       {/* Attendance Module (Non-teaching) */}
                       <ListItem
                         button
@@ -3332,6 +3292,7 @@ const Sidebar = ({
                         />
                       </ListItem>
 
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Summaries & Schedule</Typography></ListItem>
                       {/* Attendance Overall Summary */}
                       <ListItem
                         button
@@ -3423,7 +3384,7 @@ const Sidebar = ({
                           <AccessAlarm />
                         </ListItemIcon>
                         <ListItemText
-                          primary="Official Time Form"
+                          primary="Official Time Schedule"
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
@@ -3466,62 +3427,7 @@ const Sidebar = ({
                 <Collapse in={openLeave} timeout="auto" unmountOnExit>
                   <List component="div" disablePadding sx={{ pl: 5.4 }}>
                     
-                     {userRole !== "staff" &&
-                      shouldShowMenuItem("/assignment-management") && (
-                        <ListItem
-                          button
-                          component={Link}
-                          to="/assignment-management"
-                          onClick={() => handleItemClick("assignment-management")}
-                          sx={{
-                            bgcolor:
-                              selectedItem === "assignment-management"
-                                ? settings.accentColor || "#FEF9E1"
-                                : "inherit",
-                            color:
-                              selectedItem === "assignment-management"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color:
-                                selectedItem === "assignment-management"
-                                  ? settings.textPrimaryColor
-                                  : settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color:
-                                selectedItem === "assignment-management"
-                                  ? settings.textPrimaryColor
-                                  : settings.textSecondaryColor,
-                            },
-                            "&:hover": {
-                              bgcolor: settings.hoverColor || "#6D2323",
-                              color: settings.textSecondaryColor,
-                                 borderTopRightRadius: "15px",      
-          borderBottomRightRadius: "15px",
-                              "& .MuiListItemIcon-root": {
-                                color: settings.textSecondaryColor,
-                              },
-                              "& .MuiListItemText-primary": {
-                                color: settings.textSecondaryColor,
-                              },
-                            },
-                            borderTopRightRadius:
-                              selectedItem === "assignment-management" ? "15px" : 0,
-                            borderBottomRightRadius:
-                              selectedItem === "assignment-management" ? "15px" : 0,
-                          }}
-                        >
-                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                            <PostAdd />
-                          </ListItemIcon>
-                          <ListItemText
-                            primary="Assignment Management"
-                            sx={{ marginLeft: "-10px" }}
-                          />
-                        </ListItem>
-                      )}
-
+                      <ListItem sx={{ pl: "19px", pt: 0.5, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Requests & Processing</Typography></ListItem>
                       {/* Earnings Management */}
                        {userRole !== "staff" &&
                       shouldShowMenuItem("/earnings-management") && (
@@ -3689,6 +3595,63 @@ const Sidebar = ({
                         </ListItem>
                       )}
 
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Setup & Assignment</Typography></ListItem>
+                     {userRole !== "staff" &&
+                      shouldShowMenuItem("/assignment-management") && (
+                        <ListItem
+                          button
+                          component={Link}
+                          to="/assignment-management"
+                          onClick={() => handleItemClick("assignment-management")}
+                          sx={{
+                            bgcolor:
+                              selectedItem === "assignment-management"
+                                ? settings.accentColor || "#FEF9E1"
+                                : "inherit",
+                            color:
+                              selectedItem === "assignment-management"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color:
+                                selectedItem === "assignment-management"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color:
+                                selectedItem === "assignment-management"
+                                  ? settings.textPrimaryColor
+                                  : settings.textSecondaryColor,
+                            },
+                            "&:hover": {
+                              bgcolor: settings.hoverColor || "#6D2323",
+                              color: settings.textSecondaryColor,
+                                 borderTopRightRadius: "15px",      
+          borderBottomRightRadius: "15px",
+                              "& .MuiListItemIcon-root": {
+                                color: settings.textSecondaryColor,
+                              },
+                              "& .MuiListItemText-primary": {
+                                color: settings.textSecondaryColor,
+                              },
+                            },
+                            borderTopRightRadius:
+                              selectedItem === "assignment-management" ? "15px" : 0,
+                            borderBottomRightRadius:
+                              selectedItem === "assignment-management" ? "15px" : 0,
+                          }}
+                        >
+                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                            <PostAdd />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary="Assignment Management"
+                            sx={{ marginLeft: "-10px" }}
+                          />
+                        </ListItem>
+                      )}
+
                        {/* Leave Table - Admin only */}
                     {userRole !== "staff" &&
                       shouldShowMenuItem("/leave-table") && (
@@ -3744,62 +3707,6 @@ const Sidebar = ({
                         </ListItem>
                       )}
 
-                      {/* Supervisor Assignment - Admin only */}
-                      {userRole !== "staff" &&
-                      shouldShowMenuItem("/supervisor-assignment") && (
-                        <ListItem
-                          button
-                          component={Link}
-                          to="/supervisor-assignment"
-                          onClick={() => handleItemClick("supervisor-assignment")}
-                          sx={{
-                            bgcolor:
-                              selectedItem === "supervisor-assignment"
-                                ? settings.accentColor || "#FEF9E1"
-                                : "inherit",
-                            color:
-                              selectedItem === "supervisor-assignment"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color:
-                                selectedItem === "supervisor-assignment"
-                                  ? settings.textPrimaryColor
-                                  : settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color:
-                                selectedItem === "supervisor-assignment"
-                                  ? settings.textPrimaryColor
-                                  : settings.textSecondaryColor,
-                            },
-                            "&:hover": {
-                              bgcolor: settings.hoverColor || "#6D2323",
-                              color: settings.textSecondaryColor,
-                              borderTopRightRadius: "15px",
-                              borderBottomRightRadius: "15px",
-                              "& .MuiListItemIcon-root": {
-                                color: settings.textSecondaryColor,
-                              },
-                              "& .MuiListItemText-primary": {
-                                color: settings.textSecondaryColor,
-                              },
-                            },
-                            borderTopRightRadius:
-                              selectedItem === "supervisor-assignment" ? "15px" : 0,
-                            borderBottomRightRadius:
-                              selectedItem === "supervisor-assignment" ? "15px" : 0,
-                          }}
-                        >
-                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                            <ManageAccounts />
-                          </ListItemIcon>
-                          <ListItemText
-                            primary="Supervisor Assignment"
-                            sx={{ marginLeft: "-10px" }}
-                          />
-                        </ListItem>
-                      )}
                   </List>
                 </Collapse>
               </>
@@ -3840,21 +3747,7 @@ const Sidebar = ({
                   <Collapse in={open3} timeout="auto" unmountOnExit>
                     <List component="div" disablePadding sx={{ pl: 5.4 }}>
                       {/* Regular Payroll Dropdown */}
-                      <ListSubheader
-                        component="div"
-                        sx={{
-                          bgcolor: "transparent",
-                          fontWeight: "bold",
-                          fontSize: "0.7rem",
-                          color: settings.textSecondaryColor,
-                          fontFamily: "Poppins, sans-serif",
-                          textTransform: "uppercase",
-                          mb: -1,
-                          pl: 2,
-                        }}
-                      >
-                        Regular Payroll
-                      </ListSubheader>
+                      <ListItem sx={{ pl: "19px", pt: 0.5, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Regular Payroll</Typography></ListItem>
                       <ListItem
                         button
                         component={Link}
@@ -3947,21 +3840,7 @@ const Sidebar = ({
                       </ListItem>
 
                       {/* JO Payroll Dropdown */}
-                      <ListSubheader
-                        component="div"
-                        sx={{
-                          bgcolor: "transparent",
-                          fontWeight: "bold",
-                          fontSize: "0.7rem",
-                          color: settings.textSecondaryColor,
-                          fontFamily: "Poppins, sans-serif",
-                          textTransform: "uppercase",
-                          mb: -1,
-                          pl: 2,
-                        }}
-                      >
-                        JO Payroll
-                      </ListSubheader>
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>JO Payroll</Typography></ListItem>
                       <ListItem
                         button
                         component={Link}
@@ -4058,21 +3937,7 @@ const Sidebar = ({
                       </ListItem>
 
                       {/* Payroll Administration Dropdown */}
-                      <ListSubheader
-                        component="div"
-                        sx={{
-                          bgcolor: "transparent",
-                          fontWeight: "bold",
-                          fontSize: "0.7rem",
-                          color: settings.textSecondaryColor,
-                          fontFamily: "Poppins, sans-serif",
-                          textTransform: "uppercase",
-                          mb: -1,
-                          pl: 2,
-                        }}
-                      >
-                        Payslips
-                      </ListSubheader>
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Payslip Records</Typography></ListItem>
                       <ListItem
                         button
                         component={Link}
@@ -4114,7 +3979,7 @@ const Sidebar = ({
                           <NewReleases />
                         </ListItemIcon>
                         <ListItemText
-                          primary="Payroll | Released"
+                          primary={<>Payslip Release |<br />via System</>}
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
@@ -4163,27 +4028,13 @@ const Sidebar = ({
                           <ReceiptLong />
                         </ListItemIcon>
                         <ListItemText
-                          primary="Payslip Records & Distribution"
+                          primary={<>Payslip Distribution |<br />via Email</>}
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
 
-                      <ListSubheader
-                        component="div"
-                        sx={{
-                          bgcolor: "transparent",
-                          fontWeight: "bold",
-                          fontSize: "0.7rem",
-                          color: settings.textSecondaryColor,
-                          fontFamily: "Poppins, sans-serif",
-                          textTransform: "uppercase",
-                          mb: -1,
-                          pl: 2,
-                        }}
-                      >
-                        Payroll Administration
-                      </ListSubheader>
 
+                      <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Payroll Set Up</Typography></ListItem>
                       <ListItem
                         button
                         component={Link}
@@ -4230,6 +4081,7 @@ const Sidebar = ({
                         />
                       </ListItem>
 
+
                       <ListItem
                         button
                         component={Link}
@@ -4272,102 +4124,6 @@ const Sidebar = ({
                         </ListItemIcon>
                         <ListItemText
                           primary="Item Table"
-                          sx={{ marginLeft: "-10px" }}
-                        />
-                      </ListItem>
-
-                      <ListItem
-                        button
-                        component={Link}
-                        to="/department-table"
-                        sx={{
-                          color:
-                            selectedItem === "department-table"
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-                          bgcolor:
-                            selectedItem === "department-table"
-                              ? settings.accentColor || "#FEF9E1"
-                              : "inherit",
-                          "&:hover": {
-                            bgcolor: settings.hoverColor || "#6D2323",
-                            color: settings.textSecondaryColor,
-                            borderTopRightRadius: "15px",
-                            borderBottomRightRadius: "15px",
-                            "& .MuiListItemIcon-root": {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-                          borderTopRightRadius:
-                            selectedItem === "department-table" ? "15px" : 0,
-                          borderBottomRightRadius:
-                            selectedItem === "department-table" ? "15px" : 0,
-                        }}
-                        onClick={() => handleItemClick("department-table")}
-                      >
-                        <ListItemIcon
-                          sx={{
-                            color:
-                              selectedItem === "department-table"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                            "&:hover": { color: settings.textSecondaryColor },
-                          }}
-                        >
-                          <BusinessIcon />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary="Department"
-                          sx={{ marginLeft: "-10px" }}
-                        />
-                      </ListItem>
-
-                      <ListItem
-                        button
-                        component={Link}
-                        to="/department-assignment"
-                        sx={{
-                          color:
-                            selectedItem === "department-assignment"
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-                          bgcolor:
-                            selectedItem === "department-assignment"
-                              ? settings.accentColor || "#FEF9E1"
-                              : "inherit",
-                          "&:hover": {
-                            bgcolor: settings.hoverColor || "#6D2323",
-                            color: settings.textSecondaryColor,
-                            borderTopRightRadius: "15px",
-                            borderBottomRightRadius: "15px",
-                            "& .MuiListItemIcon-root": {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-                          borderTopRightRadius:
-                            selectedItem === "department-assignment"
-                              ? "15px"
-                              : 0,
-                          borderBottomRightRadius:
-                            selectedItem === "department-assignment"
-                              ? "15px"
-                              : 0,
-                        }}
-                        onClick={() => handleItemClick("department-assignment")}
-                      >
-                        <ListItemIcon
-                          sx={{
-                            color:
-                              selectedItem === "department-assignment"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                            "&:hover": { color: settings.textSecondaryColor },
-                          }}
-                        >
-                          <BusinessCenterIcon />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary="Department Assignment"
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
@@ -4459,6 +4215,7 @@ const Sidebar = ({
 
                 <Collapse in={open} timeout="auto" unmountOnExit>
                   <List component="div" disablePadding sx={{ pl: 5.4 }}>
+                    <ListItem sx={{ pl: "19px", pt: 0.5, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Personal & Family</Typography></ListItem>
                     {/* PERSONAL INFO */}
                     {shouldShowMenuItem("/personalinfo") && (
                       <ListItem
@@ -4573,6 +4330,7 @@ const Sidebar = ({
                       </ListItem>
                     )}
 
+                    <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Education</Typography></ListItem>
                     {/* COLLEGE */}
                     {shouldShowMenuItem("/college") && (
                       <ListItem
@@ -4744,63 +4502,7 @@ const Sidebar = ({
                       </ListItem>
                     )}
 
-                    {/* LEARNING & DEVELOPMENT */}
-                    {shouldShowMenuItem("/learningdev") && (
-                      <ListItem
-                        button
-                        component={Link}
-                        to="/learningdev"
-                        onClick={() => handleItemClick("learningdev")}
-                        sx={{
-                          bgcolor:
-                            selectedItem === "learningdev"
-                              ? settings.accentColor || "#FEF9E1"
-                              : "inherit",
-                          color:
-                            selectedItem === "learningdev"
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-
-                          "& .MuiListItemIcon-root": {
-                            color:
-                              selectedItem === "learningdev"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          "& .MuiListItemText-primary": {
-                            color:
-                              selectedItem === "learningdev"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-
-                          "&:hover": {
-                            bgcolor: settings.hoverColor || "#6D2323",
-                            color: settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color: settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-
-                          borderTopRightRadius:
-                            selectedItem === "learningdev" ? "15px" : 0,
-                          borderBottomRightRadius:
-                            selectedItem === "learningdev" ? "15px" : 0,
-                        }}
-                      >
-                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                          <PsychologyIcon />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary="Learning and Development"
-                          sx={{ marginLeft: "-10px" }}
-                        />
-                      </ListItem>
-                    )}
-
+                    <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Eligibility & Experience</Typography></ListItem>
                     {/* ELIGIBILITY */}
                     {shouldShowMenuItem("/eligibility") && (
                       <ListItem
@@ -4853,63 +4555,6 @@ const Sidebar = ({
                         </ListItemIcon>
                         <ListItemText
                           primary="Eligibility"
-                          sx={{ marginLeft: "-10px" }}
-                        />
-                      </ListItem>
-                    )}
-
-                    {/* VOLUNTARY WORK */}
-                    {shouldShowMenuItem("/voluntarywork") && (
-                      <ListItem
-                        button
-                        component={Link}
-                        to="/voluntarywork"
-                        onClick={() => handleItemClick("voluntarywork")}
-                        sx={{
-                          bgcolor:
-                            selectedItem === "voluntarywork"
-                              ? settings.accentColor || "#FEF9E1"
-                              : "inherit",
-                          color:
-                            selectedItem === "voluntarywork"
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-
-                          "& .MuiListItemIcon-root": {
-                            color:
-                              selectedItem === "voluntarywork"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          "& .MuiListItemText-primary": {
-                            color:
-                              selectedItem === "voluntarywork"
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-
-                          "&:hover": {
-                            bgcolor: settings.hoverColor || "#6D2323",
-                            color: settings.textSecondaryColor,
-                            "& .MuiListItemIcon-root": {
-                              color: settings.textSecondaryColor,
-                            },
-                            "& .MuiListItemText-primary": {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-
-                          borderTopRightRadius:
-                            selectedItem === "voluntarywork" ? "15px" : 0,
-                          borderBottomRightRadius:
-                            selectedItem === "voluntarywork" ? "15px" : 0,
-                        }}
-                      >
-                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
-                          <SportsKabaddi />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary="Voluntary Work"
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
@@ -4972,6 +4617,121 @@ const Sidebar = ({
                       </ListItem>
                     )}
 
+                    {/* VOLUNTARY WORK */}
+                    {shouldShowMenuItem("/voluntarywork") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/voluntarywork"
+                        onClick={() => handleItemClick("voluntarywork")}
+                        sx={{
+                          bgcolor:
+                            selectedItem === "voluntarywork"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          color:
+                            selectedItem === "voluntarywork"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+
+                          "& .MuiListItemIcon-root": {
+                            color:
+                              selectedItem === "voluntarywork"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          "& .MuiListItemText-primary": {
+                            color:
+                              selectedItem === "voluntarywork"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+
+                          borderTopRightRadius:
+                            selectedItem === "voluntarywork" ? "15px" : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "voluntarywork" ? "15px" : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <SportsKabaddi />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Voluntary Work"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+                    )}
+
+                    {/* LEARNING & DEVELOPMENT */}
+                    {shouldShowMenuItem("/learningdev") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/learningdev"
+                        onClick={() => handleItemClick("learningdev")}
+                        sx={{
+                          bgcolor:
+                            selectedItem === "learningdev"
+                              ? settings.accentColor || "#FEF9E1"
+                              : "inherit",
+                          color:
+                            selectedItem === "learningdev"
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+
+                          "& .MuiListItemIcon-root": {
+                            color:
+                              selectedItem === "learningdev"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          "& .MuiListItemText-primary": {
+                            color:
+                              selectedItem === "learningdev"
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": {
+                              color: settings.textSecondaryColor,
+                            },
+                            "& .MuiListItemText-primary": {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+
+                          borderTopRightRadius:
+                            selectedItem === "learningdev" ? "15px" : 0,
+                          borderBottomRightRadius:
+                            selectedItem === "learningdev" ? "15px" : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <PsychologyIcon />
+                        </ListItemIcon>
+                        <ListItemText
+                          primary="Learning and Development"
+                          sx={{ marginLeft: "-10px" }}
+                        />
+                      </ListItem>
+                    )}
+
+                    <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Additional Details</Typography></ListItem>
                     {/* OTHER INFORMATION */}
                     {shouldShowMenuItem("/other-information") && (
                       <ListItem
@@ -5724,6 +5484,212 @@ const Sidebar = ({
                     </ListItem>
                   </List>
                 </Collapse>
+              </>
+            )}
+            {/* SUPERVISOR PANEL — visible to any role (staff, administrator,
+                superadmin, technical) that is currently tagged as a
+                supervisor in Supervisor Assignment, or has explicit page
+                access to these routes. */}
+            {showSupervisorPanel && (
+              <>
+                {drawerOpen ? (
+                  <List
+                    subheader={
+                      <ListSubheader
+                        component="div"
+                        sx={{
+                          bgcolor: "transparent",
+                          fontWeight: "bold",
+                          fontSize: "0.7rem",
+                          color: settings.textSecondaryColor || "white",
+                          fontFamily: "Poppins, sans-serif",
+                          textTransform: "uppercase",
+                          mt: -1,
+                          mb: -1.5,
+                        }}
+                      >
+                        Supervisor Panel
+                      </ListSubheader>
+                    }
+                  ></List>
+                ) : (
+                  <Divider
+                    sx={{ borderColor: "rgba(255,255,255,0.2)", mx: 1, my: 1 }}
+                  />
+                )}
+
+                {showSupervisorDTR && (
+                  <ListItem
+                    button
+                    component={Link}
+                    to="/daily-time-record-supervisor"
+                    onClick={() =>
+                      handleItemClick("daily-time-record-supervisor")
+                    }
+                    sx={{
+                      bgcolor:
+                        selectedItem === "daily-time-record-supervisor"
+                          ? settings.accentColor || "#FEF9E1"
+                          : "inherit",
+                      color:
+                        selectedItem === "daily-time-record-supervisor"
+                          ? settings.textPrimaryColor
+                          : settings.textSecondaryColor,
+                      "& .MuiListItemIcon-root": {
+                        color:
+                          selectedItem === "daily-time-record-supervisor"
+                            ? settings.textPrimaryColor
+                            : settings.textSecondaryColor,
+                      },
+                      "& .MuiListItemText-primary": {
+                        color:
+                          selectedItem === "daily-time-record-supervisor"
+                            ? settings.textPrimaryColor
+                            : settings.textSecondaryColor,
+                      },
+                      "&:hover": {
+                        bgcolor: settings.hoverColor || "#6D2323",
+                        color: settings.textSecondaryColor,
+                        "& .MuiListItemIcon-root": {
+                          color: settings.textSecondaryColor,
+                        },
+                        "& .MuiListItemText-primary": {
+                          color: settings.textSecondaryColor,
+                        },
+                      },
+                      borderTopRightRadius:
+                        selectedItem === "daily-time-record-supervisor"
+                          ? "15px"
+                          : 0,
+                      borderBottomRightRadius:
+                        selectedItem === "daily-time-record-supervisor"
+                          ? "15px"
+                          : 0,
+                    }}
+                  >
+                    <ListItemIcon>
+                      <SupervisedUserCircle />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Department Daily Time Record (DTR)"
+                      sx={{ marginLeft: "-10px" }}
+                    />
+                  </ListItem>
+                )}
+
+                {showLeaveRequestSupervisor && (
+                  <ListItem
+                    button
+                    component={Link}
+                    to="/leave-request-supervisor"
+                    onClick={() =>
+                      handleItemClick("leave-request-supervisor")
+                    }
+                    sx={{
+                      bgcolor:
+                        selectedItem === "leave-request-supervisor"
+                          ? settings.accentColor || "#FEF9E1"
+                          : "inherit",
+                      color:
+                        selectedItem === "leave-request-supervisor"
+                          ? settings.textPrimaryColor
+                          : settings.textSecondaryColor,
+                      "& .MuiListItemIcon-root": {
+                        color:
+                          selectedItem === "leave-request-supervisor"
+                            ? settings.textPrimaryColor
+                            : settings.textSecondaryColor,
+                      },
+                      "& .MuiListItemText-primary": {
+                        color:
+                          selectedItem === "leave-request-supervisor"
+                            ? settings.textPrimaryColor
+                            : settings.textSecondaryColor,
+                      },
+                      "&:hover": {
+                        bgcolor: settings.hoverColor || "#6D2323",
+                        color: settings.textSecondaryColor,
+                        "& .MuiListItemIcon-root": {
+                          color: settings.textSecondaryColor,
+                        },
+                        "& .MuiListItemText-primary": {
+                          color: settings.textSecondaryColor,
+                        },
+                      },
+                      borderTopRightRadius:
+                        selectedItem === "leave-request-supervisor"
+                          ? "15px"
+                          : 0,
+                      borderBottomRightRadius:
+                        selectedItem === "leave-request-supervisor"
+                          ? "15px"
+                          : 0,
+                    }}
+                  >
+                    <ListItemIcon>
+                      <SupervisedUserCircle />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Department Leave Requests"
+                      sx={{ marginLeft: "-10px" }}
+                    />
+                  </ListItem>
+                )}
+
+                {showSupervisorOfficialTime && (
+                  <ListItem
+                    button
+                    component={Link}
+                    to="/official_time_supervisor"
+                    onClick={() =>
+                      handleItemClick("official_time_supervisor")
+                    }
+                    sx={{
+                      bgcolor:
+                        selectedItem === "official_time_supervisor"
+                          ? settings.accentColor || "#FEF9E1"
+                          : "inherit",
+                      color:
+                        selectedItem === "official_time_supervisor"
+                          ? settings.textPrimaryColor
+                          : settings.textSecondaryColor,
+                      "& .MuiListItemIcon-root": {
+                        color:
+                          selectedItem === "official_time_supervisor"
+                            ? settings.textPrimaryColor
+                            : settings.textSecondaryColor,
+                      },
+                      "& .MuiListItemText-primary": {
+                        color:
+                          selectedItem === "official_time_supervisor"
+                            ? settings.textPrimaryColor
+                            : settings.textSecondaryColor,
+                      },
+                      "&:hover": {
+                        bgcolor: settings.hoverColor || "#6D2323",
+                        color: settings.textSecondaryColor,
+                        "& .MuiListItemIcon-root": {
+                          color: settings.textSecondaryColor,
+                        },
+                        "& .MuiListItemText-primary": {
+                          color: settings.textSecondaryColor,
+                        },
+                      },
+                      borderTopRightRadius:
+                        selectedItem === "official_time_supervisor" ? "15px" : 0,
+                      borderBottomRightRadius:
+                        selectedItem === "official_time_supervisor" ? "15px" : 0,
+                    }}
+                  >
+                    <ListItemIcon>
+                      <AccessAlarm />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Department Official Time"
+                      sx={{ marginLeft: "-10px" }}
+                    />
+                  </ListItem>
+                )}
               </>
             )}
           </List>

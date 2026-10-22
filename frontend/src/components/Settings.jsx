@@ -7,7 +7,7 @@ import {
   Alert, TextField, Button, Box, Typography, InputAdornment, IconButton, Rating,
   Checkbox, FormControlLabel, Switch, Accordion, AccordionSummary, AccordionDetails,
   Chip, Grid, Dialog, DialogContent, DialogActions, Select, MenuItem, FormControl,
-  alpha, Avatar, Card, CardContent, Tooltip, Fade, Divider, Backdrop, InputBase, Autocomplete,
+  alpha, Avatar, Card, CardContent, Tooltip, Fade, Divider, Backdrop, InputBase, Autocomplete, Portal, Popover, Snackbar, CircularProgress, Grow,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import {
@@ -17,10 +17,20 @@ import {
   QuestionAnswer, Business, Policy, ContactSupport, Close,
   People as PeopleIcon, Add, Edit, Delete, Save, Cancel,
   CheckCircle, ExpandMore, AttachFile, Check, Search, Send, RadioButtonUnchecked,
-  ForumOutlined, Bolt, AutoAwesome, Payments, AccessTime, CalendarMonth, BarChart,
+  BorderColor, ForumOutlined, Bolt, AutoAwesome, Payments, AccessTime, CalendarMonth, BarChart,
   PrivacyTip, Devices, History, Notifications,
 } from "@mui/icons-material";
+import {
+  School as IcSchool, Work as IcWork, Badge as IcBadge, Description as IcDescription, Groups as IcGroups,
+  Security as IcSecurity, VerifiedUser as IcVerifiedUser, Speed as IcSpeed, Insights as IcInsights, Receipt as IcReceipt,
+  Event as IcEvent, Forum as IcForum, SupportAgent as IcSupportAgent, Star as IcStar, Favorite as IcFavorite,
+  Public as IcPublic, Assignment as IcAssignment, Savings as IcSavings, TrendingUp as IcTrendingUp, Apartment as IcApartment,
+  FactCheck as IcFactCheck, Fingerprint as IcFingerprint, Lightbulb as IcLightbulb, RocketLaunch as IcRocketLaunch,
+  Gavel as IcGavel, Timer as IcTimer,
+} from "@mui/icons-material";
 import { useSystemSettings } from "../contexts/SystemSettingsContext";
+import RichTextEditor from "./shared/RichTextEditor";
+import { toEditorHtml } from "../utils/richText";
 import { useSocket } from "../contexts/SocketContext";
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -293,7 +303,7 @@ const DlgHeader = ({ icon: Icon, title, onClose }) => (
 );
 
 /* Page banner (floating-facts hero) */
-const Banner = ({ icon: Icon, eyebrow, title, subtitle, badge }) => (
+const Banner = ({ icon: Icon, eyebrow, title, subtitle, badge, bareBadge }) => (
   <Box sx={{
     position: "relative", overflow: "hidden", borderRadius: "14px",
     background: "linear-gradient(135deg,#5a1d1d 0%,#7e2c2c 55%,#a04848 100%)", color: "#fff",
@@ -310,7 +320,8 @@ const Banner = ({ icon: Icon, eyebrow, title, subtitle, badge }) => (
       <Typography component="h1" sx={{ fontSize: "1.4rem", fontWeight: 800, lineHeight: 1.15, letterSpacing: "-0.01em" }}>{title}</Typography>
       <Typography sx={{ fontSize: "0.8rem", opacity: 0.85, mt: 0.5, maxWidth: 640, lineHeight: 1.5 }}>{subtitle}</Typography>
     </Box>
-    {badge && (
+    {badge && bareBadge && <Box sx={{ position: "relative", zIndex: 1, flexShrink: 0 }}>{badge}</Box>}
+    {badge && !bareBadge && (
       <Box sx={{ position: "relative", zIndex: 1, bgcolor: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.3)", px: "14px", py: "5px", borderRadius: "20px" }}>
         <Typography sx={{ fontSize: "0.75rem", fontWeight: 700 }}>{badge}</Typography>
       </Box>
@@ -319,12 +330,83 @@ const Banner = ({ icon: Icon, eyebrow, title, subtitle, badge }) => (
 );
 
 /* Floating fact cards overlapping the banner */
-const Facts = ({ items }) => (
-  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: `repeat(${items.length}, 1fr)` }, gap: "14px", px: 3, mt: "-24px", mb: 0, position: "relative", zIndex: 2 }}>
+/* About page blocks that admins can edit (stored as JSON in about_us.sections). These are only the starting values. */
+const ABOUT_DEFAULTS = {
+  subtitle: "One secure platform for employee records, payroll, attendance and leave.",
+  mission: {
+    text: "To provide an efficient, secure, and user-friendly platform for managing employee information, payroll, attendance, and other HR-related processes.",
+  },
+  // each pillar is a line of the large mission headline AND a row beside it; color tints its headline line
+  pillars: [
+    { title: "Efficient", description: "Less paperwork and faster approvals.", color: "" },
+    { title: "Secure", description: "Protected records with role-based access.", color: "" },
+    { title: "User-friendly", description: "Simple enough for every employee to use.", color: "#f3c9c9" },
+  ],
+  features: [
+    { title: "Employee Profile Management", description: "Personal data sheets, records and files in one place.", tags: ["Personal Data Sheet", "Records", "Files"] },
+    { title: "Payroll Processing", description: "Accurate payslips with a clear, auditable history.", tags: ["Payslips", "History"] },
+    { title: "Attendance Tracking", description: "Daily time records and official time forms.", tags: ["DTR", "Official Time"] },
+    { title: "Leave Management", description: "File, approve and track leave requests and credits.", tags: ["Requests", "Credits"] },
+    { title: "Reports and Analytics", description: "Summaries that help departments plan and decide.", tags: ["Summaries", "Analytics"] },
+  ],
+};
+const HEX6 = /^#[0-9a-f]{6}$/i;
+const normalizeSections = (raw) => {
+  // saves from before the merge kept the headline separately: carry each line's colour onto the pillar with the same title
+  const oldLines = Array.isArray(raw?.mission?.lines) ? raw.mission.lines : [];
+  const bare = (t) => String(t || "").trim().replace(/[.!?]+$/, "").toLowerCase();
+  const legacyColor = (title) => {
+    const l = oldLines.find((x) => bare(x.text) === bare(title));
+    return l ? (HEX6.test(l.color || "") ? l.color : l.highlight ? "#f3c9c9" : "") : "";
+  };
+  return {
+    subtitle: typeof raw?.subtitle === "string" ? raw.subtitle : ABOUT_DEFAULTS.subtitle,
+    mission: { text: typeof raw?.mission?.text === "string" ? raw.mission.text : ABOUT_DEFAULTS.mission.text },
+    pillars: (Array.isArray(raw?.pillars) ? raw.pillars : ABOUT_DEFAULTS.pillars).map((x, i) => ({
+      title: x.title || "",
+      description: x.description || "",
+      color: HEX6.test(x.color || "") ? x.color : legacyColor(x.title),
+      icon: ABOUT_ICONS[x.icon] ? x.icon : PILLAR_DEFAULT_ICONS[i % PILLAR_DEFAULT_ICONS.length],
+    })),
+    features: (Array.isArray(raw?.features) ? raw.features : ABOUT_DEFAULTS.features).map((f, i) => ({
+      ...f,
+      icon: ABOUT_ICONS[f.icon] ? f.icon : FEATURE_DEFAULT_ICONS[i % FEATURE_DEFAULT_ICONS.length],
+    })),
+  };
+};
+const toFormSections = (raw) => {
+  const sec = normalizeSections(raw);
+  return {
+    ...sec,
+    features: sec.features.map((f) => ({ title: f.title || "", description: f.description || "", icon: f.icon, tags: Array.isArray(f.tags) ? f.tags : [] })),
+  };
+};
+const fromFormSections = (form) => ({
+  subtitle: form.subtitle,
+  mission: { text: form.mission.text },
+  pillars: form.pillars.map((x) => ({ title: x.title, description: x.description, color: x.color || "", icon: x.icon })),
+  features: form.features.map((f) => ({ title: f.title, description: f.description, icon: f.icon, tags: f.tags || [] })),
+});
+/* Icons an admin can pick for pillars and feature cards (the key is what gets saved) */
+const ABOUT_ICONS = {
+  people: PeopleIcon, groups: IcGroups, badge: IcBadge, building: IcApartment, work: IcWork, school: IcSchool,
+  payments: Payments, receipt: IcReceipt, savings: IcSavings, trend: IcTrendingUp, chart: BarChart, insights: IcInsights,
+  time: AccessTime, timer: IcTimer, calendar: CalendarMonth, event: IcEvent, task: IcAssignment, checklist: IcFactCheck,
+  document: IcDescription, policy: Policy, gavel: IcGavel, globe: IcPublic,
+  bolt: Bolt, speed: IcSpeed, magic: AutoAwesome, idea: IcLightbulb, rocket: IcRocketLaunch, star: IcStar, heart: IcFavorite,
+  lock: LockOutlined, shield: Shield, security: IcSecurity, verified: IcVerifiedUser, fingerprint: IcFingerprint,
+  chat: QuestionAnswer, forum: IcForum, support: IcSupportAgent,
+};
+const PILLAR_DEFAULT_ICONS = ["bolt", "lock", "magic", "shield", "policy", "chat"];
+const FEATURE_DEFAULT_ICONS = ["people", "payments", "time", "calendar", "chart", "policy", "chat", "shield"];
+
+/* Detail cards under a banner: the original plain card and small-caps label; the value goes through Typography so it is Poppins */
+const Facts = ({ items }) => !items.length ? null : (
+  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: `repeat(${items.length}, minmax(0, 1fr))` }, gap: "14px", px: 3, mt: "-24px", mb: 0, position: "relative", zIndex: 2 }}>
     {items.map((f) => (
-      <Box key={f.label} sx={{ bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "12px", px: "18px", py: "11px", boxShadow: "0 6px 20px rgba(109,35,35,0.1)", minWidth: 0 }}>
-        <Typography sx={{ fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: alpha(T.accent, 0.55), mb: "4px" }}>{f.label}</Typography>
-        <Box sx={{ fontSize: f.mono ? "0.78rem" : "0.94rem", fontWeight: 700, color: TXT, wordBreak: "break-all", fontFamily: f.mono ? "'JetBrains Mono', monospace" : undefined }}>{f.value}</Box>
+      <Box key={f.label} sx={{ bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "12px", px: "18px", py: "12px", boxShadow: "0 6px 20px rgba(109,35,35,0.1)", minWidth: 0 }}>
+        <Typography sx={{ fontSize: "0.625rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: alpha(T.accent, 0.55), mb: "3px" }}>{f.label}</Typography>
+        <Typography component="div" title={typeof f.value === "string" ? f.value : undefined} sx={{ fontSize: f.mono ? "0.76rem" : "0.84rem", fontWeight: 600, color: "#2b2b2b", lineHeight: 1.5, fontFamily: f.mono ? "'JetBrains Mono', monospace" : "inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.value}</Typography>
       </Box>
     ))}
   </Box>
@@ -440,7 +522,11 @@ const Settings = () => {
   const [editingFaq, setEditingFaq]                 = useState(null);
   const [faqForm, setFaqForm]                       = useState({ question: "", answer: "", category: "general", display_order: 0, is_active: true });
   const [aboutEditMode, setAboutEditMode]           = useState(false);
-  const [aboutForm, setAboutForm]                   = useState({ title: "", content: "", version: "" });
+  const [aboutPreview, setAboutPreview]               = useState(false); // show the edited page as it will look once saved
+  const [previewReady, setPreviewReady]               = useState(false); // preview content is drawn only after the pop-up has finished opening
+  const [iconPick, setIconPick]                   = useState(null); // { anchor, list, idx } while the icon chooser is open
+  const [aboutModules, setAboutModules]               = useState([]); // [{ name, group }] every module in the system
+  const [aboutForm, setAboutForm]                   = useState({ title: "", content: "", version: "", maintained_by: "", data_protection: "", sections: null });
   const [policyDialogOpen, setPolicyDialogOpen]     = useState(false);
   const [editingPolicy, setEditingPolicy]           = useState(null);
   const [policyForm, setPolicyForm]                 = useState({ title: "", content: "", category: "privacy", display_order: 0, is_active: true });
@@ -510,6 +596,28 @@ const Settings = () => {
   /* ── Helpers ── */
   const notify        = (msg, sev = "success") => setToast({ open: true, message: msg, severity: sev });
   const tok           = () => localStorage.getItem("token") || sessionStorage.getItem("token");
+
+  useEffect(() => { if (!aboutEditMode) setAboutPreview(false); }, [aboutEditMode]);
+  useEffect(() => { if (!aboutPreview) setPreviewReady(false); }, [aboutPreview]);
+
+  // Feature-card tags are picked from the system's modules (Page Management), not typed
+  useEffect(() => {
+    if (!aboutEditMode || aboutModules.length) return;
+    axios.get(`${API_BASE_URL}/pages`, { headers: { Authorization: `Bearer ${tok()}` } })
+      .then((r) => {
+        const seen = new Set();
+        const list = [];
+        (Array.isArray(r.data) ? r.data : []).forEach((pg) => {
+          const name = String(pg.page_name || "").trim();
+          if (!name || seen.has(name)) return;
+          seen.add(name);
+          list.push({ name, group: String(pg.page_description || "Other").trim() || "Other" });
+        });
+        setAboutModules(list.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name)));
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aboutEditMode]);
   const handleChanges = (e) => { const { name, value } = e.target; setFormData(p => ({ ...p, [name]: value })); if (errMsg) setErrMsg(""); };
 
   const handleUpdateEmail = async () => {
@@ -733,7 +841,7 @@ const handleRequestCode = async (e) => {
     if (!aboutForm.title || !aboutForm.content) { setErrMsg("Title and content required."); return; }
     setLoading(true); setErrMsg("");
     try {
-      await axios.put(`${API_BASE_URL}/api/about-us`, aboutForm, { headers: { Authorization: `Bearer ${tok()}` } });
+      await axios.put(`${API_BASE_URL}/api/about-us`, { ...aboutForm, sections: aboutForm.sections ? fromFormSections(aboutForm.sections) : undefined }, { headers: { Authorization: `Bearer ${tok()}` } });
       setAboutEditMode(false); const r = await axios.get(`${API_BASE_URL}/api/about-us`); setAboutUs(r.data); notify("About Us updated.");
     } catch (err) { setErrMsg(err.response?.data?.error || "Failed."); } finally { setLoading(false); }
   };
@@ -1228,11 +1336,56 @@ const handleRequestCode = async (e) => {
 
         {/* ── ABOUT US ── */}
         {activeSection === "about" && (() => {
-          const PILLARS = [
-            { icon: Bolt, t: "Efficient", d: "Less paperwork and faster approvals." },
-            { icon: LockOutlined, t: "Secure", d: "Protected records with role-based access." },
-            { icon: AutoAwesome, t: "User-friendly", d: "Simple enough for every employee to use." },
-          ];
+          const bars = [38, 62, 40, 70, 42, 85];
+          const featureVisual = (i, lg) => {
+            if (i === 0) return (
+              <Box sx={{ mt: "auto", pt: 2.5 }}>
+                <Box sx={{ bgcolor: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.18)", borderRadius: "12px", p: 2 }}>
+                  <Box sx={{ display: "flex", mb: 1.5 }}>
+                    {["SJ", "MA", "RC", "+"].map((x, k) => (
+                      <Box key={x} sx={{ width: 38, height: 38, borderRadius: "50%", border: "2px solid #7e2c2c", bgcolor: "#f3d6d6", color: T.accent, display: "grid", placeItems: "center", fontSize: "0.69rem", fontWeight: 700, ml: k ? "-10px" : 0 }}>{x}</Box>
+                    ))}
+                  </Box>
+                  <Box sx={{ height: 7, borderRadius: "4px", bgcolor: "rgba(255,255,255,0.22)", mb: 1, width: "88%" }} />
+                  <Box sx={{ height: 7, borderRadius: "4px", bgcolor: "rgba(255,255,255,0.22)", width: "62%" }} />
+                  <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.656rem", fontWeight: 600, mt: 1.5, mb: 0.75 }}><span>Profile completeness</span><span>82%</span></Box>
+                  <Box sx={{ height: 6, borderRadius: "3px", bgcolor: "rgba(255,255,255,0.2)" }}><Box sx={{ width: "82%", height: "100%", bgcolor: "#fff", borderRadius: "3px" }} /></Box>
+                </Box>
+              </Box>
+            );
+            if (i === 1) return (
+              <Box sx={{ mt: "auto", pt: 2.5, display: "flex", alignItems: "flex-end", gap: "6px", height: 68 }}>
+                {bars.map((h, k) => <Box key={k} sx={{ flex: 1, height: `${h}%`, borderRadius: "4px 4px 0 0", background: "linear-gradient(180deg,#a04848,#6d2323)", opacity: k % 2 === 0 ? 0.5 : 1 }} />)}
+              </Box>
+            );
+            if (i === 2) return (
+              <Box sx={{ mt: "auto", pt: 2.5, display: "flex", gap: "6px" }}>
+                {["M", "T", "W", "T", "F", "S", "S"].map((d, k) => (
+                  <Box key={k} sx={{ flex: 1, height: 28, borderRadius: "8px", display: "grid", placeItems: "center", fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", fontWeight: 600, bgcolor: k < 5 ? T.accent : T.accentFaint, border: `1px solid ${k < 5 ? T.accent : BD}`, color: k < 5 ? "#fff" : MUTED }}>{d}</Box>
+                ))}
+              </Box>
+            );
+            if (i === 3) return (
+              <Box sx={{ mt: "auto", pt: 2.5 }}>
+                {[["Vacation", 70], ["Sick", 45]].map(([l, v]) => (
+                  <Box key={l} sx={{ mb: 1.1, "&:last-child": { mb: 0 } }}>
+                    <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.656rem", fontWeight: 600, color: MUTED, mb: "4px" }}><span>{l}</span><span>{v}%</span></Box>
+                    <Box sx={{ height: 6, borderRadius: "3px", bgcolor: "#eadede", overflow: "hidden" }}><Box sx={{ width: `${v}%`, height: "100%", background: "linear-gradient(90deg,#8B4545,#6d2323)" }} /></Box>
+                  </Box>
+                ))}
+              </Box>
+            );
+            if (i === 4) return (
+              <Box sx={{ mt: "auto", pt: 2.5 }}>
+                <svg viewBox="0 0 200 48" preserveAspectRatio="none" style={{ width: "100%", height: 48, display: "block" }}>
+                  <defs><linearGradient id="spk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6d2323" stopOpacity=".25" /><stop offset="1" stopColor="#6d2323" stopOpacity="0" /></linearGradient></defs>
+                  <path d="M0 40 L35 34 L70 38 L105 26 L140 30 L175 16 L200 20 L200 48 L0 48 Z" fill="url(#spk)" />
+                  <path d="M0 40 L35 34 L70 38 L105 26 L140 30 L175 16 L200 20" fill="none" stroke="#6d2323" strokeWidth="1.6" />
+                </svg>
+              </Box>
+            );
+            return null;
+          };
           const tile = (Icon, lg) => (
             <Box sx={{ width: 46, height: 46, borderRadius: "13px", display: "grid", placeItems: "center", flexShrink: 0, background: lg ? "rgba(255,255,255,0.14)" : "linear-gradient(135deg,#fdf5f5,#f0dede)", border: `1px solid ${lg ? "rgba(255,255,255,0.25)" : BD}` }}>
               <Icon sx={{ fontSize: 22, color: lg ? "#fff" : T.accent }} />
@@ -1260,155 +1413,251 @@ const handleRequestCode = async (e) => {
           );
           const h4 = (t, lg) => <Typography sx={{ fontSize: lg ? "1.31rem" : "0.97rem", fontWeight: 700, mb: lg ? 1 : "5px", color: lg ? "#fff" : TXT }}>{t}</Typography>;
           const p = (t, lg) => <Typography sx={{ fontSize: lg ? "0.84rem" : "0.78rem", lineHeight: 1.65, color: lg ? "rgba(255,255,255,0.8)" : MUTED }}>{t}</Typography>;
-          const bars = [38, 62, 40, 70, 42, 85];
-          return (
+          // The same page renders twice: live data on the screen, and the unsaved form inside the preview pop-up
+          const renderPage = (live) => {
+            const shown = live
+              ? { title: aboutForm.title, version: aboutForm.version, maintained_by: aboutForm.maintained_by, data_protection: aboutForm.data_protection, content: aboutForm.content }
+              : aboutUs;
+            const sec = normalizeSections(live && aboutForm.sections ? fromFormSections(aboutForm.sections) : aboutUs?.sections);
+            const PILLARS = sec.pillars.map((x, i) => ({ icon: ABOUT_ICONS[x.icon], t: x.title, d: x.description, color: x.color }));
+            const headlineLines = sec.pillars.filter((x) => String(x.title || "").trim()).map((x) => ({ text: /[.!?]$/.test(x.title.trim()) ? x.title.trim() : `${x.title.trim()}.`, color: x.color }));
+            return (
             <>
-              <Banner icon={SettingsIcon} eyebrow={`Eulogio "Amang" Rodriguez Institute of Science and Technology`} title={aboutUs?.title || "Human Resource Information System"}
-                subtitle="One secure platform for employee records, payroll, attendance and leave."
-                badge={<Box sx={{ display: "flex", flexDirection: "column", gap: 1, alignItems: "flex-end" }}>
-                  {aboutUs?.version && <Box sx={{ bgcolor: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.3)", px: "14px", py: "5px", borderRadius: "20px", fontSize: "0.75rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 0.75 }}>Version {aboutUs.version}</Box>}
-                  {isAdmin && (
-                    <Box onClick={() => aboutEditMode ? setAboutEditMode(false) : (setAboutForm({ title: aboutUs?.title || "", content: aboutUs?.content || "", version: aboutUs?.version || "" }), setAboutEditMode(true))}
-                      sx={{ ...{ bgcolor: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.3)", px: "14px", py: "5px", borderRadius: "20px", fontSize: "0.75rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 0.75 }, cursor: "pointer", "&:hover": { opacity: 0.8 } }}>
-                      {aboutEditMode ? <Cancel sx={{ fontSize: 13 }} /> : <Edit sx={{ fontSize: 13 }} />}{aboutEditMode ? "Cancel" : "Edit page"}
+              <Banner icon={SettingsIcon} eyebrow={sys?.institutionName || ""} title={shown?.title || "Human Resource Information System"}
+                subtitle={sec.subtitle}
+                bareBadge badge={<Box sx={{ display: "flex", flexDirection: "column", gap: 1.25, alignItems: "flex-end" }}>
+                  {shown?.version && <Typography sx={{ fontSize: "0.7rem", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.8 }}>Version {shown.version}</Typography>}
+                  {isAdmin && !live && (
+                    <Box onClick={() => aboutEditMode ? setAboutEditMode(false) : (setAboutForm({ title: aboutUs?.title || "", content: aboutUs?.content || "", version: aboutUs?.version || "", maintained_by: aboutUs?.maintained_by || "", data_protection: aboutUs?.data_protection || "", sections: toFormSections(aboutUs?.sections) }), setAboutEditMode(true))}
+                      sx={{ bgcolor: "#fff", color: T.accent, px: "14px", py: "6px", borderRadius: "8px", fontSize: "0.75rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 0.75, cursor: "pointer", boxShadow: "0 2px 8px rgba(0,0,0,0.15)", "&:hover": { bgcolor: "#fdf5f5" } }}>
+                      {aboutEditMode ? <Cancel sx={{ fontSize: 14 }} /> : <Edit sx={{ fontSize: 14 }} />}{aboutEditMode ? "Cancel" : "Edit page"}
                     </Box>
                   )}
                 </Box>} />
               <Facts items={[
-                { label: "Institution", value: "EARIST Manila" },
-                { label: "Maintained by", value: "HR Department" },
-                { label: "Data protection", value: "RA 10173 compliant" },
-              ]} />
+                { label: "Organization", value: sys?.institutionName },
+                { label: "Maintained by", value: shown?.maintained_by },
+                { label: "Data protection", value: shown?.data_protection },
+              ].filter(f => f.value)} />
 
-              {aboutEditMode ? (
+              {aboutEditMode && !live ? (
                 <>
-                  <AbHeading>Edit page</AbHeading>
-                  <SectionCard><Box sx={{ p: "26px" }}>
-                    <Box sx={{ mb: 2.5 }}><FL req>Title</FL><FieldInput fullWidth size="small" value={aboutForm.title} onChange={e => setAboutForm(p => ({ ...p, title: e.target.value }))} /></Box>
-                    <Box sx={{ mb: 2.5 }}><FL req>Content (HTML supported)</FL><FieldInput fullWidth multiline rows={12} value={aboutForm.content} onChange={e => setAboutForm(p => ({ ...p, content: e.target.value }))} /></Box>
-                    <Box sx={{ mb: 3 }}><FL>Version</FL><FieldInput fullWidth size="small" value={aboutForm.version} onChange={e => setAboutForm(p => ({ ...p, version: e.target.value }))} placeholder="e.g. 2.1.0" /></Box>
-                    <Box sx={{ display: "flex", gap: 1.5 }}>
-                      <Btn outline onClick={() => setAboutEditMode(false)}>Cancel</Btn>
-                      <Btn onClick={handleSaveAbout} disabled={loading} startIcon={<Save />}>{loading ? "Saving…" : "Save Changes"}</Btn>
-                    </Box>
-                  </Box></SectionCard>
+                  {(() => {
+                    const sf = aboutForm.sections;
+                    const setForm = (patch) => setAboutForm((p) => ({ ...p, ...patch }));
+                    const setSec = (fn) => setAboutForm((p) => ({ ...p, sections: fn(p.sections) }));
+                    const setItem = (key, idx, patch) => setSec((sc) => ({ ...sc, [key]: sc[key].map((x, i) => (i === idx ? { ...x, ...patch } : x)) }));
+                    const addItem = (key, blank) => setSec((sc) => ({ ...sc, [key]: [...sc[key], blank] }));
+                    const delItem = (key, idx) => setSec((sc) => ({ ...sc, [key]: sc[key].filter((_, i) => i !== idx) }));
+                    // one card per part of the page, each with a clear header
+                    const editCard = (Icon, title, hint, body) => (
+                      <SectionCard>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 3, py: 2, borderBottom: `1px solid ${BD}`, bgcolor: T.accentFaint }}>
+                          <Box sx={{ width: 34, height: 34, borderRadius: "10px", bgcolor: "#fff", border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}><Icon sx={{ fontSize: 18, color: T.accent }} /></Box>
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography sx={{ fontSize: "0.9rem", fontWeight: 700, color: TXT, lineHeight: 1.25 }}>{title}</Typography>
+                            {hint && <Typography sx={{ fontSize: "0.72rem", color: MUTED, mt: "1px" }}>{hint}</Typography>}
+                          </Box>
+                        </Box>
+                        <Box sx={{ p: 3 }}>{body}</Box>
+                      </SectionCard>
+                    );
+                    const num = (n) => (
+                      <Box sx={{ width: 26, height: 26, borderRadius: "50%", bgcolor: T.accentFaint, border: `1px solid ${BD}`, color: T.accent, display: "grid", placeItems: "center", fontSize: "0.7rem", fontWeight: 700, flexShrink: 0 }}>{n}</Box>
+                    );
+                    const removeBtn = (onClick, label) => (
+                      <Tooltip title={label}><IconButton size="small" onClick={onClick} sx={{ flexShrink: 0, color: MUTED, "&:hover": { color: "#c62828", bgcolor: "rgba(198,40,40,0.08)" } }}><Delete sx={{ fontSize: 18 }} /></IconButton></Tooltip>
+                    );
+                    const iconBtn = (key, list, idx) => {
+                      const I = ABOUT_ICONS[key] || IcStar;
+                      return (
+                        <Tooltip title="Choose icon">
+                          <IconButton size="small" onClick={(e) => setIconPick({ anchor: e.currentTarget, list, idx })} sx={{ width: 34, height: 34, flexShrink: 0, borderRadius: "8px", border: `1px solid ${BD}`, bgcolor: T.accentFaint, color: T.accent, "&:hover": { bgcolor: T.accentHover, borderColor: T.accent } }}>
+                            <I sx={{ fontSize: 18 }} />
+                          </IconButton>
+                        </Tooltip>
+                      );
+                    };
+                    const addBtn = (label, onClick) => <Box sx={{ mt: 1.5 }}><Btn outline sm startIcon={<Add />} onClick={onClick}>{label}</Btn></Box>;
+                    const colLabel = { fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: alpha(T.accent, 0.6) };
+
+                    return (
+                      <Box sx={{ display: "flex", flexDirection: "column", gap: 2, pb: "92px" }}>
+                        <AbHeading>Banner</AbHeading>
+                        {sf && editCard(Edit, "Title and version", "The top of the page: the title, the version and the line under the title.", (
+                          <>
+                            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 200px" }, gap: 2, mb: 2.5 }}>
+                              <Box><FL req>Title / Header</FL><FieldInput fullWidth size="small" value={aboutForm.title} onChange={(e) => setForm({ title: e.target.value })} /></Box>
+                              <Box><FL>Version</FL><FieldInput fullWidth size="small" value={aboutForm.version} onChange={(e) => setForm({ version: e.target.value })} placeholder="e.g. 2.1.0" /></Box>
+                            </Box>
+                            <FL>Subtitle</FL><FieldInput fullWidth size="small" value={sf.subtitle} onChange={(e) => setSec((sc) => ({ ...sc, subtitle: e.target.value }))} />
+                          </>
+                        ))}
+
+                        {editCard(Policy, "Detail cards", "Three small cards under the banner. Leave a field empty to hide its card. The organization name comes from System Settings.", (
+                          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2 }}>
+                            <Box><FL>Maintained by</FL><FieldInput fullWidth size="small" value={aboutForm.maintained_by} onChange={(e) => setForm({ maintained_by: e.target.value })} placeholder="e.g. HR Department" /></Box>
+                            <Box><FL>Data protection</FL><FieldInput fullWidth size="small" value={aboutForm.data_protection} onChange={(e) => setForm({ data_protection: e.target.value })} placeholder="e.g. RA 10173 compliant" /></Box>
+                          </Box>
+                        ))}
+
+                        <AbHeading>About the System</AbHeading>
+                        {editCard(IcDescription, "About Us", "The text on the dark tile at the start of the About the System section.", (
+                          <>
+                            <RichTextEditor value={aboutForm.content} onChange={(html) => setForm({ content: html })} placeholder="Write the About page content" accent={T.accent} headings minHeight={220} maxHeight={420} />
+                          </>
+                        ))}
+
+                        {sf && editCard(AutoAwesome, "Mission and pillars", "The dark card under the About text. Each pillar title becomes a line of its big headline and a row beside it. The color button tints that headline line.", (
+                          <>
+                            <Box sx={{ mb: 3 }}><FL>Mission statement</FL><FieldInput fullWidth multiline minRows={3} value={sf.mission.text} onChange={(e) => setSec((sc) => ({ ...sc, mission: { ...sc.mission, text: e.target.value } }))} /></Box>
+                            <FL>Pillars</FL>
+                            {sf.pillars.length > 0 && (
+                              <Box sx={{ display: "grid", gridTemplateColumns: "26px 34px minmax(120px, 0.45fr) 1fr 34px 34px", gap: 1.25, px: 0, mb: 0.75 }}>
+                                <span /><Typography sx={colLabel}>Icon</Typography><Typography sx={colLabel}>Title</Typography><Typography sx={colLabel}>Description</Typography><Typography sx={colLabel}>Color</Typography><span />
+                              </Box>
+                            )}
+                            {sf.pillars.map((pl, i) => (
+                              <Box key={i} sx={{ display: "grid", gridTemplateColumns: "26px 34px minmax(120px, 0.45fr) 1fr 34px 34px", gap: 1.25, alignItems: "center", mb: 1 }}>
+                                {num(i + 1)}
+                                {iconBtn(pl.icon, "pillars", i)}
+                                <FieldInput fullWidth size="small" value={pl.title} onChange={(e) => setItem("pillars", i, { title: e.target.value })} />
+                                <FieldInput fullWidth size="small" value={pl.description} onChange={(e) => setItem("pillars", i, { description: e.target.value })} />
+                                <Tooltip title={pl.color ? "Headline color. Click to change, right-click to clear" : "Choose a color for this headline line"}>
+                                  <Box component="label" onContextMenu={(e) => { e.preventDefault(); setItem("pillars", i, { color: "" }); }} sx={{ position: "relative", width: 34, height: 34, borderRadius: "8px", border: `1px solid ${BD}`, bgcolor: pl.color || T.accentFaint, display: "grid", placeItems: "center", cursor: "pointer", overflow: "hidden", "&:hover": { borderColor: T.accent } }}>
+                                    <BorderColor sx={{ fontSize: 17, color: pl.color ? "#fff" : T.accent, filter: pl.color ? "drop-shadow(0 0 2px rgba(0,0,0,0.55))" : "none" }} />
+                                    <input type="color" aria-label={`Headline color for ${pl.title || "pillar " + (i + 1)}`} value={pl.color || "#f3c9c9"} onChange={(e) => setItem("pillars", i, { color: e.target.value })} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", border: 0, padding: 0 }} />
+                                  </Box>
+                                </Tooltip>
+                                {removeBtn(() => delItem("pillars", i), "Remove pillar")}
+                              </Box>
+                            ))}
+                            {addBtn("Add pillar", () => addItem("pillars", { title: "", description: "", color: "", icon: PILLAR_DEFAULT_ICONS[sf.pillars.length % PILLAR_DEFAULT_ICONS.length] }))}
+                          </>
+                        ))}
+
+                        <AbHeading>What the system does</AbHeading>
+                        {sf && editCard(PeopleIcon, "Feature cards", "One card per feature. The first card is the large dark one.", (
+                          <>
+                            {sf.features.map((f, i) => (
+                              <Box key={i} sx={{ border: `1px solid ${BD}`, borderRadius: "12px", p: 2, mb: 1.5, bgcolor: "#fffdfd" }}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, mb: 1.5 }}>
+                                  {num(i + 1)}
+                                  {iconBtn(f.icon, "features", i)}
+                                  <FieldInput fullWidth size="small" value={f.title} onChange={(e) => setItem("features", i, { title: e.target.value })} placeholder="Card title" />
+                                  {removeBtn(() => delItem("features", i), "Remove card")}
+                                </Box>
+                                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 1.5 }}>
+                                  <Box><FL>Description</FL><FieldInput fullWidth size="small" value={f.description} onChange={(e) => setItem("features", i, { description: e.target.value })} /></Box>
+                                  <Box><FL>Modules</FL>
+                                    <Autocomplete multiple size="small" disableCloseOnSelect filterSelectedOptions
+                                      options={aboutModules.map((m) => m.name)}
+                                      groupBy={(name) => aboutModules.find((m) => m.name === name)?.group || "Other"}
+                                      value={f.tags || []}
+                                      onChange={(e, v) => setItem("features", i, { tags: v })}
+                                      noOptionsText="No modules found"
+                                      renderTags={(vals, getTagProps) => vals.map((v, k) => <Chip size="small" label={v} {...getTagProps({ index: k })} key={v} sx={{ bgcolor: T.accentFaint, border: `1px solid ${BD}`, color: T.accentMid, fontWeight: 600, fontSize: "0.72rem" }} />)}
+                                      renderInput={(params) => <TextField {...params} placeholder={(f.tags || []).length ? "" : "Choose modules"} />}
+                                    />
+                                  </Box>
+                                </Box>
+                              </Box>
+                            ))}
+                            {addBtn("Add card", () => addItem("features", { title: "", description: "", tags: [], icon: FEATURE_DEFAULT_ICONS[sf.features.length % FEATURE_DEFAULT_ICONS.length] }))}
+                          </>
+                        ))}
+
+                        <Popover open={!!iconPick} anchorEl={iconPick?.anchor} onClose={() => setIconPick(null)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }} transformOrigin={{ vertical: "top", horizontal: "left" }} PaperProps={{ sx: { mt: 0.5, p: 1.25, borderRadius: "12px", border: `1px solid ${BD}`, boxShadow: "0 12px 32px rgba(109,35,35,0.18)" } }}>
+                          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(8, 38px)", gap: 0.5 }}>
+                            {Object.entries(ABOUT_ICONS).map(([key, I]) => {
+                              const current = iconPick && sf && sf[iconPick.list]?.[iconPick.idx]?.icon === key;
+                              return (
+                                <Tooltip key={key} title={key}>
+                                  <IconButton size="small" onClick={() => { setItem(iconPick.list, iconPick.idx, { icon: key }); setIconPick(null); }} sx={{ width: 38, height: 38, borderRadius: "8px", color: current ? "#fff" : T.accent, bgcolor: current ? T.accent : "transparent", "&:hover": { bgcolor: current ? T.accentDark : T.accentFaint } }}>
+                                    <I sx={{ fontSize: 20 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              );
+                            })}
+                          </Box>
+                        </Popover>
+                      </Box>
+                    );
+                  })()}
                 </>
               ) : (
                 <>
-                  <AbHeading>Our mission</AbHeading>
-                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.25fr 1fr" }, borderRadius: "16px", overflow: "hidden", border: `1px solid ${BD}`, bgcolor: "#fff", boxShadow: "0 4px 20px rgba(109,35,35,0.08)" }}>
-                    <Box sx={{
-                      position: "relative", px: 5, py: 4.5, color: "#fff", overflow: "hidden", background: "linear-gradient(145deg,#4a1818 0%,#6d2323 55%,#8f3c3c 100%)",
-                      "&::before": { content: '""', position: "absolute", right: -70, bottom: -90, width: 260, height: 260, borderRadius: "50%", border: "34px solid rgba(255,255,255,0.06)" },
-                      "&::after": { content: '"“"', position: "absolute", right: 26, top: -14, font: "800 150px/1 Georgia,serif", color: "rgba(255,255,255,0.08)" },
-                    }}>
-                      <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", opacity: 0.7, mb: 1.5 }}>Why we exist</Typography>
-                      <Typography component="h3" sx={{ position: "relative", zIndex: 1, fontSize: "2rem", lineHeight: 1.12, fontWeight: 800, letterSpacing: "-0.02em", mb: 2.25 }}>
-                        <span style={{ display: "block" }}>Efficient.</span><span style={{ display: "block" }}>Secure.</span><span style={{ display: "block", color: "#f3c9c9" }}>User-friendly.</span>
-                      </Typography>
-                      <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.84rem", lineHeight: 1.75, opacity: 0.88, maxWidth: 440 }}>
-                        To provide an efficient, secure, and user-friendly platform for managing employee information, payroll, attendance, and other HR-related processes.
-                      </Typography>
-                    </Box>
-                    <Box sx={{ px: 3.25, py: 1.75, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-                      {PILLARS.map((pl, i) => (
-                        <Box key={pl.t} sx={{ display: "flex", gap: 2, alignItems: "center", py: 2.25, px: 0.5, borderBottom: i < PILLARS.length - 1 ? `1px solid ${alpha(T.accent, 0.1)}` : 0 }}>
-                          <Box sx={{ width: 46, height: 46, borderRadius: "13px", background: "linear-gradient(135deg,#fdf5f5,#f0dede)", border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                            <pl.icon sx={{ fontSize: 21, color: T.accent }} />
+                  <AbHeading>About the System</AbHeading>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.15fr 1fr 1fr" }, gap: "14px", alignItems: "stretch" }}>
+                    {shown?.content && (
+                      <Box sx={{
+                        position: "relative", px: 3.5, py: 3.5, color: "#fff", overflow: "hidden", borderRadius: "16px", background: "linear-gradient(145deg,#4a1818 0%,#6d2323 55%,#8f3c3c 100%)", boxShadow: "0 4px 20px rgba(109,35,35,0.12)",
+                        "&::before": { content: '""', position: "absolute", right: -70, bottom: -90, width: 220, height: 220, borderRadius: "50%", border: "30px solid rgba(255,255,255,0.06)" },
+                      }}>
+                        <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", opacity: 0.7, mb: 1.5 }}>About the system</Typography>
+                        <Typography component="div" sx={{
+                          position: "relative", zIndex: 1,
+                          "& > :last-child": { mb: 0 },
+                          "& > * + h2, & > * + h3": { mt: 2.5 },
+                          "& h2": { fontSize: "1.45rem", fontWeight: 800, lineHeight: 1.2, letterSpacing: "-0.01em", mt: 0, mb: 1.5 },
+                          "& h3": { fontSize: "0.9rem", fontWeight: 800, lineHeight: 1.4, color: "#f3c9c9", mt: 0, mb: 1, pb: 0.75, borderBottom: "1px solid rgba(255,255,255,0.18)" },
+                          "& h4": { fontSize: "0.84rem", fontWeight: 700, mt: 2, mb: 0.75 },
+                          "& p, & div": { fontSize: "0.84rem", lineHeight: 1.75, opacity: 0.9, m: 0, mb: 1.25 },
+                          "& li": { fontSize: "0.84rem", lineHeight: 1.75, opacity: 0.9, mb: 0.4 },
+                          "& ul, & ol": { pl: 2.5, mt: 0, mb: 1.5 },
+                          "& strong, & b": { fontWeight: 700, opacity: 1 },
+                          "& a": { color: "#f3c9c9", textDecoration: "underline" },
+                          "& mark": { color: "color-mix(in srgb, var(--hl-fg, #ffffff) 45%, #ffffff)", backgroundColor: "color-mix(in srgb, var(--hl-bg, transparent) 55%, transparent)", fontWeight: "inherit", fontSize: "inherit", borderRadius: "4px" },
+                          "& mark:not([data-hl])": { color: "inherit" },
+                          "& mark[data-bg]": { px: "3px" },
+                        }} dangerouslySetInnerHTML={{ __html: toEditorHtml(shown.content) }} />
+                      </Box>
+                    )}
+                    <Box sx={{ gridColumn: { lg: shown?.content ? "span 2" : "1 / -1" }, display: "grid", gridTemplateColumns: { xs: "1fr", lg: PILLARS.length ? "1.25fr 1fr" : "1fr" }, borderRadius: "16px", overflow: "hidden", border: `1px solid ${BD}`, bgcolor: "#fff", boxShadow: "0 4px 20px rgba(109,35,35,0.08)" }}>
+                      <Box sx={{
+                        position: "relative", px: 5, py: 4.5, color: "#fff", overflow: "hidden", background: "linear-gradient(145deg,#4a1818 0%,#6d2323 55%,#8f3c3c 100%)",
+                        "&::before": { content: '""', position: "absolute", right: -70, bottom: -90, width: 260, height: 260, borderRadius: "50%", border: "34px solid rgba(255,255,255,0.06)" },
+                        "&::after": { content: '"“"', position: "absolute", right: 26, top: -14, font: "800 150px/1 Georgia,serif", color: "rgba(255,255,255,0.08)" },
+                      }}>
+                        <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.656rem", fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", opacity: 0.7, mb: 1.5 }}>Why we exist</Typography>
+                        <Typography component="h3" sx={{ position: "relative", zIndex: 1, fontSize: "2rem", lineHeight: 1.12, fontWeight: 800, letterSpacing: "-0.02em", mb: 2.25 }}>
+                          {headlineLines.map((line, i) => <span key={i} style={{ display: "block", color: line.color || undefined }}>{line.text}</span>)}
+                        </Typography>
+                        <Typography sx={{ position: "relative", zIndex: 1, fontSize: "0.84rem", lineHeight: 1.75, opacity: 0.88, maxWidth: 440 }}>
+                          {sec.mission.text}
+                        </Typography>
+                      </Box>
+                      {PILLARS.length > 0 && <Box sx={{ px: 3.25, py: 1.75, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                        {PILLARS.map((pl, i) => (
+                          <Box key={i} sx={{ display: "flex", gap: 2, alignItems: "center", py: 2.25, px: 0.5, borderBottom: i < PILLARS.length - 1 ? `1px solid ${alpha(T.accent, 0.1)}` : 0 }}>
+                            <Box sx={{ width: 46, height: 46, borderRadius: "13px", background: "linear-gradient(135deg,#fdf5f5,#f0dede)", border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
+                              <pl.icon sx={{ fontSize: 21, color: T.accent }} />
+                            </Box>
+                            <Box>
+                              <Typography sx={{ fontSize: "0.9rem", fontWeight: 700, color: T.accent }}>{pl.t}</Typography>
+                              <Typography sx={{ fontSize: "0.78rem", color: MUTED, lineHeight: 1.5 }}>{pl.d}</Typography>
+                            </Box>
                           </Box>
-                          <Box>
-                            <Typography sx={{ fontSize: "0.9rem", fontWeight: 700, color: T.accent }}>{pl.t}</Typography>
-                            <Typography sx={{ fontSize: "0.78rem", color: MUTED, lineHeight: 1.5 }}>{pl.d}</Typography>
-                          </Box>
-                        </Box>
-                      ))}
+                        ))}
+                      </Box>}
                     </Box>
                   </Box>
 
                   <AbHeading>What the system does</AbHeading>
-                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", lg: "1.15fr 1fr 1fr" }, gap: "14px" }}>
-                    <Box sx={card({ gridRow: { lg: "span 2" }, background: "linear-gradient(160deg,#5a1d1d,#7e2c2c 60%,#9a4444)", color: "#fff", borderColor: "transparent", gridColumn: { md: "span 2", lg: "auto" } })}>
-                      {cardHead(PeopleIcon, "01", true)}
-                      {h4("Employee Profile Management", true)}
-                      {p("Personal data sheets, records and files in one place.", true)}
-                      {tagRow(["Personal Data Sheet", "Records", "Files"], true)}
-                      <Box sx={{ mt: "auto", pt: 2.5 }}>
-                        <Box sx={{ bgcolor: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.18)", borderRadius: "12px", p: 2 }}>
-                          <Box sx={{ display: "flex", mb: 1.5 }}>
-                            {["SJ", "MA", "RC", "+"].map((x, i) => (
-                              <Box key={x} sx={{ width: 38, height: 38, borderRadius: "50%", border: "2px solid #7e2c2c", bgcolor: "#f3d6d6", color: T.accent, display: "grid", placeItems: "center", fontSize: "0.69rem", fontWeight: 700, ml: i ? "-10px" : 0 }}>{x}</Box>
-                            ))}
-                          </Box>
-                          <Box sx={{ height: 7, borderRadius: "4px", bgcolor: "rgba(255,255,255,0.22)", mb: 1, width: "88%" }} />
-                          <Box sx={{ height: 7, borderRadius: "4px", bgcolor: "rgba(255,255,255,0.22)", width: "62%" }} />
-                          <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.656rem", fontWeight: 600, mt: 1.5, mb: 0.75 }}><span>Profile completeness</span><span>82%</span></Box>
-                          <Box sx={{ height: 6, borderRadius: "3px", bgcolor: "rgba(255,255,255,0.2)" }}><Box sx={{ width: "82%", height: "100%", bgcolor: "#fff", borderRadius: "3px" }} /></Box>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr", lg: "1.15fr 1fr 1fr" }, gap: "14px", alignItems: "stretch" }}>
+                    {sec.features.map((f, i) => {
+                      const lg = i === 0 && sec.features.length > 1;
+                      const tall = lg && sec.features.length >= 5;
+                      return (
+                        <Box key={i} sx={card(lg ? { background: "linear-gradient(160deg,#5a1d1d,#7e2c2c 60%,#9a4444)", color: "#fff", borderColor: "transparent", ...(tall ? { gridRow: { lg: "span 2" }, gridColumn: { md: "span 2", lg: "auto" } } : {}) } : {})}>
+                          {cardHead(ABOUT_ICONS[f.icon] || IcStar, String(i + 1).padStart(2, "0"), lg)}
+                          {h4(f.title, lg)}{p(f.description, lg)}
+                          {(f.tags || []).length > 0 && tagRow(f.tags, lg)}
+                          {featureVisual(i, lg)}
                         </Box>
-                      </Box>
-                    </Box>
-
-                    <Box sx={card()}>
-                      {cardHead(Payments, "02")}
-                      {h4("Payroll Processing")}{p("Accurate payslips with a clear, auditable history.")}
-                      {tagRow(["Payslips", "History"])}
-                      <Box sx={{ mt: "auto", pt: 2.5, display: "flex", alignItems: "flex-end", gap: "6px", height: 68 }}>
-                        {bars.map((h, i) => <Box key={i} sx={{ flex: 1, height: `${h}%`, borderRadius: "4px 4px 0 0", background: "linear-gradient(180deg,#a04848,#6d2323)", opacity: i % 2 === 0 ? 0.5 : 1 }} />)}
-                      </Box>
-                    </Box>
-
-                    <Box sx={card()}>
-                      {cardHead(AccessTime, "03")}
-                      {h4("Attendance Tracking")}{p("Daily time records and official time forms.")}
-                      {tagRow(["DTR", "Official Time"])}
-                      <Box sx={{ mt: "auto", pt: 2.5, display: "flex", gap: "6px" }}>
-                        {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
-                          <Box key={i} sx={{ flex: 1, height: 28, borderRadius: "8px", display: "grid", placeItems: "center", fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", fontWeight: 600, bgcolor: i < 5 ? T.accent : T.accentFaint, border: `1px solid ${i < 5 ? T.accent : BD}`, color: i < 5 ? "#fff" : MUTED }}>{d}</Box>
-                        ))}
-                      </Box>
-                    </Box>
-
-                    <Box sx={card()}>
-                      {cardHead(CalendarMonth, "04")}
-                      {h4("Leave Management")}{p("File, approve and track leave requests and credits.")}
-                      {tagRow(["Requests", "Credits"])}
-                      <Box sx={{ mt: "auto", pt: 2.5 }}>
-                        {[["Vacation", 70], ["Sick", 45]].map(([l, v]) => (
-                          <Box key={l} sx={{ mb: 1.1, "&:last-child": { mb: 0 } }}>
-                            <Box sx={{ display: "flex", justifyContent: "space-between", fontSize: "0.656rem", fontWeight: 600, color: MUTED, mb: "4px" }}><span>{l}</span><span>{v}%</span></Box>
-                            <Box sx={{ height: 6, borderRadius: "3px", bgcolor: "#eadede", overflow: "hidden" }}><Box sx={{ width: `${v}%`, height: "100%", background: "linear-gradient(90deg,#8B4545,#6d2323)" }} /></Box>
-                          </Box>
-                        ))}
-                      </Box>
-                    </Box>
-
-                    <Box sx={card()}>
-                      {cardHead(BarChart, "05")}
-                      {h4("Reports and Analytics")}{p("Summaries that help departments plan and decide.")}
-                      {tagRow(["Summaries", "Analytics"])}
-                      <Box sx={{ mt: "auto", pt: 2.5 }}>
-                        <svg viewBox="0 0 200 48" preserveAspectRatio="none" style={{ width: "100%", height: 48, display: "block" }}>
-                          <defs><linearGradient id="spk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#6d2323" stopOpacity=".25" /><stop offset="1" stopColor="#6d2323" stopOpacity="0" /></linearGradient></defs>
-                          <path d="M0 40 L35 34 L70 38 L105 26 L140 30 L175 16 L200 20 L200 48 L0 48 Z" fill="url(#spk)" />
-                          <path d="M0 40 L35 34 L70 38 L105 26 L140 30 L175 16 L200 20" fill="none" stroke="#6d2323" strokeWidth="1.6" />
-                        </svg>
-                      </Box>
-                    </Box>
+                      );
+                    })}
                   </Box>
-
-                  {aboutUs?.content && (
-                    <>
-                      <AbHeading>More information</AbHeading>
-                      <SectionCard><Box sx={{
-                        p: "26px",
-                        "& h2, & h3": { fontSize: "0.94rem", fontWeight: 800, color: T.accent, mt: 2.5, mb: 1.5, borderBottom: `2px solid ${BD}`, pb: 0.75, "&:first-of-type": { mt: 0 } },
-                        "& h4": { fontSize: "0.84rem", fontWeight: 700, color: TXT, mt: 2, mb: 0.75 },
-                        "& p, & li": { lineHeight: 1.85, color: MUTED, fontSize: "0.84rem", mb: 1 },
-                        "& ul, & ol": { pl: 3, mb: 1.5 },
-                        "& strong": { color: T.text, fontWeight: 700 },
-                        "& a": { color: T.accent, textDecoration: "none", "&:hover": { textDecoration: "underline" } },
-                      }} dangerouslySetInnerHTML={{ __html: aboutUs.content }} /></SectionCard>
-                    </>
-                  )}
 
                   <Box sx={{ mt: "26px", display: "flex", alignItems: "center", gap: 2.25, flexWrap: "wrap", px: 3.25, py: 2.5, background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", border: `1px solid ${BD}`, borderRadius: "12px" }}>
                     <Box>
@@ -1426,7 +1675,7 @@ const handleRequestCode = async (e) => {
                       { icon: QuestionAnswer, t: "FAQs", d: "Quick answers on passwords, MFA and accounts.", go: "faqs" },
                       { icon: Policy, t: "Policies & Terms", d: "Data privacy, session and security policies.", go: "policy" },
                       { icon: Shield, t: "Account Security", d: "Review 2FA and your security score.", go: "security" },
-                      { icon: PrivacyTip, t: "Privacy Rights", d: "Request, correct or delete your data.", go: "contact" },
+                      { icon: PrivacyTip, t: "Privacy Rights", d: "Request a correction (rectification) of your personal data.", go: "contact" },
                     ].map(q => (
                       <Box key={q.t} onClick={() => setActiveSection(q.go)} sx={{ border: `1px solid ${BD}`, borderRadius: "10px", p: 2, cursor: "pointer", bgcolor: "#fff", transition: ".15s", "&:hover": { borderColor: T.accent, boxShadow: "0 4px 16px rgba(109,35,35,0.1)", transform: "translateY(-2px)" } }}>
                         <Box sx={{ width: 34, height: 34, borderRadius: "8px", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mb: 1.25 }}><q.icon sx={{ fontSize: 18, color: T.accent }} /></Box>
@@ -1437,6 +1686,51 @@ const handleRequestCode = async (e) => {
                   </Box>
                 </>
               )}
+
+            </>
+            );
+          };
+          return (
+            <>
+              {renderPage(false)}
+
+              <Dialog
+                open={aboutEditMode && aboutPreview}
+                onClose={() => setAboutPreview(false)}
+                fullWidth maxWidth="lg" scroll="paper"
+                TransitionComponent={Grow}
+                transitionDuration={260}
+                TransitionProps={{ onEntered: () => setPreviewReady(true) }}
+                sx={{ "& .MuiDialog-container": { alignItems: "flex-start", pt: "78px", pb: "72px", boxSizing: "border-box" } }}
+                PaperProps={{ sx: { m: "0 32px", width: "100%", maxHeight: "100%", borderRadius: "16px", bgcolor: "#fff", overflow: "hidden", boxShadow: "0 24px 64px rgba(0,0,0,0.28)" } }}
+              >
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 3, py: 1.5, borderBottom: "1px solid #ffe08a", bgcolor: "#fff8e1" }}>
+                  <Visibility sx={{ fontSize: 20, color: "#7a5a00" }} />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: "#5c4400" }}>Preview</Typography>
+                    <Typography sx={{ fontSize: "0.72rem", color: "#7a5a00" }}>This is how the page will look once saved. Nothing has been saved yet.</Typography>
+                  </Box>
+                  <IconButton size="small" onClick={() => setAboutPreview(false)} aria-label="Close preview" sx={{ color: "#7a5a00" }}><Close sx={{ fontSize: 20 }} /></IconButton>
+                </Box>
+                <DialogContent sx={{ p: 3, bgcolor: "#faf7f7", minHeight: 240 }}>
+                  {previewReady ? renderPage(true) : <Box sx={{ py: 10, display: "grid", placeItems: "center" }}><CircularProgress size={28} sx={{ color: T.accent }} /></Box>}
+                </DialogContent>
+              </Dialog>
+
+              {/* In a portal: an ancestor with a transform would otherwise anchor "fixed" to the page instead of the screen */}
+              {aboutEditMode && (
+                <Portal>
+                  <Box sx={{ position: "fixed", bottom: 76, right: `calc(${SIDEBAR_W}px + 28px)`, zIndex: 1100, display: "flex", alignItems: "center", gap: 1.25, pl: 2, pr: 1, py: 1, bgcolor: "rgba(255,255,255,0.97)", backdropFilter: "blur(8px)", border: `1px solid ${BD}`, borderRadius: "14px", boxShadow: "0 10px 30px rgba(109,35,35,0.18)" }}>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, pr: 1.5, mr: 0.25, borderRight: `1px solid ${BD}` }}>
+                      <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: T.accent }} />
+                      <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: TXT, whiteSpace: "nowrap" }}>Editing About the System</Typography>
+                    </Box>
+                    <Btn outline sm startIcon={<Visibility />} onClick={() => setAboutPreview(true)}>Preview</Btn>
+                    <Btn outline sm onClick={() => setAboutEditMode(false)}>Cancel</Btn>
+                    <Btn sm onClick={handleSaveAbout} disabled={loading} startIcon={<Save />}>{loading ? "Saving…" : "Save Changes"}</Btn>
+                  </Box>
+                </Portal>
+              )}
             </>
           );
         })()}
@@ -1444,7 +1738,6 @@ const handleRequestCode = async (e) => {
         {/* ── MESSAGES (direct chat, non-staff) ── */}
         {activeSection === "messages" && canChat && (() => {
           const unreadTotal = chatConvos.reduce((n, c) => n + (c.unread || 0), 0);
-          const roleLabel = (r) => (r ? r.charAt(0).toUpperCase() + r.slice(1) : "");
           const openPeer = (peer, name, role, department) => setChatPeer({ peer, name, role, department });
           return (
             <>
@@ -1472,7 +1765,7 @@ const handleRequestCode = async (e) => {
                           <Av name={u.name} />
                           <Box sx={{ minWidth: 0 }}>
                             <Typography sx={{ fontSize: "0.81rem", fontWeight: 600, color: TXT }}>{u.name}</Typography>
-                            <Typography sx={{ fontSize: "0.69rem", color: MUTED }}>{u.department || "No department"} · {roleLabel(u.role)}</Typography>
+                            <Typography sx={{ fontSize: "0.69rem", color: MUTED }}>{u.department || "No department"}</Typography>
                           </Box>
                         </Box>
                       )}
@@ -1493,11 +1786,11 @@ const handleRequestCode = async (e) => {
                         }}>
                           <Av name={c.name} sup={active} />
                           <Box sx={{ minWidth: 0, flex: 1 }}>
-                            <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1 }}>
-                              <Typography sx={{ fontSize: "0.81rem", fontWeight: c.unread ? 800 : 600, color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</Typography>
-                              {c.department && <Typography sx={{ fontSize: "0.656rem", color: T.accentMid, fontWeight: 600, mt: "1px" }}>{c.department}</Typography>}
-                            {c.lastAt && <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", color: T.faint, whiteSpace: "nowrap" }}>{fmtDate(c.lastAt)}</Typography>}
+                            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1 }}>
+                              <Typography sx={{ minWidth: 0, fontSize: "0.81rem", fontWeight: c.unread ? 800 : 600, color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{c.name}</Typography>
+                              {c.lastAt && <Typography sx={{ flexShrink: 0, fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", color: T.faint, whiteSpace: "nowrap" }}>{fmtDate(c.lastAt)}</Typography>}
                             </Box>
+                            <Typography sx={{ fontSize: "0.656rem", color: c.department ? T.accentMid : T.faint, fontWeight: 600, lineHeight: 1.3, mt: "1px" }}>{c.department || "No department"}</Typography>
                             <Typography sx={{ fontSize: "0.72rem", color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", mt: "2px" }}>
                               {`${c.lastFromMe ? "You: " : ""}${c.lastMessage}`}
                             </Typography>
@@ -1525,7 +1818,7 @@ const handleRequestCode = async (e) => {
                         <Av name={chatPeer.name} sup />
                         <Box>
                           <Typography sx={{ fontSize: "1rem", fontWeight: 700, color: TXT }}>{chatPeer.name}</Typography>
-                          <Typography sx={{ fontSize: "0.72rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace" }}>{chatPeer.department ? `${chatPeer.department} · ` : ""}{roleLabel(chatPeer.role)} · #{chatPeer.peer}</Typography>
+                          <Typography sx={{ fontSize: "0.72rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace" }}>{chatPeer.department ? `${chatPeer.department} · ` : ""}#{chatPeer.peer}</Typography>
                         </Box>
                       </Box>
                       <Box ref={chatScrollRef} sx={{ flex: 1, overflowY: "auto", px: 3.5, py: 2.75, minHeight: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
@@ -2202,21 +2495,12 @@ const handleRequestCode = async (e) => {
         </Box>
       )}
 
-      {/* Toast */}
-      {toast.open && (
-        <Box sx={{ position: "fixed", bottom: 60, right: SIDEBAR_W - 270, zIndex: 1500 }}>
-          <Box sx={{
-            display: "flex", alignItems: "center", gap: 1.5,
-            px: 2.5, py: 1.5, bgcolor: "#0f172a",
-            borderRadius: 2, boxShadow: "0 8px 24px rgba(0,0,0,0.2)",
-            minWidth: 260, border: `1px solid ${alpha(T.accent, 0.2)}`,
-          }}>
-            <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: toast.severity === "success" ? "#22c55e" : "#ef4444", flexShrink: 0 }} />
-            <Typography sx={{ fontSize: "0.84rem", color: "#fff", flex: 1, fontWeight: 500 }}>{toast.message}</Typography>
-            <IconButton size="small" onClick={() => setToast(p => ({ ...p, open: false }))} sx={{ color: "rgba(255,255,255,0.4)", p: 0.25, "&:hover": { color: "#fff" } }}><Close sx={{ fontSize: 14 }} /></IconButton>
-          </Box>
-        </Box>
-      )}
+      {/* Toast: same Snackbar as the other modules, gone after 4 seconds */}
+      <Snackbar open={toast.open} autoHideDuration={4000} onClose={(e, reason) => { if (reason !== "clickaway") setToast((p) => ({ ...p, open: false })); }}>
+        <Alert severity={toast.severity === "error" ? "error" : "success"} variant="filled" onClose={() => setToast((p) => ({ ...p, open: false }))} sx={{ width: "100%" }}>
+          {toast.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 };
