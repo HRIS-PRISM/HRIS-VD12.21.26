@@ -99,6 +99,7 @@ import {
 } from "@mui/icons-material";
 import logo from "../assets/logo.PNG";
 import FacialKpiCards from "./ATTENDANCE/FacialKpiCards";
+import usePageAccess from "../hooks/usePageAccess";
 import earistBg from "../assets/EaristBG.PNG";
 
 // ─── Design tokens (mirroring AttendanceUserState) ───────────────────────────
@@ -605,8 +606,10 @@ const STAT_CARDS = (settings, stats = {}) => [
     defaultValue: 0,
     textValue: "Total Employees",
     sideMeta: [
-      { label: "Manila", value: stats.manila || 0 },
-      { label: "Cavite", value: stats.cavite || 0 },
+      { group: "Branch", label: "Manila", value: stats.manila || 0 },
+      { group: "Branch", label: "Cavite", value: stats.cavite || 0 },
+      { group: "Status", label: "Active", value: stats.activeStatus || 0 },
+      { group: "Status", label: "Inactive", value: stats.inactiveStatus || 0 },
     ],
     icon: <PeopleIcon />,
     gradient: `linear-gradient(135deg, ${settings.primaryColor}, ${settings.secondaryColor})`,
@@ -1629,9 +1632,73 @@ const CompactStatCard = ({
                   alignSelf: "stretch",
                 }}
               >
-                {card.sideMeta.map((item) => (
+                {card.sideMeta.map((item, itemIdx) => (
+                  <React.Fragment key={item.label}>
+                  {item.group && item.group !== card.sideMeta[itemIdx - 1]?.group && (
+                    <Box
+                      sx={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignSelf: "stretch",
+                        minWidth: 0,
+                        ml: itemIdx > 0 ? 0.5 : 0,
+                        pl: itemIdx > 0 ? 0.75 : 0,
+                        borderLeft: itemIdx > 0 ? `1px solid ${T.divider}` : "none",
+                      }}
+                    >
+                      <Typography
+                        sx={{
+                          fontSize: "0.46rem",
+                          fontWeight: 800,
+                          letterSpacing: "0.1em",
+                          textTransform: "uppercase",
+                          color: T.faint,
+                          lineHeight: 1,
+                          mb: 0.35,
+                        }}
+                      >
+                        {item.group}
+                      </Typography>
+                      <Box sx={{ display: "flex", gap: 0.4, flex: 1, minHeight: 0 }}>
+                        {card.sideMeta
+                          .filter((m) => m.group === item.group)
+                          .map((m) => (
+                            <Box
+                              key={m.label}
+                              sx={{
+                                width: { xs: 42, sm: 48, md: 52 },
+                                px: 0.35,
+                                borderRadius: "8px",
+                                border: `1px solid ${T.accentBorder}`,
+                                bgcolor: T.accentFaint,
+                                display: "flex",
+                                flexDirection: "column",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                textAlign: "center",
+                              }}
+                            >
+                              <Typography
+                                sx={{
+                                  fontWeight: 800,
+                                  color: T.text,
+                                  fontSize: { xs: "0.78rem", sm: "0.88rem", md: "0.95rem" },
+                                  lineHeight: 1,
+                                  mb: 0.25,
+                                }}
+                              >
+                                {loading ? "—" : Number(m.value || 0).toLocaleString()}
+                              </Typography>
+                              <Typography sx={{ fontSize: "0.48rem", fontWeight: 600, color: T.muted, lineHeight: 1.1 }}>
+                                {m.label}
+                              </Typography>
+                            </Box>
+                          ))}
+                      </Box>
+                    </Box>
+                  )}
+                  {!item.group && (
                   <Box
-                    key={item.label}
                     sx={{
                       width:
                         card.sideMeta.length >= 3
@@ -1680,6 +1747,8 @@ const CompactStatCard = ({
                       {item.label}
                     </Typography>
                   </Box>
+                  )}
+                  </React.Fragment>
                 ))}
               </Box>
             )}
@@ -2333,17 +2402,21 @@ const CompactAuditLogs = ({ userRole }) => {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const canView = ["superadmin", "technical", "administrator", "admin"].includes(
-    userRole,
-  );
-
   const canAccess = ["superadmin", "technical"].includes(
     userRole,
   );
 
+  // Administrators only see the audit trail when granted the "audit-logs" page; fetching
+  // without it is a 403 that the server records as "Access denied: Audit Logs" on every home load
+  const { hasAccess: adminHasAuditAccess } = usePageAccess("audit-logs", {
+    autoCheck: ["administrator", "admin"].includes(userRole),
+  });
+  const canView = canAccess || adminHasAuditAccess === true;
+
   const fetchLogs = useCallback(() => {
     if (!canView) {
-      setLoading(false);
+      // Keep the spinner while an administrator's page access is still being checked
+      if (adminHasAuditAccess !== null) setLoading(false);
       return;
     }
     axios
@@ -2358,7 +2431,7 @@ const CompactAuditLogs = ({ userRole }) => {
       })
       .catch(() => setLogs([]))
       .finally(() => setLoading(false));
-  }, [canView]);
+  }, [canView, adminHasAuditAccess]);
 
   useEffect(() => {
     fetchLogs();
@@ -4321,7 +4394,7 @@ const AdminHome = () => {
           <Box sx={{ display: "flex", gap: 1.5, mb: 2, flexWrap: "nowrap" }}>
             {/* Only Total Employees is kept; the rest of STAT_CARDS is replaced by today's facial KPIs */}
             {STAT_CARDS(settings, stats).slice(0, 1).map((card, index) => (
-              <Box key={card.valueKey} sx={{ flex: "1 1 0", minWidth: 0 }}>
+              <Box key={card.valueKey} sx={{ flex: "1.7 1 0", minWidth: 0 }}>
                 <CompactStatCard
                   card={card}
                   index={index}

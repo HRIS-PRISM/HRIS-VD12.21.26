@@ -3,21 +3,21 @@ const router = express.Router();
 const db = require('../db');
 const {
   authenticateToken,
-  requireSuperAdmin,
+  requirePageAccess,
   logAudit,
   TRAILED_ADMIN_ROLES,
 } = require('../middleware/auth');
 
 /**
  * GET /admin-action-trail
- * Superadmin + technical only. Same audit_log feed as /audit-logs, limited to
+ * Superadmin + technical, or an administrator granted the 'admin-action-trail' page. Same audit_log feed as /audit-logs, limited to
  * entries whose actor is an admin / administrator / superadmin.
  * Optional query: action, table_name|module, employeeNumber, actor_role, dateFrom, dateTo
  */
 router.get(
   '/admin-action-trail',
   authenticateToken,
-  requireSuperAdmin,
+  requirePageAccess('admin-action-trail'),
   (req, res) => {
     const {
       action,
