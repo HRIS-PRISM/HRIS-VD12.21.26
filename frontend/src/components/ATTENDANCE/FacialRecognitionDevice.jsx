@@ -71,6 +71,8 @@ export default function FacialRecognitionDevice() {
   const [monthEvents, setMonthEvents] = useState([]);
   const [officialTimes, setOfficialTimes] = useState({});
   const officialFetchedRef = useRef(new Set());
+  const [monthOfficialTimes, setMonthOfficialTimes] = useState({}); // { "YYYY-MM": { emp: { Weekday: schedule } } }
+  const monthOfficialFetchedRef = useRef(new Set());
   const monthRef = useRef('');
   const [dateLabel, setDateLabel] = useState('');
   const [loading, setLoading] = useState(false);
@@ -80,6 +82,7 @@ export default function FacialRecognitionDevice() {
   const toastTimerRef = useRef(null);
   const [rosterUsers, setRosterUsers] = useState([]);
   const [departmentMap, setDepartmentMap] = useState({});
+  const [departmentList, setDepartmentList] = useState([]);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -158,14 +161,33 @@ export default function FacialRecognitionDevice() {
       });
   }, [events, dateLabel]);
 
+  // Official time-in of everyone detected in the selected month decides who is late each day
+  useEffect(() => {
+    if (!month || monthEvents.length === 0) return;
+    const [y, m] = month.split('-').map(Number);
+    if (!y || !m) return;
+    const start = `${month}-01`;
+    const end = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+    const wanted = [...new Set(monthEvents.map((e) => String(e.employeeNumber)))].filter((id) => !monthOfficialFetchedRef.current.has(`${month}|${id}`));
+    if (wanted.length === 0) return;
+    wanted.forEach((id) => monthOfficialFetchedRef.current.add(`${month}|${id}`));
+    fetchOfficialTimesBatch(wanted, start, end, getAuthHeaders)
+      .then((map) => setMonthOfficialTimes((prev) => ({ ...prev, [month]: { ...(prev[month] || {}), ...map } })))
+      .catch((err) => {
+        wanted.forEach((id) => monthOfficialFetchedRef.current.delete(`${month}|${id}`));
+        console.warn('Monthly official times unavailable, using 8:00 AM default:', err?.message || err);
+      });
+  }, [month, monthEvents]);
+
   // Roster + department assignments (for "Not yet in" and department coverage)
   useEffect(() => {
     if (accessLoading || hasAccess === false) return undefined;
     let cancelled = false;
     (async () => {
-      const [usersRes, assignRes] = await Promise.allSettled([
+      const [usersRes, assignRes, deptRes] = await Promise.allSettled([
         axios.get(`${API_BASE_URL}/users`, getAuthHeaders()),
         axios.get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders()),
+        axios.get(`${API_BASE_URL}/api/department-table`, getAuthHeaders()),
       ]);
       if (cancelled) return;
       if (usersRes.status === 'fulfilled') {
@@ -179,14 +201,25 @@ export default function FacialRecognitionDevice() {
               if (!employeeNumber) return null;
               return {
                 employeeNumber,
-                name: [u.firstName, u.middleName, u.lastName, u.nameExtension]
-                  .map((x) => String(x || '').trim())
+                // "LASTNAME, FirstName Ext, MiddleName"
+                name: [
+                  String(u.lastName || '').trim().toUpperCase(),
+                  [u.firstName, u.nameExtension].map((x) => String(x || '').trim()).filter(Boolean).join(' '),
+                  String(u.middleName || '').trim(),
+                ]
                   .filter(Boolean)
-                  .join(' '),
+                  .join(', '),
                 status: u.status || 'Default',
               };
             })
             .filter(Boolean),
+        );
+      }
+      if (deptRes.status === 'fulfilled') {
+        setDepartmentList(
+          (Array.isArray(deptRes.value.data) ? deptRes.value.data : [])
+            .filter((d) => d?.code)
+            .map((d) => ({ code: String(d.code), description: d.description || '' })),
         );
       }
       if (assignRes.status === 'fulfilled') {
@@ -307,10 +340,12 @@ export default function FacialRecognitionDevice() {
         monthOptions={MONTH_OPTIONS}
         onMonthChange={handleMonthChange}
         officialTimes={officialTimes}
+        monthOfficialTimes={monthOfficialTimes[month] || {}}
         weekday={weekdayOf(dateLabel)}
         loading={loading}
         rosterUsers={rosterUsers}
         departmentMap={departmentMap}
+        departmentList={departmentList}
         newKeys={newKeys}
         dateLabel={dateLabel}
       />
