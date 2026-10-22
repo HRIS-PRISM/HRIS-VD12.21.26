@@ -421,18 +421,35 @@ const upsertDepartmentAssignment = async (employeeNumber, department, name) => {
 
 // REGISTER - Updated with email notification and 5 categories and email domain validation
 router.post('/register', async (req, res) => {
+  // Normalize casing so names are stored as "LASTNAME, FirstName M. Ext."
+  // regardless of how they were typed (all lower / all caps).
+  const titleCaseName = (s) =>
+    String(s || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
+      .replace(/(^|[\s'-])([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+  const normalizeExtension = (s) => {
+    const v = String(s || '').trim();
+    if (!v) return '';
+    if (/^(jr|sr)\.?$/i.test(v)) return titleCaseName(v.replace(/\.$/, '')) + '.';
+    return v.toUpperCase(); // II, III, IV, V
+  };
+
+  const body = req.body;
+  const firstName = titleCaseName(body.firstName);
+  const middleRaw = titleCaseName(body.middleName);
+  const middleName = /^[A-Za-z]$/.test(middleRaw) ? `${middleRaw}.` : middleRaw;
+  const lastName = String(body.lastName || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const nameExtension = normalizeExtension(body.nameExtension);
   const {
-    firstName,
-    middleName,
-    lastName,
-    nameExtension,
     email,
     password,
     employeeNumber,
     employmentCategory,
     customCategory, // ✅ added
     department,
-  } = req.body;
+  } = body;
 
   // ✅ Normalize employmentCategory: ''/undefined/null -> NULL, else Number
   const normalizeEmploymentCategory = (value) => {
@@ -448,14 +465,9 @@ router.post('/register', async (req, res) => {
 
   try {
     const hashedPass = await bcrypt.hash(password, 10);
-    const fullName = [
-      firstName,
-      middleName || '',
-      lastName,
-      nameExtension || '',
-    ]
+    const fullName = `${lastName}, ${[firstName, middleName, nameExtension]
       .filter(Boolean)
-      .join(' ');
+      .join(' ')}`;
 
     // Helper for Category Label
     const getCategoryLabel = (cat) => {

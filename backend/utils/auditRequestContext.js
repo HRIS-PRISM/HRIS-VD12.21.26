@@ -183,6 +183,9 @@ const READ_ONLY_POST_RE = [
   // logs the Load click and bulk-auto-save logs only the days it actually wrote.
   /^\/attendance\/api\/device-attendance-(summary|list)$/i,
   /^\/attendance\/api\/device-modification-summary$/i,
+  // Facial Recognition Device: live/monthly punch list, re-fetched on open, on every
+  // auto-refresh and on each device push — a view, not a creation
+  /^\/attendance\/api\/facial-live$/i,
   /^\/attendance\/api\/bulk-auto-save$/i,
   // "View in DTR Module" only counts records; the route logs "Viewed DTR" itself
   /^\/attendance\/api\/(bulk-)?send-to-dtr$/i,

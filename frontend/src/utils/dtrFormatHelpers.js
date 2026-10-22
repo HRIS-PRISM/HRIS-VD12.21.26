@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { formatEmployeeName } from './nameFormat';
 
 export const DTR_WIDTH_IN = '8.7in';
 
@@ -410,21 +411,8 @@ export const recordMatchesDay = (record, dayPadded) => {
 };
 
 export const formatFullName = (user = {}) => {
-  const last = (
-    user.lastName ||
-    user.surname ||
-    user.familyName ||
-    ''
-  ).trim();
-  const first = (user.firstName || user.givenName || '').trim();
-  const middleRaw = (user.middleName || user.middleInitial || '').trim();
-  const capitalize = (s) =>
-    s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : '';
-  const middle = middleRaw ? `${middleRaw.charAt(0).toUpperCase()}.` : '';
-  const lastPart = last ? last.toUpperCase() : '';
-  const firstPart = first ? capitalize(first) : '';
   return (
-    `${lastPart}${lastPart && firstPart ? ', ' : ''}${firstPart}${middle ? ' ' + middle : ''}`.trim() ||
+    formatEmployeeName(user) ||
     user.fullName ||
     user.displayName ||
     user.name ||

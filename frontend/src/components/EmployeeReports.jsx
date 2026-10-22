@@ -35,6 +35,7 @@ import {
   CalendarToday as CalendarTodayIcon
 } from '@mui/icons-material';
 import API_BASE_URL from '../apiConfig';
+import { formatEmployeeName } from '../utils/nameFormat';
 import axios from 'axios';
 import { useSystemSettings } from '../contexts/SystemSettingsContext';
 
@@ -180,7 +181,7 @@ const EmployeeReports = () => {
         : null;
 
       if (employee) {
-        const fullName = `${employee.firstName || ''} ${employee.middleName || ''} ${employee.lastName || ''} ${employee.nameExtension || ''}`.trim();
+        const fullName = formatEmployeeName(employee, { initialOnly: false });
         setEmployeeName(fullName);
       }
     } catch (error) {

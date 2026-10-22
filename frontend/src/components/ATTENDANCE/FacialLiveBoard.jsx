@@ -1911,6 +1911,11 @@ const FacialLiveBoard = forwardRef(function FacialLiveBoard(
                           <Box sx={{ minWidth: 0, flex: 1 }}>
                             <Typography noWrap sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text }}>{p.fullName || 'Unknown'}</Typography>
                             <Typography noWrap sx={{ fontSize: '0.66rem', color: T.faint }}>{p.department || 'Unassigned'} · ID {p.employeeNumber}</Typography>
+                            {!absent && p.expectedMin != null && (
+                              <Typography noWrap sx={{ fontSize: '0.64rem', color: T.muted, fontWeight: 600 }}>
+                                Official time-in {clockMin(p.expectedMin * 60)}{p.official ? '' : ' (default)'}
+                              </Typography>
+                            )}
                           </Box>
                           <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                             {absent ? (

@@ -10,6 +10,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { useSocket } from "../contexts/SocketContext";
 import API_BASE_URL from "../apiConfig";
+import { formatEmployeeName } from "../utils/nameFormat";
 import { RichTextView } from "./shared/RichTextEditor";
 import { richTextToPlain } from "../utils/richText";
 import { EVENT_TYPE_COLORS, withAlpha } from "../constants/eventTypeColors";
@@ -832,7 +833,7 @@ const Home = () => {
         );
         const data = Array.isArray(res.data) ? (res.data[0] ?? {}) : (res.data ?? {});
         if (data.profile_picture) setProfilePicture(data.profile_picture);
-        const fullNameFromPerson = `${data.firstName || ""} ${data.middleName || ""} ${data.lastName || ""} ${data.nameExtension || ""}`.trim();
+        const fullNameFromPerson = formatEmployeeName(data, { initialOnly: false });
         if (fullNameFromPerson) setFullName(fullNameFromPerson);
       } catch {}
     };

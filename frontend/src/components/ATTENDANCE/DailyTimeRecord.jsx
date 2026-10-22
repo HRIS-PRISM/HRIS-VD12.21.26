@@ -216,6 +216,20 @@
       lastName: '',
       middleName: '',
     });
+    // Name shown in the filter panel; loaded up front so it appears even before any records exist
+    const [panelName, setPanelName] = useState('');
+    useEffect(() => {
+      if (!personID) return undefined;
+      let cancelled = false;
+      fetchEmployeeDisplayName(API_BASE_URL, personID, getAuthHeaders()).then(
+        (n) => {
+          if (!cancelled && n) setPanelName(n);
+        },
+      );
+      return () => {
+        cancelled = true;
+      };
+    }, [personID]);
     const [pdfDownloadLoading, setPdfDownloadLoading] = useState(false);
     const [officialTimes, setOfficialTimes] = useState({});
     const [showOfficialTimeOnDtr, setShowOfficialTimeOnDtr] = useState(false);
@@ -1128,16 +1142,31 @@
                               flexShrink: 0,
                             }}
                           />
-                          <Typography
-                            sx={{
-                              fontSize: '0.82rem',
-                              color: T.muted,
-                              fontWeight: 600,
-                              flex: 1,
-                            }}
-                          >
-                            {personID || '—'}
-                          </Typography>
+                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography
+                              noWrap
+                              title={panelName || employeeName || ''}
+                              sx={{
+                                fontSize: '0.82rem',
+                                color: T.text,
+                                fontWeight: 700,
+                                lineHeight: 1.3,
+                              }}
+                            >
+                              {panelName || employeeName || personID || '—'}
+                            </Typography>
+                            {(panelName || employeeName) && personID && (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.68rem',
+                                  color: T.muted,
+                                  fontWeight: 500,
+                                }}
+                              >
+                                #{personID}
+                              </Typography>
+                            )}
+                          </Box>
                           <Box
                             sx={{
                               px: 0.75,
