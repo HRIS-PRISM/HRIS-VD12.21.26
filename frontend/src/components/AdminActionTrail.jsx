@@ -45,6 +45,7 @@ import {
 } from '@mui/icons-material';
 import { getUserInfo } from '../utils/auth';
 import AccessDenied from './AccessDenied';
+import usePageAccess from '../hooks/usePageAccess';
 import { useSocket } from '../contexts/SocketContext';
 import {
   buildAuditDescription,
@@ -303,7 +304,12 @@ const AdminActionTrail = () => {
   const [sessionWarningOpen, setSessionWarningOpen] = useState(false);
 
   const isTechnical = userRole === 'technical';
-  const canAccess = userRole === 'superadmin' || userRole === 'technical';
+  // Superadmin / technical always; administrators only when a superadmin granted this page
+  const { hasAccess, loading: accessLoading } = usePageAccess('admin-action-trail');
+  const canAccess =
+    userRole === 'superadmin' ||
+    userRole === 'technical' ||
+    ((userRole === 'administrator' || userRole === 'admin') && hasAccess === true);
 
   const isSessionValid = () => {
     const sessionData = sessionStorage.getItem(SESSION_KEY);
@@ -671,11 +677,11 @@ const AdminActionTrail = () => {
     setToast({ message: 'Logs refreshed', type: 'success' });
   };
 
-  if (userRole && !canAccess) {
+  if (userRole && !canAccess && !accessLoading) {
     return (
       <AccessDenied
         title="Access Denied"
-        message="Only superadmin and technical roles can view the Admin Action Trail."
+        message="Only superadmin and technical roles can view the Admin Action Trail by default. Administrator access requires explicit page access permission."
         returnPath="/admin-home"
         returnButtonText="Return to Home"
       />

@@ -1817,7 +1817,7 @@ function App() {
             />
             <Route
               path="/admin-action-trail"
-              element={superTechPage(AdminActionTrail, 'admin-action-trail', 'You do not have permission to access Admin Action Trail.')}
+              element={adminPage(AdminActionTrail, 'admin-action-trail', 'You do not have permission to access Admin Action Trail.')}
             />
             <Route
               path="/reports"
