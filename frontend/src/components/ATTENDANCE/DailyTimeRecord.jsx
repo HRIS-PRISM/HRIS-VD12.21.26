@@ -29,6 +29,8 @@
   import { alpha } from '@mui/material/styles';
   import usePageAccess from '../../hooks/usePageAccess';
   import AccessDenied from '../AccessDenied';
+import DtrFitPreview from './DtrFitPreview';
+import { DtrSelfEmployeeStep, DtrActionBar, DtrPunchRail } from './DtrSelfServiceParts';
   import {
     AttendanceFilterHeader,
     AttendanceFilterSectionLabel,
@@ -232,7 +234,8 @@
     }, [personID]);
     const [pdfDownloadLoading, setPdfDownloadLoading] = useState(false);
     const [officialTimes, setOfficialTimes] = useState({});
-    const [showOfficialTimeOnDtr, setShowOfficialTimeOnDtr] = useState(false);
+    // A personal DTR always prints the employee's official time
+  const showOfficialTimeOnDtr = true;
     const dtrRef = useRef(null);
     const [selectedMonth, setSelectedMonth] = useState(null);
     const [holidays, setHolidays] = useState([]);
@@ -1116,78 +1119,8 @@
                     <SectionCard sx={filterSidebarCardSx}>
                       <AttendanceFilterHeader />
                       <Box sx={filterPanelScrollSx}>
-                        {/* Employee (read-only, resolved from token) */}
-                        <FormSectionLabel icon={AccessTime}>
-                          Employee
-                        </FormSectionLabel>
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 1,
-                            px: 1.5,
-                            py: 1.1,
-                            mb: 2.5,
-                            borderRadius: '8px',
-                            border: `1px dashed ${T.accentBorder}`,
-                            bgcolor: alpha(T.accent, 0.03),
-                            cursor: 'not-allowed',
-                            userSelect: 'none',
-                          }}
-                        >
-                          <AccessTime
-                            sx={{
-                              fontSize: 14,
-                              color: alpha(T.accent, 0.4),
-                              flexShrink: 0,
-                            }}
-                          />
-                          <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Typography
-                              noWrap
-                              title={panelName || employeeName || ''}
-                              sx={{
-                                fontSize: '0.82rem',
-                                color: T.text,
-                                fontWeight: 700,
-                                lineHeight: 1.3,
-                              }}
-                            >
-                              {panelName || employeeName || personID || '—'}
-                            </Typography>
-                            {(panelName || employeeName) && personID && (
-                              <Typography
-                                sx={{
-                                  fontSize: '0.68rem',
-                                  color: T.muted,
-                                  fontWeight: 500,
-                                }}
-                              >
-                                #{personID}
-                              </Typography>
-                            )}
-                          </Box>
-                          <Box
-                            sx={{
-                              px: 0.75,
-                              py: 0.2,
-                              borderRadius: '4px',
-                              bgcolor: alpha(T.accent, 0.08),
-                              border: `1px solid ${alpha(T.accent, 0.15)}`,
-                            }}
-                          >
-                            <Typography
-                              sx={{
-                                fontSize: '0.58rem',
-                                color: T.accent,
-                                fontWeight: 700,
-                                letterSpacing: '0.05em',
-                              }}
-                            >
-                              AUTO
-                            </Typography>
-                          </Box>
-                        </Box>
+                        {/* Step 1 — employee (read-only, resolved from token) */}
+                        <DtrSelfEmployeeStep name={panelName || employeeName || ''} employeeNumber={personID} />
 
                         {/* Year / Month — same shared control as the hub view */}
                         <AttendanceFilterDateControls
@@ -1214,56 +1147,7 @@
                           months={monthsShort}
                         />
 
-                        {/* Show official time checkbox — same boxed style as the hub view */}
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 0.75,
-                            mt: 2,
-                            mb: 0.5,
-                            px: 1,
-                            py: 0.75,
-                            borderRadius: '8px',
-                            border: `1px solid ${showOfficialTimeOnDtr ? T.accent : T.accentBorder}`,
-                            bgcolor: showOfficialTimeOnDtr
-                              ? alpha(T.accent, 0.06)
-                              : 'transparent',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                            '&:hover': {
-                              bgcolor: alpha(T.accent, 0.05),
-                              border: `1px solid ${T.accent}`,
-                            },
-                          }}
-                          onClick={() => setShowOfficialTimeOnDtr((v) => !v)}
-                          className="no-print"
-                        >
-                          <Checkbox
-                            size="small"
-                            checked={showOfficialTimeOnDtr}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              setShowOfficialTimeOnDtr(e.target.checked);
-                            }}
-                            sx={{
-                              p: 0,
-                              color: alpha(T.accent, 0.5),
-                              '&.Mui-checked': { color: T.accent },
-                            }}
-                          />
-                          <Typography
-                            sx={{
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              color: showOfficialTimeOnDtr ? T.accent : T.text,
-                              lineHeight: 1.3,
-                              userSelect: 'none',
-                            }}
-                          >
-                            Show official time on DTR
-                          </Typography>
-                        </Box>
+                        
 
                         <Box
                           sx={{
@@ -1312,10 +1196,29 @@
 
                   {/* RIGHT: DTR preview panel */}
                 {/* RIGHT: DTR preview panel */}
-  <Grid item xs={12} lg={9}>
-    <SectionCard
-      sx={{
-        ...attendanceMainPanelHeightSx,
+  <Grid item xs={12} lg={9} sx={{ minWidth: 0 }}>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        gap: 2,
+                        width: '100%',
+                        maxWidth: '100%',
+                        minWidth: 0,
+                        ...attendanceMainPanelHeightSx,
+                        flexDirection: { xs: 'column', lg: 'row' },
+                        minHeight: 0,
+                        alignItems: 'stretch',
+                        overflow: 'hidden',
+                        boxSizing: 'border-box',
+                        pr: { lg: 0.25 },
+                      }}
+                    >
+                    <SectionCard
+                      sx={{
+                        flex: 1,
+                        minWidth: 0,
+                        minHeight: 0,
+                        overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         position: 'relative',
@@ -1398,8 +1301,106 @@
                               </Box>
                             )}
                           </Box>
-                          {selectedMonth !== null && (
-                            <Box sx={{ display: 'flex', gap: 1 }}>
+                          
+                        </Box>
+                      </Box>
+
+                      {/* Content */}
+                      <Box
+                        sx={{
+                          flexGrow: 1,
+                          overflowY: 'auto',
+                          position: 'relative',
+                          ...scrollbarSx,
+                        }}
+                      >
+                        {selectedMonth === null ? (
+                          <Box sx={{ py: 10, textAlign: 'center' }}>
+                            <Box
+                              sx={{
+                                width: 72,
+                                height: 72,
+                                borderRadius: '50%',
+                                bgcolor: T.accentFaint,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                mx: 'auto',
+                                mb: 2,
+                              }}
+                            >
+                              <CalendarToday
+                                sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }}
+                              />
+                            </Box>
+                            <Typography
+                              sx={{
+                                fontSize: '0.9rem',
+                                fontWeight: 600,
+                                color: T.muted,
+                                mb: 0.5,
+                              }}
+                            >
+                              Select a DTR Period
+                            </Typography>
+                            <Typography
+                              sx={{ fontSize: '0.78rem', color: T.faint }}
+                            >
+                              Choose a month from the left panel to view your
+                              Daily Time Record.
+                            </Typography>
+                          </Box>
+                        ) : (
+                          <Fade in timeout={250}>
+                            <Box
+                              className="dtr-print-area"
+                              sx={{
+                                bgcolor: '#f4f0f0',
+                                p: 2.5,
+                                display: 'flex',
+                                justifyContent: 'center',
+                                position: 'relative',
+                              }}
+                            >
+                              <Paper
+                                elevation={2}
+                                sx={{
+                                  p: 2,
+                                  borderRadius: '8px',
+                                  bgcolor: '#fff',
+                                  position: 'relative',
+                                  boxSizing: 'border-box',
+                                  overflowX: 'auto',
+                                  width: '100%',
+                                }}
+                              >
+                                <Box sx={{ overflowX: 'auto' }}>
+                                  <DtrFitPreview enlargeable>
+<div
+                      className="table-container"
+                      // keep the print ref on the real preview, not the enlarged copy in the dialog
+                      ref={(el) => { if (el && !el.closest('[role="dialog"]')) dtrRef.current = el; }}
+                    >
+                                    <div className="table-wrapper">
+                                      <DTRTemplate
+                                        {...dtrTemplateProps}
+                                        keyPrefix="screen"
+                                      />
+                                    </div>
+                                  </div>
+</DtrFitPreview>
+                                </Box>
+                              </Paper>
+                            </Box>
+                          </Fade>
+                        )}
+                      </Box>
+
+                      {/* Action bar — legend, Print and Download (same as the hub view) */}
+                      {selectedMonth !== null && (
+                        <DtrActionBar
+                          left={(
+                            <>
                               {/* Legend tooltip */}
                               <Tooltip
                                 placement="top"
@@ -1505,22 +1506,29 @@
                                   ?
                                 </AccentButton>
                               </Tooltip>
-                              <Tooltip title="Print DTR" placement="top">
-                                <IconButton
-                                  size="small"
-                                  onClick={printPage}
-                                  sx={{
-                                    bgcolor: alpha(T.accent, 0.08),
-                                    border: `1px solid ${T.accentBorder}`,
-                                    color: T.accent,
-                                    width: 32,
-                                    height: 32,
-                                    '&:hover': { bgcolor: alpha(T.accent, 0.15) },
-                                  }}
-                                >
-                                  <PrintIcon sx={{ fontSize: 16 }} />
-                                </IconButton>
-                              </Tooltip>
+                            </>
+                          )}
+                          right={(
+                            <>
+                              <AccentButton
+                                variant="contained"
+                                size="small"
+                                aria-label="Print DTR"
+                                startIcon={<PrintIcon sx={{ fontSize: '15px !important' }} />}
+                                onClick={printPage}
+                                sx={{
+                                  height: 32,
+                                  fontSize: '0.75rem',
+                                  fontWeight: 700,
+                                  px: 1.5,
+                                  bgcolor: T.accent,
+                                  color: '#fff',
+                                  boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}`,
+                                  '&:hover': { bgcolor: T.accentDark },
+                                }}
+                              >
+                                Print DTR
+                              </AccentButton>
                               <AccentButton
                                 variant="contained"
                                 size="small"
@@ -1539,7 +1547,10 @@
                                 }
                                 onClick={downloadPDF}
                                 sx={{
-                                  fontSize: '0.78rem',
+                                  height: 32,
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    px: 1.5,
                                   bgcolor: T.accent,
                                   color: '#fff',
                                   boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}`,
@@ -1550,121 +1561,23 @@
                                   ? 'Downloading…'
                                   : 'Download PDF'}
                               </AccentButton>
-                            </Box>
+                            </>
                           )}
-                        </Box>
-                      </Box>
-
-                      {/* Content */}
-                      <Box
-                        sx={{
-                          flexGrow: 1,
-                          overflowY: 'auto',
-                          position: 'relative',
-                          ...scrollbarSx,
-                        }}
-                      >
-                        {selectedMonth === null ? (
-                          <Box sx={{ py: 10, textAlign: 'center' }}>
-                            <Box
-                              sx={{
-                                width: 72,
-                                height: 72,
-                                borderRadius: '50%',
-                                bgcolor: T.accentFaint,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                mx: 'auto',
-                                mb: 2,
-                              }}
-                            >
-                              <CalendarToday
-                                sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }}
-                              />
-                            </Box>
-                            <Typography
-                              sx={{
-                                fontSize: '0.9rem',
-                                fontWeight: 600,
-                                color: T.muted,
-                                mb: 0.5,
-                              }}
-                            >
-                              Select a DTR Period
-                            </Typography>
-                            <Typography
-                              sx={{ fontSize: '0.78rem', color: T.faint }}
-                            >
-                              Choose a month from the left panel to view your
-                              Daily Time Record.
-                            </Typography>
-                          </Box>
-                        ) : (
-                          <Fade in timeout={250}>
-                            <Box
-                              className="dtr-print-area"
-                              sx={{
-                                bgcolor: '#f4f0f0',
-                                p: 2.5,
-                                display: 'flex',
-                                justifyContent: 'center',
-                                position: 'relative',
-                              }}
-                            >
-                              <Paper
-                                elevation={2}
-                                sx={{
-                                  p: 2,
-                                  borderRadius: '8px',
-                                  bgcolor: '#fff',
-                                  position: 'relative',
-                                  boxSizing: 'border-box',
-                                  overflowX: 'auto',
-                                  width: '100%',
-                                }}
-                              >
-                                <Box sx={{ overflowX: 'auto' }}>
-                                  <div className="table-container" ref={dtrRef}>
-                                    <div className="table-wrapper">
-                                      <DTRTemplate
-                                        {...dtrTemplateProps}
-                                        keyPrefix="screen"
-                                      />
-                                    </div>
-                                  </div>
-                                </Box>
-                              </Paper>
-                            </Box>
-                          </Fade>
-                        )}
-                      </Box>
-
-                      {/* Footer info bar */}
-                      {selectedMonth !== null && (
-                        <Box
-                          className="no-print"
-                          sx={{
-                            flexShrink: 0,
-                            px: 3.5,
-                            py: 1.25,
-                            borderTop: `1px solid ${T.divider}`,
-                            bgcolor: T.accentFaint,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 1,
-                          }}
-                        >
-                          <PictureAsPdfIcon
-                            sx={{ fontSize: 13, color: alpha(T.accent, 0.45) }}
-                          />
-                          <Typography sx={{ fontSize: '0.7rem', color: T.faint }}>
-                            Download saves a PDF automatically for{' '}
-                            {monthsShort[selectedMonth]} {selectedYear}
-                          </Typography>
-                        </Box>
+                        />
                       )}
                     </SectionCard>
+                    <DtrPunchRail
+                      personID={personID}
+                      startDate={startDate}
+                      endDate={endDate}
+                      targetUsername={panelName || employeeName || personID}
+                      monthLabel={
+                        selectedMonth !== null
+                          ? `${monthsShort[selectedMonth]} ${selectedYear}`
+                          : ''
+                      }
+                    />
+                    </Box>
                   </Grid>
                 </Grid>
 

@@ -256,7 +256,7 @@ export const AttendanceFilterMonthStrip = ({
  * Step heading: icon tile + "STEP n" eyebrow over the title.
  * The active step gets a solid maroon tile; later steps a tinted one.
  */
-const StepHeading = ({ n, icon: Icon, title, active = false, right = null, sx = {} }) => (
+export const StepHeading = ({ n, icon: Icon, title, active = false, right = null, sx = {} }) => (
   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.1, ...sx }}>
     <Box
       sx={{

@@ -48,6 +48,7 @@ const RichTextEditor = ({
   minHeight = 72,
   maxHeight = 240,
   headings = false, // adds Heading / Subheading buttons (long-form pages such as About)
+  basic = false, // only bold / italic / underline / clear formatting (short single-line text)
 }) => {
   const ref = useRef(null);
   const lastValue = useRef(null);
@@ -384,9 +385,11 @@ const RichTextEditor = ({
           borderRadius: "8px 8px 0 0",
         }}
       >
-        {btn("Undo (Ctrl+Z)", false, undo, <Undo />, !histState.canUndo)}
-        {btn("Redo (Ctrl+Y)", false, redo, <Redo />, !histState.canRedo)}
-        {divider("ur")}
+        {!basic && <>
+          {btn("Undo (Ctrl+Z)", false, undo, <Undo />, !histState.canUndo)}
+          {btn("Redo (Ctrl+Y)", false, redo, <Redo />, !histState.canRedo)}
+          {divider("ur")}
+        </>}
         {headings && (
           <>
             {btn("Heading", active.block === "h2", () => setBlock("h2"), <Title />)}
@@ -403,10 +406,12 @@ const RichTextEditor = ({
         {btn("Italic (Ctrl+I)", active.italic, () => exec("italic"), <FormatItalic />)}
         {btn("Underline (Ctrl+U)", active.underline, () => exec("underline"), <FormatUnderlined />)}
         {divider()}
-        {btn("Numbered list", active.ol, () => exec("insertOrderedList"), <FormatListNumbered />)}
-        {btn("Bulleted list", active.ul, () => exec("insertUnorderedList"), <FormatListBulleted />)}
-        {divider()}
-        {btn("Insert link (Ctrl+K)", !!link, openLink, <InsertLink />)}
+        {!basic && <>
+          {btn("Numbered list", active.ol, () => exec("insertOrderedList"), <FormatListNumbered />)}
+          {btn("Bulleted list", active.ul, () => exec("insertUnorderedList"), <FormatListBulleted />)}
+          {divider()}
+          {btn("Insert link (Ctrl+K)", !!link, openLink, <InsertLink />)}
+        </>}
         {btn("Remove formatting", false, clearFormatting, <FormatClear />)}
       </Box>
 

@@ -127,7 +127,6 @@ const getBalanceStyle = (code, desc) => {
 };
 
 const TX_LOGS_PER_PAGE = 5;
-const REQ_LOGS_PER_PAGE = 4;
 
 const toNum = (v) => {
   const n = Number(v);
@@ -136,16 +135,16 @@ const toNum = (v) => {
 
 // ─── Styled primitives ─────────────────────────────────────────────────────────
 const SectionCard = styled(Card)({
-  borderRadius: 12,
-  boxShadow: "0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)",
-  border: "0.5px solid rgba(0,0,0,0.09)",
+  borderRadius: 16,
+  boxShadow: "0 1px 3px rgba(109,35,35,0.06)",
+  border: "1px solid rgba(109,35,35,0.32)",
   overflow: "hidden",
   background: T.surface,
 });
 
 const FieldInput = styled(TextField)({
   "& .MuiOutlinedInput-root": {
-    borderRadius: 8,
+    borderRadius: 10,
     fontSize: "0.875rem",
     backgroundColor: "#fff",
     "& fieldset": { borderColor: T.accentBorder },
@@ -324,7 +323,7 @@ const allStatusOptions = [
 ];
 
 const selectSx = {
-  borderRadius: "8px",
+  borderRadius: "10px",
   fontSize: "0.875rem",
   bgcolor: "#fff",
   "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accentBorder },
@@ -347,92 +346,183 @@ const StatusPill = ({ status }) => {
         fontWeight: 600,
         bgcolor: opt.bg,
         color: opt.color,
-        border: `1px solid ${alpha(opt.color, 0.25)}`,
+        border: `1px solid ${alpha(opt.color, 0.45)}`,
         borderRadius: "6px",
-        "& .MuiChip-icon": { ml: "4px" },
+        "& .MuiChip-icon": { ml: "5px" },
       }}
     />
   );
 };
 
+// ─── Leave Request Management look (matches LeaveRequest.jsx) ───────────────────
+const LR = {
+  sub: "#f8f0f0",
+  line: "rgba(0,0,0,0.09)",
+  panelBg: "#f8f0f0",
+  tile: "#f3e4e4",
+  title: "#3d1414",
+  cardLine: "rgba(0,0,0,0.07)",
+  font: "'Poppins', sans-serif",
+};
+
+const FilterPill = ({ active, onClick, children, count = null }) => (
+  <Box component="button" type="button" onClick={onClick}
+    sx={{ height: 32, px: 1.75, borderRadius: 999, cursor: "pointer", fontFamily: "inherit", fontSize: "0.76rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 0.75, whiteSpace: "nowrap",
+      bgcolor: active ? T.accent : "#fbf3f3", color: active ? "#fff" : T.text, border: `1px solid ${active ? T.accent : T.accentBorder}`, transition: "all 0.15s",
+      "&:hover": { bgcolor: active ? T.accentDark : T.accentHover } }}>
+    {children}
+    {count !== null && <Box component="span" sx={{ fontSize: "0.7rem", fontWeight: 600, color: active ? "rgba(255,255,255,0.8)" : T.faint }}>{count}</Box>}
+  </Box>
+);
+
+const PageButtons = ({ page, totalPages, onChange }) => {
+  const win = 5;
+  const end = Math.min(totalPages, Math.max(1, page - Math.floor(win / 2)) + win - 1);
+  const start = Math.max(1, end - win + 1);
+  const nums = [];
+  for (let n = start; n <= end; n += 1) nums.push(n);
+  const navSx = { width: 28, height: 28, borderRadius: "8px", color: T.muted, "&:hover": { bgcolor: T.accentFaint }, "&.Mui-disabled": { color: "#c9c9c9" } };
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+      <IconButton size="small" disabled={page <= 1} onClick={() => onChange(page - 1)} sx={navSx}><NavigateBefore sx={{ fontSize: 18 }} /></IconButton>
+      {nums.map((n) => (
+        <Box key={n} component="button" type="button" onClick={() => onChange(n)}
+          sx={{ minWidth: 28, height: 28, px: 0.5, borderRadius: "8px", cursor: "pointer", fontFamily: "inherit", fontSize: "0.76rem", fontWeight: 700,
+            border: `1px solid ${n === page ? T.accent : "transparent"}`, bgcolor: n === page ? T.accent : "transparent", color: n === page ? "#fff" : T.text,
+            "&:hover": { bgcolor: n === page ? T.accentDark : T.accentFaint } }}>
+          {n}
+        </Box>
+      ))}
+      <IconButton size="small" disabled={page >= totalPages} onClick={() => onChange(page + 1)} sx={navSx}><NavigateNext sx={{ fontSize: 18 }} /></IconButton>
+    </Box>
+  );
+};
+
+const PagerFooter = ({ from, to, total, noun, rowsPerPage, rowOptions, onRowsPerPage, page, totalPages, onPage }) => (
+  <Box sx={{ px: 2.5, py: 1.25, borderTop: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, flexWrap: "wrap", flexShrink: 0 }}>
+    <Typography sx={{ fontSize: "0.74rem", color: T.muted }}>
+      Showing <Box component="span" sx={{ fontWeight: 700, color: T.accentMid }}>{from}–{to}</Box> of <Box component="span" sx={{ fontWeight: 700, color: T.accentMid }}>{total}</Box> {noun}
+    </Typography>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Typography sx={{ fontSize: "0.74rem", color: T.muted }}>Rows per page</Typography>
+        <Box component="select" value={rowsPerPage} onChange={(e) => onRowsPerPage(Number(e.target.value))}
+          sx={{ height: 28, px: 0.75, borderRadius: "8px", border: `1px solid ${T.accentBorder}`, bgcolor: "#fff", fontSize: "0.78rem", fontWeight: 700, fontFamily: "inherit", color: T.text, cursor: "pointer", outline: "none" }}>
+          {rowOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+        </Box>
+      </Box>
+      <PageButtons page={page} totalPages={totalPages} onChange={onPage} />
+    </Box>
+  </Box>
+);
+
+// Modal shell shared by every dialog on this page (same as Leave Request Management)
+const modalPaperSx = {
+  outline: "none", width: "100%", borderRadius: "16px", overflow: "hidden",
+  border: "1px solid rgba(0,0,0,0.08)",
+  boxShadow: "0 24px 64px -16px rgba(40,10,10,0.32), 0 4px 12px rgba(0,0,0,0.06)",
+  bgcolor: T.surface, display: "flex", flexDirection: "column", fontFamily: LR.font,
+  "& .MuiTypography-root": { fontFamily: "inherit" },
+  "& .MuiButton-root, & .MuiInputBase-root, & .MuiInputLabel-root, & .MuiFormHelperText-root": { fontFamily: "inherit" },
+};
+
+const ModalHeader = ({ icon: Icon, title, subtitle, onClose, right = null, tone = null }) => (
+  <Box sx={{ px: 3, py: 2, bgcolor: "#fff", borderBottom: `1px solid ${T.divider}`, display: "flex", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
+    <Box sx={{ width: 42, height: 42, borderRadius: "12px", bgcolor: tone ? alpha(tone, 0.1) : LR.tile, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <Icon sx={{ fontSize: 21, color: tone || T.accent }} />
+    </Box>
+    <Box sx={{ minWidth: 0, flex: 1 }}>
+      <Typography sx={{ fontSize: "1.02rem", fontWeight: 800, color: LR.title, lineHeight: 1.25 }}>{title}</Typography>
+      {subtitle && (
+        <Box sx={{ fontSize: "0.74rem", fontWeight: 600, color: T.accentMid, mt: 0.2, display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>{subtitle}</Box>
+      )}
+    </Box>
+    {right}
+    {onClose && (
+      <IconButton onClick={onClose} aria-label="Close" sx={{ width: 34, height: 34, borderRadius: "10px", color: T.muted, "&:hover": { bgcolor: T.accentFaint, color: T.accent } }}>
+        <Close sx={{ fontSize: 19 }} />
+      </IconButton>
+    )}
+  </Box>
+);
+
+const modalBtnSx = {
+  minHeight: 38, px: 2.25, borderRadius: "10px", cursor: "pointer",
+  display: "flex", alignItems: "center", justifyContent: "center", gap: 0.75,
+  fontSize: "0.8rem", fontWeight: 700, fontFamily: LR.font, whiteSpace: "nowrap", textTransform: "none",
+  transition: "background-color 0.15s, border-color 0.15s, box-shadow 0.15s",
+  "&:disabled": { bgcolor: "#f1f1f1", color: "#a6a6a6", borderColor: "#e0e0e0", boxShadow: "none", cursor: "not-allowed" },
+};
+
+const ModalPrimaryBtn = ({ children, onClick, disabled, color = T.accent, icon = null, grow = true }) => {
+  const dark = color === T.accent ? T.accentDark : alpha(color, 0.85);
+  return (
+    <Box component="button" type="button" onClick={onClick} disabled={disabled}
+      sx={{ ...modalBtnSx, flex: grow ? 1 : "none", bgcolor: color, color: "#fff", border: `1.5px solid ${color}`, boxShadow: `0 2px 6px ${alpha(color, 0.32)}`,
+        "&:hover:not(:disabled)": { bgcolor: dark, borderColor: dark, boxShadow: `0 3px 10px ${alpha(color, 0.38)}` } }}>
+      {icon}{children}
+    </Box>
+  );
+};
+
+const ModalGhostBtn = ({ children, onClick, disabled, color = T.accent, icon = null }) => (
+  <Box component="button" type="button" onClick={onClick} disabled={disabled}
+    sx={{ ...modalBtnSx, bgcolor: "#fff", color, border: `1.5px solid ${alpha(color, 0.55)}`, boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+      "&:hover:not(:disabled)": { bgcolor: alpha(color, 0.06), borderColor: color } }}>
+    {icon}{children}
+  </Box>
+);
+
+const ModalFooter = ({ children }) => (
+  <Box sx={{ px: 3, py: 1.75, bgcolor: "#fff", borderTop: `1px solid ${T.divider}`, display: "flex", gap: 1.5, flexShrink: 0 }}>{children}</Box>
+);
+
 // ─── Generic Confirm Modal ─────────────────────────────────────────────────────
 const ConfirmModal = ({
   open, onClose, onConfirm, title, message,
   confirmLabel = "Confirm",
-  confirmColor = T.accent, confirmHoverColor = T.accentDark,
-  icon: Icon = HelpOutlineIcon, iconColor = T.accent, iconBg = T.accentFaint,
+  confirmColor = T.accent, confirmHoverColor = T.accentDark, // eslint-disable-line no-unused-vars
+  icon: Icon = HelpOutlineIcon, iconColor = T.accent, iconBg = T.accentFaint, // eslint-disable-line no-unused-vars
   loading = false,
 }) => (
-  <Modal open={open} onClose={onClose} sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2, zIndex: 1400 }}>
+  <Modal open={open} onClose={loading ? undefined : onClose} sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2, zIndex: 1400 }}>
     <Fade in={open}>
-      <Box sx={{ width: "100%", maxWidth: 420, borderRadius: 3, overflow: "hidden", boxShadow: "0 24px 64px rgba(0,0,0,0.22)", bgcolor: T.surface, display: "flex", flexDirection: "column" }}>
-        <Box sx={{ px: 3.5, py: 2.5, background: T.headerGrad, display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", overflow: "hidden" }}>
-          <Box sx={{ position: "absolute", top: -40, right: -30, width: 140, height: 140, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.04)" }} />
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2, position: "relative", zIndex: 1 }}>
-            <Box sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Icon sx={{ fontSize: 17, color: "#fff" }} />
-            </Box>
-            <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "0.93rem" }}>{title}</Typography>
-          </Box>
-          <IconButton onClick={onClose} size="small" sx={{ color: "rgba(255,255,255,0.75)", position: "relative", zIndex: 1, "&:hover": { bgcolor: "rgba(255,255,255,0.12)" } }}>
-            <Close sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Box>
-        <Box sx={{ px: 3.5, py: 3 }}>
-          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
-            <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: iconBg, border: `1px solid ${alpha(iconColor, 0.2)}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, mt: 0.25 }}>
-              <Icon sx={{ fontSize: 18, color: iconColor }} />
-            </Box>
-            <Typography sx={{ fontSize: "0.875rem", color: T.text, lineHeight: 1.65, pt: 0.5, whiteSpace: "pre-line" }}>{message}</Typography>
+      <Box sx={{ ...modalPaperSx, maxWidth: 440 }}>
+        <ModalHeader icon={Icon} title={title} tone={iconColor} onClose={loading ? undefined : onClose} />
+        <Box sx={{ p: 2, bgcolor: LR.panelBg }}>
+          <Box sx={{ px: 2, py: 1.5, borderRadius: "12px", bgcolor: "#fff", border: `1px solid ${LR.cardLine}`, borderLeft: `3px solid ${iconColor}` }}>
+            <Typography sx={{ fontSize: "0.82rem", color: T.text, lineHeight: 1.65, whiteSpace: "pre-line" }}>{message}</Typography>
           </Box>
         </Box>
-        <Box sx={{ px: 3.5, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: "#f9f9f9", display: "flex", justifyContent: "flex-end", gap: 1.25 }}>
-          <AccentButton onClick={onClose} variant="outlined" sx={{ fontSize: "0.8rem", borderColor: T.accentBorder, color: T.muted, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent } }}>
-            Cancel
-          </AccentButton>
-          <AccentButton onClick={onConfirm} variant="contained" disabled={loading} startIcon={loading ? <CircularProgress size={12} sx={{ color: "#fff" }} /> : null}
-            sx={{ fontSize: "0.8rem", bgcolor: confirmColor, color: "#fff", "&:hover": { bgcolor: confirmHoverColor }, "&:disabled": { bgcolor: "#ddd" } }}>
-            {loading ? "Processing…" : confirmLabel}
-          </AccentButton>
-        </Box>
+        <ModalFooter>
+          <ModalGhostBtn disabled={loading} onClick={onClose}>Cancel</ModalGhostBtn>
+          <ModalPrimaryBtn disabled={loading} onClick={onConfirm} color={confirmColor}
+            icon={loading ? <CircularProgress size={14} sx={{ color: "inherit" }} /> : null}>
+            {confirmLabel}
+          </ModalPrimaryBtn>
+        </ModalFooter>
       </Box>
     </Fade>
   </Modal>
 );
 
-// ─── Error Modal ───────────────────────────────────────────────────────────────
+// ─── Error Modal ─────────────────────────────────────────────────────────────
 const ErrorModal = ({
   open, onClose, title, message,
-  icon: Icon = ErrorOutlineIcon, iconColor = "#C62828", iconBg = "#FFEBEE",
+  icon: Icon = ErrorOutlineIcon, iconColor = "#C62828", iconBg = "#FFEBEE", // eslint-disable-line no-unused-vars
 }) => (
   <Modal open={open} onClose={onClose} sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2, zIndex: 1500 }}>
     <Fade in={open}>
-      <Box sx={{ width: "100%", maxWidth: 420, borderRadius: 3, overflow: "hidden", boxShadow: "0 24px 64px rgba(0,0,0,0.22)", bgcolor: T.surface, display: "flex", flexDirection: "column" }}>
-        <Box sx={{ px: 3.5, py: 2.5, background: `linear-gradient(180deg,${iconColor} 0%,${alpha(iconColor, 0.82)} 100%)`, display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", overflow: "hidden" }}>
-          <Box sx={{ position: "absolute", top: -40, right: -30, width: 140, height: 140, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.05)" }} />
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2, position: "relative", zIndex: 1 }}>
-            <Box sx={{ width: 36, height: 36, borderRadius: 2, bgcolor: "rgba(255,255,255,0.18)", border: "1px solid rgba(255,255,255,0.22)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Icon sx={{ fontSize: 17, color: "#fff" }} />
-            </Box>
-            <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "0.93rem" }}>{title}</Typography>
-          </Box>
-          <IconButton onClick={onClose} size="small" sx={{ color: "rgba(255,255,255,0.75)", position: "relative", zIndex: 1, "&:hover": { bgcolor: "rgba(255,255,255,0.12)" } }}>
-            <Close sx={{ fontSize: 16 }} />
-          </IconButton>
-        </Box>
-        <Box sx={{ px: 3.5, py: 3 }}>
-          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
-            <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: iconBg, border: `1px solid ${alpha(iconColor, 0.2)}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, mt: 0.25 }}>
-              <Icon sx={{ fontSize: 18, color: iconColor }} />
-            </Box>
-            <Typography sx={{ fontSize: "0.875rem", color: T.text, lineHeight: 1.65, pt: 0.5 }}>{message}</Typography>
+      <Box sx={{ ...modalPaperSx, maxWidth: 440 }}>
+        <ModalHeader icon={Icon} title={title} tone={iconColor} onClose={onClose} />
+        <Box sx={{ p: 2, bgcolor: LR.panelBg }}>
+          <Box sx={{ px: 2, py: 1.5, borderRadius: "12px", bgcolor: "#fff", border: `1px solid ${LR.cardLine}`, borderLeft: `3px solid ${iconColor}` }}>
+            <Typography sx={{ fontSize: "0.82rem", color: T.text, lineHeight: 1.65 }}>{message}</Typography>
           </Box>
         </Box>
-        <Box sx={{ px: 3.5, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: "#f9f9f9", display: "flex", justifyContent: "flex-end" }}>
-          <AccentButton onClick={onClose} variant="contained" sx={{ fontSize: "0.8rem", bgcolor: iconColor, color: "#fff", "&:hover": { bgcolor: alpha(iconColor, 0.85) } }}>
-            Understood
-          </AccentButton>
-        </Box>
+        <ModalFooter>
+          <ModalPrimaryBtn onClick={onClose} color={iconColor}>Understood</ModalPrimaryBtn>
+        </ModalFooter>
       </Box>
     </Fade>
   </Modal>
@@ -677,6 +767,7 @@ const LeaveRequestUser = () => {
   const [successOpen, setSuccessOpen] = useState(false);
   const [successAction, setSuccessAction] = useState("");
   const [monthFilter, setMonthFilter] = useState("");
+  const [reqPerPage, setReqPerPage] = useState(4);
   const [leaveTypeFilter, setLeaveTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [reqSearchTerm, setReqSearchTerm] = useState("");
@@ -1119,6 +1210,15 @@ const LeaveRequestUser = () => {
       .sort((a, b) => new Date(b.leave_date) - new Date(a.leave_date));
   }, [leaveRequests, monthFilter, leaveTypeFilter, statusFilter, reqSearchTerm, leaveTypes]);
 
+  const statusCounts = useMemo(() => ({
+    all: leaveRequests.length,
+    "0": leaveRequests.filter((r) => String(r.status) === "0").length,
+    "1": leaveRequests.filter((r) => String(r.status) === "1").length,
+    "2": leaveRequests.filter((r) => String(r.status) === "2").length,
+    "3": leaveRequests.filter((r) => String(r.status) === "3").length,
+    "4": leaveRequests.filter((r) => String(r.status) === "4").length,
+  }), [leaveRequests]);
+
   const clearRequestFilters = () => {
     setMonthFilter("");
     setLeaveTypeFilter("");
@@ -1128,11 +1228,11 @@ const LeaveRequestUser = () => {
 
   useEffect(() => { setReqPage(1); }, [monthFilter, leaveTypeFilter, statusFilter, reqSearchTerm]);
 
-  const reqTotalPages = Math.max(1, Math.ceil(filteredLeaveRequests.length / REQ_LOGS_PER_PAGE));
+  const reqTotalPages = Math.max(1, Math.ceil(filteredLeaveRequests.length / reqPerPage));
   useEffect(() => { if (reqPage > reqTotalPages) setReqPage(reqTotalPages); }, [reqPage, reqTotalPages]);
   const paginatedLeaveRequests = filteredLeaveRequests.slice(
-    (reqPage - 1) * REQ_LOGS_PER_PAGE,
-    reqPage * REQ_LOGS_PER_PAGE,
+    (reqPage - 1) * reqPerPage,
+    reqPage * reqPerPage,
   );
 
   const formatDate = (d) => {
@@ -1234,6 +1334,8 @@ const LeaveRequestUser = () => {
           left: "49%",
           transform: "translateX(-48%)",
           px: { xs: 2, sm: 3, md: 6 },
+          fontFamily: LR.font,
+          "& .MuiTypography-root, & .MuiButton-root, & .MuiInputBase-root, & .MuiTab-root, & .MuiMenuItem-root": { fontFamily: "inherit" },
         }}
       >
         <Backdrop sx={{ color: "#fff", zIndex: (t) => t.zIndex.drawer + 1 }} open={loading}>
@@ -1286,16 +1388,8 @@ const LeaveRequestUser = () => {
         {/* ── Leave Ledger Modal (read-only view of the balance breakdown) ── */}
         <Modal open={ledgerModalOpen} onClose={() => setLedgerModalOpen(false)} sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2, zIndex: 1400 }}>
           <Fade in={ledgerModalOpen}>
-            <Box sx={{ width: "100%", maxWidth: 620, borderRadius: 3, overflow: "hidden", boxShadow: "0 24px 64px rgba(0,0,0,0.22)", bgcolor: T.surface }}>
-              <Box sx={{ px: 3.5, py: 2.5, background: T.headerGrad, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                  <LedgerIcon sx={{ fontSize: 19, color: "#fff" }} />
-                  <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "0.93rem" }}>Leave Ledger</Typography>
-                </Box>
-                <IconButton onClick={() => setLedgerModalOpen(false)} size="small" sx={{ color: "rgba(255,255,255,0.75)" }}>
-                  <Close sx={{ fontSize: 16 }} />
-                </IconButton>
-              </Box>
+            <Box sx={{ ...modalPaperSx, maxWidth: 620 }}>
+              <ModalHeader icon={LedgerIcon} title="Leave Ledger" onClose={() => setLedgerModalOpen(false)} />
               <Box sx={{ p: 2.5, display: "grid", gridTemplateColumns: "1fr 1fr", rowGap: 2.5, columnGap: 2, maxHeight: "60vh", overflowY: "auto" }}>
                 {groupedBalances.map((b) => {
                   const { icon: Icon, color, bg } = getBalanceStyle(b.code, b.description);
@@ -1325,177 +1419,106 @@ const LeaveRequestUser = () => {
           </Fade>
         </Modal>
 
-        {/* ── Page Header (same gradient-wash banner language as the HR admin panel) ── */}
+        {/* ── Page Header (matches Leave Request Management) ── */}
         <SectionCard sx={{ mb: 2, overflow: "hidden" }}>
-          <Box
-            sx={{
-              px: 3.5, py: 2.5,
-              background: "linear-gradient(135deg, #fdf5f5 0%, #f0dede 100%)",
-              display: "flex", alignItems: "center", justifyContent: "space-between",
-              flexWrap: "wrap", gap: 1.5,
-              position: "relative", overflow: "hidden",
-            }}
-          >
-            <Box sx={{ position: "absolute", top: -50, right: -50, width: 200, height: 200, borderRadius: "50%", background: "radial-gradient(circle, rgba(109,35,35,0.09) 0%, transparent 70%)", pointerEvents: "none" }} />
-            <Box sx={{ position: "absolute", bottom: -30, left: "35%", width: 140, height: 140, borderRadius: "50%", background: "radial-gradient(circle, rgba(109,35,35,0.06) 0%, transparent 70%)", pointerEvents: "none" }} />
-
-            <Box sx={{ display: "flex", alignItems: "center", gap: 2, position: "relative", zIndex: 1 }}>
-              <EventNote sx={{ fontSize: 30, color: T.accent }} />
+          <Box sx={{ px: 3.5, py: 2.5, background: "linear-gradient(135deg, #fbeeee 0%, #f3e1e1 100%)", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 2 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+              <EventNote sx={{ fontSize: 26, color: T.accent }} />
               <Box>
-                <Typography sx={{ fontSize: "1.15rem", fontWeight: 800, color: T.accent, lineHeight: 1.25 }}>
-                  Employee Leave Request
-                </Typography>
-                <Typography sx={{ fontSize: "0.78rem", color: T.accentMid, fontWeight: 600, opacity: 0.9 }}>
-                  Submit and track your leave requests
-                </Typography>
+                <Typography sx={{ fontSize: "1.3rem", fontWeight: 600, color: LR.title, lineHeight: 1.25 }}>Employee Leave Request</Typography>
+                <Typography sx={{ fontSize: "0.74rem", color: T.muted, fontWeight: 400 }}>Submit and track your leave requests</Typography>
               </Box>
             </Box>
-
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, position: "relative", zIndex: 1 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
+              <Box sx={{ px: 2, py: 0.6, borderRadius: 999, bgcolor: "#e6cfcf", border: `1px solid ${alpha(T.accent, 0.2)}` }}>
+                <Typography sx={{ fontSize: "0.76rem", color: T.accentDark, fontWeight: 600 }}>{leaveRequests.length} {leaveRequests.length === 1 ? "record" : "records"}</Typography>
+              </Box>
               <AccentButton
                 onClick={() => { setTransactionLogsModalOpen(true); setAuditLogPage(1); }}
-                variant="contained"
+                variant="outlined"
                 startIcon={<HistoryToggleOff sx={{ fontSize: "15px !important" }} />}
-                sx={{ fontSize: "0.8rem", bgcolor: T.accent, color: "#fff", boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`, "&:hover": { bgcolor: T.accentDark } }}
+                sx={{ fontSize: "0.78rem", height: 34, borderRadius: "10px", bgcolor: "#fff", color: T.accent, borderColor: T.accentBorder, "&:hover": { bgcolor: T.accentFaint, transform: "none" } }}
               >
-                Transaction Logs
+                Transaction logs
               </AccentButton>
               <Tooltip title="Refresh">
                 <IconButton
                   onClick={() => window.location.reload()}
-                  size="small"
-                  sx={{ color: T.accent, bgcolor: "#fff", border: `1px solid ${alpha(T.accent, 0.2)}`, borderRadius: 1.5, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
+                  sx={{ bgcolor: "#fff", border: `1px solid ${T.accentBorder}`, color: T.accent, width: 34, height: 34, borderRadius: "10px", "&:hover": { bgcolor: T.accentFaint } }}
                 >
-                  <Refresh sx={{ fontSize: 17 }} />
+                  <Refresh sx={{ fontSize: 18 }} />
                 </IconButton>
               </Tooltip>
             </Box>
           </Box>
         </SectionCard>
 
-        {/* ── Leave Balances ── */}
-        <SectionCard sx={{ mb: 2 }}>
-          <Box sx={{ px: 3.5, py: 1.4, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: "flex", alignItems: "center", gap: 1.5 }}>
-            <WalletIcon sx={{ fontSize: 15, color: T.accent }} />
-            <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>Leave Balances</Typography>
-            <Typography sx={{ fontSize: "0.75rem", color: T.accentMid, opacity: 0.85 }}>Remaining credits per type</Typography>
-            <Box sx={{ flex: 1 }} />
-            {/* <AccentButton
-              onClick={() => setLedgerModalOpen(true)}
-              variant="outlined"
-              startIcon={<LedgerIcon sx={{ fontSize: "16px !important" }} />}
-              sx={{ fontSize: "0.8rem", color: "#fff", borderColor: T.accentBorder, bgcolor: T.accent, "&:hover": { bgcolor: T.accent, borderColor: T.accent } }}            >
-              View Leave Ledger
-            </AccentButton> */}
-          </Box>
-          <Box sx={{ px: 3, py: 2.5 }}>
-            {groupedBalances.length === 0 ? (
-              <Typography sx={{ py: 1.5, color: T.faint, fontSize: "0.82rem", textAlign: "center" }}>
-                No balance information available.
-              </Typography>
-            ) : (
-              <Box sx={{ position: "relative" }}>
-                <Box
-                  ref={balancesScrollRef}
-                  onScroll={updateBalancesScroll}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    flexWrap: "nowrap",
-                    overflowX: "auto",
-                    scrollbarWidth: "auto",
-                    pb: 1,
-                    "&::-webkit-scrollbar": { height: 9 },
-                    "&::-webkit-scrollbar-thumb": { bgcolor: alpha(T.accent, 0.35), borderRadius: 5, "&:hover": { bgcolor: alpha(T.accent, 0.55) } },
-                    "&::-webkit-scrollbar-track": { bgcolor: alpha(T.accent, 0.06), borderRadius: 5 },
-                  }}
-                >
-                  {groupedBalances.map((balance, idx) => {
-                    const { icon: Icon, color, bg } = getBalanceStyle(balance.code, balance.description);
-                    const remaining = parseFloat(balance.totalDays);
-
-                    return (
-                      <React.Fragment key={balance.code}>
-                        {idx !== 0 && (
-                          <Divider orientation="vertical" flexItem sx={{ mx: { xs: 1.5, md: 3 }, borderColor: T.divider, my: 0.5 }} />
-                        )}
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
-                          <Box sx={{ width: 44, height: 44, borderRadius: "50%", bgcolor: bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                            <Icon sx={{ fontSize: 21, color }} />
-                          </Box>
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography sx={{ fontSize: "0.82rem", fontWeight: 600, color: T.text, whiteSpace: "nowrap" }}>
-                              {balance.description}
-                            </Typography>
-                            <Typography sx={{ fontSize: "1.4rem", fontWeight: 800, color: T.text, lineHeight: 1.2 }}>
-                              {remaining.toFixed(2)}
-                            </Typography>
-                            <Typography sx={{ fontSize: "0.72rem", color: T.faint, whiteSpace: "nowrap" }}>
-                              days remaining
-                            </Typography>
-                          </Box>
-                        </Box>
-                      </React.Fragment>
-                    );
-                  })}
-                </Box>
-
-                {/* Fade edges + arrow buttons — only rendered when there's actually more to scroll to,
-                    so non-technical users get an unmistakable visual cue instead of a faint scrollbar. */}
-                {balancesScroll.canLeft && (
-                  <>
-                    <Box sx={{ position: "absolute", left: 0, top: 0, bottom: 8, width: 48, pointerEvents: "none", background: "linear-gradient(90deg, #fff 10%, rgba(255,255,255,0) 100%)", zIndex: 1 }} />
-                    <IconButton
-                      onClick={() => scrollBalances(-1)}
-                      size="small"
-                      sx={{
-                        position: "absolute", left: -6, top: "40%", transform: "translateY(-50%)", zIndex: 2,
-                        width: 30, height: 30, bgcolor: "#fff", color: T.accent,
-                        border: `1px solid ${T.accentBorder}`, boxShadow: "0 2px 8px rgba(0,0,0,0.14)",
-                        "&:hover": { bgcolor: T.accentFaint },
-                      }}
-                    >
-                      <NavigateBefore sx={{ fontSize: 18 }} />
-                    </IconButton>
-                  </>
-                )}
-                {balancesScroll.canRight && (
-                  <>
-                    <Box sx={{ position: "absolute", right: 0, top: 0, bottom: 8, width: 48, pointerEvents: "none", background: "linear-gradient(270deg, #fff 10%, rgba(255,255,255,0) 100%)", zIndex: 1 }} />
-                    <IconButton
-                      onClick={() => scrollBalances(1)}
-                      size="small"
-                      sx={{
-                        position: "absolute", right: -6, top: "40%", transform: "translateY(-50%)", zIndex: 2,
-                        width: 30, height: 30, bgcolor: "#fff", color: T.accent,
-                        border: `1px solid ${T.accentBorder}`, boxShadow: "0 2px 8px rgba(0,0,0,0.14)",
-                        "&:hover": { bgcolor: T.accentFaint },
-                      }}
-                    >
-                      <NavigateNext sx={{ fontSize: 18 }} />
-                    </IconButton>
-                  </>
-                )}
-              </Box>
-            )}
-          </Box>
-        </SectionCard>
-
-        {/* ── Two Column ── */}
+        {/* ── Three Column ── */}
         <Grid ref={columnsRef} container spacing={2} alignItems="stretch">
 
-          {/* ── LEFT: Submit Form ── */}
-          <Grid item xs={12} lg={5} sx={{ display: "flex" }}>
+          {/* ── LEFT: Leave Balances ── */}
+          <Grid item xs={12} lg={3} sx={{ display: "flex" }}>
             <SectionCard sx={{ width: "100%", display: "flex", flexDirection: "column", height: panelHeight ? `${panelHeight}px` : "auto" }}>
-              <Box sx={{ px: 3.5, py: 1.4, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: "flex", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
-                <SendIcon sx={{ fontSize: 15, color: T.accent, transform: "rotate(-25deg)" }} />
-                <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>Submit New Leave Request</Typography>
+              <Box sx={{ px: 2.5, py: 1.75, borderBottom: `1px solid ${T.divider}`, bgcolor: "#f8eeee", display: "flex", alignItems: "center", gap: 1.25, flexShrink: 0 }}>
+                <Box sx={{ width: 28, height: 28, borderRadius: "8px", bgcolor: LR.tile, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <WalletIcon sx={{ fontSize: 16, color: T.accent }} />
+                </Box>
+                <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: LR.title }}>Leave balances</Typography>
                 <Box sx={{ flex: 1 }} />
-                <Typography sx={{ fontSize: "0.72rem", color: T.accentMid, opacity: 0.85 }}>
-                  <Box component="span" sx={{ color: "#c62828" }}>*</Box> required
-                </Typography>
+                <Typography sx={{ fontSize: "0.68rem", color: T.muted }}>days remaining</Typography>
               </Box>
+              <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                {groupedBalances.length === 0 ? (
+                  <Typography sx={{ py: 4, px: 2, color: T.muted, fontSize: "0.82rem", textAlign: "center" }}>
+                    No balance information available.
+                  </Typography>
+                ) : (
+                  groupedBalances.map((balance, idx) => {
+                    const { icon: Icon, color, bg } = getBalanceStyle(balance.code, balance.description);
+                    const remaining = parseFloat(balance.totalDays);
+                    return (
+                      <Box key={balance.code} sx={{ px: 2.5, py: 1.4, display: "flex", alignItems: "center", gap: 1.5, bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd, borderBottom: `1px solid ${T.divider}`, "&:hover": { bgcolor: T.rowHover } }}>
+                        <Box sx={{ width: 36, height: 36, borderRadius: "10px", bgcolor: bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                          <Icon sx={{ fontSize: 19, color }} />
+                        </Box>
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                          <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: T.text, lineHeight: 1.3 }} noWrap>{balance.description}</Typography>
+                          <Box component="span" sx={{ display: "inline-block", mt: 0.25, px: 0.75, py: 0.1, borderRadius: 1, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, fontSize: "0.62rem", fontWeight: 800, color: T.accent }}>{balance.code}</Box>
+                        </Box>
+                        <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, color: T.text, lineHeight: 1 }}>{remaining.toFixed(2)}</Typography>
+                      </Box>
+                    );
+                  })
+                )}
+                <Box sx={{ flexGrow: 1 }} />
+                <Box sx={{ m: 2, px: 1.75, py: 1.25, borderRadius: "12px", bgcolor: LR.panelBg, border: `1px solid ${LR.cardLine}`, borderLeft: `3px solid ${T.accent}` }}>
+                  <Typography sx={{ fontSize: "0.72rem", color: T.muted, lineHeight: 1.55 }}>
+                    Balances shown are for reference. HR decides the final deduction once your request is approved.
+                  </Typography>
+                </Box>
+              </Box>
+              {groupedBalances.length > 0 && (
+                <Box sx={{ px: 2.5, py: 1.25, bgcolor: T.accentFaint, display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
+                  <Typography sx={{ fontSize: "0.74rem", color: T.muted }}>Total credits</Typography>
+                  <Typography sx={{ fontSize: "0.9rem", fontWeight: 800, color: T.accentMid }}>
+                    {groupedBalances.reduce((sum, b) => sum + (parseFloat(b.totalDays) || 0), 0).toFixed(2)}
+                  </Typography>
+                </Box>
+              )}
+            </SectionCard>
+          </Grid>
 
+          {/* ── MIDDLE: Submit Form ── */}
+          <Grid item xs={12} lg={4} sx={{ display: "flex" }}>
+            <SectionCard sx={{ width: "100%", display: "flex", flexDirection: "column", height: panelHeight ? `${panelHeight}px` : "auto" }}>
+              <Box sx={{ px: 2.5, py: 1.75, borderBottom: `1px solid ${T.divider}`, display: "flex", alignItems: "center", gap: 1.25, bgcolor: "#f8eeee", flexShrink: 0 }}>
+                <Box sx={{ width: 28, height: 28, borderRadius: "8px", bgcolor: LR.tile, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <SendIcon sx={{ fontSize: 15, color: T.accent, transform: "rotate(-25deg)" }} />
+                </Box>
+                <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: LR.title }}>Submit new leave request</Typography>
+                <Box sx={{ flex: 1 }} />
+                <Typography sx={{ fontSize: "0.68rem", color: T.muted }}><Box component="span" sx={{ color: "#c62828" }}>*</Box> required</Typography>
+              </Box>
               <Box
                 sx={{
                   px: 3.5, py: 3, flexGrow: 1, overflowY: "auto",
@@ -1696,61 +1719,81 @@ const LeaveRequestUser = () => {
           </Grid>
 
           {/* ── RIGHT: Records ── */}
-          <Grid item xs={12} lg={7} sx={{ display: "flex" }}>
+          <Grid item xs={12} lg={5} sx={{ display: "flex" }}>
             <SectionCard sx={{ width: "100%", display: "flex", flexDirection: "column", height: panelHeight ? `${panelHeight}px` : "auto" }}>
-              <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, flexShrink: 0 }}>
+              <Box sx={{ px: 2.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: "#f8eeee", flexShrink: 0 }}>
                 <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 2, flexWrap: "wrap", gap: 1.5 }}>
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-                    <TableRowsIcon sx={{ fontSize: 17, color: T.accent }} />
-                    <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>My Leave Request Records</Typography>
+                    <Box sx={{ width: 30, height: 30, borderRadius: "8px", bgcolor: LR.tile, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <TableRowsIcon sx={{ fontSize: 16, color: T.accent }} />
+                    </Box>
+                    <Typography sx={{ fontSize: "0.95rem", fontWeight: 700, color: LR.title }}>My leave request records</Typography>
                   </Box>
-                  <FieldInput
-                    value={reqSearchTerm}
-                    onChange={(e) => setReqSearchTerm(e.target.value)}
-                    placeholder="Search requests…"
-                    size="small"
-                    sx={{ minWidth: 200, "& .MuiOutlinedInput-root": { pl: 0.5 } }}
-                    InputProps={{ startAdornment: <SearchIcon sx={{ fontSize: 16, color: T.faint, mr: 1 }} /> }}
-                  />
-                </Box>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                  <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: T.muted }}>Filter by:</Typography>
-                  <FormControl size="small" sx={{ minWidth: 110 }}>
-                    <Select value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)} displayEmpty sx={{ ...selectSx, fontSize: "0.78rem" }} renderValue={(v) => v ? months.find((m) => m.value === v)?.label : "Month"}>
-                      {months.map((m) => <MenuItem key={m.value} value={m.value}>{m.label}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 120 }}>
-                    <Select value={leaveTypeFilter} onChange={(e) => setLeaveTypeFilter(e.target.value)} displayEmpty sx={{ ...selectSx, fontSize: "0.78rem" }} renderValue={(v) => v || "Leave Type"}>
-                      <MenuItem value=""><em>All Types</em></MenuItem>
-                      {leaveTypes.map((t) => <MenuItem key={t.id} value={t.leave_code}>{t.leave_code}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 110 }}>
-                    <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} displayEmpty sx={{ ...selectSx, fontSize: "0.78rem" }} renderValue={(v) => v ? statusOptions.find((s) => s.value === v)?.label : "Status"}>
-                      {statusOptions.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                  <Box sx={{ flex: 1 }} />
                   <AccentButton
                     onClick={clearRequestFilters}
                     variant="outlined"
                     startIcon={<FilterAltIcon sx={{ fontSize: "14px !important" }} />}
-                    sx={{ fontSize: "0.76rem", color: T.accent, borderColor: T.accentBorder, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent } }}
+                    sx={{ fontSize: "0.74rem", height: 32, borderRadius: "10px", color: T.accent, borderColor: T.accentBorder, bgcolor: "#fff", "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent, transform: "none" } }}
                   >
-                    Clear Filters
+                    Clear filters
                   </AccentButton>
+                </Box>
+
+                <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1, flexWrap: "wrap", mb: 1.5 }}>
+                  <FormControl size="small" sx={{ minWidth: 120 }}>
+                    <Select value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)} displayEmpty sx={{ ...selectSx, fontSize: "0.78rem", fontWeight: 600 }} renderValue={(v) => v ? months.find((m) => m.value === v)?.label : "All months"}>
+                      {months.map((m) => <MenuItem key={m.value} value={m.value}>{m.label}</MenuItem>)}
+                    </Select>
+                  </FormControl>
+                  <FormControl size="small" sx={{ minWidth: 130 }}>
+                    <Select value={leaveTypeFilter} onChange={(e) => setLeaveTypeFilter(e.target.value)} displayEmpty sx={{ ...selectSx, fontSize: "0.78rem", fontWeight: 600 }} renderValue={(v) => v || "All types"}>
+                      <MenuItem value=""><em>All types</em></MenuItem>
+                      {leaveTypes.map((t) => <MenuItem key={t.id} value={t.leave_code}>{t.leave_code} — {t.leave_description}</MenuItem>)}
+                    </Select>
+                  </FormControl>
+                  <Box sx={{ flex: 1 }} />
+                </Box>
+
+                <FieldInput
+                  value={reqSearchTerm}
+                  onChange={(e) => setReqSearchTerm(e.target.value)}
+                  placeholder="Search requests…"
+                  size="small"
+                  fullWidth
+                  sx={{ mb: 1.5 }}
+                  InputProps={{ startAdornment: <SearchIcon sx={{ fontSize: 15, color: T.muted, mr: 1 }} /> }}
+                />
+
+                <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                  {[
+                    { label: "All", value: "", count: statusCounts.all, color: T.accent },
+                    { label: "Pending", value: "0", count: statusCounts["0"], color: "#E65100" },
+                    { label: "Supervisor", value: "1", count: statusCounts["1"], color: "#1565C0" },
+                    { label: "HR", value: "2", count: statusCounts["2"], color: "#2E7D32" },
+                    { label: "Denied", value: "3", count: statusCounts["3"], color: "#C62828" },
+                    { label: "Cancelled", value: "4", count: statusCounts["4"], color: "#757575" },
+                  ].map((f) => {
+                    const active = statusFilter === f.value;
+                    return (
+                      <Box key={f.label} component="button" type="button" onClick={() => setStatusFilter(f.value)}
+                        sx={{ flex: 1, minWidth: 96, height: 36, display: "flex", alignItems: "center", justifyContent: "center", gap: 0.75, borderRadius: "10px", cursor: "pointer", fontFamily: "inherit", fontSize: "0.76rem", fontWeight: 700,
+                          bgcolor: active ? f.color : alpha(f.color, 0.07), color: active ? "#fff" : f.color, border: `1px solid ${active ? f.color : alpha(f.color, 0.4)}`, transition: "all 0.15s", "&:hover": { bgcolor: active ? f.color : alpha(f.color, 0.14) } }}>
+                        <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "currentColor" }} />
+                        {f.label}
+                        <Box component="span" sx={{ fontSize: "0.66rem", fontWeight: 700, px: 0.9, py: 0.1, borderRadius: 999, bgcolor: active ? "rgba(255,255,255,0.22)" : alpha(f.color, 0.12) }}>{f.count}</Box>
+                      </Box>
+                    );
+                  })}
                 </Box>
               </Box>
 
-              <Box sx={{ px: 3.5, py: 1.1, display: "grid", gridTemplateColumns: "120px 150px 1fr 130px 80px", gap: 1, alignItems: "center", bgcolor: "#f7f7f7", borderBottom: `1px solid ${T.divider}`, flexShrink: 0 }}>
+              <Box sx={{ px: 3.5, py: 1.1, display: "grid", gridTemplateColumns: "84px minmax(0,1.1fr) minmax(0,1fr) 132px 66px", gap: 1, alignItems: "center", bgcolor: "#f8eeee", borderBottom: `1px solid ${T.divider}`, flexShrink: 0 }}>
                 {["Leave Type", "Date", "Submitted", "Status", "Action"].map((col) => (
-                  <Typography key={col} sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.07em" }}>
+                  <Typography key={col} sx={{ fontSize: "0.64rem", fontWeight: 700, color: "#8c8c8c", textTransform: "uppercase", letterSpacing: "0.08em" }}>
                     {col}
                   </Typography>
                 ))}
               </Box>
-
               <Box sx={{ flexGrow: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                 {filteredLeaveRequests.length === 0 ? (
                   <Box sx={{ py: 10, textAlign: "center" }}>
@@ -1772,7 +1815,7 @@ const LeaveRequestUser = () => {
                         key={req.id}
                         sx={{
                           px: 3.5, py: 1.6,
-                          display: "grid", gridTemplateColumns: "120px 150px 1fr 130px 80px",
+                          display: "grid", gridTemplateColumns: "84px minmax(0,1.1fr) minmax(0,1fr) 132px 66px",
                           gap: 1, alignItems: "center",
                           bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd,
                           borderBottom: `1px solid ${T.divider}`,
@@ -1825,44 +1868,18 @@ const LeaveRequestUser = () => {
               </Box>
 
               {filteredLeaveRequests.length > 0 && (
-                <Box sx={{ px: 3.5, py: 1.5, borderTop: `1px solid ${T.divider}`, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 1, flexShrink: 0 }}>
-                  <Typography sx={{ fontSize: "0.76rem", color: T.faint }}>
-                    Showing {(reqPage - 1) * REQ_LOGS_PER_PAGE + 1} to {Math.min(reqPage * REQ_LOGS_PER_PAGE, filteredLeaveRequests.length)} of {filteredLeaveRequests.length} entries
-                  </Typography>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                    <IconButton
-                      size="small"
-                      disabled={reqPage === 1}
-                      onClick={() => setReqPage((p) => p - 1)}
-                      sx={{ width: 30, height: 30, borderRadius: 1.5, border: `1px solid ${T.divider}`, color: reqPage === 1 ? T.faint : T.text }}
-                    >
-                      <NavigateBefore sx={{ fontSize: 16 }} />
-                    </IconButton>
-                    {Array.from({ length: reqTotalPages }, (_, i) => i + 1).map((p) => (
-                      <Box
-                        key={p}
-                        onClick={() => setReqPage(p)}
-                        sx={{
-                          width: 30, height: 30, borderRadius: 1.5, display: "flex", alignItems: "center", justifyContent: "center",
-                          cursor: "pointer", fontSize: "0.78rem", fontWeight: 700,
-                          bgcolor: reqPage === p ? T.accent : "#fff",
-                          color: reqPage === p ? "#fff" : T.text,
-                          border: `1px solid ${reqPage === p ? T.accent : T.divider}`,
-                        }}
-                      >
-                        {p}
-                      </Box>
-                    ))}
-                    <IconButton
-                      size="small"
-                      disabled={reqPage === reqTotalPages}
-                      onClick={() => setReqPage((p) => p + 1)}
-                      sx={{ width: 30, height: 30, borderRadius: 1.5, border: `1px solid ${T.divider}`, color: reqPage === reqTotalPages ? T.faint : T.text }}
-                    >
-                      <NavigateNext sx={{ fontSize: 16 }} />
-                    </IconButton>
-                  </Box>
-                </Box>
+                <PagerFooter
+                  from={(reqPage - 1) * reqPerPage + 1}
+                  to={Math.min(reqPage * reqPerPage, filteredLeaveRequests.length)}
+                  total={filteredLeaveRequests.length}
+                  noun="records"
+                  rowsPerPage={reqPerPage}
+                  rowOptions={[4, 6, 12, 24]}
+                  onRowsPerPage={(n) => { setReqPerPage(n); setReqPage(1); }}
+                  page={reqPage}
+                  totalPages={reqTotalPages}
+                  onPage={setReqPage}
+                />
               )}
             </SectionCard>
           </Grid>
@@ -1875,25 +1892,10 @@ const LeaveRequestUser = () => {
           sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2 }}
         >
           <Fade in={transactionLogsModalOpen}>
-            <Box sx={{ width: "100%", maxWidth: 620, maxHeight: "90vh", borderRadius: 3, overflow: "hidden", boxShadow: "0 24px 64px rgba(0,0,0,0.22)", bgcolor: T.surface, display: "flex", flexDirection: "column" }}>
-              <Box sx={{ px: 3.5, py: 2.5, background: T.headerGrad, display: "flex", alignItems: "center", justifyContent: "space-between", position: "relative", overflow: "hidden", flexShrink: 0 }}>
-                <Box sx={{ position: "absolute", top: -50, right: -30, width: 180, height: 180, borderRadius: "50%", bgcolor: "rgba(255,255,255,0.04)" }} />
-                <Box sx={{ display: "flex", alignItems: "center", gap: 2, position: "relative", zIndex: 1 }}>
-                  <Box sx={{ width: 38, height: 38, borderRadius: 2, bgcolor: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <HistoryToggleOff sx={{ fontSize: 18, color: "#fff" }} />
-                  </Box>
-                  <Box>
-                    <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "0.95rem", lineHeight: 1.2, mb: 0.3 }}>Transaction Logs</Typography>
-                    <Typography sx={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.68)" }}>
-                      {filteredTransactionLogs.length > 0 ? `${filteredTransactionLogs.length} of ${transactionLogs.length} recorded action(s)` : "All activity on your leave requests"}
-                    </Typography>
-                  </Box>
-                </Box>
-                <IconButton onClick={() => setTransactionLogsModalOpen(false)} size="small" sx={{ color: "rgba(255,255,255,0.75)", position: "relative", zIndex: 1, "&:hover": { bgcolor: "rgba(255,255,255,0.12)" } }}>
-                  <Close sx={{ fontSize: 17 }} />
-                </IconButton>
-              </Box>
-
+            <Box sx={{ ...modalPaperSx, maxWidth: 620, maxHeight: "90vh" }}>
+              <ModalHeader icon={HistoryToggleOff} title="Transaction Logs"
+                subtitle={filteredTransactionLogs.length > 0 ? `${filteredTransactionLogs.length} of ${transactionLogs.length} recorded action(s)` : "All activity on your leave requests"}
+                onClose={() => setTransactionLogsModalOpen(false)} />
               <Box sx={{ px: 3, py: 2, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.divider}`, display: "flex", flexDirection: "column", gap: 1.25 }}>
                 <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
                   <Box sx={{ position: "relative", flex: 1, minWidth: 200 }}>

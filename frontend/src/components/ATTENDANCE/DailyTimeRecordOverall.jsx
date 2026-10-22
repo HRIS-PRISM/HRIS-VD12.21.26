@@ -883,7 +883,7 @@ const DailyTimeRecordFaculty = ({
   const [printingAll, setPrintingAll] = useState(false);
   const [printingStatus, setPrintingStatus] = useState('');
 
-  const [viewMode, setViewMode] = useState('single');
+  const [viewMode, setViewMode] = useState(isSupervisorView ? 'multiple' : 'single');
   const [recordFilter, setRecordFilter] = useState('all');
   const [dtrType, setDtrType] = useState('regular');
   const [monthLoading, setMonthLoading] = useState(false);
@@ -5053,10 +5053,17 @@ const DailyTimeRecordFaculty = ({
     <Box sx={filterPanelScrollSx}>
       <AttendanceFilterSectionLabel icon={AccessTime}>View Mode</AttendanceFilterSectionLabel>
       <AttendanceFilterToggleRow
-        options={[
-          { val: 'single', label: 'Individual DTR' },
-          { val: 'multiple', label: 'Batch Printing' },
-        ]}
+        options={
+          isSupervisorView
+            ? [
+                { val: 'multiple', label: 'Batch Printing' },
+                { val: 'single', label: 'Individual DTR' },
+              ]
+            : [
+                { val: 'single', label: 'Individual DTR' },
+                { val: 'multiple', label: 'Batch Printing' },
+              ]
+        }
         value={viewMode}
         onChange={setViewMode}
       />

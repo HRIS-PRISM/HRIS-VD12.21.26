@@ -57,6 +57,8 @@ import {
   RemoveCircleOutline as RemoveCircleOutlineIcon,
 } from '@mui/icons-material';
 import axios from 'axios';
+import RichTextEditor, { RichTextView } from './components/shared/RichTextEditor';
+import { toEditorHtml } from './utils/richText';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    THEME TOKENS  (mirrors PDSTemplates T object)
@@ -493,16 +495,37 @@ const SystemSetting = () => {
     setSettings((prev) => ({ ...prev, copyrightSymbol: value, footerText: `${value} ${clean}` }));
   };
 
-  const handleFooterTextChange = (value) => {
-    const clean = value.replace(/^[©℗®™℠§¶*]\s*/, '');
-    setField('footerText', `${s.copyrightSymbol} ${clean}`);
+  // The footer is a single line: flatten block tags the editor emits, keep inline formatting
+  const flattenFooterHtml = (html) => String(html || '')
+    .replace(/<\/(p|div|h[2-4]|li)>\s*<(p|div|h[2-4]|li)[^>]*>/gi, '<br>')
+    .replace(/<\/?(p|div|h[2-4]|ul|ol|li)[^>]*>/gi, '')
+    .replace(/^(\s|&nbsp;|<br\s*\/?>)+|(\s|&nbsp;|<br\s*\/?>)+$/gi, '');
+  const stripSymbol = (v) => String(v || '').replace(/^[©℗®™℠§¶*]\s*/, '');
+  const handleFooterTextChange = (html) => {
+    setField('footerText', `${s.copyrightSymbol} ${flattenFooterHtml(html)}`);
   };
 
   const handleLogoUpload = (field, event) => {
     const file = event.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onloadend = () => setField(field, reader.result);
+    // Logos are stored as data URLs in MySQL (max_allowed_packet is 1 MB), so downscale
+    // anything large; PNG keeps transparency
+    reader.onloadend = () => {
+      const original = reader.result;
+      if (file.type === 'image/svg+xml' || String(original).length < 400000) return setField(field, original);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 512 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        setField(field, canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => setField(field, original);
+      img.src = original;
+    };
     reader.readAsDataURL(file);
   };
 
@@ -808,9 +831,9 @@ const SystemSetting = () => {
                       </FormControl>
                     </Grid>
                     <Grid item xs={12}>
-                      <ModernTextField fullWidth label="Footer Text" value={s.footerText} onChange={(e) => handleFooterTextChange(e.target.value)} multiline rows={2}
-                        InputProps={{ startAdornment: <InputAdornment position="start"><DescriptionIcon sx={{ color: T.muted, fontSize: 16 }} /></InputAdornment> }} />
-                      <Typography sx={{ mt: 0.4, display: 'block', color: T.faint, fontSize: '0.6rem' }}>Symbol is automatically prepended.</Typography>
+                      <Typography sx={{ mb: 0.5, color: T.muted, fontSize: '0.68rem', fontWeight: 600 }}>Footer Text</Typography>
+                      <RichTextEditor value={toEditorHtml(stripSymbol(s.footerText))} onChange={handleFooterTextChange} placeholder="Footer text" accent={T.accent} basic minHeight={56} maxHeight={140} />
+                      <Typography sx={{ mt: 0.4, display: 'block', color: T.faint, fontSize: '0.6rem' }}>Symbol is automatically prepended. Select text to make it bold, italic or underlined.</Typography>
                     </Grid>
                     <Grid item xs={12}>
                       <ModernTextField fullWidth label="Admin Contact Email" value={s.adminEmail} onChange={(e) => setField('adminEmail', e.target.value)} type="email"
@@ -839,7 +862,7 @@ const SystemSetting = () => {
                     {/* Footer preview */}
                     <Grid item xs={12}>
                       <PreviewBox bgcolor={s.secondaryColor} sx={{ height: 38, gap: 0.5 }}>
-                        <PreviewLabel sx={{ fontSize: '0.44rem', textAlign: 'center', px: 1.5, flexGrow: 1 }}>{s.footerText}</PreviewLabel>
+                        <PreviewLabel component="div" sx={{ fontSize: '0.44rem', textAlign: 'center', px: 1.5, flexGrow: 1 }}><RichTextView value={s.footerText} sx={{ fontSize: 'inherit', fontWeight: 'inherit', color: 'inherit', lineHeight: 'inherit' }} accent="#fff" /></PreviewLabel>
                         <Box sx={{ width: 18, height: 18, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', mr: 1, flexShrink: 0 }}>
                           <EmailIcon sx={{ fontSize: 9, color: '#fff' }} />
                         </Box>

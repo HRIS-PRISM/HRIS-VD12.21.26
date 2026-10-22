@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
+import { RichTextView } from "./components/shared/RichTextEditor";
+import { richTextToPlain } from "./utils/richText";
 import {
   BrowserRouter as Router,
   Routes,
@@ -2192,10 +2194,8 @@ function App() {
           }}
         >
 
-          <Box title={systemSettings.footerText} sx={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", maxWidth: "calc(100% - 760px)", textAlign: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontSize: "0.72rem", fontWeight: 400, opacity: 0.92 }}>
-            {String(systemSettings.footerText || "").split(/(EARIST Manila)/i).map((part, i) =>
-              /^EARIST Manila$/i.test(part) ? <strong key={i} style={{ fontWeight: 700 }}>{part}</strong> : <React.Fragment key={i}>{part}</React.Fragment>
-            )}
+          <Box title={richTextToPlain(systemSettings.footerText)} sx={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", maxWidth: "calc(100% - 760px)", textAlign: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontSize: "0.72rem", fontWeight: 400, opacity: 0.92 }}>
+            <RichTextView value={systemSettings.footerText} accent="#fff" sx={{ fontSize: "inherit", fontWeight: "inherit", color: "inherit", lineHeight: "inherit", whiteSpace: "nowrap" }} />
           </Box>
 
           <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>

@@ -362,7 +362,18 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
         return res.status(500).json({ error: 'Transaction error', details: err.message });
       }
 
-      const entries = Object.entries(settings);
+      // Skip values that did not change — re-sending an unchanged logo (data URL, often
+      // several MB) can exceed MySQL's max_allowed_packet and fail the whole save
+      const entries = Object.entries(settings).filter(([key, value]) => {
+        const next = typeof value === 'boolean' ? value.toString() : value;
+        return oldValues[key] === undefined || String(oldValues[key] ?? '') !== String(next ?? '');
+      });
+      if (entries.length === 0) {
+        return connection.rollback(() => {
+          connection.release();
+          res.json({ success: true, message: 'No changes to save' });
+        });
+      }
       let completed = 0;
       let hasError = false;
 
@@ -400,7 +411,7 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
 
                 connection.release();
                 console.log('Settings updated successfully');
-                logSettingsAudit(req, oldValues, settings);
+                logSettingsAudit(req, oldValues, Object.fromEntries(entries));
                 res.json({ success: true, message: 'Settings updated successfully' });
               });
             }
