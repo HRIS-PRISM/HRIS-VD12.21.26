@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require('../db');
 const { authenticateToken } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
-const { notifyDirectMessage } = require('../socket/socketService');
+const { notifyDirectMessage, notifyMultipleUsers } =require('../socket/socketService');
 
 // ============================================
 // DIRECT MESSAGES (user-to-user chat, non-staff roles only)
@@ -181,6 +181,24 @@ router.post('/api/chat/messages/:peer', authenticateToken, requireChatAccess, up
         }
         notifyDirectMessage({ id: result.insertId, from: me, to: peer });
         res.status(201).json({ id: result.insertId });
+
+        // Surface the message in the recipient's notification bell
+        db.query(
+          `SELECT ${NAME_SQL} AS name FROM users u LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum WHERE u.employeeNumber = ?`,
+          [me],
+          (nameErr, nameRows) => {
+            const senderName = (!nameErr && nameRows[0]?.name) || me;
+            db.query(
+              `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
+               VALUES (?, ?, 0, 'chat', ?)`,
+              [peer, `New message from ${senderName}. Click to view.`, `/settings/messages/${me}`],
+              (notifErr) => {
+                if (notifErr) return console.error('Chat notification error:', notifErr.message);
+                notifyMultipleUsers([peer], 'notificationCreated', { type: 'chat', from: me });
+              },
+            );
+          },
+        );
       },
     );
   });

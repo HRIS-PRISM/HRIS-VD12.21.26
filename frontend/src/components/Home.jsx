@@ -726,6 +726,9 @@ const Home = () => {
     const link = notification.action_link || "";
     if (type === "payslip" || link.includes("payslip")) {
       setNotifModalOpen(false); navigate("/payslip");
+    } else if (type === "chat") {
+      setNotifModalOpen(false);
+      navigate("/settings", { state: { section: "messages" } });
     } else if (type === "contact" || type === "ticket" || link.includes("settings")) {
       setNotifModalOpen(false);
       const ticketIdFromLink = parseNotificationTargetId(notification, "contact");
