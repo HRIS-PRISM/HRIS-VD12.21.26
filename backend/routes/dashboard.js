@@ -137,10 +137,14 @@ router.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
 
     // Open contact tickets (new / in progress / read)
     try {
-      const [ticketCount] = await db.promise().query(`
-        SELECT COUNT(*) AS total FROM contact_us
-        WHERE status IN ('new', 'on_process', 'read')
-      `);
+      // Administrators/technical users only count tickets they may open (unassigned or theirs)
+      const limited = ['administrator', 'technical'].includes(req.user?.role);
+      const [ticketCount] = await db.promise().query(
+        `SELECT COUNT(*) AS total FROM contact_us
+         WHERE status IN ('new', 'on_process', 'read')
+         ${limited ? 'AND (handled_by_employee_number IS NULL OR handled_by_employee_number = ?)' : ''}`,
+        limited ? [String(req.user?.employeeNumber || '')] : [],
+      );
       stats.openTickets = Number(ticketCount[0]?.total) || 0;
     } catch (ticketErr) {
       console.warn('dashboard open tickets:', ticketErr?.message);
@@ -301,18 +305,24 @@ router.get('/api/dashboard/admin-queue', authenticateToken, async (req, res) => 
     let openTickets = 0;
     let recentTickets = [];
     try {
-      const [ticketCount] = await db.promise().query(`
-        SELECT COUNT(*) AS total FROM contact_us
-        WHERE status IN ('new', 'on_process', 'read')
-      `);
+      // Administrators/technical users only see tickets they may open (unassigned or theirs)
+      const limited = ['administrator', 'technical'].includes(req.user?.role);
+      const scopeSql = limited ? 'AND (handled_by_employee_number IS NULL OR handled_by_employee_number = ?)' : '';
+      const scopeParams = limited ? [String(req.user?.employeeNumber || '')] : [];
+      const [ticketCount] = await db.promise().query(
+        `SELECT COUNT(*) AS total FROM contact_us
+         WHERE status IN ('new', 'on_process', 'read') ${scopeSql}`,
+        scopeParams,
+      );
       openTickets = Number(ticketCount[0]?.total) || 0;
-      const [tickets] = await db.promise().query(`
-        SELECT id, name, subject, status, created_at, employee_number
-        FROM contact_us
-        WHERE status IN ('new', 'on_process', 'read')
-        ORDER BY created_at DESC
-        LIMIT 5
-      `);
+      const [tickets] = await db.promise().query(
+        `SELECT id, name, subject, status, created_at, employee_number
+         FROM contact_us
+         WHERE status IN ('new', 'on_process', 'read') ${scopeSql}
+         ORDER BY created_at DESC
+         LIMIT 5`,
+        scopeParams,
+      );
       recentTickets = tickets || [];
     } catch (ticketErr) {
       console.warn('admin-queue tickets:', ticketErr?.message);

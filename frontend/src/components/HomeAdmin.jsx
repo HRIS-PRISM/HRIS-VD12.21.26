@@ -1,4 +1,6 @@
 import API_BASE_URL from "../apiConfig";
+import NotificationText from "./shared/NotificationText";
+import NotificationTabs, { NotificationToolbar, notificationTab } from "./shared/NotificationTabs";
 import { formatEmployeeName } from "../utils/nameFormat";
 import { RichTextView } from "./shared/RichTextEditor";
 import { richTextToPlain } from "../utils/richText";
@@ -376,6 +378,12 @@ const writeCache = (key, data) => {
 };
 
 // ─── Ticket status badge ──────────────────────────────────────────────────────
+// A notification that carries a note ("… forwarded ticket #0021 to you. Note: …") shows the note as its own quoted line
+const splitNote = (text) => {
+  const m = String(text || "").match(/^([sS]*?)s*Note:s*([sS]*)$/);
+  return m && m[1].trim() ? [m[1].trim(), m[2].trim()] : [String(text || "").trim(), ""];
+};
+
 const TICKET_STATUS_STYLE = {
   new: { bg: "#fef3c7", color: "#92400e", border: "#d97706" },
   read: { bg: "#dbeafe", color: "#1e3a5f", border: "#2563eb" },
@@ -399,21 +407,20 @@ const TicketStatusBadge = ({ notifId, contactTicketStatuses }) => {
   return (
     <Box
       sx={{
-        px: 1.25,
-        py: 0.2,
+        px: 0.9,
+        py: 0.15,
         bgcolor: s.bg,
-        border: `1px solid ${s.border}`,
-        borderRadius: "20px",
+        borderRadius: "4px",
         display: "inline-flex",
         alignItems: "center",
       }}
     >
       <Typography
         sx={{
-          fontSize: "0.6rem",
-          fontWeight: 900,
+          fontSize: "0.56rem",
+          fontWeight: 700,
           color: s.color,
-          letterSpacing: "0.08em",
+          letterSpacing: "0.06em",
           textTransform: "uppercase",
         }}
       >
@@ -3696,6 +3703,8 @@ const AdminHome = () => {
     new Date().toISOString().split("T")[0],
   );
   const [notifFilter, setNotifFilter] = useState("all");
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [carouselSub, setCarouselSub] = useState("all");
 
   const openMenu = Boolean(anchorEl);
   useEffect(() => {
@@ -3773,8 +3782,10 @@ const AdminHome = () => {
           const notifStatusMap = {};
           contactNotifs.forEach((notif) => {
             const ticketId = parseNotificationTargetId(notif, "contact");
+            // Each notification keeps the status it was created with; fall back to the live ticket status.
+            const linkStatus = (notif.action_link || "").match(/[?&]status=([^&]+)/)?.[1];
             if (ticketId && ticketIdMap[ticketId]) {
-              notifStatusMap[notif.id] = ticketIdMap[ticketId];
+              notifStatusMap[notif.id] = linkStatus || ticketIdMap[ticketId];
             } else {
               const empTickets = ticketList.filter((t) =>
                 employeeNumbersMatch(t.employee_number, empNum),
@@ -3785,7 +3796,7 @@ const AdminHome = () => {
                     new Date(b.updated_at || b.created_at) -
                     new Date(a.updated_at || a.created_at),
                 )[0];
-                notifStatusMap[notif.id] = latest.status;
+                notifStatusMap[notif.id] = linkStatus || latest.status;
               }
             }
           });
@@ -4022,16 +4033,17 @@ const AdminHome = () => {
     [announcementDetails, announcements, rawHolidays, suspensions],
   );
 
+  const notifUnreadByTab = useMemo(() => liveNotifications.reduce((acc, n) => { if (n.read_status === 0) { const k = notificationTab(inferNotificationType(n)); acc[k] = (acc[k] || 0) + 1; acc.all = (acc.all || 0) + 1; } return acc; }, {}), [liveNotifications]);
   const filteredNotifications = useMemo(() => {
     return liveNotifications.filter((n) => {
       const type = inferNotificationType(n);
-      if (notifFilter === "all") return true;
+      if (notifFilter === "all") return !notifUnreadOnly || n.read_status === 0;
       if (notifFilter === "unread") return n.read_status === 0;
-      if (notifFilter === "contact")
-        return type === "contact" || type === "ticket";
-      return type === notifFilter;
+      if (notifUnreadOnly && n.read_status !== 0) return false;
+      if (notifFilter === "carousel" && carouselSub !== "all") return type === carouselSub;
+      return notificationTab(type) === notifFilter;
     });
-  }, [liveNotifications, notifFilter]);
+  }, [liveNotifications, notifFilter, notifUnreadOnly, carouselSub]);
 
   const getNotificationDayLabel = useCallback((createdAt) => {
     if (!createdAt) return "Earlier";
@@ -5312,12 +5324,6 @@ const AdminHome = () => {
                         {derivedUnreadCount} unread
                       </Box>
                     )}
-                    <NotifFilterChips
-                      activeFilter={notifFilter}
-                      onChange={setNotifFilter}
-                      settings={settings}
-                      unreadCount={derivedUnreadCount}
-                    />
                     <IconButton
                       size="small"
                       onClick={handleCloseNotifModal}
@@ -5337,26 +5343,8 @@ const AdminHome = () => {
                   </Box>
                 </Box>
 
-                <Button
-                  fullWidth
-                  onClick={markAllNotificationsAsRead}
-                  disabled={derivedUnreadCount === 0}
-                  sx={{
-                    justifyContent: "flex-end",
-                    textTransform: "none",
-                    borderRadius: 0,
-                    py: 0.6,
-                    px: 2,
-                    fontSize: "0.68rem",
-                    fontWeight: 700,
-                    color: T.accent,
-                    bgcolor: T.accentFaint,
-                    borderBottom: `1px solid ${T.divider}`,
-                    "&:hover": { bgcolor: T.accentHover },
-                  }}
-                >
-                  Mark all as read
-                </Button>
+                <NotificationTabs value={notifFilter} onChange={(v) => { setNotifFilter(v); setCarouselSub("all"); }} showMessages T={T} unreadByTab={notifUnreadByTab} />
+                <NotificationToolbar value={notifFilter} T={T} unreadOnly={notifUnreadOnly} onUnreadOnly={setNotifUnreadOnly} sub={carouselSub} onSub={setCarouselSub} onMarkAll={markAllNotificationsAsRead} markAllDisabled={derivedUnreadCount === 0} />
 
                 <Box
                   sx={{
@@ -5872,16 +5860,7 @@ const AdminHome = () => {
                                       {timeAgo}
                                     </Typography>
                                   </Box>
-                                  <Typography
-                                    sx={{
-                                      fontSize: "0.8rem",
-                                      color: T.text,
-                                      fontWeight: isRead ? 400 : 600,
-                                      lineHeight: 1.5,
-                                    }}
-                                  >
-                                    {cleanDesc}
-                                  </Typography>
+                                  <NotificationText text={cleanDesc} isRead={isRead} T={T} />
                                 </Box>
                                 {!isRead && (
                                   <Box

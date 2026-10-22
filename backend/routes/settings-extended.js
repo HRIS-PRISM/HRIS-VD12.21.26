@@ -572,6 +572,26 @@ router.post('/api/contact-us', authenticateToken, upload.single('attachment'), (
   });
 });
 
+// Need-to-know access: administrators/technical users can only open tickets that are
+// unassigned or assigned to them. Superadmins see everything; employees are limited to
+// their own tickets by the checks inside each route.
+const requireTicketAccess = (req, res, next) => {
+  const role = req.user?.role;
+  if (role !== 'administrator' && role !== 'technical') return next();
+  db.query('SELECT handled_by_employee_number FROM contact_us WHERE id = ?', [req.params.id], (err, rows) => {
+    if (err) {
+      console.error('Error checking ticket access:', err);
+      return res.status(500).json({ error: 'Failed to check ticket access' });
+    }
+    if (!rows.length) return next(); // the route itself answers 404
+    const handler = String(rows[0].handled_by_employee_number || '').trim();
+    if (handler && handler !== String(req.user?.employeeNumber || '').trim()) {
+      return res.status(403).json({ error: 'This ticket is being handled by another admin.' });
+    }
+    next();
+  });
+};
+
 // GET all contact messages (admin only)
 router.get('/api/contact-us', authenticateToken, (req, res) => {
   const userRole = req.user?.role;
@@ -584,23 +604,39 @@ router.get('/api/contact-us', authenticateToken, (req, res) => {
     return res.status(403).json({ error: 'Access denied.' });
   }
 
-  const { status, page = 1, limit = 20 } = req.query;
+  const { status, page = 1, limit = 500 } = req.query;
   const offset = (parseInt(page) - 1) * parseInt(limit);
+  const limitedAdmin = userRole === 'administrator' || userRole === 'technical';
+  const myEmpNum = String(req.user?.employeeNumber || '');
 
-  let query = 'SELECT * FROM contact_us WHERE 1=1';
+  // last_message_at / last_sender_emp let the client surface the latest incoming message
+  let query = `SELECT c.*,
+      (SELECT MAX(m.created_at) FROM contact_us_messages m WHERE m.contact_id = c.id) AS last_message_at,
+      (SELECT m.sender_employee_number FROM contact_us_messages m WHERE m.contact_id = c.id
+        ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender_emp,
+      h.lastName AS h_last, h.firstName AS h_first, h.middleName AS h_middle,
+      f.lastName AS f_last, f.firstName AS f_first, f.middleName AS f_middle
+    FROM contact_us c
+    LEFT JOIN person_table h ON h.agencyEmployeeNum = c.handled_by_employee_number
+    LEFT JOIN person_table f ON f.agencyEmployeeNum = c.forwarded_by_employee_number
+    WHERE 1=1`;
   const params = [];
 
   if (!isAdmin) {
-    query += ' AND employee_number = ?';
+    query += ' AND c.employee_number = ?';
     params.push(req.user?.employeeNumber || '');
+  }
+  if (limitedAdmin) {
+    query += ' AND (c.handled_by_employee_number IS NULL OR c.handled_by_employee_number = ?)';
+    params.push(myEmpNum);
   }
 
   if (status) {
-    query += ' AND status = ?';
+    query += ' AND c.status = ?';
     params.push(status);
   }
 
-  query += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+  query += ' ORDER BY COALESCE(last_message_at, c.created_at) DESC LIMIT ? OFFSET ?';
   params.push(parseInt(limit), offset);
 
   db.query(query, params, (err, results) => {
@@ -616,6 +652,10 @@ router.get('/api/contact-us', authenticateToken, (req, res) => {
       countQuery += ' AND employee_number = ?';
       countParams.push(req.user?.employeeNumber || '');
     }
+    if (limitedAdmin) {
+      countQuery += ' AND (handled_by_employee_number IS NULL OR handled_by_employee_number = ?)';
+      countParams.push(myEmpNum);
+    }
 
     if (status) {
       countQuery += ' AND status = ?';
@@ -628,8 +668,20 @@ router.get('/api/contact-us', authenticateToken, (req, res) => {
         return res.status(500).json({ error: 'Failed to count contact messages' });
       }
 
+      // Handler shown as "LASTNAME, Firstname M." (falls back to the stored name when there is no profile)
+      const proper = (s) => String(s || '').trim().toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, p, c) => p + c.toUpperCase());
+      const formatName = (last, first, middle) => {
+        const mid = String(middle || '').trim();
+        return `${String(last || '').trim().toUpperCase()}, ${proper(first)}${mid ? ` ${mid[0].toUpperCase()}.` : ''}`;
+      };
+      const data = results.map(({ h_last, h_first, h_middle, f_last, f_first, f_middle, ...row }) => {
+        if (row.handled_by_employee_number && (h_last || h_first)) row.handled_by_display = formatName(h_last, h_first, h_middle);
+        if (row.forwarded_by_employee_number && (f_last || f_first)) row.forwarded_by_display = formatName(f_last, f_first, f_middle);
+        return row;
+      });
+
       res.json({
-        data: results,
+        data,
         total: countResult[0].total,
         page: parseInt(page),
         limit: parseInt(limit),
@@ -639,7 +691,7 @@ router.get('/api/contact-us', authenticateToken, (req, res) => {
 });
 
 // GET single contact message (admin only)
-router.get('/api/contact-us/:id', authenticateToken, (req, res) => {
+router.get('/api/contact-us/:id', authenticateToken, requireTicketAccess, (req, res) => {
   const userRole = req.user?.role;
   const isAdmin =
     userRole === 'superadmin' ||
@@ -670,7 +722,7 @@ router.get('/api/contact-us/:id', authenticateToken, (req, res) => {
 });
 
 // GET contact message thread (admin can view all, staff only own)
-router.get('/api/contact-us/:id/messages', authenticateToken, (req, res) => {
+router.get('/api/contact-us/:id/messages', authenticateToken, requireTicketAccess, (req, res) => {
   const userRole = req.user?.role;
   const isAdmin =
     userRole === 'superadmin' ||
@@ -708,7 +760,7 @@ router.get('/api/contact-us/:id/messages', authenticateToken, (req, res) => {
 });
 
 // POST add message to thread (admin or staff on own ticket)
-router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('attachment'), (req, res) => {
+router.post('/api/contact-us/:id/messages', authenticateToken, requireTicketAccess, upload.single('attachment'), (req, res) => {
   const userRole = req.user?.role;
   const isAdmin =
     userRole === 'superadmin' ||
@@ -723,7 +775,7 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
     return res.status(400).json({ error: 'Message or attachment is required' });
   }
 
-  db.query('SELECT employee_number, name, email, status FROM contact_us WHERE id = ?', [id], (fetchErr, rows) => {
+  db.query('SELECT employee_number, name, email, status, handled_by_employee_number FROM contact_us WHERE id = ?', [id], (fetchErr, rows) => {
     if (fetchErr) {
       console.error('Error fetching contact message:', fetchErr);
       return res.status(500).json({ error: 'Failed to fetch contact message' });
@@ -734,6 +786,7 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
 
     const owner = rows[0].employee_number;
     const currentStatus = rows[0].status;
+    const currentHandler = String(rows[0].handled_by_employee_number || '').trim();
     if (!isAdmin && owner !== req.user?.employeeNumber) {
       return res.status(403).json({ error: 'Access denied.' });
     }
@@ -760,28 +813,13 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
         // Update status based on sender
         // Staff reply → on_process (waiting for admin), Admin reply → replied
         const nextStatus = status || (isAdmin ? 'replied' : 'on_process');
-        db.query('UPDATE contact_us SET status = ? WHERE id = ?', [nextStatus, id], (stErr) => {
+        const handlerSql = isAdmin ? ', handled_by_name = ?, handled_by_employee_number = ?' : '';
+        const handlerParams = isAdmin ? [senderName, senderEmployeeNumber] : [];
+        db.query(`UPDATE contact_us SET status = ?${handlerSql} WHERE id = ?`, [nextStatus, ...handlerParams, id], (stErr) => {
           if (stErr) {
             console.error('Error updating contact status:', stErr);
           }
         });
-
-        // Sync ALL existing notifications for this ticket to the new status
-        // so the badge always reflects the current ticket state, not the original one
-        db.query(
-          `UPDATE notifications
-           SET action_link = ?
-           WHERE notification_type = 'contact'
-             AND (action_link LIKE ? OR action_link = ?)`,
-          [
-            `/settings/contact/${id}?status=${nextStatus}`,
-            `/settings/contact/${id}?%`,
-            `/settings/contact/${id}`,
-          ],
-          (syncErr) => {
-            if (syncErr) console.error('Error syncing notification action_links:', syncErr);
-          }
-        );
 
         // Update admin_notes for compatibility when admin replies
         if (isAdmin && message) {
@@ -793,13 +831,17 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
         // Notify admins on staff reply
         if (!isAdmin) {
           db.query(
-            'SELECT employeeNumber FROM users WHERE role IN (?, ?, ?)',
+            'SELECT employeeNumber, role FROM users WHERE role IN (?, ?, ?)',
             ['superadmin', 'administrator', 'technical'],
-            (adminErr, admins) => {
+            (adminErr, allAdmins) => {
               if (adminErr) {
                 console.error('Error fetching admins for notification:', adminErr);
                 return;
               }
+              // Need-to-know: once a ticket has a handler, only the handler and superadmins hear about replies
+              const admins = currentHandler
+                ? allAdmins.filter((a) => a.role === 'superadmin' || String(a.employeeNumber).trim() === currentHandler)
+                : allAdmins;
               if (Array.isArray(admins) && admins.length > 0) {
                 const description = `New reply from ${senderName}. Click to view details.`;
                 admins.forEach((admin) => {
@@ -884,7 +926,7 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
 // ============================================
 
 // GET feedback thread for a ticket (admin can view all, staff only own)
-router.get('/api/contact-us/:id/feedback', authenticateToken, (req, res) => {
+router.get('/api/contact-us/:id/feedback', authenticateToken, requireTicketAccess, (req, res) => {
   const userRole = req.user?.role;
   const isAdmin =
     userRole === 'superadmin' ||
@@ -1009,7 +1051,7 @@ router.post('/api/contact-us/:id/feedback', authenticateToken, upload.single('at
 });
 
 // PUT update contact message (admin only - for status and notes)
-router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
+router.put('/api/contact-us/:id', authenticateToken, requireTicketAccess, (req, res) => {
   const userRole = req.user?.role;
   if (userRole !== 'superadmin' && userRole !== 'administrator' && userRole !== 'technical') {
     return res.status(403).json({ error: 'Access denied. Admin only.' });
@@ -1028,6 +1070,12 @@ router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
   if (admin_notes !== undefined) {
     updates.push('admin_notes = ?');
     params.push(admin_notes);
+  }
+  // The admin who processes, replies to or resolves a ticket becomes its handler
+  // (merely opening it, i.e. status "read", does not claim it)
+  if (admin_notes || ['on_process', 'replied', 'resolved'].includes(status)) {
+    updates.push('handled_by_name = ?', 'handled_by_employee_number = ?');
+    params.push(req.user?.username || 'Admin', req.user?.employeeNumber || null);
   }
 
   if (updates.length === 0) {
@@ -1064,24 +1112,8 @@ router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
           employeeNumber: submitterEmployeeNumber,
         });
 
-        // Sync ALL existing notifications for this ticket to the new status
-        // so every notification badge reflects the current ticket state
-        if (status) {
-          db.query(
-            `UPDATE notifications
-             SET action_link = ?
-             WHERE notification_type = 'contact'
-               AND (action_link LIKE ? OR action_link = ?)`,
-            [
-              `/settings/contact/${id}?status=${status}`,
-              `/settings/contact/${id}?%`,
-              `/settings/contact/${id}`,
-            ],
-            (syncErr) => {
-              if (syncErr) console.error('Error syncing notification action_links:', syncErr);
-            }
-          );
-        }
+        // Each notification keeps the status it was created with (its own
+        // history entry); older ones are intentionally not rewritten here.
 
       // If admin_notes provided, append to thread for messenger view
       if (admin_notes) {
@@ -1101,16 +1133,20 @@ router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
 
       // Create notification for the staff member who submitted the ticket
       // Only if admin_notes was added (meaning admin responded) or status changed to replied/resolved
-      if (submitterEmployeeNumber && (admin_notes || (status && ['replied', 'resolved'].includes(status)))) {
+      if (submitterEmployeeNumber && (admin_notes || (status && ['replied', 'on_process', 'resolved'].includes(status)))) {
         const adminName = req.user?.username || 'Admin';
         let notificationDescription = '';
-        
-        if (admin_notes) {
+
+        // A status change takes precedence over the generic "responded" text,
+        // even when a message is sent along with it.
+        if (status === 'resolved') {
+          notificationDescription = `Your ticket has been resolved by ${adminName}.`;
+        } else if (status === 'on_process') {
+          notificationDescription = `Your ticket is now being processed by ${adminName}.`;
+        } else if (admin_notes) {
           notificationDescription = `Admin ${adminName} has responded to your ticket. Click to view response.`;
         } else if (status === 'replied') {
           notificationDescription = `Your ticket has been marked as replied by ${adminName}.`;
-        } else if (status === 'resolved') {
-          notificationDescription = `Your ticket has been resolved by ${adminName}.`;
         }
 
         if (notificationDescription) {
@@ -1154,8 +1190,240 @@ router.put('/api/contact-us/:id', authenticateToken, (req, res) => {
   });
 });
 
+const CONTACT_ADMIN_ROLES = ['superadmin', 'administrator', 'technical'];
+const CONTACT_ADMIN_NAME_SQL = `COALESCE(NULLIF(TRIM(CONCAT_WS(' ', p.firstName, p.lastName)), ''), u.username, u.employeeNumber)`;
+
+// audit_log row → log entry. Only status and handler changes are exposed; message text never is.
+const mapContactLogRow = (r, i) => {
+  let changes = [];
+  try {
+    const d = typeof r.details_json === 'string' ? JSON.parse(r.details_json) : r.details_json;
+    changes = (d?.changes || [])
+      .filter((c) => ['status', 'handled_by'].includes(c.field))
+      .map((c) => ({ label: c.label, old: c.old ?? null, new: c.new ?? null }));
+  } catch { /* unreadable details: show the action only */ }
+  // audit_log's key column is named differently across databases (id / logID), so the row index is the list key
+  return { id: i, actor: r.actor_name || r.employeeNumber || 'System', action: r.action, timestamp: r.timestamp, changes };
+};
+
+// GET activity log of one ticket (admin only): who did what and when.
+// Shows status and handler changes only; message text stays in the thread, not in the log.
+router.get('/api/contact-us/:id/logs', authenticateToken, requireTicketAccess, (req, res) => {
+  if (!CONTACT_ADMIN_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({ error: 'Access denied. Admin only.' });
+  }
+  db.query(
+    `SELECT a.employeeNumber, a.action, a.details_json, a.timestamp,
+            ${CONTACT_ADMIN_NAME_SQL} AS actor_name
+     FROM audit_log a
+     LEFT JOIN users u ON u.employeeNumber = a.employeeNumber
+     LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
+     WHERE a.table_name = 'Contact Support' AND a.record_id = ?
+     ORDER BY a.timestamp DESC
+     LIMIT 200`,
+    [String(req.params.id)],
+    (err, rows) => {
+      if (err) {
+        console.error('Error loading ticket log:', err);
+        return res.status(500).json({ error: 'Failed to load ticket log' });
+      }
+      res.json({ data: rows.map((r, i) => mapContactLogRow(r, i)) });
+    },
+  );
+});
+
+// GET the Contact Support activity log across tickets (admin only).
+// Administrators/technical users only see entries of tickets they may open.
+router.get('/api/contact-us-logs', authenticateToken, (req, res) => {
+  const role = req.user?.role;
+  if (!CONTACT_ADMIN_ROLES.includes(role)) {
+    return res.status(403).json({ error: 'Access denied. Admin only.' });
+  }
+  const limited = role === 'administrator' || role === 'technical';
+  db.query(
+    `SELECT a.record_id AS ticket_id, a.employeeNumber, a.action, a.details_json, a.timestamp,
+            ${CONTACT_ADMIN_NAME_SQL} AS actor_name, c.subject
+     FROM audit_log a
+     LEFT JOIN users u ON u.employeeNumber = a.employeeNumber
+     LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
+     LEFT JOIN contact_us c ON c.id = a.record_id
+     WHERE a.table_name = 'Contact Support'
+     ${limited ? 'AND c.id IS NOT NULL AND (c.handled_by_employee_number IS NULL OR c.handled_by_employee_number = ?)' : ''}
+     ORDER BY a.timestamp DESC
+     LIMIT 500`,
+    limited ? [String(req.user?.employeeNumber || '')] : [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error loading contact support log:', err);
+        return res.status(500).json({ error: 'Failed to load logs' });
+      }
+      res.json({ data: rows.map((r, i) => ({ ...mapContactLogRow(r, i), ticket_id: Number(r.ticket_id) || null, subject: r.subject || null })) });
+    },
+  );
+});
+
+// GET admins a ticket can be forwarded to (admin only, excludes the caller)
+router.get('/api/contact-us-admins', authenticateToken, (req, res) => {
+  if (!CONTACT_ADMIN_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({ error: 'Access denied. Admin only.' });
+  }
+  db.query(
+    `SELECT u.employeeNumber, u.role, ${CONTACT_ADMIN_NAME_SQL} AS name
+     FROM users u LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
+     WHERE u.role IN (?) AND u.employeeNumber <> ?
+     ORDER BY name ASC`,
+    [CONTACT_ADMIN_ROLES, String(req.user?.employeeNumber || '')],
+    (err, rows) => {
+      if (err) {
+        console.error('Error loading admins for ticket forward:', err);
+        return res.status(500).json({ error: 'Failed to load admins' });
+      }
+      res.json({ data: rows });
+    },
+  );
+});
+
+// A notice written into the ticket's conversation (forwarded, returned…). Shown to everyone who can see the thread.
+const addSystemThreadMessage = (req, ticketId, text) => {
+  db.query(
+    `INSERT INTO contact_us_messages (contact_id, sender_role, sender_employee_number, sender_name, sender_email, message)
+     VALUES (?, 'system', ?, ?, NULL, ?)`,
+    [ticketId, req.user?.employeeNumber || null, req.user?.username || 'Admin', text],
+    (err) => { if (err) console.error('Error writing system message to thread:', err); },
+  );
+};
+
+// POST the admin a ticket was forwarded to has opened it: tell the employee it is now being processed (once)
+router.post('/api/contact-us/:id/acknowledge', authenticateToken, requireTicketAccess, (req, res) => {
+  if (!CONTACT_ADMIN_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({ error: 'Access denied. Admin only.' });
+  }
+  const { id } = req.params;
+  const me = String(req.user?.employeeNumber || '').trim();
+  // The UPDATE is the lock: only the first call that finds the flag set gets to write the message
+  db.query(
+    `UPDATE contact_us
+     SET forward_ack_pending = 0, status = IF(status = 'resolved', status, 'on_process')
+     WHERE id = ? AND forward_ack_pending = 1 AND handled_by_employee_number = ?`,
+    [id, me],
+    (err, result) => {
+      if (err) return res.status(500).json({ error: 'Failed to acknowledge ticket' });
+      if (!result.affectedRows) return res.json({ acknowledged: false });
+      db.query('SELECT employee_number, name, subject, status, handled_by_name FROM contact_us WHERE id = ?', [id], (e2, rows) => {
+        const t = rows?.[0];
+        const padded = String(id).padStart(4, '0');
+        const hour = new Date().getHours();
+        const greeting = `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}. `;
+        const text = `${greeting}Your ticket #${padded}${t?.subject ? ` "${t.subject}"` : ''} has been forwarded to **${t?.handled_by_name || 'an administrator'}** for further assistance and is now being processed. We will update you once there is progress. Thank you for your patience.`;
+        db.query(
+          `INSERT INTO contact_us_messages (contact_id, sender_role, sender_employee_number, sender_name, sender_email, message)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [id, req.user?.role || 'admin', me || null, req.user?.username || 'Admin', req.user?.email || null, text],
+          (mErr) => { if (mErr) console.error('Error writing acknowledgement message:', mErr); },
+        );
+        const submitter = String(t?.employee_number || '').trim();
+        if (submitter) {
+          db.query(
+            `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
+             VALUES (?, ?, 0, 'contact', ?)`,
+            [submitter, `Your ticket #${padded} is now being processed by ${t?.handled_by_name || 'an administrator'}.`, `/settings/contact/${id}?status=on_process`],
+            (nErr) => {
+              if (nErr) console.error('Error creating acknowledgement notification:', nErr);
+              else notifyMultipleUsers([submitter], 'notificationCreated', { type: 'contact', contactId: Number(id) });
+            },
+          );
+        }
+        notifyContactThreadChanged('message', { contactId: Number(id), employeeNumber: t?.employee_number });
+        settingsAudit(req, `Acknowledged forwarded support ticket #${id}`, 'Contact Support', id, {
+          operation: 'update',
+          changes: [{ field: 'status', label: 'Status', old: null, new: 'on_process' }],
+        }, submitter || null);
+        res.json({ acknowledged: true });
+      });
+    },
+  );
+});
+
+// PUT forward a ticket to another admin (admin only)
+router.put('/api/contact-us/:id/forward', authenticateToken, requireTicketAccess, (req, res) => {
+  if (!CONTACT_ADMIN_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({ error: 'Access denied. Admin only.' });
+  }
+  const { id } = req.params;
+  const target = String(req.body?.to_employee_number || '').trim();
+  const note = String(req.body?.note || '').trim();
+  if (!target) return res.status(400).json({ error: 'Choose an admin to forward to.' });
+  if (target === String(req.user?.employeeNumber || '')) {
+    return res.status(400).json({ error: 'The ticket is already yours.' });
+  }
+
+  db.query('SELECT employee_number, subject, status, handled_by_name FROM contact_us WHERE id = ?', [id], (e1, rows) => {
+    if (e1) return res.status(500).json({ error: 'Failed to fetch ticket' });
+    if (!rows.length) return res.status(404).json({ error: 'Ticket not found' });
+    const ticket = rows[0];
+    if (ticket.status === 'resolved') return res.status(400).json({ error: 'Resolved tickets cannot be forwarded.' });
+
+    db.query(
+      `SELECT u.employeeNumber, ${CONTACT_ADMIN_NAME_SQL} AS name
+       FROM users u LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
+       WHERE u.employeeNumber = ? AND u.role IN (?)`,
+      [target, CONTACT_ADMIN_ROLES],
+      (e2, admins) => {
+        if (e2) return res.status(500).json({ error: 'Failed to look up admin' });
+        if (!admins.length) return res.status(400).json({ error: 'That user is not an admin.' });
+        const to = admins[0];
+
+        db.query(
+          `UPDATE contact_us SET handled_by_name = ?, handled_by_employee_number = ?, forward_ack_pending = 1,
+             forwarded_by_name = ?, forwarded_by_employee_number = ? WHERE id = ?`,
+          [to.name, to.employeeNumber, req.user?.username || 'An admin', String(req.user?.employeeNumber || ''), id],
+          (e3) => {
+            if (e3) return res.status(500).json({ error: 'Failed to forward ticket' });
+
+            const fromName = req.user?.username || 'An admin';
+            // Visible in the conversation itself (the internal note is not part of it)
+            addSystemThreadMessage(req, id, `Ticket forwarded from **${fromName}** to **${to.name}**.`);
+            const description = `${fromName} forwarded ticket #${String(id).padStart(4, '0')}${ticket.subject ? ` "${ticket.subject}"` : ''} to you.${note ? ` Note: ${note}` : ''}`;
+            db.query(
+              `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
+               VALUES (?, ?, 0, 'contact', ?)`,
+              [String(to.employeeNumber).trim(), description, `/settings/contact/${id}?status=${ticket.status}`],
+              (nErr) => {
+                if (nErr) console.error('Error creating forward notification:', nErr);
+                else notifyMultipleUsers([String(to.employeeNumber).trim()], 'notificationCreated', { type: 'contact', contactId: Number(id) });
+              },
+            );
+
+            // Tell the employee who now handles their ticket (transparency about who sees their concern).
+            // Deliberately omits the internal note and subject; it only names the new handler.
+            const submitter = String(ticket.employee_number || '').trim();
+            if (submitter) {
+              db.query(
+                `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
+                 VALUES (?, ?, 0, 'contact', ?)`,
+                [submitter, `Your ticket #${String(id).padStart(4, '0')} has been forwarded to ${to.name} for further assistance.`, `/settings/contact/${id}?status=${ticket.status}`],
+                (sErr) => {
+                  if (sErr) console.error('Error creating forward notification for submitter:', sErr);
+                  else notifyMultipleUsers([submitter], 'notificationCreated', { type: 'contact', contactId: Number(id) });
+                },
+              );
+            }
+
+            notifyContactThreadChanged('status', { contactId: Number(id), employeeNumber: ticket.employee_number });
+            settingsAudit(req, `Forwarded support ticket #${id} to ${to.name}`, 'Contact Support', id, {
+              operation: 'update',
+              changes: [{ field: 'handled_by', label: 'Handled by', old: ticket.handled_by_name || null, new: to.name }],
+            }, ticket.employee_number ? String(ticket.employee_number) : null);
+            res.json({ message: 'Ticket forwarded', handled_by_name: to.name, handled_by_employee_number: to.employeeNumber });
+          },
+        );
+      },
+    );
+  });
+});
+
 // DELETE contact message (admin only)
-router.delete('/api/contact-us/:id', authenticateToken, (req, res) => {
+router.delete('/api/contact-us/:id', authenticateToken, requireTicketAccess, (req, res) => {
   const userRole = req.user?.role;
   if (userRole !== 'superadmin' && userRole !== 'administrator' && userRole !== 'technical') {
     return res.status(403).json({ error: 'Access denied. Admin only.' });
