@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require('../db');
 const { authenticateToken, logAudit, requireSelfOrAdmin } = require('../middleware/auth');
 const { upload } = require('../middleware/upload');
-const { notifyContactThreadChanged } = require('../socket/socketService');
+const { notifyContactThreadChanged, notifyMultipleUsers } =require('../socket/socketService');
 
 // ── Audit Logs ───────────────────────────────────────────────────────────────
 // Plain entries for Settings changes ("Updated FAQ", "Turned off two-factor
@@ -757,6 +757,11 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
                     },
                   );
                 });
+                notifyMultipleUsers(
+                  admins.map((a) => String(a.employeeNumber).trim()).filter(Boolean),
+                  'notificationCreated',
+                  { type: 'contact', contactId: Number(id) },
+                );
               }
             },
           );
@@ -779,6 +784,7 @@ router.post('/api/contact-us/:id/messages', authenticateToken, upload.single('at
               }
             },
           );
+          notifyMultipleUsers([String(owner).trim()], 'notificationCreated', { type: 'contact', contactId: Number(id) });
         }
 
         notifyContactThreadChanged('message', {
