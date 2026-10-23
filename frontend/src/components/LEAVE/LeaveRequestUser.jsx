@@ -1270,7 +1270,7 @@ const LeaveRequestUser = () => {
     const lower = (log.message || "").toLowerCase();
     if (lower.includes("deleted")) return "deleted";
     if (lower.includes("reversed") || lower.includes("reversal")) return "reversal";
-    if (lower.includes("hr") && lower.includes("approv")) return "hr_approved";
+    if (/\bhr\b/.test(lower) && lower.includes("approv")) return "hr_approved";
     if ((lower.includes("supervisor") || lower.includes("immediate")) && lower.includes("approv")) return "supervisor_approved";
     if (lower.includes("approv")) return "approved";
     if (lower.includes("reject") || lower.includes("denied") || lower.includes("deny")) return "denied";
@@ -1299,9 +1299,27 @@ const LeaveRequestUser = () => {
     activity: { label: "Activity", color: "#546E7A", bg: "#ECEFF1", Icon: ScheduleIcon },
   };
 
+  // Employees only see activity on requests they filed. HR/admin bookkeeping
+  // (assignments, monthly credits, balance adjustments, payroll deletions, reversals)
+  // is hidden from this view.
+  const REQUEST_LOG_KINDS = ["submitted", "pending", "supervisor_approved", "hr_approved", "approved", "denied", "cancelled"];
+  const visibleTransactionLogs = useMemo(
+    () => transactionLogs.filter((log) => {
+      const msg = String(log.message || "");
+      // Earnings, ledger/balance movements and salary deductions are HR bookkeeping, not filed requests.
+      if (/earnings|balance updated|balance unchanged|deducted|restored|assign|credit|salary|payroll|half-day|commutation|borrow|\bcto\b|service credit/i.test(msg)) {
+        return /deleted leave request/i.test(msg);
+      }
+      const kind = getTxKind(log);
+      if (kind === "deleted") return /leave request/i.test(log.message || "");
+      return REQUEST_LOG_KINDS.includes(kind);
+    }).reverse(), // newest first
+    [transactionLogs], // eslint-disable-line
+  );
+
   const filteredTransactionLogs = useMemo(() => {
     const search = txSearchTerm.toLowerCase().trim();
-    return transactionLogs.filter((log) => {
+    return visibleTransactionLogs.filter((log) => {
       const kind = getTxKind(log);
       if (txActionFilter !== "all" && kind !== txActionFilter) return false;
       if (!search) return true;
@@ -1309,7 +1327,7 @@ const LeaveRequestUser = () => {
       const actionLabel = String(kindMap[kind]?.label || "").toLowerCase();
       return message.includes(search) || actionLabel.includes(search);
     });
-  }, [transactionLogs, txSearchTerm, txActionFilter]); // eslint-disable-line
+  }, [visibleTransactionLogs, txSearchTerm, txActionFilter]); // eslint-disable-line
 
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(Math.max(filteredTransactionLogs.length, 0) / AUDIT_LOGS_PER_PAGE));
@@ -1894,7 +1912,7 @@ const LeaveRequestUser = () => {
           <Fade in={transactionLogsModalOpen}>
             <Box sx={{ ...modalPaperSx, maxWidth: 620, maxHeight: "90vh" }}>
               <ModalHeader icon={HistoryToggleOff} title="Transaction Logs"
-                subtitle={filteredTransactionLogs.length > 0 ? `${filteredTransactionLogs.length} of ${transactionLogs.length} recorded action(s)` : "All activity on your leave requests"}
+                subtitle={filteredTransactionLogs.length > 0 ? `${filteredTransactionLogs.length} of ${visibleTransactionLogs.length} recorded action(s)` : "All activity on your leave requests"}
                 onClose={() => setTransactionLogsModalOpen(false)} />
               <Box sx={{ px: 3, py: 2, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.divider}`, display: "flex", flexDirection: "column", gap: 1.25 }}>
                 <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
@@ -1964,10 +1982,10 @@ const LeaveRequestUser = () => {
                       <HistoryToggleOff sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }} />
                     </Box>
                     <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, color: T.muted }}>
-                      {transactionLogs.length === 0 ? "No activity yet." : "No logs match your filters."}
+                      {visibleTransactionLogs.length === 0 ? "No activity yet." : "No logs match your filters."}
                     </Typography>
                     <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>
-                      {transactionLogs.length === 0 ? "Actions on your leave requests will appear here." : "Try a different search or action filter."}
+                      {visibleTransactionLogs.length === 0 ? "Actions on your leave requests will appear here." : "Try a different search or action filter."}
                     </Typography>
                   </Box>
                 ) : (
@@ -1979,6 +1997,7 @@ const LeaveRequestUser = () => {
                     );
                     return (
                       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                        <Box sx={{ bgcolor: "#fff", borderRadius: 2, border: `1px solid ${T.accentBorder}`, overflow: "hidden" }}>
                         {paginated.map((log) => {
                           const kind = getTxKind(log);
                           const { label, color, bg, Icon } = kindMap[kind] || kindMap.activity;
@@ -1992,48 +2011,62 @@ const LeaveRequestUser = () => {
                           const raw = (log.message || "").trim();
                           // Redact actor name inside the message for employee-facing view.
                           // Example: "Juan Dela Cruz (20134507) assigned ..." → "20134507 assigned ..."
-                          const redactedRaw = raw.replace(/^[^(]*\((\d+)\)\s+/g, "$1 ");
+                          // The employee's own actions read "You ..."; supervisor/HR actions show only the employee number.
+                          const redactedRaw = raw.replace(/^([^(]*?)\s*\((\d+)\)\s+/, (m, name, id) =>
+                            String(id) === String(personID) && name.trim() && !/^(immediate supervisor|hr officer)\b/i.test(name.trim())
+                              ? "You "
+                              : `${id} `)
+                            .replace(/^You cancelled their\b/, "You cancelled your");
+                          // Split a trailing "Reason: ..." so it can be shown on its own line.
+                          const reasonMatch = redactedRaw.match(/^([\s\S]*?)\s*\bReason:\s*([\s\S]*)$/i);
+                          const mainText = (reasonMatch ? reasonMatch[1] : redactedRaw)
+                            // Hide internal request IDs: "(leave request #35)" → "", "leave request #35" → "leave request"
+                            .replace(/\s*\((?:leave )?request #\d+\)/gi, "")
+                            .replace(/\b(leave request)\s*#\d+/gi, "$1")
+                            // "(2 day(s))" → "(2 days)"
+                            .replace(/\((\d+(?:\.\d+)?)\s*day\(s\)\)/gi, (m, n) => `(${n} ${Number(n) === 1 ? "day" : "days"})`)
+                            // 2026-02-10 → Feb 10, 2026
+                            .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) => {
+                              const dt = new Date(Number(y), Number(mo) - 1, Number(d));
+                              return Number.isNaN(dt.getTime())
+                                ? m
+                                : dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+                            })
+                            .trim();
+                          const reasonText = reasonMatch ? reasonMatch[2].trim().replace(/\.$/, "") : "";
                           const sentence =
-                            (redactedRaw.charAt(0).toUpperCase() + redactedRaw.slice(1)) +
-                            (redactedRaw.endsWith(".") ? "" : ".");
-                          // Transaction logs should show ONLY the actor employee number (no name).
-                          const logEmpNum = log.employee_id || log.employeeNumber || personID;
+                            (mainText.charAt(0).toUpperCase() + mainText.slice(1)) +
+                            (mainText.endsWith(".") ? "" : ".");
 
                           return (
                             <Box
                               key={`log-${log.id}`}
                               sx={{
-                                bgcolor: "#fff", borderRadius: 2, p: 2.5,
-                                border: `1px solid ${T.accentBorder}`,
-                                borderLeft: `4px solid ${color}`,
-                                boxShadow: "0 1px 4px rgba(0,0,0,0.04)",
-                                "&:hover": { boxShadow: `0 4px 12px ${alpha(color, 0.12)}` },
+                                display: "flex", gap: 1.5, px: 2, py: 1.5,
+                                borderBottom: `1px solid ${T.divider}`,
+                                "&:last-of-type": { borderBottom: "none" },
+                                "&:hover": { bgcolor: alpha(color, 0.04) },
                               }}
                             >
-                              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1.25, flexWrap: "wrap", gap: 1 }}>
-                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.6, px: 1.25, py: 0.35, borderRadius: "6px", bgcolor: bg, border: `1px solid ${alpha(color, 0.2)}` }}>
-                                  <Icon sx={{ fontSize: 12, color }} />
-                                  <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color, lineHeight: 1 }}>{label}</Typography>
+                              <Box sx={{ width: 28, height: 28, borderRadius: "50%", bgcolor: bg, border: `1px solid ${alpha(color, 0.25)}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, mt: 0.25 }}>
+                                <Icon sx={{ fontSize: 14, color }} />
+                              </Box>
+                              <Box sx={{ minWidth: 0, flex: 1 }}>
+                                <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1, flexWrap: "wrap" }}>
+                                  <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color, lineHeight: 1.4 }}>{label}</Typography>
+                                  {timeLabel && <Typography sx={{ fontSize: "0.7rem", color: T.faint, whiteSpace: "nowrap" }}>{timeLabel}</Typography>}
                                 </Box>
-                                {timeLabel && (
-                                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                                    <ScheduleIcon sx={{ fontSize: 11, color: T.faint }} />
-                                    <Typography sx={{ fontSize: "0.7rem", color: T.faint }}>{timeLabel}</Typography>
-                                  </Box>
+                                <Typography sx={{ fontSize: "0.8rem", color: T.text, lineHeight: 1.5, mt: 0.25, wordBreak: "break-word" }}>{sentence}</Typography>
+                                {reasonText && (
+                                  <Typography sx={{ fontSize: "0.76rem", color: T.faint, lineHeight: 1.5, mt: 0.5, wordBreak: "break-word" }}>
+                                    <Box component="span" sx={{ fontWeight: 700 }}>Reason:</Box> {reasonText}
+                                  </Typography>
                                 )}
                               </Box>
-                              {logEmpNum && (
-                                <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 1 }}>
-                                  <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, px: 1.25, py: 0.5, bgcolor: alpha("#1565C0", 0.05), borderRadius: 1.5, border: "1px solid rgba(21,101,192,0.15)" }}>
-                                    <PersonIcon sx={{ fontSize: 13, color: "#1565C0" }} />
-                                    <Typography sx={{ fontSize: "0.75rem", fontWeight: 700, color: "#1565C0", lineHeight: 1 }}>#{logEmpNum}</Typography>
-                                  </Box>
-                                </Box>
-                              )}
-                              <Typography sx={{ fontSize: "0.86rem", fontWeight: 400, color: T.text, lineHeight: 1.6 }}>{sentence}</Typography>
                             </Box>
                           );
                         })}
+                        </Box>
 
                         {totalPages > 1 && (
                           <Box sx={{ mt: 1, pt: 2, borderTop: `1px solid ${T.divider}`, display: "flex", alignItems: "center", justifyContent: "center", gap: 1, flexWrap: "wrap" }}>

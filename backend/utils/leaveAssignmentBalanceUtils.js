@@ -666,6 +666,34 @@ const describeLeaveRequestLine = (row, request, reversalSourceByRequest) => {
 
 const MONTH_LABELS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+/**
+ * Title + detail of a deduction posted as a negative earning (absence / tardiness offset), so the
+ * line says what it was for and which month, e.g. "Absence deduction — February 2026".
+ * Only the month is stored on these earnings (not the day of each absence).
+ */
+const describeEarningDeductionLine = (earning, usageRow, codeLabel) => {
+  const remarks = String(earning?.remarks || usageRow?.remarks || "");
+  const m = parseInt(earning?.period_month, 10);
+  const monthYear = m >= 1 && m <= 12 && earning?.period_year ? `${MONTH_LABELS[m - 1]} ${earning.period_year}` : null;
+  const kind = /tardi|undertime/i.test(remarks) || String(earning?.entry_type || "").toUpperCase().includes("TARDINESS")
+    ? "Tardiness"
+    : /absen/i.test(remarks)
+      ? "Absence"
+      : null;
+  if (!kind) {
+    return { event_label: LEAVE_LEDGER_ENTRY_LABELS.deduction, event_detail: remarks || null };
+  }
+  const days = remarks.match(/(\d+(?:\.\d+)?)\s*d\b/i);
+  return {
+    event_label: `${kind} deduction${monthYear ? ` — ${monthYear}` : ""}`,
+    event_detail: [
+      days ? `${Number(days[1]).toFixed(3)} d ${kind === "Absence" ? "absent" : "late"}${monthYear ? ` in ${monthYear}` : ""}` : null,
+      codeLabel ? `charged to ${codeLabel}` : null,
+      /part\)/i.test(remarks) ? "partly charged (rest to salary)" : null,
+    ].filter(Boolean).join(" · "),
+  };
+};
+
 /** "Voided by X — reason" for voided earning lines (reason/who exist only for voids made from Records). */
 const voidedNote = (by, reason) => {
   const who = String(by || "").trim();
@@ -780,21 +808,41 @@ const buildLeavePeriodTransactionHistory = (
       const requestInfo = st === "LEAVE_REQUEST"
         ? describeLeaveRequestLine(row, requestsById.get(String(row.source_id)), reversalSourceByRequest)
         : st === "LEAVE_EARNING" && delta < 0
-          ? {
-              event_label: LEAVE_LEDGER_ENTRY_LABELS.deduction,
-              event_detail: ledgerEarning?.remarks || row.remarks || null,
-            }
-          : null;
+          ? describeEarningDeductionLine(ledgerEarning, row, codeLabel)
+          : st === "TARDINESS_DEDUCTION" && delta < 0
+            ? describeEarningDeductionLine(
+                { period_year: row.period_year, period_month: row.period_month, remarks: `Tardiness ${row.remarks || ""}` },
+                row,
+                codeLabel,
+              )
+            : null;
+      // Month this deduction belongs to: payroll for that month locks the void
+      const usageMeta = parseUsageMetadata(row.metadata);
+      const lockDate = /^\d{4}-\d{2}/.test(String(usageMeta.leave_date || "")) ? String(usageMeta.leave_date) : null;
+      const lockYear = lockDate ? parseInt(lockDate.slice(0, 4), 10) : parseInt((st === "LEAVE_EARNING" && ledgerEarning?.period_year) || row.period_year, 10);
+      const lockMonth = lockDate ? parseInt(lockDate.slice(5, 7), 10) : parseInt((st === "LEAVE_EARNING" && ledgerEarning?.period_month) || row.period_month, 10);
 
       lines.push({
         id: row.id,
         line_type: "usage",
         entry_kind: delta < 0 ? "deduction" : "restore",
         event_label: requestInfo?.event_label || leaveUsageSourceLabel(row.source_type, row.remarks),
-        event_detail: requestInfo?.event_detail || null,
+        event_detail: [
+          requestInfo?.event_detail || null,
+          row.voided_at && parseUsageMetadata(row.metadata).void
+            ? voidedNote(parseUsageMetadata(row.metadata).void.by, parseUsageMetadata(row.metadata).void.reason)
+            : null,
+        ].filter(Boolean).join(" · ") || null,
         status_label: requestInfo?.status_label || null,
         reversed: !!requestInfo?.reversed,
         source_type: row.source_type,
+        lock_year: Number.isFinite(lockYear) ? lockYear : null,
+        lock_month: lockMonth >= 1 && lockMonth <= 12 ? lockMonth : null,
+        // Deductions HR can void one by one (the server re-checks this)
+        voidable: !row.voided_at && delta < 0 && (
+          ["HALF_DAY_POLICY", "TARDINESS_DEDUCTION", "ATTENDANCE"].includes(st)
+          || (st === "LEAVE_EARNING" && !!ledgerEarning && !ledgerEarning.voided_at && Number(ledgerEarning.voided) !== 1)
+        ),
         created_at: row.created_at,
         voided_at: row.voided_at || null,
         current_balance: alloc,
@@ -978,7 +1026,7 @@ const loadLeavePeriodHistoryAsync = async (
   const ledgerEarnings = ledgerEarningIds.length
     ? await queryAsync(
         db,
-        `SELECT id, remarks, entry_type, period_year, period_month FROM leave_earnings
+        `SELECT id, remarks, entry_type, period_year, period_month, voided_at, voided FROM leave_earnings
          WHERE id IN (${ledgerEarningIds.map(() => "?").join(",")})`,
         ledgerEarningIds,
       )

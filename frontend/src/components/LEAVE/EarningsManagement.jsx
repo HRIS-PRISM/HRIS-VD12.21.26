@@ -124,16 +124,9 @@ import { SummaryStatusDrawer } from "./EARNINGS/SummaryStatusDrawer";
 import {
   D,
   DeductionDialog,
-  DSection,
   EmployeeStrip,
   Tag,
-  DayTimeline,
-  StatRow,
-  AmountLine,
-  BalanceAfter,
-  NoteToggle,
   ConfirmBlock,
-  DialogFooter,
 } from "./EARNINGS/DeductionDialogKit";
 import { useLeavePeriodData } from "./EARNINGS/useLeavePeriodData";
 import {
@@ -2159,6 +2152,7 @@ const DeductHalfDayVLModal = ({
   const [remark, setRemark] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
   const [confirmDeduction, setConfirmDeduction] = useState(false);
   const BASE_HOURS_PER_DAY = 8;
   const effectiveHoursPerDay =
@@ -2291,6 +2285,7 @@ const DeductHalfDayVLModal = ({
     applySystemDeductionAmount();
     setRemark("");
     setError("");
+    setNoteOpen(false);
     setConfirmDeduction(false);
   }, [open, suggestedRateDecimal, effectiveHoursPerDay, attendanceContext]);
 
@@ -2362,139 +2357,258 @@ const DeductHalfDayVLModal = ({
       busy={saving}
       title="Half-day deduction"
       subtitle={`Charged to ${chargeLabel}`}
+      width={480}
       footer={
-        <DialogFooter
-          onCancel={handleClose}
-          onConfirm={handleConfirm}
-          busy={saving}
-          disabled={creditsLoading || !confirmDeduction || (!selectedSufficient && chargeU !== "SALARY_DEDUCTION")}
-        />
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, px: "22px", py: 1.75, borderTop: `1px solid ${D.line}`, bgcolor: "#fff" }}>
+          <Box
+            component="button"
+            type="button"
+            onClick={() => setNoteOpen((o) => !o)}
+            sx={{ all: "unset", cursor: "pointer", mr: "auto", color: D.brand, fontSize: "0.78rem", fontWeight: 600, textDecoration: "underline", textUnderlineOffset: "3px", fontFamily: D.font }}
+          >
+            {noteOpen ? "Hide note" : "Add a note (optional)"}
+          </Box>
+          <Box component="button" type="button" onClick={handleClose} disabled={saving} sx={{ all: "unset", cursor: "pointer", font: `600 13px ${D.font}`, borderRadius: "11px", px: "18px", py: "9px", bgcolor: "#fff", color: D.ink, border: `1.5px solid ${D.line}` }}>
+            Cancel
+          </Box>
+          <Box
+            component="button"
+            type="button"
+            onClick={handleConfirm}
+            disabled={saving || creditsLoading || !confirmDeduction || (!selectedSufficient && chargeU !== "SALARY_DEDUCTION")}
+            sx={{ all: "unset", cursor: "pointer", font: `600 13px ${D.font}`, borderRadius: "11px", px: "18px", py: "9px", color: "#fff", background: `linear-gradient(135deg,${D.brand},${D.brand2})`, "&:disabled": { opacity: 0.4, cursor: "not-allowed" } }}
+          >
+            {saving ? "Processing…" : "Confirm deduction"}
+          </Box>
+        </Box>
       }
     >
-      <DSection>
-        <EmployeeStrip
-          name={empName}
-          meta={`${empNum}${empCat ? ` · ${empCat}` : ""}`}
-          balanceLabel={showCreditLedgerPreview ? `${chargeU} balance` : null}
-          balanceText={creditsLoading ? "…" : showCreditLedgerPreview ? `${balanceBefore.toFixed(3)} d` : ""}
-          balanceColor={selectedBalancePositive ? D.vl : D.bad}
-        />
-      </DSection>
+      {(() => {
+        const cardSx = { border: `1px solid ${D.line}`, borderRadius: "12px", p: "14px 16px", bgcolor: "#fff", minWidth: 0 };
+        const capSx = { fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: D.mute, fontFamily: D.font };
+        const tm = (v) => {
+          const m = String(v || "").trim().toUpperCase().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/);
+          if (!m) return null;
+          let h = parseInt(m[1], 10);
+          if (m[3] === "PM" && h < 12) h += 12;
+          if (m[3] === "AM" && h === 12) h = 0;
+          return h * 60 + parseInt(m[2], 10);
+        };
+        const lab = (v) => {
+          const n = tm(v);
+          if (n == null) return "—";
+          const h = Math.floor(n / 60);
+          return `${h % 12 === 0 ? 12 : h % 12}:${String(n % 60).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
+        };
+        const punches = attendanceContext?.actualPunches;
+        const cols = [
+          { k: "TIME IN", o: sched?.officialTimeIN, a: punches?.timeIN, late: (a, o) => a > o },
+          { k: "BREAK OUT", o: sched?.officialBreaktimeIN, a: punches?.breaktimeIN, late: (a, o) => a < o },
+          { k: "BREAK IN", o: sched?.officialBreaktimeOUT, a: punches?.breaktimeOUT, late: (a, o) => a > o },
+          { k: "TIME OUT", o: sched?.officialTimeOUT, a: punches?.timeOUT, late: (a, o) => a < o },
+        ];
+        const flag = (c) => {
+          const a = tm(c.a);
+          const o = tm(c.o);
+          return a != null && o != null && c.late(a, o);
+        };
+        const chosen = deductionOptions.find((o) => o.value === chargeTo);
+        const hasPool = showCreditLedgerPreview && !creditsLoading;
+        const keptPct = hasPool && balanceBefore > 0 ? Math.max(0, Math.min(100, (Math.max(0, balanceAfter) / balanceBefore) * 100)) : 0;
+        const cutPct = hasPool && balanceBefore > 0 ? Math.max(0, Math.min(100 - keptPct, ((balanceBefore - Math.max(0, balanceAfter)) / balanceBefore) * 100)) : 0;
+        const pill = { display: "flex", alignItems: "center", justifyContent: "center", gap: 0.75, border: `1.5px solid ${D.line}`, borderRadius: "10px", height: 46, bgcolor: "#fff", minWidth: 0 };
+        return (
+          <Box sx={{ p: "16px 20px 18px", display: "flex", flexDirection: "column", gap: 1.75, overflowX: "hidden" }}>
+            <EmployeeStrip name={empName} meta={`${empNum}${empCat ? ` · ${empCat}` : ""}`} />
 
-      {deductionOptions.length > 1 && (
-        <DSection title="Charge to">
-          <Select
-            fullWidth
-            size="small"
-            value={chargeTo}
-            onChange={(e) => onChargeToChange?.(e.target.value)}
-            disabled={saving}
-            sx={{ borderRadius: "10px", fontFamily: D.font, fontSize: "0.85rem" }}
-          >
-            {deductionOptions.map((o) => {
-              const oCode = String(o.value || "").toUpperCase();
-              const bal = getDeductionSourceBalanceDays(o.value, creditCtx);
-              const ok = oCode === "SALARY_DEDUCTION" || isDeductionSourceSufficient(bal, deductDaysNum, o.value) || (bal ?? 0) > 1e-6;
-              return (
-                <MenuItem key={o.value} value={o.value}>
-                  <Box sx={{ width: "100%" }}>
-                    <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, width: "100%" }}>
-                      <span>{o.label}</span>
-                      <Box component="span" sx={{ fontSize: "0.72rem", fontWeight: 700, color: ok ? D.ok : D.bad }}>
-                        {oCode === "SALARY_DEDUCTION" ? "—" : creditsLoading ? "…" : `${(bal ?? 0).toFixed(3)} d`}
-                      </Box>
+            {deductionOptions.length > 1 && (
+              <Box>
+                <Typography sx={{ ...capSx, mb: 0.75 }}>Charge to</Typography>
+                <Select
+                  fullWidth
+                  size="small"
+                  value={chargeTo}
+                  onChange={(e) => onChargeToChange?.(e.target.value)}
+                  disabled={saving}
+                  renderValue={(v) => {
+                    const o = deductionOptions.find((x) => x.value === v);
+                    const bal = getDeductionSourceBalanceDays(v, creditCtx);
+                    const isSalary = String(v || "").toUpperCase() === "SALARY_DEDUCTION";
+                    return `${o?.label || v}${isSalary || creditsLoading ? "" : ` · ${(bal ?? 0).toFixed(3)} d`}`;
+                  }}
+                  sx={{ borderRadius: "10px", fontFamily: D.font, fontSize: "0.88rem" }}
+                >
+                  {deductionOptions.map((o) => {
+                    const oCode = String(o.value || "").toUpperCase();
+                    const bal = getDeductionSourceBalanceDays(o.value, creditCtx);
+                    const ok = oCode === "SALARY_DEDUCTION" || isDeductionSourceSufficient(bal, deductDaysNum, o.value) || (bal ?? 0) > 1e-6;
+                    return (
+                      <MenuItem key={o.value} value={o.value}>
+                        <Box sx={{ width: "100%" }}>
+                          <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, width: "100%" }}>
+                            <span>{o.label}</span>
+                            <Box component="span" sx={{ fontSize: "0.72rem", fontWeight: 700, color: ok ? D.ok : D.bad }}>
+                              {oCode === "SALARY_DEDUCTION" ? "—" : creditsLoading ? "…" : `${(bal ?? 0).toFixed(3)} d`}
+                            </Box>
+                          </Box>
+                          {o.existingBalanceOnly && <Box sx={{ fontSize: "0.66rem", color: "#8a5d06" }}>Existing balance only · not earned by this category</Box>}
+                        </Box>
+                      </MenuItem>
+                    );
+                  })}
+                </Select>
+                {chosen?.existingBalanceOnly && (
+                  <Typography sx={{ mt: 0.75, fontSize: "0.72rem", color: "#8a5d06", fontFamily: D.font }}>{chosen.categoryNote}</Typography>
+                )}
+              </Box>
+            )}
+
+            <Box sx={cardSx}>
+              <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 1.25 }}>
+                <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.25 }}>
+                  <Typography sx={capSx}>What happened</Typography>
+                  <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, fontFamily: D.font }}>{fmtDate(date)}</Typography>
+                </Box>
+                <Tag>Half day detected</Tag>
+              </Box>
+              {showOfficialSchedule ? (
+                <Box sx={{ display: "grid", gridTemplateColumns: "64px repeat(4, 1fr)", gap: "6px 4px", alignItems: "center", mb: 1.25 }}>
+                  <span />
+                  {cols.map((c) => (
+                    <Typography key={c.k} sx={{ fontSize: "0.58rem", fontWeight: 600, color: D.mute, textAlign: "center", fontFamily: D.font, whiteSpace: "nowrap" }}>{c.k}</Typography>
+                  ))}
+                  <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, fontFamily: D.font, p: "8px 0 8px 8px", bgcolor: D.soft, borderRadius: "8px 0 0 8px" }}>Official</Typography>
+                  {cols.map((c, i) => (
+                    <Typography key={c.k} sx={{ fontSize: "0.74rem", fontWeight: 700, textAlign: "center", fontFamily: D.font, py: "8px", bgcolor: D.soft, borderRadius: i === 3 ? "0 8px 8px 0" : 0, whiteSpace: "nowrap" }}>{lab(c.o)}</Typography>
+                  ))}
+                  <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: D.brand, fontFamily: D.font, p: "7px 0 7px 8px", border: `1px solid ${D.line}`, borderRight: 0, borderRadius: "8px 0 0 8px" }}>Facial</Typography>
+                  {cols.map((c, i) => (
+                    <Typography key={c.k} sx={{ fontSize: "0.74rem", fontWeight: 700, textAlign: "center", fontFamily: D.font, py: "7px", color: flag(c) ? D.bad : D.ink, border: `1px solid ${D.line}`, borderLeft: 0, borderRight: i === 3 ? `1px solid ${D.line}` : 0, borderRadius: i === 3 ? "0 8px 8px 0" : 0, whiteSpace: "nowrap" }}>{lab(c.a)}</Typography>
+                  ))}
+                </Box>
+              ) : (
+                <Typography sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font, my: 1.25 }}>No official schedule on file for this date.</Typography>
+              )}
+              {attendanceContext && (
+                <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 0.75 }}>
+                  {[
+                    { l: "Scheduled", v: clock(attendanceContext.maxOfficialTotal), c: D.ink, lc: D.mute, bg: D.soft },
+                    { l: "Worked", v: clock(attendanceContext.renderedTotal), c: D.ok, lc: D.ok, bg: "#eaf5ee" },
+                    { l: "Short", v: clock(attendanceContext.totalTardiness), c: D.bad, lc: D.bad, bg: D.badBg },
+                  ].map((s) => (
+                    <Box key={s.l} sx={{ bgcolor: s.bg, borderRadius: "8px", px: 1.25, py: 1, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 0.5 }}>
+                      <Typography sx={{ fontSize: "0.7rem", color: s.lc, fontFamily: D.font }}>{s.l}</Typography>
+                      <Typography sx={{ fontSize: "0.9rem", fontWeight: 800, color: s.c, fontFamily: D.font, fontVariantNumeric: "tabular-nums" }}>{s.v}</Typography>
                     </Box>
-                    {o.existingBalanceOnly && (
-                      <Box sx={{ fontSize: "0.66rem", color: "#8a5d06" }}>Existing balance only · not earned by this category</Box>
-                    )}
+                  ))}
+                </Box>
+              )}
+            </Box>
+
+            <Box sx={cardSx}>
+              <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1.25 }}>
+                <Typography sx={capSx}>Deduct</Typography>
+                {systemHours > 0 && (
+                  <Box component="button" type="button" onClick={applySystemDeductionAmount} disabled={saving} sx={{ all: "unset", cursor: "pointer", color: D.brand, fontSize: "0.74rem", fontWeight: 600, textDecoration: "underline", textUnderlineOffset: "3px", fontFamily: D.font }}>
+                    {`Reset to ${clock(attendanceContext?.totalTardiness)}`}
                   </Box>
-                </MenuItem>
-              );
-            })}
-          </Select>
-          {deductionOptions.find((o) => o.value === chargeTo)?.existingBalanceOnly && (
-            <Typography sx={{ mt: 0.75, fontSize: "0.72rem", color: "#8a5d06", fontFamily: D.font }}>
-              {deductionOptions.find((o) => o.value === chargeTo)?.categoryNote}
-            </Typography>
-          )}
-        </DSection>
-      )}
+                )}
+              </Box>
+              <Box sx={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 1.25 }}>
+                <Box sx={pill}>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.25}
+                    value={deductHoursRaw}
+                    disabled={saving}
+                    aria-label="Hours to deduct"
+                    onChange={(e) => handleDeductHoursChange(e.target.value)}
+                    style={{ width: "60%", border: 0, outline: "none", background: "transparent", textAlign: "right", font: `700 20px ${D.font}`, color: D.ink }}
+                  />
+                  <Typography component="span" sx={{ color: D.mute, fontSize: "0.85rem", fontFamily: D.font }}>hrs</Typography>
+                </Box>
+                <Typography component="span" sx={{ color: D.mute, fontSize: "1.2rem" }}>=</Typography>
+                <Box sx={{ ...pill, bgcolor: D.badBg, borderColor: "#f3c9d0", color: D.bad }}>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.125}
+                    value={deductDaysRaw}
+                    disabled={saving}
+                    aria-label="Days to deduct"
+                    onChange={(e) => handleDeductDaysChange(e.target.value)}
+                    style={{ width: "60%", border: 0, outline: "none", background: "transparent", textAlign: "right", font: `800 20px ${D.font}`, color: "inherit" }}
+                  />
+                  <Typography component="span" sx={{ fontSize: "0.85rem", fontFamily: D.font }}>{Math.abs(deductDaysNum - 1) < 1e-9 ? "day" : "days"}</Typography>
+                </Box>
+              </Box>
+              {systemHours > 0 && Math.abs(hoursNum - systemHours) > 1e-6 && (
+                <Typography sx={{ fontSize: "0.7rem", color: "#8a5d06", fontFamily: D.font, mt: 0.75 }}>
+                  Changed from the system value ({clock(attendanceContext?.totalTardiness)}).
+                </Typography>
+              )}
+            </Box>
 
-      <DSection title="What happened">
-        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <Typography sx={{ fontSize: "1.05rem", fontWeight: 700, fontFamily: D.font }}>{fmtDate(date)}</Typography>
-          <Tag>Half day detected</Tag>
-        </Box>
-        {showOfficialSchedule ? (
-          <DayTimeline
-            timeIn={sched.officialTimeIN}
-            breakIn={sched.officialBreaktimeIN}
-            breakOut={sched.officialBreaktimeOUT}
-            timeOut={sched.officialTimeOUT}
-          />
-        ) : (
-          <Typography sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font, my: 1.25 }}>No official schedule on file for this date.</Typography>
-        )}
-        {attendanceContext && (
-          <StatRow
-            items={[
-              { label: "Scheduled", value: clock(attendanceContext.maxOfficialTotal) },
-              { label: "Worked", value: clock(attendanceContext.renderedTotal), tone: "ok" },
-              { label: "Short", value: clock(attendanceContext.totalTardiness), tone: "bad" },
-            ]}
-          />
-        )}
-      </DSection>
+            <Box sx={cardSx}>
+              <Typography sx={{ ...capSx, mb: 1 }}>Balance after</Typography>
+              {hasPool ? (
+                <>
+                  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1 }}>
+                    <span>
+                      <Typography component="span" sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font, mr: 0.75 }}>Before</Typography>
+                      <Typography component="span" sx={{ fontSize: "1.1rem", fontWeight: 800, fontFamily: D.font, fontVariantNumeric: "tabular-nums" }}>{balanceBefore.toFixed(3)} d</Typography>
+                    </span>
+                    <Typography component="span" sx={{ color: D.mute }}>→</Typography>
+                    <span>
+                      <Typography component="span" sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font, mr: 0.75 }}>After</Typography>
+                      <Typography component="span" sx={{ fontSize: "1.1rem", fontWeight: 800, color: balanceAfter < 0 ? D.bad : D.ok, fontFamily: D.font, fontVariantNumeric: "tabular-nums" }}>{balanceAfter.toFixed(3)} d</Typography>
+                    </span>
+                  </Box>
+                  <Box aria-hidden="true" sx={{ position: "relative", height: 8, borderRadius: 4, bgcolor: D.line, mt: 1, overflow: "hidden" }}>
+                    <Box sx={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${keptPct}%`, bgcolor: D.ok }} />
+                    <Box sx={{ position: "absolute", top: 0, bottom: 0, left: `${keptPct}%`, width: `${cutPct}%`, bgcolor: D.bad }} />
+                  </Box>
+                  {balanceAfter < 0 && (
+                    <Typography sx={{ fontSize: "0.72rem", color: D.bad, fontFamily: D.font, mt: 0.75 }}>Shortfall is charged to salary.</Typography>
+                  )}
+                </>
+              ) : (
+                <Typography sx={{ fontSize: "0.8rem", color: D.mute, fontFamily: D.font }}>
+                  {chargeU === "SALARY_DEDUCTION"
+                    ? `Recorded as a salary deduction (${deductDaysNum.toFixed(3)} day). No leave credits are used.`
+                    : creditsLoading
+                      ? "Loading balance…"
+                      : "No leave balance is used."}
+                </Typography>
+              )}
+            </Box>
 
-      <DSection title="What will be deducted">
-        <AmountLine
-          hours={deductHoursRaw}
-          days={deductDaysNum}
-          onHoursChange={handleDeductHoursChange}
-          disabled={saving}
-          onReset={systemHours > 0 ? applySystemDeductionAmount : null}
-          resetLabel={`Reset to ${clock(attendanceContext?.totalTardiness)}`}
-        />
-        {systemHours > 0 && Math.abs(hoursNum - systemHours) > 1e-6 && (
-          <Typography sx={{ fontSize: "0.72rem", color: "#8a5d06", fontFamily: D.font, mt: 1 }}>
-            Changed from the system value ({clock(attendanceContext?.totalTardiness)} short time).
-          </Typography>
-        )}
-      </DSection>
+            <Box sx={{ bgcolor: D.badBg, borderRadius: "10px", px: 1.75, py: 1.25, fontSize: "0.8rem", fontFamily: D.font, color: D.ink, lineHeight: 1.5 }}>
+              {chargeU === "SALARY_DEDUCTION" ? (
+                <>This records <b>{deductDaysNum.toFixed(3)} day</b> of salary deduction for this half day. No leave credits are posted.</>
+              ) : (
+                <>This deducts <b>{deductDaysNum.toFixed(3)} days</b> from {poolName}.</>
+              )}
+            </Box>
 
-      <DSection title="Balance after">
-        <BalanceAfter
-          before={showCreditLedgerPreview && !creditsLoading ? balanceBefore : null}
-          after={showCreditLedgerPreview && !creditsLoading ? balanceAfter : null}
-          poolLabel={chargeLabel}
-          salaryText={
-            chargeU === "SALARY_DEDUCTION"
-              ? `Recorded as a salary deduction (${deductDaysNum.toFixed(3)} day). No leave credits are used.`
-              : creditsLoading
-                ? "Loading balance…"
-                : undefined
-          }
-        />
-        <NoteToggle value={remark} onChange={setRemark} disabled={saving} />
-      </DSection>
+            {noteOpen && (
+              <textarea
+                rows={3}
+                value={remark}
+                disabled={saving}
+                onChange={(e) => setRemark(e.target.value)}
+                placeholder="Add a note for this deduction..."
+                aria-label="Note"
+                style={{ width: "100%", font: `400 13px ${D.font}`, padding: 10, borderRadius: 10, border: `1.5px solid ${D.line}`, resize: "vertical", boxSizing: "border-box" }}
+              />
+            )}
 
-      <DSection last>
-        <ConfirmBlock
-          warning={
-            chargeU === "SALARY_DEDUCTION" ? (
-              <>This records <b>{deductDaysNum.toFixed(3)} day</b> of salary deduction for this half day. No leave credits are posted.</>
-            ) : (
-              <>This deducts <b>{deductDaysNum.toFixed(3)} days</b>{" "}from the employee&apos;s {poolName} balance. It can only be undone by a manual adjustment.</>
-            )
-          }
-          checked={confirmDeduction}
-          onChange={setConfirmDeduction}
-          disabled={saving || creditsLoading}
-        />
-        {error && (
-          <Alert severity="error" sx={{ mt: 1.25, py: 0.25, fontSize: "0.72rem", borderRadius: "10px" }}>{error}</Alert>
-        )}
-      </DSection>
+            <ConfirmBlock hint={null} checked={confirmDeduction} onChange={setConfirmDeduction} disabled={saving || creditsLoading} />
+            {error && <Alert severity="error" sx={{ py: 0.25, fontSize: "0.72rem", borderRadius: "10px" }}>{error}</Alert>}
+          </Box>
+        );
+      })()}
     </DeductionDialog>
   );
 };

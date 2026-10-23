@@ -15,8 +15,10 @@ import {
   SwapHoriz as ConvertIcon,
   OpenInNew as OpenInNewIcon,
   Close,
+  History as HistoryIcon,
 } from "@mui/icons-material";
 
+const EmployeeTransactionHistory = lazy(() => import("./EmployeeTransactionHistory"));
 const LeaveAssignment     = lazy(() => import("./LeaveAssignment"));
 const ServiceCredit       = lazy(() => import("./ServiceCredits"));
 const CompensatoryTimeOff = lazy(() => import("./CompensatoryTimeOff"));
@@ -689,7 +691,33 @@ const TABS = [
   { id: "leave", label: "Leave Assignment",     shortLabel: "Leave", icon: LeaveIcon, color: "#6d2323", component: LeaveAssignment },
   { id: "sc",    label: "Service Credits",       shortLabel: "SC",    icon: SCIcon,    color: "#6d2323", component: ServiceCredit },
   { id: "cto",   label: "Compensatory Time Off", shortLabel: "CTO",   icon: CTOIcon,   color: "#6d2323", component: CompensatoryTimeOff },
+  { id: "transactions", label: "Transactions", shortLabel: "Logs", icon: HistoryIcon, color: "#6d2323", component: null },
 ];
+
+// All employees' added / edited / voided / deleted records (admin-only endpoint)
+const TransactionsTab = () => {
+  const [leaveTypes, setLeaveTypes] = useState([]);
+  useEffect(() => {
+    axios.get(`${API_BASE_URL}/leaveRoute/leave_table`)
+      .then((r) => setLeaveTypes(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setLeaveTypes([]));
+  }, []);
+  return (
+    <Box sx={{
+      width: "100vw", maxWidth: "100%", position: "relative", left: "63%", transform: "translateX(-61%)",
+      px: { xs: 2, sm: 3, md: 6 },
+    }}>
+      <Box sx={{
+        height: "calc(100vh - 260px)", minHeight: 480, bgcolor: "#fff",
+        border: "1px solid rgba(109,35,35,0.12)", borderTop: "none", borderRadius: "0 0 12px 12px", overflow: "hidden",
+      }}>
+        <Suspense fallback={<Box sx={{ py: 8, display: "flex", justifyContent: "center" }}><CircularProgress size={26} sx={{ color: T.accent }} /></Box>}>
+          <EmployeeTransactionHistory allEmployees leaveTypes={leaveTypes} unit="hours" />
+        </Suspense>
+      </Box>
+    </Box>
+  );
+};
 
 // ─── Main component ───────────────────────────────────────────────────────────
 const AssignmentManagement = () => {
@@ -739,7 +767,7 @@ const AssignmentManagement = () => {
                   Assignment Management
                 </Typography>
                 <Typography sx={{ fontSize: "0.7rem", color: T.accentMid, fontWeight: 600, fontFamily: T.poppins }}>
-                  Leave Assignment · Service Credits (SC) · Compensatory Time Off (CTO)
+                  Leave Assignment · Service Credits (SC) · Compensatory Time Off (CTO) · Transactions
                 </Typography>
               </Box>
             </Box>
@@ -760,6 +788,7 @@ const AssignmentManagement = () => {
                     gap: 0.6,
                     px: { xs: 1.5, sm: 2.5 },
                     py: 0.85,
+                    ml: t.id === "transactions" ? "auto" : 0,
                     cursor: "pointer",
                     position: "relative",
                     borderRadius: "8px 8px 0 0",
@@ -787,14 +816,18 @@ const AssignmentManagement = () => {
           - The child handles its own full-width positioning (left+transform on its root)
           - We ONLY hide its own header (first child) and strip top spacing
           - NO overflow:hidden or transform on this wrapper                        */}
-      <Box sx={{
-        "& > div > *:first-of-type": { display: "none !important" },
-        "& > div": { pt: "0 !important", mt: "0 !important", py: "0 !important" },
-      }}>
-        <Suspense fallback={<Wireframe />}>
-          <ActiveComponent />
-        </Suspense>
-      </Box>
+      {ActiveComponent ? (
+        <Box sx={{
+          "& > div > *:first-of-type": { display: "none !important" },
+          "& > div": { pt: "0 !important", mt: "0 !important", py: "0 !important" },
+        }}>
+          <Suspense fallback={<Wireframe />}>
+            <ActiveComponent />
+          </Suspense>
+        </Box>
+      ) : (
+        <TransactionsTab />
+      )}
 
       {/* Floating Conversion Widget — fixed stack matches EarningsManagement */}
       <Box

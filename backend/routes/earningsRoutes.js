@@ -2330,6 +2330,9 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
     rec = rows?.[0];
     if (!rec) throw new EarningRuleError(404, "NOT_FOUND", "Record not found");
     if (rec.earn_status === "approved") throw new EarningRuleError(400, "ALREADY_APPROVED", "Already approved");
+    if (rec.earn_status !== "pending") {
+      throw new EarningRuleError(409, "NOT_PENDING", `A ${rec.earn_status} earning cannot be approved. Post a new one instead.`);
+    }
     if (Number(rec.is_applied) === 1) {
       throw new EarningRuleError(400, "ALREADY_APPLIED", "Earning already applied to assignment");
     }
@@ -3219,6 +3222,9 @@ router.patch("/leave/:id/approve", authenticateToken, requireAdmin, async (req, 
       if (err || !rows.length) return res.status(404).json({ error: "Not found" });
       const rec = rows[0];
       if (rec.earn_status === "approved") return res.status(400).json({ error: "Already approved" });
+      if (rec.earn_status !== "pending") {
+        return res.status(409).json({ code: "NOT_PENDING", error: `A ${rec.earn_status} earning cannot be approved. Post a new one instead.` });
+      }
 
       const earnedHrs   = toNum(rec.earned_hours);
       const scType      = rec.sc_type || "non_commutative";
@@ -4012,6 +4018,9 @@ const earnedHrs = toNum(earned_hours || ot_hours);
       if (err || !rows.length) return res.status(404).json({ error: "Not found" });
       const rec = rows[0];
       if (rec.earn_status === "approved") return res.status(400).json({ error: "Already approved" });
+      if (rec.earn_status !== "pending") {
+        return res.status(409).json({ code: "NOT_PENDING", error: `A ${rec.earn_status} earning cannot be approved. Post a new one instead.` });
+      }
 
       const earnedHrs = toNum(rec.earned_hours);
       const periodMonth = rec.period_month ? parseInt(rec.period_month) : null;
