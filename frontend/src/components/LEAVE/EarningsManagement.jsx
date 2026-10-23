@@ -5016,7 +5016,7 @@ const EarningsManagement = () => {
         onClose={() =>
           setManualAbstractSnackbar((s) => ({ ...s, open: false }))
         }
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        anchorOrigin={{ vertical: "bottom", horizontal: 'right' }}
         sx={{ bottom: { xs: "72px !important", md: "72px !important" } }}
       >
         <Alert

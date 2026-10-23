@@ -159,6 +159,8 @@ const SKIP_PATH_RE = [
   // computation type and totals); the modules re-save on every load otherwise
   /^\/attendance\/api\/overall_attendance_record\/daily-late-undertime$/i,
   /^\/socket\.io/i,
+  // Direct chat is private between the two people: never captured, not even as metadata of what was sent
+  /^\/api\/chat\//i,
 ];
 
 /**

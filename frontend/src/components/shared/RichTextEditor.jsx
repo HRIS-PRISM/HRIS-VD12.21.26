@@ -49,6 +49,7 @@ const RichTextEditor = ({
   maxHeight = 240,
   headings = false, // adds Heading / Subheading buttons (long-form pages such as About)
   basic = false, // only bold / italic / underline / clear formatting (short single-line text)
+  toolbarExtra = null, // extra controls placed at the end of the toolbar (e.g. an attach button)
 }) => {
   const ref = useRef(null);
   const lastValue = useRef(null);
@@ -413,6 +414,7 @@ const RichTextEditor = ({
           {btn("Insert link (Ctrl+K)", !!link, openLink, <InsertLink />)}
         </>}
         {btn("Remove formatting", false, clearFormatting, <FormatClear />)}
+        {toolbarExtra && <>{divider("extra")}{toolbarExtra}</>}
       </Box>
 
       {hlOpen && headings && (

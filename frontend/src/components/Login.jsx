@@ -409,12 +409,12 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
     "& .MuiOutlinedInput-root": {
       borderRadius: 2,
       background: "rgba(255,255,255,0.8)",
-      "& fieldset": { borderColor: "rgba(128,0,32,0.25)" },
-      "&:hover fieldset": { borderColor: "rgba(128,0,32,0.45)" },
+      "& fieldset": { borderColor: "rgba(109,35,35,0.25)" },
+      "&:hover fieldset": { borderColor: "rgba(109,35,35,0.45)" },
       "&.Mui-focused fieldset": { borderColor: crimson },
       "& input": { color: crimsonDark, fontSize: "0.9rem" },
     },
-    "& .MuiInputLabel-root": { color: "rgba(128,0,32,0.55)" },
+    "& .MuiInputLabel-root": { color: "rgba(109,35,35,0.55)" },
     "& .MuiInputLabel-root.Mui-focused": { color: crimson },
   };
 
@@ -422,13 +422,13 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* Header */}
       <Box sx={{ mb: { xs: 2, sm: 3 }, textAlign: "center" }}>
-        <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.22em", color: "rgba(128,0,32,0.55)", textTransform: "uppercase", mb: 0.75 }}>
+        <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.22em", color: "rgba(109,35,35,0.55)", textTransform: "uppercase", mb: 0.75 }}>
           Account Recovery
         </Typography>
         <Typography sx={{ fontSize: { xs: "1.2rem", sm: "1.45rem" }, fontWeight: 800, color: crimsonDark, lineHeight: 1.2, letterSpacing: "-0.01em" }}>
           Reset Password
         </Typography>
-        <Box sx={{ width: 44, height: 3, background: "linear-gradient(90deg, #800020, #e84a4a)", borderRadius: "2px", mx: "auto", mt: 1.5 }} />
+        <Box sx={{ width: 44, height: 3, background: "linear-gradient(90deg, #6d2323, #b36a6a)", borderRadius: "2px", mx: "auto", mt: 1.5 }} />
       </Box>
 
       {/* Stepper */}
@@ -440,7 +440,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
                 sx: {
                   "&.Mui-active": { color: crimson },
                   "&.Mui-completed": { color: crimson },
-                  color: "rgba(128,0,32,0.25)",
+                  color: "rgba(109,35,35,0.25)",
                 },
               }}
               sx={{ "& .MuiStepLabel-label": { fontSize: { xs: "0.62rem", sm: "0.7rem" }, color: "rgba(75,0,0,0.55)", fontWeight: 600 } }}
@@ -462,7 +462,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       {/* Step 0: Email */}
       {fpStep === 0 && (
         <Box component="form" onSubmit={handleSubmitEmail} sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
-          <Typography sx={{ mb: 2.5, color: "rgba(128,0,32,0.6)", fontSize: "0.82rem", textAlign: "center", lineHeight: 1.5 }}>
+          <Typography sx={{ mb: 2.5, color: "rgba(109,35,35,0.6)", fontSize: "0.82rem", textAlign: "center", lineHeight: 1.5 }}>
             Enter your email address and we'll send you a verification code.
           </Typography>
           <TextField
@@ -474,7 +474,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
             onChange={handleChange}
             sx={inputSx}
             InputProps={{
-              startAdornment: <InputAdornment position="start"><EmailOutlined sx={{ color: "rgba(128,0,32,0.45)", fontSize: 18 }} /></InputAdornment>,
+              startAdornment: <InputAdornment position="start"><EmailOutlined sx={{ color: "rgba(109,35,35,0.45)", fontSize: 18 }} /></InputAdornment>,
             }}
             required
           />
@@ -493,12 +493,12 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
               type="submit"
               disabled={fpLoading || !recaptchaToken}
               sx={{
-                width: "100%", height: 50, background: !recaptchaToken ? "rgba(128,0,32,0.15)" : "#800020",
+                width: "100%", height: 50, background: !recaptchaToken ? "rgba(109,35,35,0.15)" : "#6d2323",
                 border: "none", borderRadius: "12px", color: "#fff", fontSize: "0.9rem", fontWeight: 600,
                 cursor: !recaptchaToken ? "not-allowed" : "pointer", opacity: !recaptchaToken ? 0.55 : 1,
                 display: "flex", alignItems: "center", justifyContent: "center", gap: "8px",
                 transition: "background 0.2s", fontFamily: "inherit",
-                "&:hover:not(:disabled)": { background: "#6a001a" },
+                "&:hover:not(:disabled)": { background: "#5a1d1d" },
               }}
             >
               <MarkEmailReadOutlined sx={{ fontSize: 18 }} />
@@ -516,7 +516,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       {/* Step 1: Verify Code */}
       {fpStep === 1 && (
         <Box component="form" onSubmit={handleVerifyCode} sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
-          <Typography sx={{ mb: 2.5, color: "rgba(128,0,32,0.6)", fontSize: "0.82rem", textAlign: "center", lineHeight: 1.5 }}>
+          <Typography sx={{ mb: 2.5, color: "rgba(109,35,35,0.6)", fontSize: "0.82rem", textAlign: "center", lineHeight: 1.5 }}>
             Enter the 6-digit code sent to <Box component="span" sx={{ fontWeight: 600, color: crimsonDark }}>{fpData.email}</Box>
           </Typography>
           <TextField
@@ -537,11 +537,11 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
               type="button"
               onClick={() => setFpStep(0)}
               sx={{
-                flex: 1, height: 50, background: "transparent", border: "1px solid rgba(128,0,32,0.3)",
+                flex: 1, height: 50, background: "transparent", border: "1px solid rgba(109,35,35,0.3)",
                 borderRadius: "12px", color: crimson, fontSize: "0.88rem", fontWeight: 600,
                 cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px",
                 transition: "background 0.2s", fontFamily: "inherit",
-                "&:hover": { background: "rgba(128,0,32,0.05)" },
+                "&:hover": { background: "rgba(109,35,35,0.05)" },
               }}
             >
               <ArrowBack sx={{ fontSize: 16 }} /> Back
@@ -551,11 +551,11 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
               type="submit"
               disabled={fpLoading}
               sx={{
-                flex: 1, height: 50, background: "#800020", border: "none", borderRadius: "12px",
+                flex: 1, height: 50, background: "#6d2323", border: "none", borderRadius: "12px",
                 color: "#fff", fontSize: "0.88rem", fontWeight: 600, cursor: "pointer",
                 display: "flex", alignItems: "center", justifyContent: "center", gap: "6px",
                 transition: "background 0.2s", fontFamily: "inherit",
-                "&:hover": { background: "#6a001a" },
+                "&:hover": { background: "#5a1d1d" },
                 "&:disabled": { opacity: 0.55, cursor: "not-allowed" },
               }}
             >
@@ -569,7 +569,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       {/* Step 2: New Password */}
       {fpStep === 2 && (
         <Box component="form" onSubmit={handleResetPassword} sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
-          <Typography sx={{ mb: 2.5, color: "rgba(128,0,32,0.6)", fontSize: "0.82rem", textAlign: "center", lineHeight: 1.5 }}>
+          <Typography sx={{ mb: 2.5, color: "rgba(109,35,35,0.6)", fontSize: "0.82rem", textAlign: "center", lineHeight: 1.5 }}>
             Create a new password for your account.
           </Typography>
           <TextField
@@ -581,10 +581,10 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
             onChange={handleChange}
             sx={inputSx}
             InputProps={{
-              startAdornment: <InputAdornment position="start"><LockOutlined sx={{ color: "rgba(128,0,32,0.45)", fontSize: 18 }} /></InputAdornment>,
+              startAdornment: <InputAdornment position="start"><LockOutlined sx={{ color: "rgba(109,35,35,0.45)", fontSize: 18 }} /></InputAdornment>,
               endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton onClick={() => setShowPasswords((p) => ({ ...p, new: !p.new }))} size="small" sx={{ color: "rgba(128,0,32,0.4)" }}>
+                  <IconButton onClick={() => setShowPasswords((p) => ({ ...p, new: !p.new }))} size="small" sx={{ color: "rgba(109,35,35,0.4)" }}>
                     {showPasswords.new ? <VerifiedUserOutlined sx={{ fontSize: 17 }} /> : <LockOutlined sx={{ fontSize: 17 }} />}
                   </IconButton>
                 </InputAdornment>
@@ -601,10 +601,10 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
             onChange={handleChange}
             sx={{ ...inputSx, mb: 1.5 }}
             InputProps={{
-              startAdornment: <InputAdornment position="start"><LockOutlined sx={{ color: "rgba(128,0,32,0.45)", fontSize: 18 }} /></InputAdornment>,
+              startAdornment: <InputAdornment position="start"><LockOutlined sx={{ color: "rgba(109,35,35,0.45)", fontSize: 18 }} /></InputAdornment>,
               endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton onClick={() => setShowPasswords((p) => ({ ...p, confirm: !p.confirm }))} size="small" sx={{ color: "rgba(128,0,32,0.4)" }}>
+                  <IconButton onClick={() => setShowPasswords((p) => ({ ...p, confirm: !p.confirm }))} size="small" sx={{ color: "rgba(109,35,35,0.4)" }}>
                     {showPasswords.confirm ? <VerifiedUserOutlined sx={{ fontSize: 17 }} /> : <LockOutlined sx={{ fontSize: 17 }} />}
                   </IconButton>
                 </InputAdornment>
@@ -630,11 +630,11 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
               type="button"
               onClick={() => setFpStep(1)}
               sx={{
-                flex: 1, height: 50, background: "transparent", border: "1px solid rgba(128,0,32,0.3)",
+                flex: 1, height: 50, background: "transparent", border: "1px solid rgba(109,35,35,0.3)",
                 borderRadius: "12px", color: crimson, fontSize: "0.88rem", fontWeight: 600,
                 cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px",
                 transition: "background 0.2s", fontFamily: "inherit",
-                "&:hover": { background: "rgba(128,0,32,0.05)" },
+                "&:hover": { background: "rgba(109,35,35,0.05)" },
               }}
             >
               <ArrowBack sx={{ fontSize: 16 }} /> Back
@@ -644,11 +644,11 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
               type="submit"
               disabled={fpLoading || !passwordConfirmed}
               sx={{
-                flex: 1, height: 50, background: "#800020", border: "none", borderRadius: "12px",
+                flex: 1, height: 50, background: "#6d2323", border: "none", borderRadius: "12px",
                 color: "#fff", fontSize: "0.88rem", fontWeight: 600, cursor: "pointer",
                 display: "flex", alignItems: "center", justifyContent: "center", gap: "6px",
                 transition: "background 0.2s", fontFamily: "inherit",
-                "&:hover:not(:disabled)": { background: "#6a001a" },
+                "&:hover:not(:disabled)": { background: "#5a1d1d" },
                 "&:disabled": { opacity: 0.55, cursor: "not-allowed" },
               }}
             >
@@ -662,7 +662,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       {/* Verification sent overlay */}
       {showVerificationModal && (
         <Box sx={{ position: "absolute", inset: 0, bgcolor: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "24px", zIndex: 20 }}>
-          <Box sx={{ width: "85%", bgcolor: "rgba(255,248,231,0.98)", borderRadius: 3, p: { xs: 2.5, sm: 3.5 }, textAlign: "center", border: "1px solid rgba(128,0,32,0.15)" }}>
+          <Box sx={{ width: "85%", bgcolor: "rgba(255,248,231,0.98)", borderRadius: 3, p: { xs: 2.5, sm: 3.5 }, textAlign: "center", border: "1px solid rgba(109,35,35,0.15)" }}>
             <MarkEmailReadOutlined sx={{ fontSize: 56, color: crimson, mb: 1.5 }} />
             <Typography sx={{ fontWeight: 700, mb: 1, color: crimsonDark, fontSize: "1.1rem" }}>Verification Code Sent</Typography>
             <Typography sx={{ color: crimson, mb: 2.5, fontSize: "0.83rem", lineHeight: 1.6 }}>
@@ -671,7 +671,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
             <Box
               component="button"
               onClick={() => setShowVerificationModal(false)}
-              sx={{ width: "100%", height: 46, background: "#800020", border: "none", borderRadius: "10px", color: "#fff", fontSize: "0.9rem", fontWeight: 600, cursor: "pointer", fontFamily: "inherit", "&:hover": { background: "#6a001a" } }}
+              sx={{ width: "100%", height: 46, background: "#6d2323", border: "none", borderRadius: "10px", color: "#fff", fontSize: "0.9rem", fontWeight: 600, cursor: "pointer", fontFamily: "inherit", "&:hover": { background: "#5a1d1d" } }}
             >
               Okay
             </Box>
@@ -682,7 +682,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
       {/* Success overlay */}
       {showSuccessModal && (
         <Box sx={{ position: "absolute", inset: 0, bgcolor: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "24px", zIndex: 20 }}>
-          <Box sx={{ width: "85%", bgcolor: "rgba(255,248,231,0.98)", borderRadius: 3, p: { xs: 2.5, sm: 3.5 }, textAlign: "center", border: "1px solid rgba(128,0,32,0.15)" }}>
+          <Box sx={{ width: "85%", bgcolor: "rgba(255,248,231,0.98)", borderRadius: 3, p: { xs: 2.5, sm: 3.5 }, textAlign: "center", border: "1px solid rgba(109,35,35,0.15)" }}>
             <CheckCircleOutline sx={{ fontSize: 56, color: "#4caf50", mb: 1.5 }} />
             <Typography sx={{ fontWeight: 700, mb: 1, color: crimsonDark, fontSize: "1.1rem" }}>Password Updated!</Typography>
             <Typography sx={{ color: crimson, mb: 2.5, fontSize: "0.83rem", lineHeight: 1.6 }}>
@@ -691,7 +691,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
             <Box
               component="button"
               onClick={onBack}
-              sx={{ width: "100%", height: 46, background: "#800020", border: "none", borderRadius: "10px", color: "#fff", fontSize: "0.9rem", fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", mx: "auto", "&:hover": { background: "#6a001a" } }}
+              sx={{ width: "100%", height: 46, background: "#6d2323", border: "none", borderRadius: "10px", color: "#fff", fontSize: "0.9rem", fontWeight: 600, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", mx: "auto", "&:hover": { background: "#5a1d1d" } }}
             >
               <LockOutlined sx={{ fontSize: 16 }} /> Back to Sign In
             </Box>
@@ -852,7 +852,7 @@ const Login = () => {
   const [isLoginLocked, setIsLoginLocked] = useState(false);
   const [loginLockTimer, setLoginLockTimer] = useState(0);
 
-  const crimson = "#800020";
+  const crimson = "#6d2323";
   const crimsonDark = "#4B0000";
   const crimsonDeep = "#A52A2A";
   const cream = "#FFF8E7";
@@ -1307,7 +1307,7 @@ const Login = () => {
       key={i}
       sx={{
         position: "absolute", width: blob.size, height: blob.size,
-        borderRadius: "50%", background: "linear-gradient(135deg, #800020, #A52A2A)",
+        borderRadius: "50%", background: "linear-gradient(135deg, #6d2323, #A52A2A)",
         opacity: 0.15 + i * 0.1, top: `${blob.top}%`, left: `${blob.left}%`,
         animation: `float${i} ${blob.duration}s ease-in-out ${blob.delay}s infinite`,
         [`@keyframes float${i}`]: {
@@ -1594,7 +1594,7 @@ const Login = () => {
               >
                 {/* Header */}
                 <Box sx={{ mb: { xs: 1.5, sm: 4 }, textAlign: "center" }}>
-                  <Typography sx={{ fontSize: { xs: "0.6rem", sm: "0.68rem" }, fontWeight: 700, letterSpacing: "0.22em", color: "rgba(128,0,32,0.55)", textTransform: "uppercase", mb: { xs: 0.4, sm: 0.75 } }}>
+                  <Typography sx={{ fontSize: { xs: "0.6rem", sm: "0.68rem" }, fontWeight: 700, letterSpacing: "0.22em", color: "rgba(109,35,35,0.55)", textTransform: "uppercase", mb: { xs: 0.4, sm: 0.75 } }}>
                     Welcome Back
                   </Typography>
                   <Typography sx={{ fontSize: { xs: "1.02rem", sm: "1.5rem" }, fontWeight: 800, color: crimsonDark, lineHeight: 1.2, letterSpacing: "-0.01em" }}>
@@ -1603,7 +1603,7 @@ const Login = () => {
                   <Typography sx={{ fontSize: { xs: "1.02rem", sm: "1.5rem" }, fontWeight: 800, color: crimsonDark, lineHeight: 1.2, letterSpacing: "-0.01em", mb: { xs: 0.25, sm: 0.5 } }}>
                     Information System
                   </Typography>
-                  <Box sx={{ width: { xs: 32, sm: 44 }, height: 3, background: "linear-gradient(90deg, #800020, #e84a4a)", borderRadius: "2px", mx: "auto", mt: { xs: 0.75, sm: 1.5 } }} />
+                  <Box sx={{ width: { xs: 32, sm: 44 }, height: 3, background: "linear-gradient(90deg, #6d2323, #b36a6a)", borderRadius: "2px", mx: "auto", mt: { xs: 0.75, sm: 1.5 } }} />
                 </Box>
 
                 <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", flex: 1 }}>
@@ -1612,7 +1612,7 @@ const Login = () => {
                       Employee Number
                     </Typography>
                     <Box sx={{ position: "relative", display: "flex", alignItems: "center" }}>
-                      <BadgeOutlined sx={{ position: "absolute", left: { xs: 12, sm: 14 }, color: "rgba(128,0,32,0.45)", fontSize: { xs: 16, sm: 18 }, zIndex: 1, pointerEvents: "none" }} />
+                      <BadgeOutlined sx={{ position: "absolute", left: { xs: 12, sm: 14 }, color: "rgba(109,35,35,0.45)", fontSize: { xs: 16, sm: 18 }, zIndex: 1, pointerEvents: "none" }} />
                       <Box
                         component="input"
                         placeholder="Enter your employee number"
@@ -1620,7 +1620,7 @@ const Login = () => {
                         maxLength={20}
                         disabled={isLoginLocked}
                         onChange={handleEmployeeNumberChange}
-                        sx={{ width: "100%", height: { xs: 42, sm: 50 }, pl: { xs: "38px", sm: "44px" }, pr: "16px", background: "rgba(255,255,255,0.8)", border: "1px solid rgba(128,0,32,0.18)", borderRadius: "12px", color: crimsonDark, fontSize: { xs: "0.82rem", sm: "0.9rem" }, outline: "none", transition: "border-color 0.2s, background 0.2s", fontFamily: "inherit", "&::placeholder": { color: "rgba(75,0,0,0.3)" }, "&:focus": { borderColor: "rgba(128,0,32,0.45)", background: "#fff" }, "&:disabled": { opacity: 0.45, cursor: "not-allowed" }, boxSizing: "border-box" }}
+                        sx={{ width: "100%", height: { xs: 42, sm: 50 }, pl: { xs: "38px", sm: "44px" }, pr: "16px", background: "rgba(255,255,255,0.8)", border: "1px solid rgba(109,35,35,0.18)", borderRadius: "12px", color: crimsonDark, fontSize: { xs: "0.82rem", sm: "0.9rem" }, outline: "none", transition: "border-color 0.2s, background 0.2s", fontFamily: "inherit", "&::placeholder": { color: "rgba(75,0,0,0.3)" }, "&:focus": { borderColor: "rgba(109,35,35,0.45)", background: "#fff" }, "&:disabled": { opacity: 0.45, cursor: "not-allowed" }, boxSizing: "border-box" }}
                       />
                     </Box>
                   </Box>
@@ -1644,7 +1644,7 @@ const Login = () => {
       sx={{
         position: "absolute",
         left: { xs: 12, sm: 14 },
-        color: "rgba(128,0,32,0.45)",
+        color: "rgba(109,35,35,0.45)",
         fontSize: { xs: 16, sm: 18 },
         zIndex: 1,
         pointerEvents: "none",
@@ -1664,7 +1664,7 @@ const Login = () => {
         pl: { xs: "38px", sm: "44px" },
         pr: "14px", // adjusted since right icon is removed
         background: "rgba(255,255,255,0.8)",
-        border: "1px solid rgba(128,0,32,0.18)",
+        border: "1px solid rgba(109,35,35,0.18)",
         borderRadius: "12px",
         color: crimsonDark,
         fontSize: { xs: "0.82rem", sm: "0.9rem" },
@@ -1675,7 +1675,7 @@ const Login = () => {
           color: "rgba(75,0,0,0.3)",
         },
         "&:focus": {
-          borderColor: "rgba(128,0,32,0.45)",
+          borderColor: "rgba(109,35,35,0.45)",
           background: "#fff",
         },
         "&:disabled": {
@@ -1687,7 +1687,7 @@ const Login = () => {
     />
   </Box>
 </Box>
-                  <Typography sx={{ fontSize: { xs: "0.62rem", sm: "0.71rem" }, color: "rgba(128,0,32,0.45)", fontStyle: "italic", mb: { xs: 1.25, sm: 2.5 }, pl: 0.5 }}>
+                  <Typography sx={{ fontSize: { xs: "0.62rem", sm: "0.71rem" }, color: "rgba(109,35,35,0.45)", fontStyle: "italic", mb: { xs: 1.25, sm: 2.5 }, pl: 0.5 }}>
                     Default password must be entered in ALL CAPS with NO SPACES.
                   </Typography>
 
@@ -1716,7 +1716,7 @@ const Login = () => {
                     component="button"
                     type="submit"
                     disabled={isLoginLocked}
-                    sx={{ width: "100%", height: { xs: 44, sm: 52 }, background: isLoginLocked ? "rgba(128,0,32,0.15)" : "#800020", border: "none", borderRadius: "12px", color: "#fff", fontSize: { xs: "0.82rem", sm: "0.92rem" }, fontWeight: 600, letterSpacing: "0.05em", cursor: isLoginLocked ? "not-allowed" : "pointer", opacity: isLoginLocked ? 0.5 : 1, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", transition: "background 0.2s, opacity 0.2s", boxShadow: "none", fontFamily: "inherit", "&:hover:not(:disabled)": { background: "#6a001a", opacity: 0.92 }, "&:active:not(:disabled)": { background: "#5a0016" } }}
+                    sx={{ width: "100%", height: { xs: 44, sm: 52 }, background: isLoginLocked ? "rgba(109,35,35,0.15)" : "#6d2323", border: "none", borderRadius: "12px", color: "#fff", fontSize: { xs: "0.82rem", sm: "0.92rem" }, fontWeight: 600, letterSpacing: "0.05em", cursor: isLoginLocked ? "not-allowed" : "pointer", opacity: isLoginLocked ? 0.5 : 1, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", transition: "background 0.2s, opacity 0.2s", boxShadow: "none", fontFamily: "inherit", "&:hover:not(:disabled)": { background: "#5a1d1d", opacity: 0.92 }, "&:active:not(:disabled)": { background: "#5a0016" } }}
                   >
                     <LoginOutlined sx={{ fontSize: { xs: 16, sm: 18 } }} />
                     {isLoginLocked ? `Locked (${formatTime(loginLockTimer)})` : loading ? "Signing in…" : "Sign In"}
@@ -1819,8 +1819,8 @@ const Login = () => {
         {/* ── 2FA Modal ───────────────────────────────────────────────────────── */}
         <Modal open={show2FA} onClose={() => setShow2FA(false)}>
           <Box sx={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", p: { xs: 1.5, sm: 3 }, bgcolor: "rgba(0,0,0,0.6)" }}>
-            <Box sx={{ width: "100%", maxWidth: 400, bgcolor: cream, borderRadius: "20px", px: { xs: 2, sm: 5 }, pt: { xs: 3.5, sm: 4.5 }, pb: { xs: 3, sm: 4 }, border: "0.5px solid rgba(128,0,32,0.15)", textAlign: "center" }}>
-              <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: "rgba(128,0,32,0.08)", display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
+            <Box sx={{ width: "100%", maxWidth: 400, bgcolor: cream, borderRadius: "20px", px: { xs: 2, sm: 5 }, pt: { xs: 3.5, sm: 4.5 }, pb: { xs: 3, sm: 4 }, border: "0.5px solid rgba(109,35,35,0.15)", textAlign: "center" }}>
+              <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: "rgba(109,35,35,0.08)", display: "flex", alignItems: "center", justifyContent: "center", mx: "auto", mb: 2 }}>
                 <VerifiedUserOutlined sx={{ color: crimson, fontSize: 26 }} />
               </Box>
               <Typography sx={{ fontSize: 18, fontWeight: 500, color: crimsonDark, mb: 0.75 }}>Email verification</Typography>
@@ -1853,13 +1853,13 @@ const Login = () => {
                     onKeyDown={(e) => handlePinKeyDown(index, e)}
                     onPaste={handlePinPaste}
                     onFocus={(e) => e.target.select()}
-                    sx={{ width: { xs: 36, sm: 52 }, height: { xs: 46, sm: 60 }, border: `1.5px solid ${digit ? crimson : "rgba(128,0,32,0.3)"}`, borderRadius: "10px", bgcolor: digit ? "rgba(128,0,32,0.04)" : "#fff", textAlign: "center", fontSize: { xs: 18, sm: 24 }, fontWeight: 500, color: crimsonDark, outline: "none", caretColor: crimson, transition: "border-color 0.15s, box-shadow 0.15s", fontFamily: "monospace", "&:focus": { borderColor: crimson, boxShadow: "0 0 0 3px rgba(128,0,32,0.12)" }, "&:disabled": { bgcolor: "rgba(128,0,32,0.04)", color: "rgba(75,0,0,0.45)", borderColor: "rgba(128,0,32,0.2)", cursor: "not-allowed" } }}
+                    sx={{ width: { xs: 36, sm: 52 }, height: { xs: 46, sm: 60 }, border: `1.5px solid ${digit ? crimson : "rgba(109,35,35,0.3)"}`, borderRadius: "10px", bgcolor: digit ? "rgba(109,35,35,0.04)" : "#fff", textAlign: "center", fontSize: { xs: 18, sm: 24 }, fontWeight: 500, color: crimsonDark, outline: "none", caretColor: crimson, transition: "border-color 0.15s, box-shadow 0.15s", fontFamily: "monospace", "&:focus": { borderColor: crimson, boxShadow: "0 0 0 3px rgba(109,35,35,0.12)" }, "&:disabled": { bgcolor: "rgba(109,35,35,0.04)", color: "rgba(75,0,0,0.45)", borderColor: "rgba(109,35,35,0.2)", cursor: "not-allowed" } }}
                   />
                 ))}
               </Box>
               <Box sx={{ display: "flex", justifyContent: "center", gap: 0.75, mb: 2 }}>
                 {pinDigits.map((digit, index) => (
-                  <Box key={`dot-${index}`} sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: digit ? crimson : "rgba(128,0,32,0.18)", transition: "background 0.15s" }} />
+                  <Box key={`dot-${index}`} sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: digit ? crimson : "rgba(109,35,35,0.18)", transition: "background 0.15s" }} />
                 ))}
               </Box>
               <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2.5, px: 0.25, flexWrap: "wrap", gap: 0.5 }}>
@@ -1874,17 +1874,17 @@ const Login = () => {
                 {twoFactorLoading ? "Verifying..." : "Verify code"}
               </Button>
               <Button fullWidth variant="outlined" onClick={resend2FACode} disabled={resendLoading || resendTimer > 0}
-                sx={{ py: 1.2, px: 1.5, borderRadius: "10px", textTransform: "none", borderColor: "rgba(128,0,32,0.3)", color: crimson, fontSize: 13, gap: 1, "&:hover": { borderColor: "rgba(128,0,32,0.3)", bgcolor: "rgba(128,0,32,0.05)" }, "&:disabled": { bgcolor: "rgba(128,0,32,0.04)", borderColor: "rgba(128,0,32,0.15)", color: "rgba(128,0,32,0.4)" } }}>
+                sx={{ py: 1.2, px: 1.5, borderRadius: "10px", textTransform: "none", borderColor: "rgba(109,35,35,0.3)", color: crimson, fontSize: 13, gap: 1, "&:hover": { borderColor: "rgba(109,35,35,0.3)", bgcolor: "rgba(109,35,35,0.05)" }, "&:disabled": { bgcolor: "rgba(109,35,35,0.04)", borderColor: "rgba(109,35,35,0.15)", color: "rgba(109,35,35,0.4)" } }}>
                 <AccessTimeIcon sx={{ fontSize: 14 }} />
                 {resendLoading ? "Sending..." : resendTimer > 0 ? "Resend available in" : "Resend code"}
                 {resendTimer > 0 && (
-                  <Box component="span" sx={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, height: 22, px: 0.9, borderRadius: "20px", bgcolor: "rgba(128,0,32,0.1)", fontSize: 12, fontWeight: 500, fontFamily: "monospace" }}>
+                  <Box component="span" sx={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, height: 22, px: 0.9, borderRadius: "20px", bgcolor: "rgba(109,35,35,0.1)", fontSize: 12, fontWeight: 500, fontFamily: "monospace" }}>
                     {formatTime(resendTimer)}
                   </Box>
                 )}
               </Button>
               {resendTimer > 0 && (
-                <Box sx={{ width: "100%", height: 3, bgcolor: "rgba(128,0,32,0.1)", borderRadius: "2px", mt: 0.8, overflow: "hidden" }}>
+                <Box sx={{ width: "100%", height: 3, bgcolor: "rgba(109,35,35,0.1)", borderRadius: "2px", mt: 0.8, overflow: "hidden" }}>
                   <Box sx={{ height: "100%", bgcolor: crimson, borderRadius: "2px", width: `${(resendTimer / OTP_RESEND_SECONDS) * 100}%`, transition: "width 1s linear" }} />
                 </Box>
               )}

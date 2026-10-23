@@ -1,3 +1,5 @@
+import NotificationText from "./shared/NotificationText";
+import NotificationTabs, { NotificationToolbar, notificationTab } from "./shared/NotificationTabs";
 import { isStillShowing } from "../utils/carouselVisibility";
 import React, {
   useState,
@@ -223,6 +225,12 @@ const useCarousel = (items, autoPlay = true, interval = 5000) => {
 const isNotExpired = (date_end) => isStillShowing(date_end);
 
 // ─── Ticket Status Badge ──────────────────────────────────────────────────────
+// A notification that carries a note ("… forwarded ticket #0021 to you. Note: …") shows the note as its own quoted line
+const splitNote = (text) => {
+  const m = String(text || "").match(/^([sS]*?)s*Note:s*([sS]*)$/);
+  return m && m[1].trim() ? [m[1].trim(), m[2].trim()] : [String(text || "").trim(), ""];
+};
+
 const TICKET_STATUS_STYLE = {
   new:        { bg: "#fef3c7", color: "#92400e", border: "#d97706" },
   read:       { bg: "#dbeafe", color: "#1e3a5f", border: "#2563eb" },
@@ -237,8 +245,8 @@ const TicketStatusBadge = ({ notifId, contactTicketStatuses }) => {
   const ticketStatus = (entry && typeof entry === "object" ? entry.status : entry) || "new";
   const s = TICKET_STATUS_STYLE[ticketStatus] || TICKET_STATUS_STYLE.new;
   return (
-    <Box sx={{ px: 1.25, py: 0.2, bgcolor: s.bg, border: `1px solid ${s.border}`, borderRadius: "20px", display: "inline-flex", alignItems: "center" }}>
-      <Typography sx={{ fontSize: "0.6rem", fontWeight: 900, color: s.color, letterSpacing: "0.08em", textTransform: "uppercase" }}>{TICKET_STATUS_LABEL[ticketStatus] || ticketStatus}</Typography>
+    <Box sx={{ px: 0.9, py: 0.15, bgcolor: s.bg, borderRadius: "4px", display: "inline-flex", alignItems: "center" }}>
+      <Typography sx={{ fontSize: "0.56rem", fontWeight: 700, color: s.color, letterSpacing: "0.06em", textTransform: "uppercase" }}>{TICKET_STATUS_LABEL[ticketStatus] || ticketStatus}</Typography>
     </Box>
   );
 };
@@ -415,6 +423,8 @@ const Home = () => {
   const [payslipMonth, setPayslipMonth] = useState(new Date().getMonth());
   const [payslipYear, setPayslipYear] = useState(new Date().getFullYear());
   const [notifFilter, setNotifFilter] = useState("all");
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [carouselSub, setCarouselSub] = useState("all");
   const [activePayslipTab, setActivePayslipTab] = useState(0);
   const HIDE_LEAVE_CREDITS_DISPLAY = false; // FALSE = Show leave credits, TRUE = Hide leave credits
 
@@ -599,13 +609,15 @@ const Home = () => {
           contactNotifs.forEach((notif) => {
             const ticketId = parseNotificationTargetId(notif, "contact");
             const ticket = ticketId ? ticketIdMap[ticketId] : null;
+            // Each notification keeps the status it was created with; fall back to the live ticket status.
+            const linkStatus = (notif.action_link || "").match(/[?&]status=([^&]+)/)?.[1];
             if (ticket) {
-              notifStatusMap[notif.id] = { status: ticket.status, subject: ticket.subject || ticket.title || "", employee_name: ticket.employee_name || ticket.name || "", employee_number: ticket.employee_number || ticket.agencyEmployeeNum || "" };
+              notifStatusMap[notif.id] = { status: linkStatus || ticket.status, subject: ticket.subject || ticket.title || "", employee_name: ticket.employee_name || ticket.name || "", employee_number: ticket.employee_number || ticket.agencyEmployeeNum || "" };
             } else {
               const empTickets = ticketList.filter((t) => employeeNumbersMatch(t.employee_number, empNum));
               if (empTickets.length > 0) {
                 const latest = empTickets.sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at))[0];
-                notifStatusMap[notif.id] = { status: latest.status, subject: latest.subject || latest.title || "", employee_name: latest.employee_name || latest.name || "", employee_number: latest.employee_number || latest.agencyEmployeeNum || "" };
+                notifStatusMap[notif.id] = { status: linkStatus || latest.status, subject: latest.subject || latest.title || "", employee_name: latest.employee_name || latest.name || "", employee_number: latest.employee_number || latest.agencyEmployeeNum || "" };
               }
             }
           });
@@ -1028,15 +1040,17 @@ const Home = () => {
     return null;
   }, [announcementDetails, announcements, rawHolidays, suspensions]);
 
+  const notifUnreadByTab = useMemo(() => liveNotifications.reduce((acc, n) => { if (n.read_status === 0) { const k = notificationTab(inferNotificationType(n)); acc[k] = (acc[k] || 0) + 1; acc.all = (acc.all || 0) + 1; } return acc; }, {}), [liveNotifications]);
   const filteredNotifications = useMemo(() => {
     return liveNotifications.filter((n) => {
       const type = inferNotificationType(n);
-      if (notifFilter === "all") return true;
+      if (notifFilter === "all") return !notifUnreadOnly || n.read_status === 0;
       if (notifFilter === "unread") return n.read_status === 0;
-      if (notifFilter === "contact") return type === "contact" || type === "ticket";
-      return type === notifFilter;
+      if (notifUnreadOnly && n.read_status !== 0) return false;
+      if (notifFilter === "carousel" && carouselSub !== "all") return type === carouselSub;
+      return notificationTab(type) === notifFilter;
     });
-  }, [liveNotifications, notifFilter]);
+  }, [liveNotifications, notifFilter, notifUnreadOnly, carouselSub]);
 
   const getNotificationDayLabel = useCallback((createdAt) => {
     if (!createdAt) return "Earlier";
@@ -1771,16 +1785,14 @@ const Home = () => {
                     {derivedUnreadCount > 0 && (
                       <Box sx={{ px: 1, py: 0.15, borderRadius: "20px", bgcolor: "rgba(255,255,255,0.2)", border: "0.5px solid rgba(255,255,255,0.25)", color: "#fff", fontSize: "0.62rem", fontWeight: 700, lineHeight: 1.7, flexShrink: 0, whiteSpace: "nowrap" }}>{derivedUnreadCount} unread</Box>
                     )}
-                    <NotifFilterChips activeFilter={notifFilter} onChange={setNotifFilter} unreadCount={derivedUnreadCount} />
+                    
                     <IconButton size="small" onClick={handleCloseNotifModal} sx={{ color: "rgba(255,255,255,0.8)", width: 24, height: 24, flexShrink: 0, bgcolor: "rgba(255,255,255,0.12)", border: "0.5px solid rgba(255,255,255,0.2)", borderRadius: "6px", "&:hover": { bgcolor: "rgba(255,255,255,0.22)" } }}>
                       <Close sx={{ fontSize: 12 }} />
                     </IconButton>
                   </Box>
                 </Box>
-                <Button fullWidth onClick={markAllNotificationsAsRead} disabled={derivedUnreadCount === 0}
-                  sx={{ justifyContent: "flex-end", textTransform: "none", borderRadius: 0, py: 0.6, px: 2, fontSize: "0.68rem", fontWeight: 700, color: T.accent, bgcolor: T.accentFaint, borderBottom: `1px solid ${T.divider}`, "&:hover": { bgcolor: T.accentHover } }}>
-                  Mark all as read
-                </Button>
+                <NotificationTabs value={notifFilter} onChange={(v) => { setNotifFilter(v); setCarouselSub("all"); }} showMessages={false} T={T} unreadByTab={notifUnreadByTab} />
+                <NotificationToolbar value={notifFilter} T={T} unreadOnly={notifUnreadOnly} onUnreadOnly={setNotifUnreadOnly} sub={carouselSub} onSub={setCarouselSub} onMarkAll={markAllNotificationsAsRead} markAllDisabled={derivedUnreadCount === 0} />
                 <Box sx={{ flex: 1, minHeight: 280, overflowY: "auto", bgcolor: "#fff", "&::-webkit-scrollbar": { width: 3 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                   {liveNotifications.length > 0 ? (
                     filteredNotifications.length > 0 ? (
@@ -1883,20 +1895,7 @@ const Home = () => {
                                   </Box>
                                   <Typography sx={{ fontSize: "0.62rem", color: T.faint, flexShrink: 0, ml: 1 }}>{timeAgo}</Typography>
                                 </Box>
-                                {isContact && ticketSubject ? (
-                                  <>
-                                    <Typography sx={{ fontSize: "0.8rem", color: T.text, fontWeight: isRead ? 500 : 700, lineHeight: 1.45, mb: 0.3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ticketSubject}</Typography>
-                                    <Typography sx={{ fontSize: "0.75rem", color: T.muted, lineHeight: 1.4, mb: 0.3 }}>{cleanDesc}</Typography>
-                                    {(ticketEmpName || ticketEmpNum) && (
-                                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.4, flexWrap: "wrap" }}>
-                                        {ticketEmpName && <Box sx={{ display: "flex", alignItems: "center", gap: 0.4 }}><Box sx={{ width: 5, height: 5, borderRadius: "50%", bgcolor: cfg.accent }} /><Typography sx={{ fontSize: "0.68rem", color: T.muted, fontWeight: 500 }}>{ticketEmpName}</Typography></Box>}
-                                        {ticketEmpNum && <Typography sx={{ fontSize: "0.65rem", color: T.faint, fontFamily: "monospace" }}>#{ticketEmpNum}</Typography>}
-                                      </Box>
-                                    )}
-                                  </>
-                                ) : (
-                                  <Typography sx={{ fontSize: "0.8rem", color: T.text, fontWeight: isRead ? 400 : 600, lineHeight: 1.55 }}>{cleanDesc}</Typography>
-                                )}
+                                <NotificationText text={cleanDesc} isRead={isRead} T={T} />
                               </Box>
                               {!isRead && <Box sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: T.accent, flexShrink: 0, mt: 0.5 }} />}
                             </Box>

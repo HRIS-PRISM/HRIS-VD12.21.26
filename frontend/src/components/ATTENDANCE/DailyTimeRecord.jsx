@@ -972,7 +972,7 @@ import { DtrSelfEmployeeStep, DtrActionBar, DtrPunchRail } from './DtrSelfServic
           open={snackbar.open}
           autoHideDuration={4000}
           onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
-          anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         >
           <Alert
             onClose={() => setSnackbar((s) => ({ ...s, open: false }))}

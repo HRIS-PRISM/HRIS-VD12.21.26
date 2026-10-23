@@ -553,6 +553,23 @@ db.query(ensureContactStatusEnumSQL, (err) => {
   }
 });
 
+// Track which admin is handling each support ticket
+[
+  'ALTER TABLE contact_us ADD COLUMN handled_by_name VARCHAR(255) NULL',
+  'ALTER TABLE contact_us ADD COLUMN handled_by_employee_number VARCHAR(64) NULL',
+  // Set when a ticket is forwarded; cleared when the receiving admin first opens it
+  'ALTER TABLE contact_us ADD COLUMN forward_ack_pending TINYINT(1) NOT NULL DEFAULT 0',
+  // Who last forwarded the ticket (kept after the receiving admin opens it)
+  'ALTER TABLE contact_us ADD COLUMN forwarded_by_name VARCHAR(255) NULL',
+  'ALTER TABLE contact_us ADD COLUMN forwarded_by_employee_number VARCHAR(64) NULL',
+].forEach((sql) => {
+  db.query(sql, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') {
+      console.error('Contact handled_by migration:', err.message);
+    }
+  });
+});
+
 // Ensure working hours rate settings exist (only editable source rates are stored)
 const ensureWorkingHoursRatesTableSQL = `
   CREATE TABLE IF NOT EXISTS working_hours_rates (

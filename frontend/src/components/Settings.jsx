@@ -7,7 +7,7 @@ import {
   Alert, TextField, Button, Box, Typography, InputAdornment, IconButton, Rating,
   Checkbox, FormControlLabel, Switch, Accordion, AccordionSummary, AccordionDetails,
   Chip, Grid, Dialog, DialogContent, DialogActions, Select, MenuItem, FormControl,
-  alpha, Avatar, Card, CardContent, Tooltip, Fade, Divider, Backdrop, InputBase, Autocomplete, Portal, Popover, Snackbar, CircularProgress, Grow,
+  alpha, Avatar, Card, CardContent, Tooltip, Fade, Divider, Backdrop, InputBase, Autocomplete, Portal, Popover, Snackbar, CircularProgress, Grow, Tabs, Tab,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import {
@@ -18,7 +18,7 @@ import {
   People as PeopleIcon, Add, Edit, Delete, Save, Cancel,
   CheckCircle, ExpandMore, AttachFile, Check, Search, Send, RadioButtonUnchecked,
   BorderColor, ForumOutlined, Bolt, AutoAwesome, Payments, AccessTime, CalendarMonth, BarChart,
-  PrivacyTip, Devices, History, Notifications,
+  PrivacyTip, Devices, History, Notifications, ChevronLeft, ChevronRight,
 } from "@mui/icons-material";
 import {
   School as IcSchool, Work as IcWork, Badge as IcBadge, Description as IcDescription, Groups as IcGroups,
@@ -29,8 +29,10 @@ import {
   Gavel as IcGavel, Timer as IcTimer,
 } from "@mui/icons-material";
 import { useSystemSettings } from "../contexts/SystemSettingsContext";
-import RichTextEditor from "./shared/RichTextEditor";
+import { looksLikeHtml } from "../utils/richText";
+import RichTextEditor, { RichTextView } from "./shared/RichTextEditor";
 import { toEditorHtml } from "../utils/richText";
+import useSupportCounts, { notifySupportCountsChanged, useStaffTicketUpdates } from "../hooks/useSupportCounts";
 import { useSocket } from "../contexts/SocketContext";
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -260,10 +262,10 @@ const Tag = ({ label, color }) => {
   );
 };
 
-const STATUS_LABELS = { new: "New", on_process: "On Process", read: "Read", replied: "Replied", resolved: "Resolved" };
+const STATUS_LABELS = { new: "New", on_process: "Processing", read: "Read", replied: "Replied", resolved: "Resolved" };
 const STATUS_OPTIONS = [
   { value: "new", label: "New" }, { value: "read", label: "Read" },
-  { value: "replied", label: "Replied" }, { value: "on_process", label: "On Process" },
+  { value: "replied", label: "Replied" }, { value: "on_process", label: "Processing" },
   { value: "resolved", label: "Resolved" },
 ];
 
@@ -282,6 +284,9 @@ const StatusBadge = ({ status }) => {
     </Box>
   );
 };
+
+// Thread text may mark names as **Name**; show those in bold
+const renderBoldText = (text) => String(text ?? "").split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part));
 
 const DlgHeader = ({ icon: Icon, title, onClose }) => (
   <Box sx={{
@@ -475,7 +480,109 @@ const FilterChip = ({ active, label, count, onClick }) => (
 /* ─────────────────────────────────────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────────────────────── */
-const Settings = () => {
+const ADMIN_ROLES = ["superadmin", "administrator", "technical"];
+/* Pre-filled concerns for the employee "New Message" form, grouped by the modules staff can open */
+const mk = (label, subject, message) => ({ label, subject, message });
+const CONCERN_MODULES = [
+  { module: "Account & Login", items: [
+    mk("Can't log in", "Unable to log in to my account", "Hello, I am unable to log in to my account. The error I see is: [describe the error].\nI last logged in successfully on: [date].\nThank you."),
+    mk("Forgot / reset password", "Request to reset my password", "Hello, I forgot my password and need help resetting it. Please assist me in regaining access to my account.\nThank you."),
+    mk("Reset email not received", "Password reset email not received", "Hello, I requested a password reset but did not receive the email at [email address]. Please help me regain access.\nThank you."),
+    mk("Change email address", "Request to change my email address", "Hello, I would like to change my account email.\nCurrent email: [current email]\nNew email: [new email]\nThank you."),
+    mk("Account locked / disabled", "My account is locked or disabled", "Hello, my account appears to be locked or disabled. Message shown: [describe].\nPlease check and restore my access.\nThank you."),
+    mk("Cannot open a page / menu", "I cannot see or open a page I need", "Hello, I cannot access [page/menu name]. Message shown: [e.g. Access Denied].\nPlease check my access.\nThank you."),
+  ] },
+  { module: "Home & Announcements", items: [
+    mk("Dashboard shows wrong info", "Incorrect information on my Home page", "Hello, my Home page shows incorrect information.\nWidget: [e.g. time logs, leave balance]\nWhat I see: [describe]\nWhat it should be: [describe]\nThank you."),
+    mk("Announcement not showing", "Announcement not showing or not opening", "Hello, I cannot see / open the announcement [title or date].\nWhat happens: [describe]\nThank you."),
+    mk("Calendar / event issue", "Concern about the announcement calendar", "Hello, the calendar shows [wrong or missing event] on [date].\nThank you."),
+  ] },
+  { module: "Profile & Personal Info", items: [
+    mk("Wrong personal information", "Correction of my personal information", "Hello, my personal information needs correction.\nField: [e.g. name, birthdate, address]\nCurrent: [current value]\nCorrect: [correct value]\nThank you."),
+    mk("Cannot save my information", "Unable to save changes in my profile", "Hello, I cannot save my changes in [section].\nError shown: [describe]\nThank you."),
+    mk("Update contact details", "Request to update my contact details", "Hello, please update my contact details.\nContact number: [new number]\nAddress: [new address]\nThank you."),
+    mk("Profile photo issue", "Problem with my profile photo", "Hello, I cannot upload / change my profile photo. What happens: [describe].\nThank you."),
+    mk("Category / position is wrong", "Incorrect employment category or position", "Hello, my employment category / position is shown as [current] but should be [correct].\nThank you."),
+  ] },
+  { module: "PDS (Personal Data Sheet)", items: [
+    mk("Family / children records", "Concern about the Children / family section of my PDS", "Hello, I have a concern in the Children / family section of my PDS.\nIssue: [e.g. cannot add, edit, or delete a record]\nDetails: [describe]\nThank you."),
+    mk("Educational background", "Concern about my educational background (College / Graduate / Vocational)", "Hello, I have a concern in my educational background section.\nLevel: [College / Graduate / Vocational]\nIssue: [e.g. cannot add, wrong entry]\nDetails: [describe]\nThank you."),
+    mk("Civil service eligibility", "Concern about my Eligibility record", "Hello, I have a concern about my eligibility record.\nEligibility: [name]\nIssue: [e.g. cannot add, wrong date or rating]\nThank you."),
+    mk("Work experience", "Concern about my Work Experience record", "Hello, I have a concern about my work experience entries.\nPosition / agency: [name]\nIssue: [e.g. missing, wrong dates, cannot save]\nThank you."),
+    mk("Voluntary work", "Concern about my Voluntary Work record", "Hello, I have a concern about my voluntary work entries.\nIssue: [describe]\nThank you."),
+    mk("Learning & development", "Concern about my Learning and Development record", "Hello, I have a concern about my learning and development / trainings.\nTraining: [title]\nIssue: [e.g. missing, wrong hours, cannot save]\nThank you."),
+    mk("Other information", "Concern about the Other Information section of my PDS", "Hello, I have a concern in the Other Information section.\nIssue: [describe]\nThank you."),
+    mk("PDS print / download", "Unable to view, print or download my PDS", "Hello, I cannot view / print / download my PDS or File 201.\nWhat happens: [describe]\nThank you."),
+  ] },
+  { module: "My Attendance", items: [
+    mk("Missing time in / out", "Missing time in or time out", "Hello, my attendance on [date] is missing a [time in / time out].\nActual time: [time]\nReason: [e.g. forgot to scan, device error]\nThank you."),
+    mk("Wrong attendance record", "Incorrect attendance record", "Hello, my attendance on [date] shows [what I see] but it should be [correct time].\nThank you."),
+    mk("Marked absent but present", "Marked absent although I was present", "Hello, I am marked absent on [date] but I was present.\nProof / reason: [describe]\nThank you."),
+    mk("Late / undertime is wrong", "Incorrect late or undertime computation", "Hello, my late / undertime on [date] looks wrong.\nWhat I see: [minutes]\nWhat it should be: [minutes]\nThank you."),
+    mk("Facial / biometric not working", "Facial recognition or biometric not recognizing me", "Hello, the attendance device does not recognize me.\nDevice / location: [name]\nWhat happens: [describe]\nPlease check or re-enroll my face / biometrics.\nThank you."),
+    mk("Logs not appearing", "My attendance logs are not appearing", "Hello, my logs for [date] are not appearing in the system even though I scanned.\nThank you."),
+  ] },
+  { module: "Daily Time Record (DTR)", items: [
+    mk("Total hours wrong", "Incorrect total hours in my DTR", "Hello, my DTR for [period] shows [hours] but it should be [hours].\nDates affected: [dates]\nThank you."),
+    mk("Missing days in DTR", "Missing days in my DTR", "Hello, my DTR for [period] is missing the following dates: [dates].\nThank you."),
+    mk("Cannot download / print DTR", "Unable to download or print my DTR", "Hello, I cannot download / print my DTR for [period].\nWhat happens: [describe]\nThank you."),
+    mk("Overtime not reflected", "Overtime not reflected in my DTR", "Hello, my approved overtime on [date] (from [time] to [time]) is not reflected in my DTR.\nThank you."),
+    mk("Service credits / honorarium", "Concern about my service credits or honorarium DTR", "Hello, I have a concern about my [service credits / honorarium] DTR for [period].\nIssue: [describe]\nThank you."),
+    mk("Faculty DTR / schedule", "Concern about my faculty DTR or teaching schedule", "Hello, my faculty DTR / schedule for [period] has an issue.\nIssue: [e.g. wrong load, missing class hours]\nThank you."),
+    mk("Request attendance adjustment", "Request for attendance adjustment", "Hello, I am requesting an adjustment of my attendance on [date].\nCurrent record: [what is shown]\nCorrect record: [correct time]\nReason: [reason]\nThank you."),
+  ] },
+  { module: "Official Time", items: [
+    mk("Official time not set", "My official time is not set", "Hello, my official time / work schedule is not set for [period]. Please set it.\nThank you."),
+    mk("Wrong official time", "Incorrect official time or work schedule", "Hello, my official time shows [current schedule] but it should be [correct schedule].\nEffective from: [date]\nThank you."),
+    mk("Request schedule change", "Request to change my official time", "Hello, I would like to request a change in my official time.\nNew schedule: [schedule]\nEffective from: [date]\nReason: [reason]\nThank you."),
+  ] },
+  { module: "Leave", items: [
+    mk("Leave still pending", "My leave request is still pending", "Hello, my leave request filed on [date] is still pending.\nLeave type: [type]\nDates: [from – to]\nThank you."),
+    mk("Wrong leave balance", "Incorrect leave balance", "Hello, my [leave type] balance shows [current] but it should be [correct].\nThank you."),
+    mk("Cannot file leave", "Unable to file a leave request", "Hello, I cannot file my leave request.\nLeave type: [type]\nDates: [from – to]\nError shown: [describe]\nThank you."),
+    mk("Cancel / edit my leave", "Request to cancel or edit my leave", "Hello, I would like to [cancel / edit] my leave request.\nLeave type: [type]\nDates: [from – to]\nReason: [reason]\nThank you."),
+    mk("Leave rejected – clarify", "Clarification on my rejected leave request", "Hello, my leave request for [dates] was rejected. May I know the reason or how to resubmit it?\nThank you."),
+    mk("Leave credits / commutation", "Concern about leave credits or commutation", "Hello, I have a concern about my leave credits / commutation.\nDetails: [describe]\nThank you."),
+    mk("Leave not in DTR", "Approved leave not reflected in my DTR", "Hello, my approved leave on [dates] is not reflected in my DTR / attendance.\nThank you."),
+  ] },
+  { module: "Payslip & Payroll", items: [
+    mk("Payslip not available", "My payslip is not available", "Hello, my payslip for [period] is not available.\nThank you."),
+    mk("Incorrect payslip amount", "Incorrect amount on my payslip", "Hello, my payslip for [period] shows an incorrect amount.\nItem: [e.g. basic pay, net pay]\nWhat I see: [amount]\nWhat it should be: [amount]\nThank you."),
+    mk("Missing earning / allowance", "Missing earning or allowance on my payslip", "Hello, my payslip for [period] is missing [e.g. overtime pay, allowance, honorarium].\nThank you."),
+    mk("Deduction question", "Question about a deduction on my payslip", "Hello, I would like to ask about the [deduction name] deduction on my payslip for [period].\nAmount: [amount]\nThank you."),
+    mk("Cannot open / download payslip", "Unable to open or download my payslip", "Hello, I cannot open / download my payslip for [period].\nWhat happens: [describe]\nThank you."),
+    mk("Salary not received", "Salary not yet received", "Hello, I have not yet received my salary for [period].\nThank you."),
+    mk("Wrong salary grade / step", "Incorrect salary grade or step", "Hello, my salary grade / step is shown as [current] but should be [correct].\nThank you."),
+  ] },
+  { module: "Settings & System", items: [
+    mk("Settings not saving", "Unable to save my settings", "Hello, my settings are not saving.\nSetting: [name]\nWhat happens: [describe]\nThank you."),
+    mk("Notifications issue", "Concern about my notifications", "Hello, I am [not receiving / receiving wrong] notifications about [topic].\nThank you."),
+    mk("Report a bug", "System issue / bug report", "Hello, I encountered a problem in the system.\nPage/feature: [where it happened]\nWhat happened: [describe]\nWhat I expected: [describe]\nThank you."),
+    mk("Slow / error page", "System is slow or showing an error", "Hello, the page [page name] is slow / showing an error.\nError message: [message]\nTime it happened: [date/time]\nThank you."),
+    mk("Suggestion / feedback", "Suggestion for the system", "Hello, I would like to suggest: [describe your suggestion].\nThank you."),
+  ] },
+  { module: "Other", items: [mk("Other concern", "", "")] },
+];
+
+/* "<name> is typing…" bubble with animated dots */
+const TypingBubble = ({ name }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.5, flexShrink: 0 }}>
+    <Box sx={{ display: "inline-flex", alignItems: "center", gap: "4px", px: 1.75, py: 1.1, borderRadius: "16px 16px 16px 4px", bgcolor: "#fff", border: "1px solid #e2d3d3",
+      "@keyframes typingDot": { "0%, 60%, 100%": { opacity: 0.25, transform: "translateY(0)" }, "30%": { opacity: 1, transform: "translateY(-3px)" } } }}>
+      {[0, 1, 2].map(i => <Box key={i} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "#8a6a6a", animation: "typingDot 1.2s infinite", animationDelay: `${i * 0.18}s` }} />)}
+    </Box>
+    <Typography sx={{ fontSize: "0.72rem", color: "#8a6a6a", fontStyle: "italic" }}>{name ? `${name} is typing…` : "Typing…"}</Typography>
+  </Box>
+);
+
+const CONTENT_SECTIONS =["about", "faqs", "policy", "contact", "messages", "logs"];
+
+// scope "account": personal settings (staff also see the read-only Information pages here)
+// scope "admin":   Content & Support — the setup side for administrator / superadmin / technical
+const Settings = ({ scope = "account" } = {}) => {
+  const isAdminScope = scope === "admin";
+  const isAdminRole = ADMIN_ROLES.includes(String(getUserInfo()?.role || "").toLowerCase());
+  const supportCounts = useSupportCounts(isAdminRole, localStorage.getItem("employeeNumber"));
   const { settings: sys } = useSystemSettings();
   const { socket, connected } = useSocket();
   const navigate   = useNavigate();
@@ -484,7 +591,7 @@ const Settings = () => {
   const _pendingFromNotification = useRef(false);
 
   const [currentStep, setCurrentStep]               = useState(0);
-  const [activeSection, setActiveSection]           = useState("password");
+  const [activeSection, setActiveSection]           = useState(scope === "admin" ? "about" : "password");
   const [formData, setFormData]                     = useState({ currentPassword: "", verificationCode: "", newPassword: "", confirmPassword: "" });
   const [showPw, setShowPw]                         = useState({ current: false, new: false, confirm: false });
   const [loading, setLoading]                       = useState(false);
@@ -504,11 +611,39 @@ const Settings = () => {
   const [policies, setPolicies]                     = useState([]);
   const [userRole, setUserRole]                     = useState("");
   const [contactForm, setContactForm]               = useState({ name: "", email: "", subject: "", message: "" });
+  const [concernModule, setConcernModule]           = useState("");
+  const [concernItem, setConcernItem]               = useState("");
   const [contactSubmissions, setContactSubmissions] = useState([]);
   const [selectedSub, setSelectedSub]               = useState(null);
   const [contactView, setContactView]               = useState("thread");
-  const [contactStatusFilter, setContactStatusFilter] = useState("all");
+  const [contactStatusFilter, setContactStatusFilter] = useState(() =>
+    ["superadmin", "administrator", "technical"].includes(getUserInfo()?.role) ? "pending" : "all");
   const [adminReply, setAdminReply]                 = useState("");
+  const [statusPick, setStatusPick]                 = useState("");
+  const [contactPage, setContactPage]               = useState(1);
+  const [statusOpen, setStatusOpen]                 = useState(false);
+  const [allLogs, setAllLogs]                       = useState([]);
+  const [allLogsLoading, setAllLogsLoading]         = useState(false);
+  const [logSearch, setLogSearch]                   = useState("");
+  const [logAction, setLogAction]                   = useState("");
+  const [logStatus, setLogStatus]                   = useState("");
+  const [logActor, setLogActor]                     = useState("");
+  const [logFrom, setLogFrom]                       = useState("");
+  const [logTo, setLogTo]                           = useState("");
+  const [logPage, setLogPage]                       = useState(1);
+  const [logOpen, setLogOpen]                       = useState(false);
+  const [logRows, setLogRows]                       = useState([]);
+  const [logLoading, setLogLoading]                 = useState(false);
+  const [forwardOpen, setForwardOpen]               = useState(false);
+  const [forwardAdmins, setForwardAdmins]           = useState([]);
+  const [forwardTo, setForwardTo]                   = useState("");
+  const [forwardNote, setForwardNote]               = useState("");
+  const [viewport, setViewport]                     = useState({ w: window.innerWidth, h: window.innerHeight });
+  useEffect(() => {
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [contactMessages, setContactMessages]       = useState([]);
   const [messagesLoading, setMessagesLoading]       = useState(false);
   const [feedbackOpen, setFeedbackOpen]             = useState(false);
@@ -544,12 +679,15 @@ const Settings = () => {
   const [chatConvos, setChatConvos]                 = useState([]);
   const [chatUsers, setChatUsers]                   = useState([]);
   const [chatPeer, setChatPeer]                     = useState(null);
+  const [newChatOpen, setNewChatOpen]               = useState(false);
+  const [chatSearch, setChatSearch]                 = useState("");
   const [chatMessages, setChatMessages]             = useState([]);
   const [chatText, setChatText]                     = useState("");
   const [chatAttachment, setChatAttachment]         = useState(null);
   const chatScrollRef = useRef(null);
 
   const employeeNumber = localStorage.getItem("employeeNumber");
+  const staffUnread = useStaffTicketUpdates(employeeNumber, !isAdminRole); // replies on the employee's own tickets they have not opened
   const STEPS = [
     { t: "Verify Identity", s: "Confirm it's you" },
     { t: "Enter Code", s: "Check your email" },
@@ -563,6 +701,10 @@ const Settings = () => {
     if (pageLoading) return;
     const { section, ticketId } = location.state || {};
     if (!section) return;
+    if (!isAdminScope && isAdminRole && CONTENT_SECTIONS.includes(section)) {
+      navigate("/admin-content", { replace: true, state: location.state });
+      return;
+    }
     if (ticketId) _pendingTicketId.current = Number(ticketId);
     if (section === "contact") _pendingFromNotification.current = true;
     if (section === "contact") setContactStatusFilter("all");
@@ -756,19 +898,47 @@ const handleRequestCode = async (e) => {
         notify("Message submitted."); setContactForm(p => ({ ...p, subject: "", message: "" })); setContactAttachment(null);
         await fetchTickets(res.data?.id); setContactView("thread");
       }
-    } catch { setErrMsg("Connection error."); } finally { setLoading(false); }
+    } catch (err) { setErrMsg(err.response?.data?.error || "Connection error."); } finally { setLoading(false); }
+  };
+
+  // Latest incoming message per ticket: "fresh" until the viewer opens it (tracked per user in localStorage).
+  const seenKey = `supportSeen3:${employeeNumber}`;
+  const seenRef = useRef(null); // { key, map }: the map belongs to one seenKey, so a changed key can never reuse a stale one
+  const [, setSeenTick] = useState(0);
+  const tsOf = (s) => new Date(s.last_message_at || s.created_at || 0).getTime();
+  const isIncoming = (s) => String(s.last_sender_emp ?? s.employee_number ?? "") !== String(employeeNumber ?? "");
+  const seenMap = () => (seenRef.current && seenRef.current.key === seenKey ? seenRef.current.map : null);
+  const isFresh = (s) => isIncoming(s) && tsOf(s) > ((seenMap() || {})[s.id] || 0);
+  const ensureSeen = (list) => {
+    if (seenMap()) return;
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(seenKey)); } catch {}
+    let map;
+    map = stored || {}; // nothing opened yet: every reply that hasn't been read stays unread until opened
+    seenRef.current = { key: seenKey, map };
+  };
+  const markSeen = (s) => {
+    ensureSeen(contactSubmissions);
+    const map = { ...(seenMap() || {}), [s.id]: tsOf(s) };
+    seenRef.current = { key: seenKey, map };
+    try { localStorage.setItem(seenKey, JSON.stringify(map)); } catch {}
+    setSeenTick(t => t + 1);
+    notifySupportCountsChanged(); // refresh the sidebar indicator
   };
 
   const fetchTickets = async (selectId = null) => {
     try {
       const r = await axios.get(`${API_BASE_URL}/api/contact-us`, { headers: { Authorization: `Bearer ${tok()}` } });
       const list = r.data.data || r.data || [];
-      const statusOrder = { new: 1, read: 2, replied: 3, on_process: 4, resolved: 5 };
+      ensureSeen(list);
       list.sort((a, b) => {
-        const ar = statusOrder[a.status] || 99, br = statusOrder[b.status] || 99;
-        return ar !== br ? ar - br : new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        const fa = isFresh(a) ? 0 : 1, fb = isFresh(b) ? 0 : 1;
+        if (fa !== fb) return fa - fb;
+        const ra = a.status === "resolved" ? 1 : 0, rb = b.status === "resolved" ? 1 : 0;
+        return ra !== rb ? ra - rb : tsOf(b) - tsOf(a);
       });
       setContactSubmissions(list);
+      notifySupportCountsChanged();
       if (selectId) { const match = list.find(s => String(s.id) === String(selectId)); if (match) { setSelectedSub(match); setContactView("thread"); return; } }
       const pendingId = _pendingTicketId.current;
       if (pendingId) {
@@ -781,7 +951,6 @@ const handleRequestCode = async (e) => {
         const mostRecent = [...list].sort((a, b) => new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0))[0];
         if (mostRecent) { setSelectedSub(mostRecent); setContactView("thread"); return; }
       }
-      if (!selectedSub && list.length > 0) setSelectedSub(list[0]);
     } catch {}
   };
 
@@ -794,11 +963,14 @@ const handleRequestCode = async (e) => {
 
   const handleSendThreadMessage = async () => {
     if (!selectedSub || (!adminReply.trim() && !replyAttachment)) return;
+    stopTyping("ticket", "ticketTyping", ticketTypingPayload());
     setLoading(true); setErrMsg("");
     try {
       const fd = new FormData(); fd.append("message", adminReply.trim()); if (replyAttachment) fd.append("attachment", replyAttachment);
       await axios.post(`${API_BASE_URL}/api/contact-us/${selectedSub.id}/messages`, fd, { headers: { Authorization: `Bearer ${tok()}` } });
       setAdminReply(""); setReplyAttachment(null); await fetchTickets(selectedSub.id); await fetchMessages(selectedSub.id);
+      // An admin reply moves the ticket to "Replied": follow it there (unless viewing "All")
+      if (["superadmin", "administrator", "technical"].includes(userRole)) { setContactStatusFilter("replied"); setContactPage(1); }
     } catch { setErrMsg("Failed to send message."); } finally { setLoading(false); }
   };
 
@@ -883,6 +1055,68 @@ const handleRequestCode = async (e) => {
     } catch (err) { setErrMsg(err.response?.data?.error || "Failed."); } finally { setLoading(false); }
   };
 
+  const STATUS_NOTES = {
+    on_process: [
+      { label: "Under review", hi: "Good day.", text: "We have received your concern and it is now being processed by the support team. We will update you once there is progress." },
+      { label: "More details", hi: "Hello.", text: "We are currently reviewing your concern. To proceed, kindly provide additional details or a screenshot of the issue. Thank you." },
+      { label: "Forwarded", hi: "Greetings.", text: "Your concern has been forwarded to the responsible unit for appropriate action. We will keep you informed of any developments." },
+      { label: "Verifying", hi: "Good day.", text: "We are currently verifying the records related to your concern. Please allow us some time to complete this review." },
+      { label: "Awaiting approval", hi: "Hello.", text: "Your concern is pending approval from the concerned office. We will notify you as soon as a decision has been made." },
+      { label: "Follow-up", hi: "Hi.", text: "We are following up on your concern with the concerned personnel. Thank you for your patience and understanding." },
+    ],
+    resolved: [
+      { label: "Resolved", hi: "Good day.", text: "We are pleased to inform you that your concern has been resolved. Thank you for reaching out. Should the issue persist, please send us a new message." },
+      { label: "Fixed", hi: "Hello.", text: "The issue you reported has been addressed and corrected. Kindly verify on your end and let us know if everything is in order." },
+      { label: "Answered", hi: "Greetings.", text: "Your inquiry has been addressed and this ticket is now closed. You may message us again should you need further assistance." },
+      { label: "Records updated", hi: "Good day.", text: "Your records have been reviewed and updated accordingly. Please check the system to confirm the changes. Thank you." },
+      { label: "Request completed", hi: "Hello.", text: "Your request has been completed. Thank you for your patience. Please do not hesitate to contact us if you need further assistance." },
+      { label: "No action needed", hi: "Hi.", text: "After review, no further action is required on your concern at this time. If you have additional questions, please send us a new message." },
+    ],
+  };
+  // Each option opens with its own greeting (Good day / Hello / Greetings / Hi); the dropdown shows the short label only
+  const withGreeting = (n) => `${n.hi} ${n.text}`;
+  const allNoteTexts = () => Object.values(STATUS_NOTES).flat().map(n => n.text);
+  const handlePickStatus = (value) => {
+    setStatusPick(value);
+    // Pre-fill the first template; never overwrite something the admin typed themselves.
+    const isTemplate = (t) => allNoteTexts().some(x => t.endsWith(x));
+    setAdminReply(prev => (!prev.trim() || isTemplate(prev)) ? (STATUS_NOTES[value]?.[0] ? withGreeting(STATUS_NOTES[value][0]) : "") : prev);
+  };
+  const openLog = async () => {
+    if (!selectedSub) return;
+    setLogRows([]); setLogOpen(true); setLogLoading(true);
+    try { const r = await axios.get(`${API_BASE_URL}/api/contact-us/${selectedSub.id}/logs`, { headers: { Authorization: `Bearer ${tok()}` } }); setLogRows(r.data.data || []); }
+    catch { setLogRows([]); } finally { setLogLoading(false); }
+  };
+  const openForward = async () => {
+    setForwardTo(""); setForwardNote(""); setForwardOpen(true);
+    try { const r = await axios.get(`${API_BASE_URL}/api/contact-us-admins`, { headers: { Authorization: `Bearer ${tok()}` } }); setForwardAdmins(r.data.data || []); }
+    catch { setForwardAdmins([]); }
+  };
+  const handleForward = async () => {
+    if (!selectedSub || !forwardTo) return;
+    setLoading(true); setErrMsg("");
+    try {
+      const r = await axios.put(`${API_BASE_URL}/api/contact-us/${selectedSub.id}/forward`, { to_employee_number: forwardTo, note: forwardNote }, { headers: { Authorization: `Bearer ${tok()}` } });
+      const id = selectedSub.id;
+      setForwardOpen(false); notify(`Ticket forwarded to ${r.data.handled_by_name}.`);
+      if (userRole === "superadmin") {
+        setSelectedSub(p => (p && p.id === id ? { ...p, handled_by_name: r.data.handled_by_name, handled_by_employee_number: r.data.handled_by_employee_number } : p));
+        fetchTickets(id);
+      } else { // the ticket now belongs to someone else, so it leaves this admin's view
+        setSelectedSub(null); setAdminReply(""); fetchTickets();
+      }
+    } catch (err) { setErrMsg(err.response?.data?.error || "Failed to forward ticket."); } finally { setLoading(false); }
+  };
+  const handleApplyStatus = async () => {
+    if (!selectedSub || !statusPick) return;
+    const target = statusPick;
+    await handleUpdateSubStatus(selectedSub.id, target, adminReply.trim() || null);
+    setStatusPick(""); setStatusOpen(false);
+    // Follow the ticket to the tab it now belongs to 
+    setContactStatusFilter(target); setContactPage(1);
+  };
+
   const handlePasteAttachment = (e, setAttachment) => {
     const items = Array.from(e.clipboardData?.items || []); const fileItem = items.find(i => i.kind === "file");
     if (fileItem) { const file = fileItem.getAsFile(); if (file) setAttachment(file); }
@@ -891,18 +1125,81 @@ const handleRequestCode = async (e) => {
   useEffect(() => { fetchUsersData(employeeNumber); }, []);
   useEffect(() => { if (activeSection === "contact") fetchTickets(); }, [activeSection]);
   useEffect(() => { fetchMessages(selectedSub?.id); }, [selectedSub?.id]);
+  useEffect(() => { setContactPage(1); }, [contactStatusFilter, contactSearch]);
+  useEffect(() => { setLogPage(1); }, [logSearch, logAction, logStatus, logActor, logFrom, logTo]);
+  // The employee number can arrive after the list does: load that person's "seen" record once it does
+  useEffect(() => { if (contactSubmissions.length) { ensureSeen(contactSubmissions); setSeenTick(t => t + 1); } }, [seenKey]); // eslint-disable-line
+  useEffect(() => {
+    if (activeSection !== "logs") return;
+    setAllLogsLoading(true);
+    axios.get(`${API_BASE_URL}/api/contact-us-logs`, { headers: { Authorization: `Bearer ${tok()}` } })
+      .then(r => setAllLogs(r.data.data || [])).catch(() => setAllLogs([])).finally(() => setAllLogsLoading(false));
+    if (!contactSubmissions.length) fetchTickets();
+  }, [activeSection]); // eslint-disable-line
+  useEffect(() => {
+    if (contactView !== "thread" || !selectedSub) return;
+    const cur = contactSubmissions.find(s => s.id === selectedSub.id);
+    if (cur && isFresh(cur)) markSeen(cur);
+  }, [contactSubmissions, selectedSub?.id, contactView]);
 
   useEffect(() => {
     if (!socket || !connected) return;
     const onContactThreadChanged = (payload) => {
       if (activeSection !== "contact") return;
       const contactId = payload?.contactId;
-      fetchTickets(contactId || selectedSub?.id);
+      // Refresh the list; only re-select the ticket that is already open, so a new or changed ticket never takes over the conversation on screen
+      fetchTickets(contactView === "thread" ? selectedSub?.id : null);
       if (!contactId || contactId === selectedSub?.id) fetchMessages(selectedSub?.id);
     };
     socket.on("contactThreadChanged", onContactThreadChanged);
     return () => socket.off("contactThreadChanged", onContactThreadChanged);
-  }, [socket, connected, activeSection, selectedSub?.id]);
+  }, [socket, connected, activeSection, selectedSub?.id, contactView]);
+
+  /* ── Typing indicators (live, not stored) ── */
+  const [ticketTyper, setTicketTyper] = useState(null); // { contactId, name }
+  const [chatTyper, setChatTyper]     = useState(null); // peer employee number
+  const ticketTypingTimer = useRef(null);
+  const chatTypingTimer   = useRef(null);
+  const lastTypingEmit    = useRef({ ticket: 0, chat: 0 });
+  const typingStopTimer   = useRef({ ticket: null, chat: null });
+
+  // Emit "typing" at most every 2s, and "stopped" after 3s of silence
+  const emitTyping = (kind, event, payload) => {
+    if (!socket || !connected) return;
+    const now = Date.now();
+    if (now - lastTypingEmit.current[kind] > 2000) { socket.emit(event, { ...payload, typing: true }); lastTypingEmit.current[kind] = now; }
+    clearTimeout(typingStopTimer.current[kind]);
+    typingStopTimer.current[kind] = setTimeout(() => { socket.emit(event, { ...payload, typing: false }); lastTypingEmit.current[kind] = 0; }, 3000);
+  };
+  const stopTyping = (kind, event, payload) => {
+    clearTimeout(typingStopTimer.current[kind]);
+    if (socket && connected && lastTypingEmit.current[kind]) socket.emit(event, { ...payload, typing: false });
+    lastTypingEmit.current[kind] = 0;
+  };
+  const ticketTypingPayload = () => ({ contactId: selectedSub?.id, ownerEmployeeNumber: selectedSub?.employee_number });
+
+  useEffect(() => {
+    if (!socket || !connected) return;
+    const onTicketTyping = (p) => {
+      clearTimeout(ticketTypingTimer.current);
+      if (!p?.typing) { setTicketTyper(null); return; }
+      setTicketTyper({ contactId: p.contactId, name: p.name });
+      ticketTypingTimer.current = setTimeout(() => setTicketTyper(null), 4000);
+    };
+    const onDirectTyping = (p) => {
+      clearTimeout(chatTypingTimer.current);
+      if (!p?.typing) { setChatTyper(null); return; }
+      setChatTyper(String(p.from));
+      chatTypingTimer.current = setTimeout(() => setChatTyper(null), 4000);
+    };
+    socket.on("ticketTyping", onTicketTyping);
+    socket.on("directTyping", onDirectTyping);
+    return () => { socket.off("ticketTyping", onTicketTyping); socket.off("directTyping", onDirectTyping); };
+  }, [socket, connected]);
+
+  // Clear the indicator when the new message arrives or the open conversation changes
+  useEffect(() => { setTicketTyper(null); }, [selectedSub?.id, contactMessages.length]);
+  useEffect(() => { setChatTyper(null); }, [chatPeer?.peer, chatMessages.length]);
 
   useEffect(() => {
     if (!firstName && !lastName && !userEmail) return;
@@ -921,7 +1218,7 @@ const handleRequestCode = async (e) => {
   const chatAuth = () => ({ headers: { Authorization: `Bearer ${tok()}` } });
 
   const fetchChatConvos = async () => {
-    try { const r = await axios.get(`${API_BASE_URL}/api/chat/conversations`, chatAuth()); setChatConvos(r.data.data || []); } catch {}
+    try { const r = await axios.get(`${API_BASE_URL}/api/chat/conversations`, chatAuth()); setChatConvos(r.data.data || []); notifySupportCountsChanged(); } catch {}
   };
   const fetchChatMessages = async (peerId) => {
     if (!peerId) { setChatMessages([]); return; }
@@ -933,6 +1230,7 @@ const handleRequestCode = async (e) => {
   };
   const handleSendChat = async () => {
     if (!chatPeer || (!chatText.trim() && !chatAttachment)) return;
+    stopTyping("chat", "directTyping", { to: chatPeer.peer });
     try {
       const fd = new FormData(); fd.append("message", chatText.trim()); if (chatAttachment) fd.append("attachment", chatAttachment);
       await axios.post(`${API_BASE_URL}/api/chat/messages/${chatPeer.peer}`, fd, chatAuth());
@@ -958,10 +1256,46 @@ const handleRequestCode = async (e) => {
   }, [socket, connected, canChat, activeSection, chatPeer?.peer]); // eslint-disable-line
   useEffect(() => { setTimeout(() => { if (chatScrollRef.current) chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight; }, 80); }, [chatMessages, chatPeer?.peer]);
 
+  // An admin viewing a "new" ticket (including one auto-selected on load) counts as having read it.
+  const autoReadRef = useRef(new Set());
+  useEffect(() => {
+    const admin = ["superadmin", "administrator", "technical"].includes(userRole);
+    if (!admin || contactView !== "thread" || !selectedSub || (selectedSub.status || "new") !== "new") return;
+    if (selectedSub.forward_ack_pending) return; // a forwarded ticket is acknowledged below instead
+    if (autoReadRef.current.has(selectedSub.id)) return;
+    autoReadRef.current.add(selectedSub.id);
+    const id = selectedSub.id;
+    axios.put(`${API_BASE_URL}/api/contact-us/${id}`, { status: "read" }, { headers: { Authorization: `Bearer ${tok()}` } })
+      .then(() => { setSelectedSub(p => (p && p.id === id ? { ...p, status: "read" } : p)); fetchTickets(id); })
+      .catch(() => autoReadRef.current.delete(id));
+  }, [selectedSub?.id, selectedSub?.status, selectedSub?.forward_ack_pending, contactView, userRole]);
+
+  // The admin a ticket was forwarded to opens it: the hand-over is shown and the employee is told it was received (status is unchanged)
+  const ackRef = useRef(new Set());
+  useEffect(() => {
+    const admin = ["superadmin", "administrator", "technical"].includes(userRole);
+    if (!admin || contactView !== "thread" || !selectedSub?.forward_ack_pending) return;
+    if (String(selectedSub.handled_by_employee_number || "") !== String(employeeNumber || "")) return;
+    if (ackRef.current.has(selectedSub.id)) return;
+    ackRef.current.add(selectedSub.id);
+    const id = selectedSub.id;
+    axios.post(`${API_BASE_URL}/api/contact-us/${id}/acknowledge`, {}, { headers: { Authorization: `Bearer ${tok()}` } })
+      .then(r => {
+        if (!r.data?.acknowledged) return;
+        setSelectedSub(p => (p && p.id === id ? { ...p, forward_ack_pending: 0 } : p));
+        fetchTickets(id); fetchMessages(id);
+      })
+      .catch(() => ackRef.current.delete(id));
+  }, [selectedSub?.id, selectedSub?.forward_ack_pending, contactView, userRole]);
+
   if (pageLoading) return <SettingsWireframe />;
 
   const isAdmin = ["superadmin", "administrator", "technical"].includes(userRole);
-  const filteredContactSubmissions = contactStatusFilter === "all" ? contactSubmissions : contactSubmissions.filter(sub => (sub.status || "new") === contactStatusFilter);
+  // "Needs assistance": unassigned, and nobody has replied, processed or resolved it yet
+  const needsHelp = (sub) => (!sub.handled_by_employee_number && ["new", "read"].includes(sub.status || "new")) || !!sub.forward_ack_pending;
+  const filteredContactSubmissions = contactStatusFilter === "all" ? contactSubmissions
+    : contactStatusFilter === "pending" ? contactSubmissions.filter(needsHelp)
+    : contactSubmissions.filter(sub => (sub.status || "new") === contactStatusFilter);
 
   const displayName  = [firstName, lastName].filter(Boolean).join(" ") || userEmail;
   const displayEmpNo = employeeNumber || "—";
@@ -1118,6 +1452,33 @@ const handleRequestCode = async (e) => {
     }
   };
 
+  /* ── Support tickets | Messages tabs (admin scope), shown under the page banner ── */
+  const supportTabs = isAdminScope && canChat ? (
+    <Box sx={{ display: "flex", gap: 0.5, mt: 2.5, mb: 0.5, borderBottom: `1px solid ${BD}` }}>
+      {[{ v: "contact", label: "Support tickets", Icon: ContactSupport, n: supportCounts.tickets }, { v: "messages", label: "Messages", Icon: ForumOutlined, n: supportCounts.messages }, ...(isAdmin ? [{ v: "logs", label: "Ticket Logs", Icon: History, n: 0 }] : [])].map(({ v, label, Icon, n }) => {
+        const on = activeSection === v;
+        const tab = (
+          <Box key={v} onClick={() => setActiveSection(v)} sx={{
+            display: "flex", alignItems: "center", gap: 0.9, px: 2, py: 1, cursor: "pointer",
+            fontSize: "0.84rem", fontWeight: on ? 700 : 500, color: on ? T.accent : MUTED,
+            bgcolor: on ? alpha(T.accent, 0.07) : "transparent",
+            border: `1px solid ${on ? alpha(T.accent, 0.22) : "transparent"}`,
+            borderBottom: `2px solid ${on ? T.accent : "transparent"}`,
+            borderRadius: "8px 8px 0 0", mb: "-1px",
+            transition: "all 0.15s ease",
+            "&:hover": { color: T.accent, bgcolor: on ? alpha(T.accent, 0.07) : alpha(T.accent, 0.04) },
+          }}>
+            <Icon sx={{ fontSize: 16 }} />{label}{v === "messages" && <LockOutlined sx={{ fontSize: 13, opacity: 0.7 }} />}
+            {n > 0 && (
+              <Box component="span" sx={{ minWidth: 18, height: 18, px: 0.6, borderRadius: 9, bgcolor: "#d32f2f", color: "#fff", fontSize: "0.64rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{n > 99 ? "99+" : n}</Box>
+            )}
+          </Box>
+        );
+        return tab;
+      })}
+    </Box>
+  ) : null;
+
   /* ── Sidebar NavItem ── */
   const NavItem = ({ section, icon: Icon, label }) => {
     const active = activeSection === section;
@@ -1140,7 +1501,7 @@ const handleRequestCode = async (e) => {
      RENDER
   ───────────────────────────────────────────────────────────── */
   return (
-    <Box sx={{ position: "relative", minHeight: "100vh" }}>
+    <Box sx={{ position: "relative", minHeight: ["contact", "messages", "logs"].includes(activeSection) ? 0 : "100vh" }}>
       <style>{GLOBAL_CSS}</style>
 
       {/* Loading overlay */}
@@ -1158,10 +1519,9 @@ const handleRequestCode = async (e) => {
         boxSizing: "border-box",
         pl: { xs: 2, sm: 3, md: 6 },
         pr: `${SIDEBAR_W - 35}px`,
-        pt: 2, pb: 10,
+        pt: ["contact", "messages", "logs"].includes(activeSection) ? 0 : 2, pb: ["contact", "messages", "logs"].includes(activeSection) ? 1 : 10,
       }}>
 
-        {errMsg && <Alert severity="error" sx={{ mb: 3, borderRadius: 2, fontWeight: 500, fontSize: "0.84rem" }} onClose={() => setErrMsg("")}>{errMsg}</Alert>}
 
         {/* ── CHANGE PASSWORD ── */}
         {activeSection === "password" && (
@@ -1748,40 +2108,73 @@ const handleRequestCode = async (e) => {
                 { label: "Unread", value: unreadTotal },
                 { label: "People you can message", value: chatUsers.length },
               ]} />
-              <AbHeading>Your chats</AbHeading>
+              {supportTabs}
+              {/* Same card height as the other tabs: the privacy note lives inside the card */}
               <Box sx={{
-                display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "16px", overflow: "hidden",
-                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: "max(360px, calc(100vh - 410px))" },
+                display: "flex", flexDirection: "column", bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "8px", overflow: "hidden",
+                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: `max(360px, calc(100vh - 396px))` },
               }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 2, py: 0.9, bgcolor: T.accentFaint, borderBottom: `1px solid ${BD}`, flexShrink: 0 }}>
+                <LockOutlined sx={{ fontSize: 15, color: T.accent, flexShrink: 0 }} />
+                <Typography sx={{ fontSize: "0.76rem", color: TXT, lineHeight: 1.4 }}>
+                  <Box component="span" sx={{ fontWeight: 700 }}>Confidential conversation.</Box> Only you and the person you are messaging can view these messages. They are not recorded in the audit logs and are not accessible to other administrators through this system.
+                </Typography>
+              </Box>
+              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, gridTemplateRows: { lg: "minmax(0, 1fr)" }, flex: 1, minHeight: 0 }}>
                 {/* Left: people + conversations */}
                 <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: { xs: 360, lg: "none" } }}>
                   <Box sx={{ p: 2, borderBottom: `1px solid ${BD}` }}>
-                    <Autocomplete size="small" options={chatUsers} value={null} blurOnSelect clearOnBlur
-                      getOptionLabel={(u) => `${u.name} ${u.department || ""} ${u.employeeNumber}`}
-                      noOptionsText="No one available"
-                      onChange={(e, u) => { if (u) openPeer(u.employeeNumber, u.name, u.role, u.department); }}
-                      renderOption={(props, u) => (
-                        <Box component="li" {...props} key={u.employeeNumber} sx={{ display: "flex", gap: 1.25, alignItems: "center" }}>
-                          <Av name={u.name} />
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography sx={{ fontSize: "0.81rem", fontWeight: 600, color: TXT }}>{u.name}</Typography>
-                            <Typography sx={{ fontSize: "0.69rem", color: MUTED }}>{u.department || "No department"}</Typography>
-                          </Box>
-                        </Box>
-                      )}
-                      renderInput={(params) => (
-                        <FieldInput {...params} placeholder="Start a chat — choose a person…"
-                          InputProps={{ ...params.InputProps, startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 16, color: MUTED }} /></InputAdornment> }} />
-                      )} />
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+                      <Typography sx={{ fontSize: "0.9rem", fontWeight: 800, color: TXT }}>Chats</Typography>
+                      <Box onClick={() => { setNewChatOpen((o) => !o); setChatSearch(""); }} sx={{
+                        display: "inline-flex", alignItems: "center", gap: 0.6, px: 1.5, py: 0.7, borderRadius: "9px", cursor: "pointer",
+                        fontSize: "0.78rem", fontWeight: 700, userSelect: "none",
+                        bgcolor: newChatOpen ? "#fff" : T.accent, color: newChatOpen ? T.accent : "#fff",
+                        border: `1px solid ${T.accent}`, boxShadow: newChatOpen ? "none" : `0 2px 8px ${alpha(T.accent, 0.3)}`,
+                        "&:hover": { bgcolor: newChatOpen ? alpha(T.accent, 0.06) : T.accentDark },
+                      }}>
+                        {newChatOpen ? <Close sx={{ fontSize: 15 }} /> : <Add sx={{ fontSize: 16 }} />}
+                        {newChatOpen ? "Cancel" : "New message"}
+                      </Box>
+                    </Box>
+                    {newChatOpen && (
+                      <Box sx={{ mt: 1.5 }}>
+                        <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.accentMid, mb: 0.6, letterSpacing: "0.04em", textTransform: "uppercase" }}>Who do you want to message?</Typography>
+                        <FieldInput autoFocus size="small" fullWidth value={chatSearch} onChange={(e) => setChatSearch(e.target.value)}
+                          placeholder="Search a name or department…"
+                          InputProps={{ startAdornment: <InputAdornment position="start"><Search sx={{ fontSize: 16, color: MUTED }} /></InputAdornment> }} />
+                      </Box>
+                    )}
                   </Box>
+                  {newChatOpen ? (
+                    <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                      {(() => {
+                        const q = chatSearch.trim().toLowerCase();
+                        const list = chatUsers.filter((u) => !q || `${u.name} ${u.department || ""} ${u.employeeNumber}`.toLowerCase().includes(q));
+                        if (list.length === 0) {
+                          return <Typography sx={{ py: 5, textAlign: "center", color: MUTED, fontSize: "0.81rem" }}>{chatUsers.length === 0 ? "No one available." : "No one matches your search."}</Typography>;
+                        }
+                        return list.map((u) => (
+                          <Box key={u.employeeNumber} onClick={() => { openPeer(u.employeeNumber, u.name, u.role, u.department); setNewChatOpen(false); setChatSearch(""); }}
+                            sx={{ display: "flex", gap: 1.25, alignItems: "center", px: 2, py: 1.25, cursor: "pointer", borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, "&:hover": { bgcolor: T.accentFaint } }}>
+                            <Av name={u.name} />
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography sx={{ fontSize: "0.81rem", fontWeight: 600, color: TXT }} noWrap>{u.name}</Typography>
+                              <Typography sx={{ fontSize: "0.69rem", color: MUTED }} noWrap>{u.department || "No department"}</Typography>
+                            </Box>
+                          </Box>
+                        ));
+                      })()}
+                    </Box>
+                  ) : (
                   <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                    {chatConvos.map(c => {
+                    {[...chatConvos].sort((a, b) => ((b.unread > 0) - (a.unread > 0)) || (new Date(b.lastAt || 0) - new Date(a.lastAt || 0))).map(c => {
                       const active = chatPeer?.peer === c.peer;
                       return (
                         <Box key={c.peer} onClick={() => openPeer(c.peer, c.name, c.role, c.department)} sx={{
                           display: "flex", gap: "12px", px: 2, py: "14px", cursor: "pointer", position: "relative", alignItems: "center",
-                          borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, borderLeft: `3px solid ${active ? T.accent : "transparent"}`,
-                          background: active ? "linear-gradient(90deg,rgba(109,35,35,0.09),rgba(109,35,35,0.02))" : "transparent",
+                          borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, borderLeft: `3px solid ${active ? T.accent : c.unread > 0 ? T.accentBorder : "transparent"}`,
+                          background: active ? "linear-gradient(90deg,rgba(109,35,35,0.09),rgba(109,35,35,0.02))" : c.unread > 0 ? "linear-gradient(90deg,rgba(109,35,35,0.07),rgba(109,35,35,0.01))" : "transparent",
                           "&:hover": { bgcolor: active ? undefined : T.accentFaint },
                         }}>
                           <Av name={c.name} sup={active} />
@@ -1804,10 +2197,11 @@ const handleRequestCode = async (e) => {
                         <Box sx={{ width: 56, height: 56, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
                           <ForumOutlined sx={{ fontSize: 26, color: alpha(T.accent, 0.4) }} />
                         </Box>
-                        <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>No chats yet. Choose a person above to start.</Typography>
+                        <Typography sx={{ color: MUTED, fontSize: "0.81rem" }}>No chats yet. Click <b>New message</b> above to start one.</Typography>
                       </Box>
                     )}
                   </Box>
+                  )}
                 </Box>
 
                 {/* Right: thread */}
@@ -1840,10 +2234,11 @@ const handleRequestCode = async (e) => {
                             </Box>
                           );
                         })}
+                        {chatTyper && String(chatTyper) === String(chatPeer?.peer) && <TypingBubble name={chatPeer?.name} />}
                       </Box>
                       <Box sx={{ px: 2.75, pt: 1.75, pb: 2.25, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
                         <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.5, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
-                          <InputBase multiline minRows={1} maxRows={5} fullWidth value={chatText} onChange={e => setChatText(e.target.value)} onPaste={e => handlePasteAttachment(e, setChatAttachment)}
+                          <InputBase multiline minRows={1} maxRows={5} fullWidth value={chatText} onChange={e => { setChatText(e.target.value); if (e.target.value.trim()) emitTyping("chat", "directTyping", { to: chatPeer?.peer }); else stopTyping("chat", "directTyping", { to: chatPeer?.peer }); }} onPaste={e => handlePasteAttachment(e, setChatAttachment)}
                             onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendChat(); } }}
                             placeholder="Type a message… (Enter to send)" sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
                           <Box sx={{ display: "flex", gap: 1.25, alignItems: "center", mt: 0.75 }}>
@@ -1862,11 +2257,15 @@ const handleRequestCode = async (e) => {
                         <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: T.accentFaint, display: "grid", placeItems: "center", mx: "auto", mb: 1.5 }}>
                           <ForumOutlined sx={{ fontSize: 32, color: alpha(T.accent, 0.4) }} />
                         </Box>
-                        <Typography sx={{ color: MUTED, fontSize: "0.84rem" }}>Select a chat or search for someone to message</Typography>
+                        <Typography sx={{ color: MUTED, fontSize: "0.84rem", mb: 1.5 }}>Select a chat on the left, or start a new one.</Typography>
+                        <Box onClick={() => setNewChatOpen(true)} sx={{ display: "inline-flex", alignItems: "center", gap: 0.6, px: 2, py: 0.9, borderRadius: "9px", cursor: "pointer", fontSize: "0.82rem", fontWeight: 700, bgcolor: T.accent, color: "#fff", boxShadow: `0 2px 8px ${alpha(T.accent, 0.3)}`, "&:hover": { bgcolor: T.accentDark } }}>
+                          <Add sx={{ fontSize: 17 }} />New message
+                        </Box>
                       </Box>
                     </Box>
                   )}
                 </Box>
+              </Box>
               </Box>
             </>
           );
@@ -2049,13 +2448,150 @@ const handleRequestCode = async (e) => {
           );
         })()}
 
+        {/* ── CONTACT SUPPORT LOGS ── */}
+        {activeSection === "logs" && isAdmin && (() => {
+          const q = logSearch.trim().toLowerCase();
+          const LOG_ACTIONS = [
+            { v: "submitted", label: "Submitted", test: a => /^submitted/i.test(a) },
+            { v: "replied", label: "Replies & messages", test: a => /^(replied|sent a message)/i.test(a) },
+            { v: "updated", label: "Status updates", test: a => /^updated/i.test(a) },
+            { v: "forwarded", label: "Forwarded", test: a => /^forwarded/i.test(a) },
+            { v: "feedback", label: "Feedback", test: a => /^sent feedback/i.test(a) },
+            { v: "deleted", label: "Deleted", test: a => /^deleted/i.test(a) },
+          ];
+          const actors = [...new Set(allLogs.map(l => l.actor).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+          const fromMs = logFrom ? new Date(`${logFrom}T00:00:00`).getTime() : null;
+          const toMs = logTo ? new Date(`${logTo}T23:59:59.999`).getTime() : null;
+          const filtersOn = !!(logSearch || logAction || logStatus || logActor || logFrom || logTo);
+          const rows = allLogs.filter(l => {
+            if (q && !`${l.action} ${l.actor} ${l.subject || ""} ${l.ticket_id || ""}`.toLowerCase().includes(q)) return false;
+            if (logAction && !LOG_ACTIONS.find(a => a.v === logAction)?.test(l.action)) return false;
+            if (logStatus && !l.changes.some(c => c.label === "Status" && c.new === logStatus)) return false;
+            if (logActor && l.actor !== logActor) return false;
+            const t = new Date(l.timestamp).getTime();
+            if (fromMs !== null && t < fromMs) return false;
+            if (toMs !== null && t > toMs) return false;
+            return true;
+          });
+          const filterSx = { fontSize: "0.78rem", fontWeight: 600, height: 36, borderRadius: "8px", "& fieldset": { borderColor: BD } };
+          const sel = (value, set, placeholder, options) => (
+            <Select size="small" displayEmpty value={value} onChange={e => set(e.target.value)} sx={{ ...filterSx, minWidth: 150 }}
+              renderValue={v => <Box component="span" sx={{ color: v ? TXT : MUTED }}>{v ? (options.find(o => o.v === v)?.label || v) : placeholder}</Box>}>
+              <MenuItem value="" sx={{ fontSize: "0.8rem", color: MUTED }}>All</MenuItem>
+              {options.map(o => <MenuItem key={o.v} value={o.v} sx={{ fontSize: "0.8rem" }}>{o.label}</MenuItem>)}
+            </Select>
+          );
+          const LOG_PAGE = 10; // the list scrolls inside the card
+          const pages = Math.max(1, Math.ceil(rows.length / LOG_PAGE));
+          const pg = Math.min(logPage, pages);
+          const shown = rows.slice((pg - 1) * LOG_PAGE, pg * LOG_PAGE);
+          const openTicket = (id) => {
+            const t = contactSubmissions.find(s => s.id === id);
+            if (!t) return;
+            setSelectedSub(t); setAdminReply(""); setStatusPick(""); setContactView("thread"); setActiveSection("contact");
+          };
+          return (
+            <>
+              <Banner icon={History} eyebrow="Information · Support" title="Ticket Logs"
+                subtitle="A record of actions taken on support tickets: who, when and what changed." />
+              <Facts items={[
+                { label: "Entries", value: allLogs.length },
+                { label: "Tickets involved", value: new Set(allLogs.map(l => l.ticket_id).filter(Boolean)).size },
+              ]} />
+              {supportTabs}
+              <Box sx={{ display: "flex", flexDirection: "column", bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "8px", overflow: "hidden", boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: `max(360px, calc(100vh - 396px))` } }}>
+                <Box sx={{ p: 2, borderBottom: `1px solid ${BD}`, flexShrink: 0 }}>
+                  <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+                    <Box sx={{ flex: "1 1 240px", minWidth: 220, maxWidth: 340, "& .MuiInputBase-root": { height: 36, borderRadius: "8px" } }}><SearchBox value={logSearch} onChange={e => setLogSearch(e.target.value)} placeholder="Search ticket, person or action…" /></Box>
+                    {sel(logAction, setLogAction, "Action", LOG_ACTIONS)}
+                    {sel(logStatus, setLogStatus, "New status", STATUS_OPTIONS)}
+                    {sel(logActor, setLogActor, "Done by", actors.map(a => ({ v: a, label: a })))}
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                      <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: MUTED }}>From</Typography>
+                      <FieldInput size="small" type="date" value={logFrom} onChange={e => setLogFrom(e.target.value)} sx={{ "& .MuiInputBase-root": { height: 36, borderRadius: "8px" } }} inputProps={{ max: logTo || undefined, style: { padding: "0 10px", fontSize: "0.78rem" } }} />
+                      <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: MUTED }}>To</Typography>
+                      <FieldInput size="small" type="date" value={logTo} onChange={e => setLogTo(e.target.value)} sx={{ "& .MuiInputBase-root": { height: 36, borderRadius: "8px" } }} inputProps={{ min: logFrom || undefined, style: { padding: "0 10px", fontSize: "0.78rem" } }} />
+                    </Box>
+                    {filtersOn && (
+                      <Box component="button" type="button" onClick={() => { setLogSearch(""); setLogAction(""); setLogStatus(""); setLogActor(""); setLogFrom(""); setLogTo(""); }}
+                        sx={{ font: "inherit", fontSize: "0.76rem", fontWeight: 700, color: T.accent, bgcolor: "transparent", border: 0, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: "2px", px: 0.5 }}>
+                        Clear filters
+                      </Box>
+                    )}
+                  </Box>
+                </Box>
+                <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                {allLogsLoading ? (
+                  <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
+                    <Box sx={{ width: 24, height: 24, border: `2px solid ${alpha(T.accent, 0.15)}`, borderTopColor: T.accent, borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
+                  </Box>
+                ) : shown.length === 0 ? (
+                  <Typography sx={{ py: 6, textAlign: "center", color: MUTED, fontSize: "0.84rem" }}>{allLogs.length ? "No entries match." : "No activity recorded yet."}</Typography>
+                ) : shown.map(l => (
+                  <Box key={l.id} onClick={() => l.ticket_id && openTicket(l.ticket_id)}
+                    sx={{ display: "flex", gap: 2, alignItems: "flex-start", px: 2.5, py: 1.5, borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, cursor: l.ticket_id && contactSubmissions.some(s => s.id === l.ticket_id) ? "pointer" : "default", "&:hover": { bgcolor: T.accentFaint } }}>
+                    <Box sx={{ width: 36, height: 36, borderRadius: "10px", flexShrink: 0, background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", border: `1px solid ${BD}`, display: "grid", placeItems: "center" }}>
+                      <History sx={{ fontSize: 18, color: T.accent }} />
+                    </Box>
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography sx={{ fontSize: "0.84rem", fontWeight: 600, color: TXT }}>{l.action}</Typography>
+                      <Typography sx={{ fontSize: "0.74rem", color: MUTED, mt: "2px" }}>
+                        by {l.actor}{l.subject ? ` · ${l.subject}` : ""}
+                      </Typography>
+                      {l.changes.map((c, i) => (
+                        <Typography key={i} sx={{ fontSize: "0.74rem", color: TXT, mt: "3px" }}>
+                          {c.label}: <Box component="span" sx={{ color: MUTED }}>{c.old ? (STATUS_LABELS[c.old] || c.old) : "—"}</Box> → <Box component="span" sx={{ fontWeight: 600 }}>{c.new ? (STATUS_LABELS[c.new] || c.new) : "—"}</Box>
+                        </Typography>
+                      ))}
+                    </Box>
+                    <Typography sx={{ flexShrink: 0, fontFamily: "'JetBrains Mono', monospace", fontSize: "0.66rem", color: T.faint, whiteSpace: "nowrap" }}>{new Date(l.timestamp).toLocaleString()}</Typography>
+                  </Box>
+                ))}
+                </Box>
+                {(
+                  <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 0.75, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                    <Typography sx={{ fontSize: "0.72rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace" }}>{rows.length ? `${(pg - 1) * LOG_PAGE + 1}–${Math.min(pg * LOG_PAGE, rows.length)} of ${rows.length}` : "0 of 0"}</Typography>
+                    <Box sx={{ display: "flex", gap: 0.75 }}>
+                      {[[-1, ChevronLeft, pg <= 1, "Previous page"], [1, ChevronRight, pg >= pages, "Next page"]].map(([d, Ic, off, label]) => (
+                        <IconButton key={d} size="small" aria-label={label} title={label} disabled={off} onClick={() => setLogPage(pg + d)}
+                          sx={{ border: `1px solid ${BD}`, borderRadius: "8px", color: T.accent, "&:hover": { bgcolor: T.accentFaint }, "&.Mui-disabled": { color: "#c9bcbc" } }}>
+                          <Ic sx={{ fontSize: 20 }} />
+                        </IconButton>
+                      ))}
+                    </Box>
+                  </Box>
+                )}
+              </Box>
+            </>
+          );
+        })()}
+
         {/* ── CONTACT SUPPORT ── */}
         {activeSection === "contact" && (() => {
           const q = contactSearch.trim().toLowerCase();
-          const listed = filteredContactSubmissions.filter(s => !q || `${s.name || ""} ${s.subject || ""} ${s.employee_number || ""}`.toLowerCase().includes(q));
+          // New incoming messages first, resolved (once viewed) last, then latest activity
+          const listed = filteredContactSubmissions.filter(s => !q || `${s.name || ""} ${s.subject || ""} ${s.employee_number || ""}`.toLowerCase().includes(q))
+            .sort((a, b) => {
+              const fa = isFresh(a) ? 0 : 1, fb = isFresh(b) ? 0 : 1;
+              if (fa !== fb) return fa - fb;
+              const ra = a.status === "resolved" ? 1 : 0, rb = b.status === "resolved" ? 1 : 0;
+              return ra !== rb ? ra - rb : tsOf(b) - tsOf(a);
+            });
+          // A page holds more rows than fit on screen; the list scrolls inside the card
+          const PAGE_SIZE = 10;
+          const pageCount = Math.max(1, Math.ceil(listed.length / PAGE_SIZE));
+          const page = Math.min(contactPage, pageCount);
+          const paged = listed.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
           const openCount = contactSubmissions.filter(s => (s.status || "new") !== "resolved").length;
-          const TRACK = ["New", "Read", "Replied", "Resolved"];
-          const trackIdx = (st) => ({ new: 0, read: 1, on_process: 2, replied: 2, resolved: 3 }[st || "new"] ?? 0);
+          const TRACK = ["New", "Read", "Replied", "Processing", "Resolved"];
+          const trackIdx = (st) => ({ new: 0, read: 1, replied: 2, on_process: 3, resolved: 4 }[st || "new"] ?? 0);
+          const TRACK_NOTE = {
+            new: "Your message was received and is waiting to be opened by the support team.",
+            read: "The support team has opened your message.",
+            on_process: "The support team is working on your concern.",
+            replied: "The support team replied. Check the conversation below.",
+            resolved: "This concern has been resolved.",
+          };
           const resolved = selectedSub?.status === "resolved";
           return (
             <>
@@ -2066,54 +2602,84 @@ const handleRequestCode = async (e) => {
                 { label: "Open", value: openCount },
                 { label: "Resolved", value: contactSubmissions.length - openCount },
               ]} />
-              <AbHeading>Your conversations</AbHeading>
+              {supportTabs}
 
               <Box sx={{
-                display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "16px", overflow: "hidden",
-                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", height: { xs: "auto", lg: "max(360px, calc(100vh - 410px))" },
+                display: "grid", gridTemplateColumns: { xs: "1fr", lg: "350px 1fr" }, bgcolor: "#fff", border: `1px solid ${BD}`, borderRadius: "8px", overflow: "hidden",
+                boxShadow: "0 4px 20px rgba(109,35,35,0.08)", ...({ height: { xs: "auto", lg: `max(360px, calc(100vh - ${isAdminScope && canChat ? 396 : 342}px))` } }),
               }}>
                 {/* Left: list */}
-                <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0, maxHeight: { xs: 360, lg: "none" } }}>
+                <Box sx={{ borderRight: { lg: `1px solid ${BD}` }, borderBottom: { xs: `1px solid ${BD}`, lg: 0 }, display: "flex", flexDirection: "column", minHeight: 0 }}>
                   <Box sx={{ p: 2, borderBottom: `1px solid ${BD}` }}>
                     <Box sx={{ display: "flex", gap: 1, mb: 1.25 }}>
                       <Box sx={{ flex: 1 }}><SearchBox value={contactSearch} onChange={e => setContactSearch(e.target.value)} placeholder="Search conversations…" /></Box>
                       {!isAdmin && <Btn sm startIcon={<Add />} onClick={() => { setSelectedSub(null); setContactView("compose"); }}>New</Btn>}
                     </Box>
-                    <Box sx={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                      <FilterChip active={contactStatusFilter === "all"} label="All" count={contactSubmissions.length} onClick={() => setContactStatusFilter("all")} />
-                      {STATUS_OPTIONS.map(o => {
+                    <Tabs value={contactStatusFilter} onChange={(_, v) => setContactStatusFilter(v)} variant="scrollable" scrollButtons="auto"
+                      sx={{
+                        minHeight: 34, width: "100%", ml: 0,
+                        "& .MuiTabs-indicator": { bgcolor: T.accent, height: 2 },
+                        "& .MuiTab-root": { minHeight: 34, minWidth: 0, px: 1.25, py: 0, textTransform: "none", fontSize: "0.78rem", fontWeight: 600, color: MUTED, "&.Mui-selected": { color: T.accent, fontWeight: 700 } },
+                        "& .MuiTab-root:first-of-type": { pl: 0, pr: 1.25 }, // first label starts flush with the search field's left edge
+                        "& .MuiTabScrollButton-root": { width: 20 },
+                        "& .MuiTabScrollButton-root.Mui-disabled": { display: "none" }, // hidden arrows must not reserve space on the left
+                      }}>
+                      <Tab value="all" label={`All ${contactSubmissions.length}`} />
+                      {isAdmin && <Tab value="pending" label={`Needs help ${contactSubmissions.filter(needsHelp).length}`} />}
+                      {STATUS_OPTIONS.filter(o => !(isAdmin && o.value === "read")).map(o => { // admins get "Needs help" instead of a separate Read tab
                         const n = contactSubmissions.filter(s => (s.status || "new") === o.value).length;
-                        return n > 0 || contactStatusFilter === o.value ? <FilterChip key={o.value} active={contactStatusFilter === o.value} label={o.label} count={n} onClick={() => setContactStatusFilter(o.value)} /> : null;
+                        return n > 0 || contactStatusFilter === o.value ? <Tab key={o.value} value={o.value} label={`${o.label} ${n}`} /> : null;
                       })}
-                    </Box>
+                    </Tabs>
                   </Box>
-                  <Box sx={{ flex: 1, overflowY: "auto", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
-                    {listed.length > 0 ? listed.map(sub => {
+                  <Box sx={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                    {listed.length > 0 ? paged.map(sub => {
                       const isActive = selectedSub?.id === sub.id && contactView === "thread";
-                      const unread = isAdmin && (sub.status || "new") === "new";
+                      const fresh = isFresh(sub);
+                      const unread = fresh || (isAdmin && (sub.status || "new") === "new");
                       return (
                         <Box key={sub.id}
-                          onClick={() => { setSelectedSub(sub); setAdminReply(sub.admin_notes || ""); setContactView("thread"); if (isAdmin && sub.status === "new") handleUpdateSubStatus(sub.id, "read", null); }}
+                          onClick={() => { setSelectedSub(sub); setAdminReply(""); setStatusPick(""); setStatusOpen(false); setContactView("thread"); if (isAdmin && sub.status === "new") handleUpdateSubStatus(sub.id, "read", null); }}
                           sx={{
-                            display: "flex", gap: "12px", px: 2, py: "14px", cursor: "pointer", position: "relative",
-                            borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, borderLeft: `3px solid ${isActive ? T.accent : "transparent"}`,
-                            background: isActive ? "linear-gradient(90deg,rgba(109,35,35,0.09),rgba(109,35,35,0.02))" : "transparent",
+                            display: "flex", alignItems: "center", flex: "0 0 auto", gap: "12px", px: 2, py: "10px", cursor: "pointer", position: "relative",
+                            borderBottom: `1px solid ${alpha(T.accent, 0.07)}`, borderLeft: `4px solid ${isActive || unread ? T.accent : "transparent"}`,
+                            background: isActive ? "linear-gradient(90deg,rgba(109,35,35,0.09),rgba(109,35,35,0.02))" : unread ? "linear-gradient(90deg,rgba(109,35,35,0.14),rgba(109,35,35,0.04))" : "transparent",
                             "&:hover": { bgcolor: isActive ? undefined : T.accentFaint },
                           }}>
                           <Box sx={{ width: 42, height: 42, borderRadius: "12px", background: "linear-gradient(135deg,#fdf5f5 0%,#f0dede 100%)", border: `1px solid ${BD}`, display: "grid", placeItems: "center", flexShrink: 0 }}>
                             <ForumOutlined sx={{ fontSize: 20, color: T.accent }} />
                           </Box>
                           <Box sx={{ minWidth: 0, flex: 1 }}>
-                            <Typography sx={{ fontSize: "0.81rem", fontWeight: unread ? 800 : 600, color: TXT, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", pr: "14px" }}>
-                              {sub.name || "Unknown"}{sub.employee_number && <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", color: MUTED, ml: 0.75 }}>#{sub.employee_number}</Box>}
-                            </Typography>
-                            <Typography sx={{ fontSize: "0.75rem", color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", mt: "2px" }}>{sub.subject || "General Inquiry"}</Typography>
-                            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 1, gap: 1 }}>
-                              <StatusBadge status={sub.status || "new"} />
-                              <Typography sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.656rem", color: T.faint, whiteSpace: "nowrap" }}>{fmtDate(sub.created_at)}</Typography>
+                            {/* Line 1: sender (left), status (right) */}
+                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+                              <Typography sx={{ minWidth: 0, display: "flex", alignItems: "center", gap: 0.75, fontSize: "0.81rem", fontWeight: unread ? 800 : 600, color: TXT, whiteSpace: "nowrap" }}>
+                                {unread && <Box component="span" sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: T.accent, flexShrink: 0 }} />}
+                                <Box component="span" sx={{ overflow: "hidden", textOverflow: "ellipsis" }}>{sub.name || "Unknown"}</Box>
+                              </Typography>
+                              <Box sx={{ flexShrink: 0 }}><StatusBadge status={sub.status || "new"} /></Box>
                             </Box>
+                            {/* Line 2: overview (left), date (right) */}
+                            <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 1, mt: "3px" }}>
+                              <Typography sx={{ minWidth: 0, fontSize: "0.75rem", color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sub.subject || "General Inquiry"}</Typography>
+                              <Typography sx={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 0.75, fontFamily: "'JetBrains Mono', monospace", fontSize: "0.625rem", color: unread ? T.accent : T.faint, fontWeight: unread ? 700 : 400, whiteSpace: "nowrap" }}>
+                                {fresh && <Box component="span" sx={{ px: "6px", py: "1px", borderRadius: "4px", bgcolor: T.accent, color: "#fff", fontFamily: "inherit", fontSize: "0.56rem", fontWeight: 800, letterSpacing: "0.06em" }}>NEW</Box>}
+                                {fmtDate(sub.last_message_at || sub.created_at)}
+                              </Typography>
+                            </Box>
+                            {/* Line 3 (admins): who handles it */}
+                            {isAdmin && sub.handled_by_name && (
+                              <Typography title={`Handled by ${sub.handled_by_display || sub.handled_by_name}`} sx={{ mt: "5px", fontSize: "0.7rem", fontWeight: 700, color: T.accent, lineHeight: 1.35, wordBreak: "break-word" }}>
+                                Handled by {sub.handled_by_display || sub.handled_by_name}
+                              </Typography>
+                            )}
+                            {/* Line 4 (admins): who forwarded it here */}
+                            {isAdmin && sub.forwarded_by_name && (
+                              <Typography title={`Forwarded by ${sub.forwarded_by_display || sub.forwarded_by_name}`} sx={{ mt: "3px", display: "flex", alignItems: "center", gap: 0.5, fontSize: "0.68rem", color: MUTED, lineHeight: 1.35 }}>
+                                <Send sx={{ fontSize: 11, flexShrink: 0 }} />
+                                <Box component="span">Forwarded by <Box component="span" sx={{ fontWeight: 600, color: TXT }}>{sub.forwarded_by_display || sub.forwarded_by_name}</Box></Box>
+                              </Typography>
+                            )}
                           </Box>
-                          {unread && <Box sx={{ position: "absolute", right: 16, top: 18, width: 9, height: 9, borderRadius: "50%", bgcolor: T.accent }} />}
                         </Box>
                       );
                     }) : (
@@ -2125,40 +2691,83 @@ const handleRequestCode = async (e) => {
                       </Box>
                     )}
                   </Box>
+                  {listed.length > PAGE_SIZE && (
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 2, py: 0.75, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                      <Typography sx={{ fontSize: "0.72rem", color: MUTED, fontFamily: "'JetBrains Mono', monospace" }}>
+                        {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, listed.length)} of {listed.length}
+                      </Typography>
+                      <Box sx={{ display: "flex", gap: 0.75 }}>
+                        {[[-1, ChevronLeft, page <= 1, "Previous page"], [1, ChevronRight, page >= pageCount, "Next page"]].map(([d, Ic, off, label]) => (
+                          <IconButton key={d} size="small" aria-label={label} title={label} disabled={off} onClick={() => setContactPage(page + d)}
+                            sx={{ border: `1px solid ${BD}`, borderRadius: "8px", color: T.accent, "&:hover": { bgcolor: T.accentFaint }, "&.Mui-disabled": { color: "#c9bcbc" } }}>
+                            <Ic sx={{ fontSize: 20 }} />
+                          </IconButton>
+                        ))}
+                      </Box>
+                    </Box>
+                  )}
                 </Box>
 
                 {/* Right: thread / composer */}
                 <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: { xs: 520, lg: 0 }, bgcolor: "#fbf7f7" }}>
                   {contactView === "compose" && (
                     <>
-                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
-                        <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT }}>New Message</Typography>
-                        <Typography sx={{ fontSize: "0.75rem", color: MUTED, mt: "2px" }}>Tell the support team what you need help with.</Typography>
+                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+                        <Box>
+                          <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT }}>New Message</Typography>
+                          <Typography sx={{ fontSize: "0.75rem", color: MUTED, mt: "2px" }}>Tell the support team what you need help with.</Typography>
+                        </Box>
+                        <Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.75, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.75rem", lineHeight: 1.35, maxWidth: "100%", cursor: "default", userSelect: "none" }}>
+                          <LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} />
+                          <Box sx={{ minWidth: 0 }}>
+                            <Box sx={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayName}</Box>
+                            <Box sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.7rem" }}>{displayEmpNo}</Box>
+                            <Box sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayEmail}</Box>
+                          </Box>
+                        </Box>
                       </Box>
-                      <Box sx={{ p: 3.5, flex: 1, overflowY: "auto" }}>
-                        <Box sx={{ mb: 2.5, px: 1.5, py: 1.1, bgcolor: T.accentFaint, border: `1px solid ${BD}`, borderRadius: "8px", display: "flex", alignItems: "center", gap: 1.25 }}>
-                          <LockOutlined sx={{ fontSize: 15, color: alpha(T.accent, 0.5) }} />
-                          <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>Sender identity is locked to your account.</Typography>
+                      <Box sx={{ px: 3.5, pt: 2, pb: 1.5, flex: 1, minHeight: 0 }}>
+                        <Box sx={{ mb: 1.5 }}>
+                          <FL>Quick concern</FL>
+                          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 1.5 }}>
+                            <Select size="small" displayEmpty fullWidth value={concernModule}
+                              onChange={e => { setConcernModule(e.target.value); setConcernItem(""); }}
+                              renderValue={v => v || <Box component="span" sx={{ color: MUTED }}>Select a module…</Box>} sx={{ fontSize: "0.84rem" }}>
+                              {CONCERN_MODULES.map(m => <MenuItem key={m.module} value={m.module} sx={{ fontSize: "0.84rem" }}>{m.module}</MenuItem>)}
+                            </Select>
+                            <Select size="small" displayEmpty fullWidth value={concernItem} disabled={!concernModule}
+                              onChange={e => {
+                                const t = CONCERN_MODULES.find(m => m.module === concernModule)?.items.find(i => i.label === e.target.value);
+                                if (!t) return;
+                                setConcernItem(t.label);
+                                setContactForm(p => ({ ...p, subject: t.subject, message: t.message }));
+                              }}
+                              renderValue={v => v || <Box component="span" sx={{ color: MUTED }}>{concernModule ? "Select a concern…" : "Choose a module first"}</Box>} sx={{ fontSize: "0.84rem" }}>
+                              {(CONCERN_MODULES.find(m => m.module === concernModule)?.items || []).map(t => <MenuItem key={t.label} value={t.label} sx={{ fontSize: "0.84rem" }}>{t.label}</MenuItem>)}
+                            </Select>
+                          </Box>
                         </Box>
-                        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" }, gap: 2.5, mb: 2.5 }}>
-                          <Box><FL>Full Name</FL><FieldInput fullWidth size="small" value={displayName} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Box>
-                          <Box><FL>Employee No.</FL><FieldInput fullWidth size="small" value={displayEmpNo} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} sx={{ "& .MuiInputBase-input.Mui-disabled": { fontFamily: "'JetBrains Mono', monospace" } }} /></Box>
-                          <Box><FL>Email Address</FL><FieldInput fullWidth size="small" value={displayEmail} disabled InputProps={{ endAdornment: <InputAdornment position="end"><LockOutlined sx={{ fontSize: 13, color: BD }} /></InputAdornment> }} /></Box>
-                        </Box>
-                        <Box sx={{ mb: 2.5 }}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Box>
+                        <Box sx={{ mb: 1.5 }}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Box>
                         <Box>
                           <FL req>Message</FL>
-                          <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
-                            <IconButton component="label" size="small" sx={{ mt: 0.5, border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
-                              <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setContactAttachment(e.target.files?.[0] || null)} />
-                            </IconButton>
-                            <FieldInput fullWidth multiline rows={5} value={contactForm.message} onChange={e => setContactForm(p => ({ ...p, message: e.target.value }))} onPaste={e => handlePasteAttachment(e, setContactAttachment)} placeholder="Describe your concern in detail…" />
-                          </Box>
-                          {contactAttachment && <Chip size="small" label={contactAttachment.name} onDelete={() => setContactAttachment(null)} sx={{ mt: 1, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
+                          <RichTextEditor value={contactForm.message} onChange={html => setContactForm(p => ({ ...p, message: html }))} placeholder="Describe your concern in detail…" accent={T.accent} headings minHeight={150} maxHeight={260}
+                            toolbarExtra={<>
+                              <Tooltip title="Attach a file"><IconButton component="label" size="small" sx={{ color: MUTED, "&:hover": { color: T.accent } }}>
+                                <AttachFile sx={{ fontSize: 18 }} /><input type="file" hidden onChange={e => { setContactAttachment(e.target.files?.[0] || null); e.target.value = ""; }} />
+                              </IconButton></Tooltip>
+                              {contactAttachment && <Chip size="small" label={contactAttachment.name} onDelete={() => setContactAttachment(null)} sx={{ ml: 0.5, maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
+                            </>} />
                         </Box>
-                        <Box sx={{ mt: 3, display: "flex", gap: 1 }}>
-                          <Btn outline onClick={() => { setContactView("thread"); if (!selectedSub && contactSubmissions[0]) setSelectedSub(contactSubmissions[0]); }}>Cancel</Btn>
+                      </Box>
+                      <Box sx={{ px: 3.5, py: 1.75, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                        <Box sx={{ display: "flex", gap: 1, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+                          <Typography sx={{ fontSize: "0.7rem", color: MUTED, lineHeight: 1.5, flex: 1, minWidth: 220 }}>
+                            Your message is handled only by authorized administrators and may be forwarded between them to assist you.
+                          </Typography>
+                          <Box sx={{ display: "flex", gap: 1, flexShrink: 0 }}>
+                          <Btn outline onClick={() => setContactView("thread")}>Cancel</Btn>
                           <Btn onClick={handleContactSubmit} disabled={loading || (!contactForm.message.trim() && !contactAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Message"}</Btn>
+                          </Box>
                         </Box>
                       </Box>
                     </>
@@ -2166,37 +2775,50 @@ const handleRequestCode = async (e) => {
 
                   {contactView === "thread" && selectedSub && (
                     <>
-                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
+                      <Box sx={{ px: 3.5, pt: 1.5, pb: 1.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
                         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2 }}>
                           <Box sx={{ minWidth: 0 }}>
-                            <Typography sx={{ fontSize: "0.69rem", color: MUTED, letterSpacing: "0.05em", fontFamily: "'JetBrains Mono', monospace" }}>TICKET #{String(selectedSub.id).padStart(4, "0")}</Typography>
-                            <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT, my: "4px", wordBreak: "break-word" }}>{selectedSub.subject || "General Inquiry"}</Typography>
-                            <Typography sx={{ fontSize: "0.75rem", color: MUTED }}>
-                              {selectedSub.name}{selectedSub.employee_number && <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", ml: 0.75 }}>#{selectedSub.employee_number}</Box>} · {fmtDate(selectedSub.created_at)}
+                            <Typography sx={{ fontSize: "1.05rem", fontWeight: 700, color: TXT, wordBreak: "break-word" }}>{selectedSub.subject || "General Inquiry"}</Typography>
+                            <Typography sx={{ fontSize: "0.72rem", color: MUTED, mt: "2px" }}>
+                              <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace" }}>#{String(selectedSub.id).padStart(4, "0")}</Box> · {selectedSub.name}{selectedSub.employee_number && <Box component="span" sx={{ fontFamily: "'JetBrains Mono', monospace", ml: 0.75 }}>#{selectedSub.employee_number}</Box>} · {fmtDate(selectedSub.created_at)}
+                              {isAdmin && <Box component="span" sx={{ ml: 0.75, fontWeight: 700, color: selectedSub.handled_by_name ? T.accent : MUTED }}>· {selectedSub.handled_by_name ? `Handled by ${selectedSub.handled_by_display || selectedSub.handled_by_name}` : "Unassigned"}</Box>}
+                              {isAdmin && selectedSub.forwarded_by_name && <Box component="span" sx={{ ml: 0.75, fontWeight: 700, color: MUTED }}>· Forwarded by {selectedSub.forwarded_by_display || selectedSub.forwarded_by_name}</Box>}
                             </Typography>
                           </Box>
-                          <StatusBadge status={selectedSub.status || "new"} />
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
+                            {isAdmin && (
+                              <Box component="button" type="button" onClick={openLog}
+                                sx={{
+                                  display: "inline-flex", alignItems: "center", gap: "5px", px: 1.25, py: 0.2, borderRadius: "4px", cursor: "pointer", font: "inherit",
+                                  fontSize: "0.62rem", fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: "#fff",
+                                  bgcolor: T.accent, border: `1px solid ${T.accent}`, transition: "all .15s",
+                                  "&:hover": { bgcolor: T.accentDark, borderColor: T.accentDark },
+                                }}>
+                                <History sx={{ fontSize: 12 }} />Ticket log
+                              </Box>
+                            )}
+                            <Box title={TRACK_NOTE[selectedSub.status || "new"] || ""}><StatusBadge status={selectedSub.status || "new"} /></Box>
+                          </Box>
                         </Box>
-                        <Box sx={{ display: "flex", mt: 2.25 }}>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
                           {TRACK.map((lbl, i) => {
                             const cur = trackIdx(selectedSub.status), on = i <= cur, done = i < cur;
                             return (
-                              <Box key={lbl} sx={{
-                                flex: 1, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "6px", position: "relative",
-                                fontSize: "0.69rem", fontWeight: 600, color: on ? T.accent : MUTED,
-                                "&::before": i < TRACK.length - 1 ? { content: '""', position: "absolute", left: 20, right: 0, top: 9, height: 2, bgcolor: done ? T.accent : "#e2d3d3" } : {},
-                              }}>
-                                <Box sx={{ width: 20, height: 20, borderRadius: "50%", bgcolor: on ? T.accent : "#e2d3d3", color: "#fff", display: "grid", placeItems: "center", position: "relative", zIndex: 1 }}>
-                                  <Check sx={{ fontSize: 12 }} />
+                              <React.Fragment key={lbl}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "0.66rem", fontWeight: on ? 700 : 600, color: on ? T.accent : MUTED, whiteSpace: "nowrap" }}>
+                                  <Box sx={{ width: 14, height: 14, borderRadius: "50%", bgcolor: on ? T.accent : "#e2d3d3", color: "#fff", display: "grid", placeItems: "center" }}>
+                                    <Check sx={{ fontSize: 10 }} />
+                                  </Box>
+                                  {lbl}
                                 </Box>
-                                {lbl}
-                              </Box>
+                                {i < TRACK.length - 1 && <Box sx={{ flex: 1, height: 2, minWidth: 8, bgcolor: done ? T.accent : "#e2d3d3" }} />}
+                              </React.Fragment>
                             );
                           })}
                         </Box>
                       </Box>
 
-                      <Box ref={threadScrollRef} sx={{ flex: 1, overflowY: "auto", px: 3.5, py: 2.75, minHeight: 0, "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
+                      <Box ref={threadScrollRef} sx={{ flex: 1, overflowY: "auto", px: 3, py: 2, minHeight: 0, display: "flex", flexDirection: "column", "&::-webkit-scrollbar": { width: 4 }, "&::-webkit-scrollbar-thumb": { bgcolor: T.accentBorder, borderRadius: 2 } }}>
                         {messagesLoading ? (
                           <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
                             <Box sx={{ width: 24, height: 24, border: `2px solid ${alpha(T.accent, 0.15)}`, borderTopColor: T.accent, borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
@@ -2205,25 +2827,40 @@ const handleRequestCode = async (e) => {
                           [{ id: `orig-${selectedSub.id}`, message: selectedSub.message, sender_name: selectedSub.name, sender_email: selectedSub.email, sender_employee_number: selectedSub.employee_number, created_at: selectedSub.created_at, attachment: selectedSub.attachment }, ...contactMessages]
                             .filter(Boolean)
                             .map(msg => {
+                              // Notices written by the system (ticket forwarded…) sit in the middle of the conversation
+                              if (msg.sender_role === "system") {
+                                return (
+                                  <Box key={msg.id} sx={{ display: "flex", justifyContent: "center", mb: 2.5, flexShrink: 0 }}>
+                                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.9, maxWidth: "88%", px: 1.75, py: 0.75, borderRadius: "999px", bgcolor: alpha(T.accent, 0.07), border: `1px solid ${alpha(T.accent, 0.18)}` }}>
+                                      <History sx={{ fontSize: 14, color: T.accent, flexShrink: 0 }} />
+                                      <Typography sx={{ fontSize: "0.74rem", color: TXT, lineHeight: 1.45 }}>
+                                        {renderBoldText(msg.message)}
+                                        <Box component="span" sx={{ ml: 1, fontSize: "0.64rem", color: MUTED }}>{new Date(msg.created_at).toLocaleString()}</Box>
+                                      </Typography>
+                                    </Box>
+                                  </Box>
+                                );
+                              }
                               const isMe = (msg.sender_employee_number && String(msg.sender_employee_number) === String(employeeNumber)) || (msg.sender_email && msg.sender_email === userEmail);
                               const who = isMe ? "You" : (msg.sender_name || msg.sender_role || "Support");
                               return (
-                                <Box key={msg.id} sx={{ display: "flex", gap: "10px", mb: 2, alignItems: "flex-end", flexDirection: isMe ? "row-reverse" : "row" }}>
+                                <Box key={msg.id} sx={{ display: "flex", gap: "12px", mb: 2.5, alignItems: "flex-end", flexDirection: isMe ? "row-reverse" : "row", flexShrink: 0 }}>
                                   <Av name={who} sup={!isMe && !!msg.sender_role} />
                                   <Box sx={{
-                                    maxWidth: "68%", px: 2, py: 1.5, fontSize: "0.81rem", lineHeight: 1.7, whiteSpace: "pre-wrap", wordBreak: "break-word",
+                                    maxWidth: "72%", minWidth: 120, px: 2.25, py: 1.5, fontSize: "0.84rem", lineHeight: 1.6, whiteSpace: "pre-wrap", wordBreak: "break-word",
                                     bgcolor: isMe ? T.accent : "#fff", color: isMe ? "#fff" : TXT, border: `1px solid ${isMe ? T.accent : BD}`,
                                     borderRadius: isMe ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
                                   }}>
                                     {!isMe && <Typography sx={{ fontSize: "0.656rem", fontWeight: 700, color: T.accentMid, mb: 0.25 }}>{who}</Typography>}
-                                    {msg.message}
+                                    {looksLikeHtml(msg.message) ? <RichTextView value={msg.message} accent="inherit" sx={{ fontSize: "inherit", lineHeight: "inherit", color: "inherit" }} /> : renderBoldText(msg.message)}
                                     {msg.attachment && <Box component="a" href={`${API_BASE_URL}${msg.attachment}`} target="_blank" rel="noopener noreferrer" sx={{ display: "block", mt: 0.5, fontSize: "0.75rem", color: isMe ? "#fff" : T.accent, fontWeight: 600, textDecoration: "underline" }}>View attachment</Box>}
-                                    <Box component="small" sx={{ display: "block", fontSize: "0.656rem", opacity: 0.6, mt: "5px" }}>{new Date(msg.created_at).toLocaleString()}</Box>
+                                    <Box component="small" sx={{ display: "block", fontSize: "0.656rem", opacity: 0.6, mt: "6px" }}>{new Date(msg.created_at).toLocaleString()}</Box>
                                   </Box>
                                 </Box>
                               );
                             })
                         )}
+                        {ticketTyper && String(ticketTyper.contactId) === String(selectedSub.id) && <TypingBubble name={ticketTyper.name} />}
                       </Box>
 
                       {resolved ? (
@@ -2236,19 +2873,54 @@ const handleRequestCode = async (e) => {
                           <Btn outline onClick={() => { setFeedbackOpen(true); fetchFeedbackMessages(selectedSub.id); }}>{isAdmin ? "View Feedback" : feedbackSubmitted ? "View Feedback" : "Give Feedback"}</Btn>
                         </Box>
                       ) : (
-                        <Box sx={{ px: 2.75, pt: 1.75, pb: 2.25, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
-                          <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.5, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
-                            <InputBase multiline minRows={2} maxRows={6} fullWidth value={adminReply} onChange={e => setAdminReply(e.target.value)} onPaste={e => handlePasteAttachment(e, setReplyAttachment)}
-                              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendThreadMessage(); } }}
-                              placeholder="Type your response… (Enter to send)" sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
+                        <Box sx={{ px: 2.75, pt: 1.25, pb: 1.5, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
+                          <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.75, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
+                            <InputBase multiline minRows={1} maxRows={5} fullWidth value={adminReply} onChange={e => { setAdminReply(e.target.value); if (e.target.value.trim()) emitTyping("ticket", "ticketTyping", ticketTypingPayload()); else stopTyping("ticket", "ticketTyping", ticketTypingPayload()); }} onPaste={e => handlePasteAttachment(e, setReplyAttachment)}
+                              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (isAdmin && statusPick) handleApplyStatus(); else handleSendThreadMessage(); } }}
+                              placeholder={isAdmin && statusPick ? "Edit the message sent with this status, or clear it to change status only" : "Type your response… (Enter to send)"} sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
                             <Box sx={{ display: "flex", gap: 1.25, alignItems: "center", mt: 0.75, flexWrap: "wrap" }}>
                               <IconButton component="label" size="small" sx={{ border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
                                 <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setReplyAttachment(e.target.files?.[0] || null)} />
                               </IconButton>
                               {replyAttachment && <Chip size="small" label={replyAttachment.name} onDelete={() => setReplyAttachment(null)} sx={{ maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
-                              <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
-                                {isAdmin && <Btn outline sm onClick={() => handleUpdateSubStatus(selectedSub.id, "resolved", adminReply || null)} disabled={loading}>Mark Resolved</Btn>}
-                                <Btn sm onClick={handleSendThreadMessage} disabled={loading || (!adminReply.trim() && !replyAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Reply"}</Btn>
+                              {isAdmin && <Btn outline sm onClick={openForward} startIcon={<Send sx={{ fontSize: "14px !important" }} />}>Forward ticket</Btn>}
+                              <Box sx={{ ml: "auto", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 1, minWidth: 0, maxWidth: "100%", width: { xs: "100%", sm: "auto" } }}>
+                                {isAdmin && (
+                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flex: { xs: "1 1 100%", sm: "0 1 auto" } }}>
+                                    <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: MUTED, flexShrink: 0 }}>Status:</Typography>
+                                    <Select size="small" displayEmpty value={statusPick} onChange={e => handlePickStatus(e.target.value)}
+                                      renderValue={v => v ? STATUS_LABELS[v] : <Box component="span" sx={{ color: MUTED }}>Select…</Box>}
+                                      sx={{ fontSize: "0.78rem", fontWeight: 600, minWidth: 130, height: 34, borderRadius: "8px", flex: { xs: 1, sm: "0 0 auto" }, "& fieldset": { borderColor: BD } }}>
+                                      <MenuItem value="" sx={{ fontSize: "0.8rem", color: MUTED }}>None</MenuItem>
+                                      <MenuItem value="on_process" sx={{ fontSize: "0.8rem" }}>Processing</MenuItem>
+                                      <MenuItem value="resolved" sx={{ fontSize: "0.8rem" }}>Resolved</MenuItem>
+                                    </Select>
+                                  </Box>
+                                )}
+                                {isAdmin && statusPick && (
+                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flex: { xs: "1 1 100%", sm: "0 1 auto" } }}>
+                                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: MUTED, flexShrink: 0 }}>Pre-filled message:</Typography>
+                                  <Select size="small" displayEmpty value={(STATUS_NOTES[statusPick] || []).find(n => adminReply.endsWith(n.text))?.label || ""}
+                                    onChange={e => { const n = (STATUS_NOTES[statusPick] || []).find(x => x.label === e.target.value); if (n) setAdminReply(withGreeting(n)); }}
+                                    renderValue={v => <Box component="span" sx={{ color: v ? TXT : MUTED }}>{v || "Custom"}</Box>}
+                                    MenuProps={{
+                                      anchorOrigin: { vertical: "top", horizontal: "right" },
+                                      transformOrigin: { vertical: "bottom", horizontal: "right" },
+                                      slotProps: { paper: { sx: { width: 380, maxWidth: "90vw", maxHeight: 300, mt: -0.5 } } },
+                                    }}
+                                    sx={{ fontSize: "0.78rem", fontWeight: 600, minWidth: 0, flex: { xs: 1, sm: "0 0 170px" }, height: 34, borderRadius: "8px", "& fieldset": { borderColor: BD } }}>
+                                    {(STATUS_NOTES[statusPick] || []).map(n => (
+                                      <MenuItem key={n.label} value={n.label} sx={{ display: "block", whiteSpace: "normal", py: 0.75 }}>
+                                        <Typography sx={{ fontSize: "0.8rem", fontWeight: 700 }}>{n.label}</Typography>
+                                        <Typography sx={{ fontSize: "0.7rem", color: MUTED, lineHeight: 1.4 }}>{n.text}</Typography>
+                                      </MenuItem>
+                                    ))}
+                                  </Select>
+                                  </Box>
+                                )}
+                                {isAdmin && statusPick
+                                  ? <Btn sm onClick={handleApplyStatus} disabled={loading} startIcon={<Check />}>{loading ? "Updating…" : "Update Status"}</Btn>
+                                  : <Btn sm onClick={handleSendThreadMessage} disabled={loading || (!adminReply.trim() && !replyAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Reply"}</Btn>}
                               </Box>
                             </Box>
                           </Box>
@@ -2284,12 +2956,12 @@ const handleRequestCode = async (e) => {
         overflowY: "auto", zIndex: 1200,
       }}>
         <Box sx={{ flex: 1, pt: 9 }}>
-          <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 0.75 }}>Account</Typography>
+          {!isAdminScope && <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 0.75 }}>Account</Typography>}
 
           {(() => {
             const P = sys?.primaryColor || T.accent;
             const NavItem = ({ section, icon: Icon, label }) => {
-              const active = activeSection === section;
+              const active = activeSection === section || (section === "contact" && ["messages", "logs"].includes(activeSection));
               return (
                 <Box onClick={() => setActiveSection(section)} sx={{
                   display: "flex", alignItems: "center", gap: 1.5,
@@ -2301,24 +2973,37 @@ const handleRequestCode = async (e) => {
                 }}>
                   <Icon sx={{ fontSize: 15, color: active ? P : MUTED, flexShrink: 0 }} />
                   <Typography sx={{ fontSize: "0.84rem", fontWeight: active ? 600 : 400, color: active ? TXT : MUTED, flex: 1 }}>{label}</Typography>
+                  {isAdminScope && section === "contact" && supportCounts.total > 0 && (
+                    <Box component="span" sx={{ minWidth: 18, height: 18, px: 0.6, borderRadius: 9, bgcolor: "#d32f2f", color: "#fff", fontSize: "0.64rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{supportCounts.total > 99 ? "99+" : supportCounts.total}</Box>
+                  )}
+                  {!isAdminRole && section === "contact" && staffUnread > 0 && (
+                    <Box component="span" sx={{ minWidth: 18, height: 18, px: 0.6, borderRadius: 9, bgcolor: "#d32f2f", color: "#fff", fontSize: "0.64rem", fontWeight: 800, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{staffUnread > 99 ? "99+" : staffUnread}</Box>
+                  )}
                 </Box>
               );
             };
             return (
               <>
-                <NavItem section="password" icon={VpnKey}        label="Change Password" />
-                <NavItem section="email"    icon={EmailIcon}     label="Email Settings"  />
-                <NavItem section="security" icon={Shield}        label="Two-Factor Auth"  />
-                <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Security</Typography>
-                <NavItem section="sessions" icon={Devices}       label="Active Sessions" />
-                <NavItem section="activity" icon={History}       label="Login Activity"  />
-                <NavItem section="alerts"   icon={Notifications} label="Alerts & Privacy" />
-                <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Information</Typography>
-                <NavItem section="about"   icon={Business}       label="About Us"        />
-                <NavItem section="faqs"    icon={QuestionAnswer} label="FAQs"             />
-                <NavItem section="policy"  icon={Policy}         label="Policies"         />
-                <NavItem section="contact" icon={ContactSupport} label="Contact Support"  />
-                {canChat && <NavItem section="messages" icon={ForumOutlined} label="Messages" />}
+                {!isAdminScope && (
+                  <>
+                    <NavItem section="password" icon={VpnKey}        label="Change Password" />
+                    <NavItem section="email"    icon={EmailIcon}     label="Email Settings"  />
+                    <NavItem section="security" icon={Shield}        label="Two-Factor Auth"  />
+                    <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: 1.5 }}>Security</Typography>
+                    <NavItem section="sessions" icon={Devices}       label="Active Sessions" />
+                    <NavItem section="activity" icon={History}       label="Login Activity"  />
+                    <NavItem section="alerts"   icon={Notifications} label="Alerts & Privacy" />
+                  </>
+                )}
+                {(isAdminScope || !isAdminRole) && (
+                  <>
+                    <Typography sx={{ fontSize: "0.62rem", fontWeight: 600, color: MUTED, letterSpacing: "0.08em", textTransform: "uppercase", px: 4, pb: 0.5, pt: isAdminScope ? 0.75 : 1.5 }}>{isAdminScope ? "Content & Support" : "Information"}</Typography>
+                    <NavItem section="about"   icon={Business}       label="About Us"        />
+                    <NavItem section="faqs"    icon={QuestionAnswer} label="FAQs"             />
+                    <NavItem section="policy"  icon={Policy}         label="Policies"         />
+                    <NavItem section="contact" icon={ContactSupport} label={isAdminScope && canChat ? "Support & Messages" : "Contact Support"} />
+                  </>
+                )}
               </>
             );
           })()}
@@ -2462,6 +3147,62 @@ const handleRequestCode = async (e) => {
         </DialogActions>
       </Dialog>
 
+      {/* Ticket log dialog */}
+      <Dialog open={logOpen} onClose={() => setLogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3, boxShadow: "0 24px 64px rgba(0,0,0,0.22)", overflow: "hidden" } }}>
+        <DlgHeader icon={History} title={`Ticket log${selectedSub ? ` · #${String(selectedSub.id).padStart(4, "0")}` : ""}`} onClose={() => setLogOpen(false)} />
+        <DialogContent sx={{ p: 0, maxHeight: 460 }}>
+          {logLoading ? (
+            <Box sx={{ display: "flex", justifyContent: "center", py: 5 }}>
+              <Box sx={{ width: 24, height: 24, border: `2px solid ${alpha(T.accent, 0.15)}`, borderTopColor: T.accent, borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
+            </Box>
+          ) : logRows.length === 0 ? (
+            <Typography sx={{ py: 5, textAlign: "center", color: MUTED, fontSize: "0.84rem" }}>No activity recorded yet.</Typography>
+          ) : logRows.map(row => (
+            <Box key={row.id} sx={{ px: 3, py: 1.75, borderBottom: `1px solid ${alpha(T.accent, 0.07)}` }}>
+              <Box sx={{ display: "flex", justifyContent: "space-between", gap: 2, alignItems: "baseline" }}>
+                <Typography sx={{ fontSize: "0.84rem", fontWeight: 600, color: TXT }}>{row.action}</Typography>
+                <Typography sx={{ flexShrink: 0, fontFamily: "'JetBrains Mono', monospace", fontSize: "0.66rem", color: T.faint }}>{new Date(row.timestamp).toLocaleString()}</Typography>
+              </Box>
+              <Typography sx={{ fontSize: "0.74rem", color: MUTED, mt: "2px" }}>by {row.actor}</Typography>
+              {row.changes.map((c, i) => (
+                <Typography key={i} sx={{ fontSize: "0.74rem", color: TXT, mt: "4px" }}>
+                  {c.label}: <Box component="span" sx={{ color: MUTED }}>{c.old ? (STATUS_LABELS[c.old] || c.old) : "—"}</Box> → <Box component="span" sx={{ fontWeight: 600 }}>{c.new ? (STATUS_LABELS[c.new] || c.new) : "—"}</Box>
+                </Typography>
+              ))}
+            </Box>
+          ))}
+        </DialogContent>
+      </Dialog>
+
+      {/* Forward ticket dialog */}
+      <Dialog open={forwardOpen} onClose={() => setForwardOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 3, boxShadow: "0 24px 64px rgba(0,0,0,0.22)", overflow: "hidden" } }}>
+        <DlgHeader icon={Send} title="Forward ticket" onClose={() => setForwardOpen(false)} />
+        <DialogContent sx={{ pt: 3, px: 3 }}>
+          <Box sx={{ mb: 2.5 }}>
+            <FL req>Forward to</FL>
+            <FormControl fullWidth size="small">
+              <Select displayEmpty value={forwardTo} onChange={e => setForwardTo(e.target.value)} sx={selectSx}
+                renderValue={v => v ? (forwardAdmins.find(a => a.employeeNumber === v)?.name || v) : <Box component="span" sx={{ color: MUTED }}>Select an admin…</Box>}>
+                {forwardAdmins.map(a => (
+                  <MenuItem key={a.employeeNumber} value={a.employeeNumber}>
+                    {a.name}<Box component="span" sx={{ ml: 1, fontSize: "0.7rem", color: MUTED, textTransform: "capitalize" }}>{a.role}</Box>
+                  </MenuItem>
+                ))}
+                {forwardAdmins.length === 0 && <MenuItem disabled>No other admins found</MenuItem>}
+              </Select>
+            </FormControl>
+          </Box>
+          <Box>
+            <FL>Note (optional)</FL>
+            <FieldInput fullWidth multiline rows={3} value={forwardNote} onChange={e => setForwardNote(e.target.value)} placeholder="Add context for the admin receiving this ticket…" />
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5, gap: 1, borderTop: `1px solid ${BD}`, bgcolor: "#f9f9f9" }}>
+          <Btn outline onClick={() => setForwardOpen(false)}>Cancel</Btn>
+          <Btn onClick={handleForward} disabled={loading || !forwardTo} startIcon={<Send />}>{loading ? "Forwarding…" : "Forward"}</Btn>
+        </DialogActions>
+      </Dialog>
+
       {/* Policy Dialog */}
       <Dialog open={policyDialogOpen} onClose={() => setPolicyDialogOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3, boxShadow: "0 24px 64px rgba(0,0,0,0.22)", overflow: "hidden" } }}>
         <DlgHeader icon={Policy} title={editingPolicy ? "Edit Policy" : "New Policy"} onClose={() => setPolicyDialogOpen(false)} />
@@ -2494,6 +3235,11 @@ const handleRequestCode = async (e) => {
           <Typography sx={{ fontSize: "0.78rem", fontWeight: 500, color: "rgba(255,255,255,0.4)", letterSpacing: "0.12em", textTransform: "uppercase", animation: "logout-fade 1.5s ease-in-out infinite" }}>Signing out…</Typography>
         </Box>
       )}
+
+      {/* Errors: bottom-right toast like the other modules */}
+      <Snackbar open={!!errMsg} autoHideDuration={6000} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} onClose={(e, reason) => { if (reason !== "clickaway") setErrMsg(""); }}>
+        <Alert severity="error" variant="filled" onClose={() => setErrMsg("")} sx={{ width: "100%" }}>{errMsg}</Alert>
+      </Snackbar>
 
       {/* Toast: same Snackbar as the other modules, gone after 4 seconds */}
       <Snackbar open={toast.open} autoHideDuration={4000} onClose={(e, reason) => { if (reason !== "clickaway") setToast((p) => ({ ...p, open: false })); }}>
