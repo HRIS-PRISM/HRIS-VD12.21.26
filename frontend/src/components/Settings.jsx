@@ -29,7 +29,8 @@ import {
   Gavel as IcGavel, Timer as IcTimer,
 } from "@mui/icons-material";
 import { useSystemSettings } from "../contexts/SystemSettingsContext";
-import RichTextEditor from "./shared/RichTextEditor";
+import { looksLikeHtml } from "../utils/richText";
+import RichTextEditor, { RichTextView } from "./shared/RichTextEditor";
 import { toEditorHtml } from "../utils/richText";
 import useSupportCounts, { notifySupportCountsChanged, useStaffTicketUpdates } from "../hooks/useSupportCounts";
 import { useSocket } from "../contexts/SocketContext";
@@ -480,7 +481,101 @@ const FilterChip = ({ active, label, count, onClick }) => (
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────────────────────── */
 const ADMIN_ROLES = ["superadmin", "administrator", "technical"];
-const CONTENT_SECTIONS = ["about", "faqs", "policy", "contact", "messages", "logs"];
+/* Pre-filled concerns for the employee "New Message" form, grouped by the modules staff can open */
+const mk = (label, subject, message) => ({ label, subject, message });
+const CONCERN_MODULES = [
+  { module: "Account & Login", items: [
+    mk("Can't log in", "Unable to log in to my account", "Hello, I am unable to log in to my account. The error I see is: [describe the error].\nI last logged in successfully on: [date].\nThank you."),
+    mk("Forgot / reset password", "Request to reset my password", "Hello, I forgot my password and need help resetting it. Please assist me in regaining access to my account.\nThank you."),
+    mk("Reset email not received", "Password reset email not received", "Hello, I requested a password reset but did not receive the email at [email address]. Please help me regain access.\nThank you."),
+    mk("Change email address", "Request to change my email address", "Hello, I would like to change my account email.\nCurrent email: [current email]\nNew email: [new email]\nThank you."),
+    mk("Account locked / disabled", "My account is locked or disabled", "Hello, my account appears to be locked or disabled. Message shown: [describe].\nPlease check and restore my access.\nThank you."),
+    mk("Cannot open a page / menu", "I cannot see or open a page I need", "Hello, I cannot access [page/menu name]. Message shown: [e.g. Access Denied].\nPlease check my access.\nThank you."),
+  ] },
+  { module: "Home & Announcements", items: [
+    mk("Dashboard shows wrong info", "Incorrect information on my Home page", "Hello, my Home page shows incorrect information.\nWidget: [e.g. time logs, leave balance]\nWhat I see: [describe]\nWhat it should be: [describe]\nThank you."),
+    mk("Announcement not showing", "Announcement not showing or not opening", "Hello, I cannot see / open the announcement [title or date].\nWhat happens: [describe]\nThank you."),
+    mk("Calendar / event issue", "Concern about the announcement calendar", "Hello, the calendar shows [wrong or missing event] on [date].\nThank you."),
+  ] },
+  { module: "Profile & Personal Info", items: [
+    mk("Wrong personal information", "Correction of my personal information", "Hello, my personal information needs correction.\nField: [e.g. name, birthdate, address]\nCurrent: [current value]\nCorrect: [correct value]\nThank you."),
+    mk("Cannot save my information", "Unable to save changes in my profile", "Hello, I cannot save my changes in [section].\nError shown: [describe]\nThank you."),
+    mk("Update contact details", "Request to update my contact details", "Hello, please update my contact details.\nContact number: [new number]\nAddress: [new address]\nThank you."),
+    mk("Profile photo issue", "Problem with my profile photo", "Hello, I cannot upload / change my profile photo. What happens: [describe].\nThank you."),
+    mk("Category / position is wrong", "Incorrect employment category or position", "Hello, my employment category / position is shown as [current] but should be [correct].\nThank you."),
+  ] },
+  { module: "PDS (Personal Data Sheet)", items: [
+    mk("Family / children records", "Concern about the Children / family section of my PDS", "Hello, I have a concern in the Children / family section of my PDS.\nIssue: [e.g. cannot add, edit, or delete a record]\nDetails: [describe]\nThank you."),
+    mk("Educational background", "Concern about my educational background (College / Graduate / Vocational)", "Hello, I have a concern in my educational background section.\nLevel: [College / Graduate / Vocational]\nIssue: [e.g. cannot add, wrong entry]\nDetails: [describe]\nThank you."),
+    mk("Civil service eligibility", "Concern about my Eligibility record", "Hello, I have a concern about my eligibility record.\nEligibility: [name]\nIssue: [e.g. cannot add, wrong date or rating]\nThank you."),
+    mk("Work experience", "Concern about my Work Experience record", "Hello, I have a concern about my work experience entries.\nPosition / agency: [name]\nIssue: [e.g. missing, wrong dates, cannot save]\nThank you."),
+    mk("Voluntary work", "Concern about my Voluntary Work record", "Hello, I have a concern about my voluntary work entries.\nIssue: [describe]\nThank you."),
+    mk("Learning & development", "Concern about my Learning and Development record", "Hello, I have a concern about my learning and development / trainings.\nTraining: [title]\nIssue: [e.g. missing, wrong hours, cannot save]\nThank you."),
+    mk("Other information", "Concern about the Other Information section of my PDS", "Hello, I have a concern in the Other Information section.\nIssue: [describe]\nThank you."),
+    mk("PDS print / download", "Unable to view, print or download my PDS", "Hello, I cannot view / print / download my PDS or File 201.\nWhat happens: [describe]\nThank you."),
+  ] },
+  { module: "My Attendance", items: [
+    mk("Missing time in / out", "Missing time in or time out", "Hello, my attendance on [date] is missing a [time in / time out].\nActual time: [time]\nReason: [e.g. forgot to scan, device error]\nThank you."),
+    mk("Wrong attendance record", "Incorrect attendance record", "Hello, my attendance on [date] shows [what I see] but it should be [correct time].\nThank you."),
+    mk("Marked absent but present", "Marked absent although I was present", "Hello, I am marked absent on [date] but I was present.\nProof / reason: [describe]\nThank you."),
+    mk("Late / undertime is wrong", "Incorrect late or undertime computation", "Hello, my late / undertime on [date] looks wrong.\nWhat I see: [minutes]\nWhat it should be: [minutes]\nThank you."),
+    mk("Facial / biometric not working", "Facial recognition or biometric not recognizing me", "Hello, the attendance device does not recognize me.\nDevice / location: [name]\nWhat happens: [describe]\nPlease check or re-enroll my face / biometrics.\nThank you."),
+    mk("Logs not appearing", "My attendance logs are not appearing", "Hello, my logs for [date] are not appearing in the system even though I scanned.\nThank you."),
+  ] },
+  { module: "Daily Time Record (DTR)", items: [
+    mk("Total hours wrong", "Incorrect total hours in my DTR", "Hello, my DTR for [period] shows [hours] but it should be [hours].\nDates affected: [dates]\nThank you."),
+    mk("Missing days in DTR", "Missing days in my DTR", "Hello, my DTR for [period] is missing the following dates: [dates].\nThank you."),
+    mk("Cannot download / print DTR", "Unable to download or print my DTR", "Hello, I cannot download / print my DTR for [period].\nWhat happens: [describe]\nThank you."),
+    mk("Overtime not reflected", "Overtime not reflected in my DTR", "Hello, my approved overtime on [date] (from [time] to [time]) is not reflected in my DTR.\nThank you."),
+    mk("Service credits / honorarium", "Concern about my service credits or honorarium DTR", "Hello, I have a concern about my [service credits / honorarium] DTR for [period].\nIssue: [describe]\nThank you."),
+    mk("Faculty DTR / schedule", "Concern about my faculty DTR or teaching schedule", "Hello, my faculty DTR / schedule for [period] has an issue.\nIssue: [e.g. wrong load, missing class hours]\nThank you."),
+    mk("Request attendance adjustment", "Request for attendance adjustment", "Hello, I am requesting an adjustment of my attendance on [date].\nCurrent record: [what is shown]\nCorrect record: [correct time]\nReason: [reason]\nThank you."),
+  ] },
+  { module: "Official Time", items: [
+    mk("Official time not set", "My official time is not set", "Hello, my official time / work schedule is not set for [period]. Please set it.\nThank you."),
+    mk("Wrong official time", "Incorrect official time or work schedule", "Hello, my official time shows [current schedule] but it should be [correct schedule].\nEffective from: [date]\nThank you."),
+    mk("Request schedule change", "Request to change my official time", "Hello, I would like to request a change in my official time.\nNew schedule: [schedule]\nEffective from: [date]\nReason: [reason]\nThank you."),
+  ] },
+  { module: "Leave", items: [
+    mk("Leave still pending", "My leave request is still pending", "Hello, my leave request filed on [date] is still pending.\nLeave type: [type]\nDates: [from – to]\nThank you."),
+    mk("Wrong leave balance", "Incorrect leave balance", "Hello, my [leave type] balance shows [current] but it should be [correct].\nThank you."),
+    mk("Cannot file leave", "Unable to file a leave request", "Hello, I cannot file my leave request.\nLeave type: [type]\nDates: [from – to]\nError shown: [describe]\nThank you."),
+    mk("Cancel / edit my leave", "Request to cancel or edit my leave", "Hello, I would like to [cancel / edit] my leave request.\nLeave type: [type]\nDates: [from – to]\nReason: [reason]\nThank you."),
+    mk("Leave rejected – clarify", "Clarification on my rejected leave request", "Hello, my leave request for [dates] was rejected. May I know the reason or how to resubmit it?\nThank you."),
+    mk("Leave credits / commutation", "Concern about leave credits or commutation", "Hello, I have a concern about my leave credits / commutation.\nDetails: [describe]\nThank you."),
+    mk("Leave not in DTR", "Approved leave not reflected in my DTR", "Hello, my approved leave on [dates] is not reflected in my DTR / attendance.\nThank you."),
+  ] },
+  { module: "Payslip & Payroll", items: [
+    mk("Payslip not available", "My payslip is not available", "Hello, my payslip for [period] is not available.\nThank you."),
+    mk("Incorrect payslip amount", "Incorrect amount on my payslip", "Hello, my payslip for [period] shows an incorrect amount.\nItem: [e.g. basic pay, net pay]\nWhat I see: [amount]\nWhat it should be: [amount]\nThank you."),
+    mk("Missing earning / allowance", "Missing earning or allowance on my payslip", "Hello, my payslip for [period] is missing [e.g. overtime pay, allowance, honorarium].\nThank you."),
+    mk("Deduction question", "Question about a deduction on my payslip", "Hello, I would like to ask about the [deduction name] deduction on my payslip for [period].\nAmount: [amount]\nThank you."),
+    mk("Cannot open / download payslip", "Unable to open or download my payslip", "Hello, I cannot open / download my payslip for [period].\nWhat happens: [describe]\nThank you."),
+    mk("Salary not received", "Salary not yet received", "Hello, I have not yet received my salary for [period].\nThank you."),
+    mk("Wrong salary grade / step", "Incorrect salary grade or step", "Hello, my salary grade / step is shown as [current] but should be [correct].\nThank you."),
+  ] },
+  { module: "Settings & System", items: [
+    mk("Settings not saving", "Unable to save my settings", "Hello, my settings are not saving.\nSetting: [name]\nWhat happens: [describe]\nThank you."),
+    mk("Notifications issue", "Concern about my notifications", "Hello, I am [not receiving / receiving wrong] notifications about [topic].\nThank you."),
+    mk("Report a bug", "System issue / bug report", "Hello, I encountered a problem in the system.\nPage/feature: [where it happened]\nWhat happened: [describe]\nWhat I expected: [describe]\nThank you."),
+    mk("Slow / error page", "System is slow or showing an error", "Hello, the page [page name] is slow / showing an error.\nError message: [message]\nTime it happened: [date/time]\nThank you."),
+    mk("Suggestion / feedback", "Suggestion for the system", "Hello, I would like to suggest: [describe your suggestion].\nThank you."),
+  ] },
+  { module: "Other", items: [mk("Other concern", "", "")] },
+];
+
+/* "<name> is typing…" bubble with animated dots */
+const TypingBubble = ({ name }) => (
+  <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.5, flexShrink: 0 }}>
+    <Box sx={{ display: "inline-flex", alignItems: "center", gap: "4px", px: 1.75, py: 1.1, borderRadius: "16px 16px 16px 4px", bgcolor: "#fff", border: "1px solid #e2d3d3",
+      "@keyframes typingDot": { "0%, 60%, 100%": { opacity: 0.25, transform: "translateY(0)" }, "30%": { opacity: 1, transform: "translateY(-3px)" } } }}>
+      {[0, 1, 2].map(i => <Box key={i} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: "#8a6a6a", animation: "typingDot 1.2s infinite", animationDelay: `${i * 0.18}s` }} />)}
+    </Box>
+    <Typography sx={{ fontSize: "0.72rem", color: "#8a6a6a", fontStyle: "italic" }}>{name ? `${name} is typing…` : "Typing…"}</Typography>
+  </Box>
+);
+
+const CONTENT_SECTIONS =["about", "faqs", "policy", "contact", "messages", "logs"];
 
 // scope "account": personal settings (staff also see the read-only Information pages here)
 // scope "admin":   Content & Support — the setup side for administrator / superadmin / technical
@@ -516,6 +611,8 @@ const Settings = ({ scope = "account" } = {}) => {
   const [policies, setPolicies]                     = useState([]);
   const [userRole, setUserRole]                     = useState("");
   const [contactForm, setContactForm]               = useState({ name: "", email: "", subject: "", message: "" });
+  const [concernModule, setConcernModule]           = useState("");
+  const [concernItem, setConcernItem]               = useState("");
   const [contactSubmissions, setContactSubmissions] = useState([]);
   const [selectedSub, setSelectedSub]               = useState(null);
   const [contactView, setContactView]               = useState("thread");
@@ -866,6 +963,7 @@ const handleRequestCode = async (e) => {
 
   const handleSendThreadMessage = async () => {
     if (!selectedSub || (!adminReply.trim() && !replyAttachment)) return;
+    stopTyping("ticket", "ticketTyping", ticketTypingPayload());
     setLoading(true); setErrMsg("");
     try {
       const fd = new FormData(); fd.append("message", adminReply.trim()); if (replyAttachment) fd.append("attachment", replyAttachment);
@@ -1049,12 +1147,59 @@ const handleRequestCode = async (e) => {
     const onContactThreadChanged = (payload) => {
       if (activeSection !== "contact") return;
       const contactId = payload?.contactId;
-      fetchTickets(contactId || selectedSub?.id);
+      // Refresh the list; only re-select the ticket that is already open, so a new or changed ticket never takes over the conversation on screen
+      fetchTickets(contactView === "thread" ? selectedSub?.id : null);
       if (!contactId || contactId === selectedSub?.id) fetchMessages(selectedSub?.id);
     };
     socket.on("contactThreadChanged", onContactThreadChanged);
     return () => socket.off("contactThreadChanged", onContactThreadChanged);
-  }, [socket, connected, activeSection, selectedSub?.id]);
+  }, [socket, connected, activeSection, selectedSub?.id, contactView]);
+
+  /* ── Typing indicators (live, not stored) ── */
+  const [ticketTyper, setTicketTyper] = useState(null); // { contactId, name }
+  const [chatTyper, setChatTyper]     = useState(null); // peer employee number
+  const ticketTypingTimer = useRef(null);
+  const chatTypingTimer   = useRef(null);
+  const lastTypingEmit    = useRef({ ticket: 0, chat: 0 });
+  const typingStopTimer   = useRef({ ticket: null, chat: null });
+
+  // Emit "typing" at most every 2s, and "stopped" after 3s of silence
+  const emitTyping = (kind, event, payload) => {
+    if (!socket || !connected) return;
+    const now = Date.now();
+    if (now - lastTypingEmit.current[kind] > 2000) { socket.emit(event, { ...payload, typing: true }); lastTypingEmit.current[kind] = now; }
+    clearTimeout(typingStopTimer.current[kind]);
+    typingStopTimer.current[kind] = setTimeout(() => { socket.emit(event, { ...payload, typing: false }); lastTypingEmit.current[kind] = 0; }, 3000);
+  };
+  const stopTyping = (kind, event, payload) => {
+    clearTimeout(typingStopTimer.current[kind]);
+    if (socket && connected && lastTypingEmit.current[kind]) socket.emit(event, { ...payload, typing: false });
+    lastTypingEmit.current[kind] = 0;
+  };
+  const ticketTypingPayload = () => ({ contactId: selectedSub?.id, ownerEmployeeNumber: selectedSub?.employee_number });
+
+  useEffect(() => {
+    if (!socket || !connected) return;
+    const onTicketTyping = (p) => {
+      clearTimeout(ticketTypingTimer.current);
+      if (!p?.typing) { setTicketTyper(null); return; }
+      setTicketTyper({ contactId: p.contactId, name: p.name });
+      ticketTypingTimer.current = setTimeout(() => setTicketTyper(null), 4000);
+    };
+    const onDirectTyping = (p) => {
+      clearTimeout(chatTypingTimer.current);
+      if (!p?.typing) { setChatTyper(null); return; }
+      setChatTyper(String(p.from));
+      chatTypingTimer.current = setTimeout(() => setChatTyper(null), 4000);
+    };
+    socket.on("ticketTyping", onTicketTyping);
+    socket.on("directTyping", onDirectTyping);
+    return () => { socket.off("ticketTyping", onTicketTyping); socket.off("directTyping", onDirectTyping); };
+  }, [socket, connected]);
+
+  // Clear the indicator when the new message arrives or the open conversation changes
+  useEffect(() => { setTicketTyper(null); }, [selectedSub?.id, contactMessages.length]);
+  useEffect(() => { setChatTyper(null); }, [chatPeer?.peer, chatMessages.length]);
 
   useEffect(() => {
     if (!firstName && !lastName && !userEmail) return;
@@ -1085,6 +1230,7 @@ const handleRequestCode = async (e) => {
   };
   const handleSendChat = async () => {
     if (!chatPeer || (!chatText.trim() && !chatAttachment)) return;
+    stopTyping("chat", "directTyping", { to: chatPeer.peer });
     try {
       const fd = new FormData(); fd.append("message", chatText.trim()); if (chatAttachment) fd.append("attachment", chatAttachment);
       await axios.post(`${API_BASE_URL}/api/chat/messages/${chatPeer.peer}`, fd, chatAuth());
@@ -1115,7 +1261,7 @@ const handleRequestCode = async (e) => {
   useEffect(() => {
     const admin = ["superadmin", "administrator", "technical"].includes(userRole);
     if (!admin || contactView !== "thread" || !selectedSub || (selectedSub.status || "new") !== "new") return;
-    if (selectedSub.forward_ack_pending) return; // a forwarded ticket is acknowledged below instead (that sets it to Processing)
+    if (selectedSub.forward_ack_pending) return; // a forwarded ticket is acknowledged below instead
     if (autoReadRef.current.has(selectedSub.id)) return;
     autoReadRef.current.add(selectedSub.id);
     const id = selectedSub.id;
@@ -1124,7 +1270,7 @@ const handleRequestCode = async (e) => {
       .catch(() => autoReadRef.current.delete(id));
   }, [selectedSub?.id, selectedSub?.status, selectedSub?.forward_ack_pending, contactView, userRole]);
 
-  // The admin a ticket was forwarded to opens it: the employee is told, in the conversation, that it is being processed
+  // The admin a ticket was forwarded to opens it: the hand-over is shown and the employee is told it was received (status is unchanged)
   const ackRef = useRef(new Set());
   useEffect(() => {
     const admin = ["superadmin", "administrator", "technical"].includes(userRole);
@@ -1136,7 +1282,7 @@ const handleRequestCode = async (e) => {
     axios.post(`${API_BASE_URL}/api/contact-us/${id}/acknowledge`, {}, { headers: { Authorization: `Bearer ${tok()}` } })
       .then(r => {
         if (!r.data?.acknowledged) return;
-        setSelectedSub(p => (p && p.id === id ? { ...p, forward_ack_pending: 0, status: p.status === "resolved" ? p.status : "on_process" } : p));
+        setSelectedSub(p => (p && p.id === id ? { ...p, forward_ack_pending: 0 } : p));
         fetchTickets(id); fetchMessages(id);
       })
       .catch(() => ackRef.current.delete(id));
@@ -2088,10 +2234,11 @@ const handleRequestCode = async (e) => {
                             </Box>
                           );
                         })}
+                        {chatTyper && String(chatTyper) === String(chatPeer?.peer) && <TypingBubble name={chatPeer?.name} />}
                       </Box>
                       <Box sx={{ px: 2.75, pt: 1.75, pb: 2.25, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
                         <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.5, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
-                          <InputBase multiline minRows={1} maxRows={5} fullWidth value={chatText} onChange={e => setChatText(e.target.value)} onPaste={e => handlePasteAttachment(e, setChatAttachment)}
+                          <InputBase multiline minRows={1} maxRows={5} fullWidth value={chatText} onChange={e => { setChatText(e.target.value); if (e.target.value.trim()) emitTyping("chat", "directTyping", { to: chatPeer?.peer }); else stopTyping("chat", "directTyping", { to: chatPeer?.peer }); }} onPaste={e => handlePasteAttachment(e, setChatAttachment)}
                             onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendChat(); } }}
                             placeholder="Type a message… (Enter to send)" sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
                           <Box sx={{ display: "flex", gap: 1.25, alignItems: "center", mt: 0.75 }}>
@@ -2565,35 +2712,62 @@ const handleRequestCode = async (e) => {
                 <Box sx={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: { xs: 520, lg: 0 }, bgcolor: "#fbf7f7" }}>
                   {contactView === "compose" && (
                     <>
-                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0 }}>
-                        <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT }}>New Message</Typography>
-                        <Typography sx={{ fontSize: "0.75rem", color: MUTED, mt: "2px" }}>Tell the support team what you need help with.</Typography>
-                      </Box>
-                      <Box sx={{ p: 3.5, flex: 1 }}>
-                        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" }, gap: 2.5, mb: 2.5 }}>
-                          <Box><FL>Full Name</FL><Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1.75, py: 1.15, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.875rem", minHeight: 40, boxSizing: "border-box", cursor: "default", userSelect: "none" }}><Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayName}</Box><LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} /></Box></Box>
-                          <Box><FL>Employee No.</FL><Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1.75, py: 1.15, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.875rem", minHeight: 40, boxSizing: "border-box", cursor: "default", userSelect: "none", fontFamily: "'JetBrains Mono', monospace" }}><Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayEmpNo}</Box><LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} /></Box></Box>
-                          <Box><FL>Email Address</FL><Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, px: 1.75, py: 1.15, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.875rem", minHeight: 40, boxSizing: "border-box", cursor: "default", userSelect: "none" }}><Box component="span" sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayEmail}</Box><LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} /></Box></Box>
+                      <Box sx={{ px: 3.5, pt: 2.5, pb: 2.25, borderBottom: `1px solid ${BD}`, background: "linear-gradient(135deg,#fdf5f5,#f6e9e9)", flexShrink: 0, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+                        <Box>
+                          <Typography sx={{ fontSize: "1.1rem", fontWeight: 700, color: TXT }}>New Message</Typography>
+                          <Typography sx={{ fontSize: "0.75rem", color: MUTED, mt: "2px" }}>Tell the support team what you need help with.</Typography>
                         </Box>
-                        <Box sx={{ mb: 2.5 }}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Box>
+                        <Box title="Locked to your account" sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.75, borderRadius: "8px", bgcolor: "#ececec", color: "#6b6b6b", fontSize: "0.75rem", lineHeight: 1.35, maxWidth: "100%", cursor: "default", userSelect: "none" }}>
+                          <LockOutlined sx={{ fontSize: 13, color: "#9a9a9a", flexShrink: 0 }} />
+                          <Box sx={{ minWidth: 0 }}>
+                            <Box sx={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayName}</Box>
+                            <Box sx={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.7rem" }}>{displayEmpNo}</Box>
+                            <Box sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayEmail}</Box>
+                          </Box>
+                        </Box>
+                      </Box>
+                      <Box sx={{ px: 3.5, pt: 2, pb: 1.5, flex: 1, minHeight: 0 }}>
+                        <Box sx={{ mb: 1.5 }}>
+                          <FL>Quick concern</FL>
+                          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 1.5 }}>
+                            <Select size="small" displayEmpty fullWidth value={concernModule}
+                              onChange={e => { setConcernModule(e.target.value); setConcernItem(""); }}
+                              renderValue={v => v || <Box component="span" sx={{ color: MUTED }}>Select a module…</Box>} sx={{ fontSize: "0.84rem" }}>
+                              {CONCERN_MODULES.map(m => <MenuItem key={m.module} value={m.module} sx={{ fontSize: "0.84rem" }}>{m.module}</MenuItem>)}
+                            </Select>
+                            <Select size="small" displayEmpty fullWidth value={concernItem} disabled={!concernModule}
+                              onChange={e => {
+                                const t = CONCERN_MODULES.find(m => m.module === concernModule)?.items.find(i => i.label === e.target.value);
+                                if (!t) return;
+                                setConcernItem(t.label);
+                                setContactForm(p => ({ ...p, subject: t.subject, message: t.message }));
+                              }}
+                              renderValue={v => v || <Box component="span" sx={{ color: MUTED }}>{concernModule ? "Select a concern…" : "Choose a module first"}</Box>} sx={{ fontSize: "0.84rem" }}>
+                              {(CONCERN_MODULES.find(m => m.module === concernModule)?.items || []).map(t => <MenuItem key={t.label} value={t.label} sx={{ fontSize: "0.84rem" }}>{t.label}</MenuItem>)}
+                            </Select>
+                          </Box>
+                        </Box>
+                        <Box sx={{ mb: 1.5 }}><FL>Subject</FL><FieldInput fullWidth size="small" value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} placeholder="Brief description of your concern" /></Box>
                         <Box>
                           <FL req>Message</FL>
-                          <Box sx={{ display: "flex", gap: 1, alignItems: "flex-start" }}>
-                            <IconButton component="label" size="small" sx={{ mt: 0.5, border: `1px solid ${BD}`, borderRadius: 1, color: MUTED, "&:hover": { borderColor: T.accent, color: T.accent } }}>
-                              <AttachFile sx={{ fontSize: 16 }} /><input type="file" hidden onChange={e => setContactAttachment(e.target.files?.[0] || null)} />
-                            </IconButton>
-                            <FieldInput fullWidth multiline rows={5} value={contactForm.message} onChange={e => setContactForm(p => ({ ...p, message: e.target.value }))} onPaste={e => handlePasteAttachment(e, setContactAttachment)} placeholder="Describe your concern in detail…" />
-                          </Box>
-                          {contactAttachment && <Chip size="small" label={contactAttachment.name} onDelete={() => setContactAttachment(null)} sx={{ mt: 1, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
-                          <Typography sx={{ mt: 1.25, fontSize: "0.7rem", color: MUTED, lineHeight: 1.5 }}>
-                            Your message is handled only by authorized administrators and may be forwarded between them to assist you.
-                          </Typography>
+                          <RichTextEditor value={contactForm.message} onChange={html => setContactForm(p => ({ ...p, message: html }))} placeholder="Describe your concern in detail…" accent={T.accent} headings minHeight={150} maxHeight={260}
+                            toolbarExtra={<>
+                              <Tooltip title="Attach a file"><IconButton component="label" size="small" sx={{ color: MUTED, "&:hover": { color: T.accent } }}>
+                                <AttachFile sx={{ fontSize: 18 }} /><input type="file" hidden onChange={e => { setContactAttachment(e.target.files?.[0] || null); e.target.value = ""; }} />
+                              </IconButton></Tooltip>
+                              {contactAttachment && <Chip size="small" label={contactAttachment.name} onDelete={() => setContactAttachment(null)} sx={{ ml: 0.5, maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
+                            </>} />
                         </Box>
                       </Box>
                       <Box sx={{ px: 3.5, py: 1.75, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
-                        <Box sx={{ display: "flex", gap: 1 }}>
+                        <Box sx={{ display: "flex", gap: 1, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+                          <Typography sx={{ fontSize: "0.7rem", color: MUTED, lineHeight: 1.5, flex: 1, minWidth: 220 }}>
+                            Your message is handled only by authorized administrators and may be forwarded between them to assist you.
+                          </Typography>
+                          <Box sx={{ display: "flex", gap: 1, flexShrink: 0 }}>
                           <Btn outline onClick={() => setContactView("thread")}>Cancel</Btn>
                           <Btn onClick={handleContactSubmit} disabled={loading || (!contactForm.message.trim() && !contactAttachment)} startIcon={<Send />}>{loading ? "Sending…" : "Send Message"}</Btn>
+                          </Box>
                         </Box>
                       </Box>
                     </>
@@ -2678,7 +2852,7 @@ const handleRequestCode = async (e) => {
                                     borderRadius: isMe ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
                                   }}>
                                     {!isMe && <Typography sx={{ fontSize: "0.656rem", fontWeight: 700, color: T.accentMid, mb: 0.25 }}>{who}</Typography>}
-                                    {renderBoldText(msg.message)}
+                                    {looksLikeHtml(msg.message) ? <RichTextView value={msg.message} accent="inherit" sx={{ fontSize: "inherit", lineHeight: "inherit", color: "inherit" }} /> : renderBoldText(msg.message)}
                                     {msg.attachment && <Box component="a" href={`${API_BASE_URL}${msg.attachment}`} target="_blank" rel="noopener noreferrer" sx={{ display: "block", mt: 0.5, fontSize: "0.75rem", color: isMe ? "#fff" : T.accent, fontWeight: 600, textDecoration: "underline" }}>View attachment</Box>}
                                     <Box component="small" sx={{ display: "block", fontSize: "0.656rem", opacity: 0.6, mt: "6px" }}>{new Date(msg.created_at).toLocaleString()}</Box>
                                   </Box>
@@ -2686,6 +2860,7 @@ const handleRequestCode = async (e) => {
                               );
                             })
                         )}
+                        {ticketTyper && String(ticketTyper.contactId) === String(selectedSub.id) && <TypingBubble name={ticketTyper.name} />}
                       </Box>
 
                       {resolved ? (
@@ -2700,7 +2875,7 @@ const handleRequestCode = async (e) => {
                       ) : (
                         <Box sx={{ px: 2.75, pt: 1.25, pb: 1.5, borderTop: `1px solid ${BD}`, bgcolor: "#fff", flexShrink: 0 }}>
                           <Box sx={{ border: `1px solid ${BD}`, borderRadius: "12px", px: 1.75, py: 1.25, transition: ".15s", "&:focus-within": { borderColor: T.accent, boxShadow: `0 0 0 1px ${T.accent}` } }}>
-                            <InputBase multiline minRows={1} maxRows={5} fullWidth value={adminReply} onChange={e => setAdminReply(e.target.value)} onPaste={e => handlePasteAttachment(e, setReplyAttachment)}
+                            <InputBase multiline minRows={1} maxRows={5} fullWidth value={adminReply} onChange={e => { setAdminReply(e.target.value); if (e.target.value.trim()) emitTyping("ticket", "ticketTyping", ticketTypingPayload()); else stopTyping("ticket", "ticketTyping", ticketTypingPayload()); }} onPaste={e => handlePasteAttachment(e, setReplyAttachment)}
                               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (isAdmin && statusPick) handleApplyStatus(); else handleSendThreadMessage(); } }}
                               placeholder={isAdmin && statusPick ? "Edit the message sent with this status, or clear it to change status only" : "Type your response… (Enter to send)"} sx={{ fontSize: "0.84rem", p: "4px 2px" }} />
                             <Box sx={{ display: "flex", gap: 1.25, alignItems: "center", mt: 0.75, flexWrap: "wrap" }}>
@@ -2709,13 +2884,13 @@ const handleRequestCode = async (e) => {
                               </IconButton>
                               {replyAttachment && <Chip size="small" label={replyAttachment.name} onDelete={() => setReplyAttachment(null)} sx={{ maxWidth: 220, bgcolor: SUBTLE, border: `1px solid ${BD}` }} />}
                               {isAdmin && <Btn outline sm onClick={openForward} startIcon={<Send sx={{ fontSize: "14px !important" }} />}>Forward ticket</Btn>}
-                              <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
+                              <Box sx={{ ml: "auto", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 1, minWidth: 0, maxWidth: "100%", width: { xs: "100%", sm: "auto" } }}>
                                 {isAdmin && (
-                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                    <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: MUTED }}>Status:</Typography>
+                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flex: { xs: "1 1 100%", sm: "0 1 auto" } }}>
+                                    <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: MUTED, flexShrink: 0 }}>Status:</Typography>
                                     <Select size="small" displayEmpty value={statusPick} onChange={e => handlePickStatus(e.target.value)}
                                       renderValue={v => v ? STATUS_LABELS[v] : <Box component="span" sx={{ color: MUTED }}>Select…</Box>}
-                                      sx={{ fontSize: "0.78rem", fontWeight: 600, minWidth: 130, height: 34, borderRadius: "8px", "& fieldset": { borderColor: BD } }}>
+                                      sx={{ fontSize: "0.78rem", fontWeight: 600, minWidth: 130, height: 34, borderRadius: "8px", flex: { xs: 1, sm: "0 0 auto" }, "& fieldset": { borderColor: BD } }}>
                                       <MenuItem value="" sx={{ fontSize: "0.8rem", color: MUTED }}>None</MenuItem>
                                       <MenuItem value="on_process" sx={{ fontSize: "0.8rem" }}>Processing</MenuItem>
                                       <MenuItem value="resolved" sx={{ fontSize: "0.8rem" }}>Resolved</MenuItem>
@@ -2723,8 +2898,8 @@ const handleRequestCode = async (e) => {
                                   </Box>
                                 )}
                                 {isAdmin && statusPick && (
-                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: MUTED }}>Pre-filled message:</Typography>
+                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flex: { xs: "1 1 100%", sm: "0 1 auto" } }}>
+                                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: MUTED, flexShrink: 0 }}>Pre-filled message:</Typography>
                                   <Select size="small" displayEmpty value={(STATUS_NOTES[statusPick] || []).find(n => adminReply.endsWith(n.text))?.label || ""}
                                     onChange={e => { const n = (STATUS_NOTES[statusPick] || []).find(x => x.label === e.target.value); if (n) setAdminReply(withGreeting(n)); }}
                                     renderValue={v => <Box component="span" sx={{ color: v ? TXT : MUTED }}>{v || "Custom"}</Box>}
@@ -2733,7 +2908,7 @@ const handleRequestCode = async (e) => {
                                       transformOrigin: { vertical: "bottom", horizontal: "right" },
                                       slotProps: { paper: { sx: { width: 380, maxWidth: "90vw", maxHeight: 300, mt: -0.5 } } },
                                     }}
-                                    sx={{ fontSize: "0.78rem", fontWeight: 600, minWidth: 170, height: 34, borderRadius: "8px", "& fieldset": { borderColor: BD } }}>
+                                    sx={{ fontSize: "0.78rem", fontWeight: 600, minWidth: 0, flex: { xs: 1, sm: "0 0 170px" }, height: 34, borderRadius: "8px", "& fieldset": { borderColor: BD } }}>
                                     {(STATUS_NOTES[statusPick] || []).map(n => (
                                       <MenuItem key={n.label} value={n.label} sx={{ display: "block", whiteSpace: "normal", py: 0.75 }}>
                                         <Typography sx={{ fontSize: "0.8rem", fontWeight: 700 }}>{n.label}</Typography>

@@ -100,6 +100,44 @@ function initializeSocket(server) {
       socket.emit('pong', { timestamp: new Date(), userId: socket.userId });
     });
 
+    // Typing indicators (live only, never stored)
+    const STAFF_ROLES = ['administrator', 'superadmin', 'technical'];
+    socket.on('ticketTyping', (data) => {
+      try {
+        const contactId = data?.contactId;
+        const owner = String(data?.ownerEmployeeNumber || '');
+        if (!contactId) return;
+        const isStaff = STAFF_ROLES.includes(socket.userRole);
+        const isOwner =
+          owner &&
+          normalizeEmployeeNumber(owner) === normalizeEmployeeNumber(socket.userId);
+        if (!isStaff && !isOwner) return; // not a participant
+        const payload = {
+          contactId,
+          from: socket.userId,
+          name: String(socket.username || '').slice(0, 80),
+          typing: !!data?.typing,
+        };
+        if (isStaff && !isOwner) {
+          if (owner) socket.to(owner).emit('ticketTyping', payload);
+          STAFF_ROLES.forEach((r) => socket.to(`role:${r}`).emit('ticketTyping', payload));
+        } else {
+          STAFF_ROLES.forEach((r) => socket.to(`role:${r}`).emit('ticketTyping', payload));
+        }
+      } catch (_) {}
+    });
+
+    socket.on('directTyping', (data) => {
+      try {
+        const to = String(data?.to || '');
+        if (!to) return;
+        socket.to(to).emit('directTyping', {
+          from: socket.userId,
+          typing: !!data?.typing,
+        });
+      } catch (_) {}
+    });
+
     // Disconnect handler
     socket.on('disconnect', (reason) => {
       console.log(

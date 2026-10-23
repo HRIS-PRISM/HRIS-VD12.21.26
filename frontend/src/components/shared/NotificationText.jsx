@@ -9,6 +9,8 @@ export const parseNotificationText = (raw) => {
   let m;
   if ((m = text.match(/^(.+?) forwarded ticket #(\d+)(?: "(.*?)")? to you\.(?: Note: (.*))?$/i)))
     return { title: "Ticket forwarded to you", lines: [[pad(m[2]), m[3]].filter(Boolean).join("  ·  "), `From ${m[1]}`], note: m[4] || "" };
+  if ((m = text.match(/^Greetings\. Your ticket #(\d+) is now being forwarded to (.+?) for further assistance\.(?: (.*))?$/i)))
+    return { title: "Your ticket is being forwarded", lines: [pad(m[1]), `Now handled by ${m[2]}`], note: m[3] || "" };
   if ((m = text.match(/^Your ticket #(\d+) has been forwarded to (.+?) for further assistance\.?$/i)))
     return { title: "Ticket forwarded", lines: [pad(m[1]), `Now handled by ${m[2]}`], note: "" };
   if ((m = text.match(/^Your ticket #(\d+) has been returned/i)))
@@ -21,6 +23,8 @@ export const parseNotificationText = (raw) => {
     return { title: "New message", lines: [`From ${m[1]}`], note: "" };
   if ((m = text.match(/^Admin (.+?) (?:has responded to|replied to) your ticket\./i)))
     return { title: "Reply from support", lines: [`From ${m[1]}`], note: "" };
+  if ((m = text.match(/^Your ticket #(\d+) has been received by (.+?)\.?$/i)))
+    return { title: "Ticket received", lines: [pad(m[1]), `Now with ${m[2]}`], note: "" };
   if ((m = text.match(/^Your ticket is now being processed by (.+?)\.?$/i)))
     return { title: "Ticket is being processed", lines: [`By ${m[1]}`], note: "" };
   if ((m = text.match(/^Your ticket has been (resolved|marked as replied) by (.+?)\.?$/i)))

@@ -1,4 +1,5 @@
 const express = require('express');
+const { sanitizeRich, richToText } = require('../utils/richText');
 const router = express.Router();
 const db = require('../db');
 const { authenticateToken, logAudit, requireSelfOrAdmin } = require('../middleware/auth');
@@ -451,7 +452,10 @@ router.put('/api/about-us', authenticateToken, (req, res) => {
 
 // POST create contact message (public - anyone can submit)
 router.post('/api/contact-us', authenticateToken, upload.single('attachment'), (req, res) => {
-  const { subject, message } = req.body;
+  const { subject } = req.body;
+  // Formatted (HTML) messages are cleaned here; plain text is kept as typed
+  const rawMessage = String(req.body.message ?? '');
+  const message = /<\/?(mark|h[2-4]|b|strong|i|em|u|ol|ul|li|a|br|p|div|span|script|img|iframe)\b/i.test(rawMessage) ? sanitizeRich(rawMessage) : rawMessage;
   const attachment = req.file ? `/uploads/${req.file.filename}` : null;
   const employeeNumber = req.user?.employeeNumber || null;
   const senderRole = req.user?.role || 'staff'; // eslint-disable-line no-unused-vars
@@ -491,7 +495,7 @@ router.post('/api/contact-us', authenticateToken, upload.single('attachment'), (
         item: clipText(subject, 120),
         changes: fieldChanges(
           null,
-          { subject, message, attachment: req.file ? req.file.originalname : undefined },
+          { subject, message: richToText(message), attachment: req.file ? req.file.originalname : undefined },
           { subject: 'Subject', message: 'Message', attachment: 'Attachment' },
         ),
       });
@@ -746,7 +750,7 @@ router.get('/api/contact-us/:id/messages', authenticateToken, requireTicketAcces
     }
 
     db.query(
-      'SELECT * FROM contact_us_messages WHERE contact_id = ? ORDER BY created_at ASC',
+      'SELECT * FROM contact_us_messages WHERE contact_id = ? ORDER BY created_at ASC, id ASC',
       [id],
       (err, results) => {
         if (err) {
@@ -1284,16 +1288,17 @@ router.get('/api/contact-us-admins', authenticateToken, (req, res) => {
 });
 
 // A notice written into the ticket's conversation (forwarded, returned…). Shown to everyone who can see the thread.
-const addSystemThreadMessage = (req, ticketId, text) => {
+const addSystemThreadMessage = (req, ticketId, text, done) => {
   db.query(
     `INSERT INTO contact_us_messages (contact_id, sender_role, sender_employee_number, sender_name, sender_email, message)
      VALUES (?, 'system', ?, ?, NULL, ?)`,
     [ticketId, req.user?.employeeNumber || null, req.user?.username || 'Admin', text],
-    (err) => { if (err) console.error('Error writing system message to thread:', err); },
+    (err) => { if (err) console.error('Error writing system message to thread:', err); if (done) done(); },
   );
 };
 
-// POST the admin a ticket was forwarded to has opened it: tell the employee it is now being processed (once)
+// POST the admin a ticket was forwarded to has opened it: show the hand-over and tell the employee it was received (once).
+// Opening does not change the ticket's status; it moves to Processing only when the new handler acts on it.
 router.post('/api/contact-us/:id/acknowledge', authenticateToken, requireTicketAccess, (req, res) => {
   if (!CONTACT_ADMIN_ROLES.includes(req.user?.role)) {
     return res.status(403).json({ error: 'Access denied. Admin only.' });
@@ -1303,30 +1308,37 @@ router.post('/api/contact-us/:id/acknowledge', authenticateToken, requireTicketA
   // The UPDATE is the lock: only the first call that finds the flag set gets to write the message
   db.query(
     `UPDATE contact_us
-     SET forward_ack_pending = 0, status = IF(status = 'resolved', status, 'on_process')
+     SET forward_ack_pending = 0
      WHERE id = ? AND forward_ack_pending = 1 AND handled_by_employee_number = ?`,
     [id, me],
     (err, result) => {
       if (err) return res.status(500).json({ error: 'Failed to acknowledge ticket' });
       if (!result.affectedRows) return res.json({ acknowledged: false });
-      db.query('SELECT employee_number, name, subject, status, handled_by_name FROM contact_us WHERE id = ?', [id], (e2, rows) => {
+      db.query('SELECT employee_number, name, subject, status, handled_by_name, forwarded_by_name FROM contact_us WHERE id = ?', [id], (e2, rows) => {
         const t = rows?.[0];
         const padded = String(id).padStart(4, '0');
+        // Now that the new handler has opened it, show the hand-over in the conversation
         const hour = new Date().getHours();
         const greeting = `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}. `;
-        const text = `${greeting}Your ticket #${padded}${t?.subject ? ` "${t.subject}"` : ''} has been forwarded to **${t?.handled_by_name || 'an administrator'}** for further assistance and is now being processed. We will update you once there is progress. Thank you for your patience.`;
-        db.query(
-          `INSERT INTO contact_us_messages (contact_id, sender_role, sender_employee_number, sender_name, sender_email, message)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [id, req.user?.role || 'admin', me || null, req.user?.username || 'Admin', req.user?.email || null, text],
-          (mErr) => { if (mErr) console.error('Error writing acknowledgement message:', mErr); },
-        );
+        const text = `${greeting}Your ticket #${padded}${t?.subject ? ` "${t.subject}"` : ''} has been received by **${t?.handled_by_name || 'an administrator'}**, who will review your concern. We will update you once there is progress. Thank you for your patience.`;
+        // The hand-over notice is saved first so it always sits above the new handler's message
+        addSystemThreadMessage(req, id, `Ticket forwarded from **${t?.forwarded_by_name || 'an administrator'}** to **${t?.handled_by_name || 'an administrator'}**.`, () => {
+          db.query(
+            `INSERT INTO contact_us_messages (contact_id, sender_role, sender_employee_number, sender_name, sender_email, message)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [id, req.user?.role || 'admin', me || null, req.user?.username || 'Admin', req.user?.email || null, text],
+            (mErr) => {
+              if (mErr) console.error('Error writing acknowledgement message:', mErr);
+              notifyContactThreadChanged('message', { contactId: Number(id), employeeNumber: t?.employee_number });
+            },
+          );
+        });
         const submitter = String(t?.employee_number || '').trim();
         if (submitter) {
           db.query(
             `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
              VALUES (?, ?, 0, 'contact', ?)`,
-            [submitter, `Your ticket #${padded} is now being processed by ${t?.handled_by_name || 'an administrator'}.`, `/settings/contact/${id}?status=on_process`],
+            [submitter, `Your ticket #${padded} has been received by ${t?.handled_by_name || 'an administrator'}.`, `/settings/contact/${id}?status=${t?.status || 'replied'}`],
             (nErr) => {
               if (nErr) console.error('Error creating acknowledgement notification:', nErr);
               else notifyMultipleUsers([submitter], 'notificationCreated', { type: 'contact', contactId: Number(id) });
@@ -1336,7 +1348,7 @@ router.post('/api/contact-us/:id/acknowledge', authenticateToken, requireTicketA
         notifyContactThreadChanged('message', { contactId: Number(id), employeeNumber: t?.employee_number });
         settingsAudit(req, `Acknowledged forwarded support ticket #${id}`, 'Contact Support', id, {
           operation: 'update',
-          changes: [{ field: 'status', label: 'Status', old: null, new: 'on_process' }],
+          changes: [{ field: 'forward_ack', label: 'Forwarded ticket', old: 'Awaiting handler', new: 'Opened by handler' }],
         }, submitter || null);
         res.json({ acknowledged: true });
       });
@@ -1381,8 +1393,19 @@ router.put('/api/contact-us/:id/forward', authenticateToken, requireTicketAccess
             if (e3) return res.status(500).json({ error: 'Failed to forward ticket' });
 
             const fromName = req.user?.username || 'An admin';
-            // Visible in the conversation itself (the internal note is not part of it)
-            addSystemThreadMessage(req, id, `Ticket forwarded from **${fromName}** to **${to.name}**.`);
+            // Formal message to the employee, written by the admin who forwarded it (the internal note is not part of it).
+            // The "Ticket forwarded from … to …" notice is added once the new handler opens the ticket (see /acknowledge).
+            {
+              const hr = new Date().getHours();
+              const hello = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+              const fwdText = `Greetings, and ${hello.toLowerCase()}. Please be informed that your ticket #${String(id).padStart(4, '0')}${ticket.subject ? ` "${ticket.subject}"` : ''} is now being forwarded to **${to.name}** for further assistance. We kindly ask for your patience while your concern is being reviewed, and we will update you once there is progress. Thank you for your understanding.`;
+              db.query(
+                `INSERT INTO contact_us_messages (contact_id, sender_role, sender_employee_number, sender_name, sender_email, message)
+                 VALUES (?, ?, ?, ?, ?, ?)`,
+                [id, req.user?.role || 'admin', String(req.user?.employeeNumber || '') || null, fromName, req.user?.email || null, fwdText],
+                (mErr) => { if (mErr) console.error('Error writing forward message to employee:', mErr); },
+              );
+            }
             const description = `${fromName} forwarded ticket #${String(id).padStart(4, '0')}${ticket.subject ? ` "${ticket.subject}"` : ''} to you.${note ? ` Note: ${note}` : ''}`;
             db.query(
               `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
@@ -1401,7 +1424,7 @@ router.put('/api/contact-us/:id/forward', authenticateToken, requireTicketAccess
               db.query(
                 `INSERT INTO notifications (employeeNumber, description, read_status, notification_type, action_link)
                  VALUES (?, ?, 0, 'contact', ?)`,
-                [submitter, `Your ticket #${String(id).padStart(4, '0')} has been forwarded to ${to.name} for further assistance.`, `/settings/contact/${id}?status=${ticket.status}`],
+                [submitter, `Greetings. Your ticket #${String(id).padStart(4, '0')} is now being forwarded to ${to.name} for further assistance. We kindly ask for your patience and will update you once there is progress. Thank you for your understanding.`, `/settings/contact/${id}?status=${ticket.status}`],
                 (sErr) => {
                   if (sErr) console.error('Error creating forward notification for submitter:', sErr);
                   else notifyMultipleUsers([submitter], 'notificationCreated', { type: 'contact', contactId: Number(id) });
