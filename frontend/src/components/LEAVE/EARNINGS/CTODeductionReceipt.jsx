@@ -525,7 +525,7 @@ const CTODeductionReceipt = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmDeductionAcknowledged, setConfirmDeductionAcknowledged] = useState(false);
   const [salaryOnlyModalOpen, setSalaryOnlyModalOpen] = useState(false);
-  const [creditOverride, setCreditOverride] = useState("");
+  const [creditOverride, setCreditOverride] = useState(null);
   const [salaryOnlySubmitting, setSalaryOnlySubmitting] = useState(false);
   const [salaryOnlyModalError, setSalaryOnlyModalError] = useState("");
   const [borrowChoice, setBorrowChoice] = useState(null); // { code, hours, hoursPerDay, days } or null = charge to salary
@@ -960,7 +960,7 @@ const CTODeductionReceipt = ({
   const modalTardAvail=salaryModalTardinessDays>1e-5?Number(Math.min(salaryModalTardinessDays,modalTardPoolLeft).toFixed(6)):0;
   // HR can override how much of the available balance is used (blank = all of it, 0 = everything to salary)
   const modalCreditMax=Number((modalAbsAvail+modalTardAvail).toFixed(6));
-  const modalCreditChosen=creditOverride===""?modalCreditMax:Math.min(modalCreditMax,Math.max(0,parseFloat(creditOverride)||0));
+  const modalCreditChosen=creditOverride===null?modalCreditMax:Math.min(modalCreditMax,Math.max(0,parseFloat(creditOverride)||0));
   const modalAbsCovered=Number(Math.min(modalAbsAvail,modalCreditChosen).toFixed(6));
   const modalTardCovered=Number(Math.min(modalTardAvail,modalCreditChosen-modalAbsCovered).toFixed(6));
   const salaryModalCreditDays=Number((modalAbsCovered+modalTardCovered).toFixed(6));
@@ -1700,7 +1700,7 @@ const CTODeductionReceipt = ({
             <Box sx={{ display:"flex",flexDirection:"column",gap:0.75 }}>
               {showDeductFromSalaryButton&&(
                 <Button fullWidth variant="outlined" size="medium"
-                  onClick={()=>{ setSalaryOnlyModalError(""); setBorrowChoice(null); setCreditOverride(""); setSalaryOnlyModalOpen(true); }}
+                  onClick={()=>{ setSalaryOnlyModalError(""); setBorrowChoice(null); setCreditOverride(null); setSalaryOnlyModalOpen(true); }}
                   startIcon={<MoneyOffIcon sx={{ fontSize:"16px !important" }} />}
                   sx={{ py:0.9,fontSize:"0.82rem",fontWeight:700,textTransform:"none",fontFamily:T.poppins,borderRadius:1.25,borderColor:T.accent,color:T.accent,borderWidth:1.5,"&:hover":{borderColor:T.accentDark,bgcolor:"rgba(109,35,35,0.06)"} }}>
                   Deduct from salary
@@ -1993,13 +1993,13 @@ const CTODeductionReceipt = ({
         <Box sx={{ display:"flex",gap:0.75,alignItems:"center" }}>
           <TextField
             size="small" type="number" disabled={salaryOnlySubmitting}
-            value={creditOverride===""?modalCreditMax.toFixed(3):creditOverride}
+            value={creditOverride===null?modalCreditMax.toFixed(3):creditOverride}
             onChange={(e)=>setCreditOverride(e.target.value)}
-            onBlur={()=>setCreditOverride((v)=>v===""?"":String(Number(Math.min(modalCreditMax,Math.max(0,parseFloat(v)||0)).toFixed(3))))}
+            onBlur={()=>setCreditOverride((v)=>v===null?null:String(Number(Math.min(modalCreditMax,Math.max(0,parseFloat(v)||0)).toFixed(3))))}
             inputProps={{ min:0,max:modalCreditMax,step:0.001 }}
             sx={{ width:130,"& input":{ fontSize:"0.84rem",fontFamily:D.font } }}
           />
-          <Button size="small" disabled={salaryOnlySubmitting} onClick={()=>setCreditOverride("")} sx={{ textTransform:"none",fontSize:"0.72rem",fontFamily:D.font }}>Max</Button>
+          <Button size="small" disabled={salaryOnlySubmitting} onClick={()=>setCreditOverride(null)} sx={{ textTransform:"none",fontSize:"0.72rem",fontFamily:D.font }}>Max</Button>
           <Button size="small" disabled={salaryOnlySubmitting} onClick={()=>setCreditOverride("0")} sx={{ textTransform:"none",fontSize:"0.72rem",fontFamily:D.font }}>All to salary</Button>
         </Box>
       </Box>
