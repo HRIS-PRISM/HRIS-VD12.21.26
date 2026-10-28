@@ -467,8 +467,10 @@ const buildDeductionSuggestion = async ({
       : defaultRate;
   const recommendedHours = Number((recommendedRate * hoursPerDay).toFixed(4));
 
+  // CTO and SC credits live in their own ledgers, not leave_assignment, so they need their own lookup;
+  // otherwise a CTO/SC leave always looks like it has no balance and is pushed to Salary.
   const availableHours = suggestedLeaveCode
-    ? await getTotalRemainingHours(employeeNumber, suggestedLeaveCode)
+    ? await getRemainingForChargeCode(employeeNumber, suggestedLeaveCode)
     : 0;
   let hasSufficientBalance = availableHours >= recommendedHours;
   let recommendedChargeTo = hasSufficientBalance
@@ -478,7 +480,7 @@ const buildDeductionSuggestion = async ({
   // CSC MC 41 s.1998, Sec. 56: sick leave may be charged to VL once SL runs out.
   if (!hasSufficientBalance && hasLeaveForm && suggestedLeaveCode) {
     for (const alt of leaveRules.allowedChargeCodes(suggestedLeaveCode).slice(1)) {
-      const altHours = await getTotalRemainingHours(employeeNumber, alt);
+      const altHours = await getRemainingForChargeCode(employeeNumber, alt);
       if (altHours >= recommendedHours) {
         recommendedChargeTo = alt;
         hasSufficientBalance = true;
