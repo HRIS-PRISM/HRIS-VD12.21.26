@@ -831,13 +831,13 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   const showPatternList = patternOptions.length > 0 && !showCustomGrid;
 
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, width: "100%", minWidth: 0 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: "3px", width: "100%", minWidth: 0 }}>
       <Box
         ref={boxRef}
         onClick={() => !disabled && hhRef.current?.focus()}
         sx={{
-          flex: 1, display: "flex", alignItems: "center", minWidth: 0, height: 34,
-          px: 1,
+          flex: "0 0 68px", width: 68, display: "flex", alignItems: "center", justifyContent: "center", height: 34,
+          px: 0.5, boxSizing: "border-box",
           border: `1px solid ${focused ? accentColor : alpha(accentColor, 0.28)}`,
           borderRadius: "10px",
           boxShadow: focused ? `0 0 0 1px ${accentColor}` : "none",
@@ -918,7 +918,7 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           disabled={disabled}
           onClick={() => { const next = ampm === "AM" ? "PM" : "AM"; setAmpm(next); emit(hh, mm, ss, next); }}
           sx={{
-            width: 44, minWidth: 44, maxWidth: 44, height: 34, flexShrink: 0,
+            width: 38, minWidth: 38, maxWidth: 38, height: 34, flexShrink: 0,
             boxSizing: "border-box",
             display: "inline-flex", alignItems: "center", justifyContent: "center",
             appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
@@ -943,7 +943,7 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           <IconButton
             size="small" disabled={disabled}
             onClick={() => { setShowCustomGrid(false); setAnchorEl(boxRef.current); }}
-            sx={{ color: alpha(accentColor, 0.7), p: 0.5, "&:hover": { color: accentColor, bgcolor: alpha(accentColor, 0.08) } }}
+            sx={{ color: alpha(accentColor, 0.7), p: 0.3, "&:hover": { color: accentColor, bgcolor: alpha(accentColor, 0.08) } }}
           >
             <AccessTime fontSize="small" />
           </IconButton>
@@ -955,7 +955,7 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           <IconButton
             size="small" disabled={disabled}
             onClick={() => { setHh(""); setMm(""); setSs(""); setAmpm("AM"); lastEmittedRef.current = ""; onChange(""); }}
-            sx={{ color: alpha("#000", 0.35), p: 0.5, "&:hover": { color: "#c62828", bgcolor: alpha("#c62828", 0.08) } }}
+            sx={{ color: alpha("#000", 0.35), p: 0.3, "&:hover": { color: "#c62828", bgcolor: alpha("#c62828", 0.08) } }}
           >
             <Close fontSize="small" />
           </IconButton>
@@ -1409,9 +1409,9 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
       <TableHead>
         <TableRow>
           {[
-            { key: "day", label: "Day", sx: { width: 110 } },
-            ...fields.map((f) => ({ key: f.key, label: f.label, sx: { minWidth: readOnly ? 130 : 150 } })),
-            { key: "hours", label: "Hours", sx: { width: 80 } },
+            { key: "day", label: "Day", sx: { width: readOnly ? 96 : 110 } },
+            ...fields.map((f) => ({ key: f.key, label: f.label, field: true, sx: readOnly ? {} : { minWidth: 150 } })),
+            { key: "hours", label: "Hours", sx: { width: readOnly ? 64 : 80 } },
             ...(!readOnly ? [{ key: "actions", label: "Actions", sx: { width: 400 } }] : []),
           ].map((c) => (
             <TableCell
@@ -1423,7 +1423,9 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                 ...(readOnly
                   ? { color: "#fff", bgcolor: "#7b2630", borderBottom: "none" }
                   : { color: T.accentDark, bgcolor: alpha(T.accent, 0.09), borderBottom: `1px solid ${alpha(T.accent, 0.1)}` }),
+                ...(readOnly ? { px: 1.25 } : {}),
                 ...(readOnly && c.key === "hours" ? { textAlign: "right" } : {}),
+                ...(!readOnly && c.field ? { px: 0.75 } : {}),
                 ...c.sx,
               }}
             >
@@ -1448,14 +1450,14 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
               key={record.day || index}
               sx={{ bgcolor: "#fff", "&:hover": { bgcolor: alpha(T.accent, 0.03) }, "& > td": { borderBottom: `1px solid ${alpha(T.accent, 0.09)}` } }}
             >
-              <TableCell sx={{ fontFamily: PICKER_FONT, fontWeight: 700, color: T.text, fontSize: "0.86rem", py: 1, verticalAlign: "middle" }}>
+              <TableCell sx={{ fontFamily: PICKER_FONT, fontWeight: 700, color: T.text, fontSize: "0.86rem", py: 1, px: readOnly ? 1.25 : 2, verticalAlign: "middle" }}>
                 {record.day}
               </TableCell>
 
               {fields.map((f) => (
-                <TableCell key={f.key} sx={{ py: 0.9, minWidth: readOnly ? 130 : 150, verticalAlign: "middle" }}>
+                <TableCell key={f.key} sx={{ py: 0.9, px: readOnly ? 1.25 : 0.75, ...(readOnly ? {} : { minWidth: 150 }), verticalAlign: "middle" }}>
                   {readOnly ? (
-                    <Typography sx={{ color: record[f.key] ? T.text : T.faint, fontSize: "0.84rem", fontWeight: 500, fontFamily: PICKER_FONT }}>
+                    <Typography sx={{ color: record[f.key] ? T.text : T.faint, fontSize: "0.8rem", fontWeight: 500, fontFamily: PICKER_FONT }} noWrap>
                       {record[f.key] || "—"}
                     </Typography>
                   ) : (
@@ -1475,7 +1477,7 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                 </TableCell>
               ))}
 
-              <TableCell sx={{ py: 0.9, verticalAlign: "middle", fontSize: "0.84rem", fontWeight: 700, fontFamily: PICKER_FONT, color: rowMinutes[index] ? T.text : T.faint, textAlign: readOnly ? "right" : "left" }}>
+              <TableCell sx={{ py: 0.9, verticalAlign: "middle", fontSize: "0.84rem", fontWeight: 700, fontFamily: PICKER_FONT, color: rowMinutes[index] ? T.text : T.faint, textAlign: readOnly ? "right" : "left", ...(readOnly ? { px: 1.25 } : {}) }}>
                 {rowMinutes[index] ? formatHours(rowMinutes[index]) : "—"}
               </TableCell>
 
@@ -3647,7 +3649,7 @@ const OfficialTimeForm = ({
                           <ScheduleTabBar activeTab={scheduleView} setTab={setScheduleView} />
                         </Box>
 
-                        <PremiumTableContainer>
+                        <PremiumTableContainer sx={{ "& table": { tableLayout: "fixed", width: "100%" } }}>
                           <Table size="small" stickyHeader>
                             <ScheduleTimeRows
                               records={activeBlockRecords.length > 0 ? activeBlockRecords : DAYS_ORDER.map((day) => makeDefaultRow(employeeID, day))}
