@@ -685,7 +685,7 @@ const infoValueSx = { fontFamily: PICKER_FONT, fontWeight: 700, color: "#1a1a1a"
 const scheduleTableBoxSx = {
   border: `1px solid ${alpha("#6d2323", 0.14)}`, borderRadius: "14px", overflow: "auto", mb: 3,
   // Fixed layout: column widths never depend on which row buttons are showing.
-  "& table": { tableLayout: "fixed", minWidth: 1000 },
+  "& table": { tableLayout: "fixed", minWidth: 1400 },
 };
 
 // Popup calendar: white rounded card, maroon selected day, maroon Clear / Today.
@@ -831,13 +831,13 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   const showPatternList = patternOptions.length > 0 && !showCustomGrid;
 
   return (
-    <Box sx={{ width: "100%", minWidth: 0 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, width: "100%", minWidth: 0 }}>
       <Box
         ref={boxRef}
         onClick={() => !disabled && hhRef.current?.focus()}
         sx={{
-          display: "flex", alignItems: "center", minWidth: 0, height: 34,
-          pl: 1.25, pr: 0.5,
+          flex: 1, display: "flex", alignItems: "center", minWidth: 0, height: 34,
+          px: 1,
           border: `1px solid ${focused ? accentColor : alpha(accentColor, 0.28)}`,
           borderRadius: "10px",
           boxShadow: focused ? `0 0 0 1px ${accentColor}` : "none",
@@ -853,7 +853,7 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           </Box>
         )}
         <input
-          ref={hhRef} type="text" inputMode="numeric" maxLength={2} placeholder="--" value={hh} disabled={disabled}
+          ref={hhRef} type="text" inputMode="numeric" maxLength={2} placeholder="HH" value={hh} disabled={disabled}
           onChange={(e) => {
             const r = e.target.value.replace(/\D/g, "").slice(0, 2);
             if (r.length === 2) {
@@ -872,9 +872,9 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           }}
           style={segStyle}
         />
-        <span style={{ fontSize: "0.84rem", fontFamily: PICKER_FONT, color: isEmpty ? "#bbb" : T.text, lineHeight: 1, margin: "0 1px", userSelect: "none" }}>:</span>
+        <span style={{ fontSize: "0.84rem", fontFamily: PICKER_FONT, color: "#bbb", lineHeight: 1, margin: "0 1px", userSelect: "none" }}>:</span>
         <input
-          ref={mmRef} type="text" inputMode="numeric" maxLength={2} placeholder="--" value={mm} disabled={disabled}
+          ref={mmRef} type="text" inputMode="numeric" maxLength={2} placeholder="MM" value={mm} disabled={disabled}
           onChange={(e) => {
             const r = e.target.value.replace(/\D/g, "").slice(0, 2);
             if (r.length === 2) {
@@ -907,41 +907,60 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           }}
           style={{ ...segStyle, display: "none" }}
         />
-
-        {/* AM/PM sits inside the field as plain text; one click flips it. */}
-        {!isEmpty && (
-          <Tooltip title="Click to switch AM/PM">
-            <Box
-              component="button"
-              type="button"
-              disabled={disabled}
-              onClick={(e) => { e.stopPropagation(); const next = ampm === "AM" ? "PM" : "AM"; setAmpm(next); emit(hh, mm, ss, next); }}
-              sx={{
-                ml: 0.5, p: 0, border: "none", bgcolor: "transparent", outline: "none",
-                fontFamily: PICKER_FONT, fontSize: "0.84rem", fontWeight: 600, lineHeight: 1,
-                color: disabled ? "#aaa" : T.text, cursor: disabled ? "not-allowed" : "pointer",
-                "&:hover": disabled ? {} : { color: accentColor },
-              }}
-            >
-              {ampm}
-            </Box>
-          </Tooltip>
-        )}
-
-        <Box sx={{ flex: 1 }} />
-
-        <Tooltip title={patternOptions.length ? "Quick pick — from your saved patterns" : "Quick pick"}>
-          <span>
-            <IconButton
-              size="small" disabled={disabled}
-              onClick={(e) => { e.stopPropagation(); setShowCustomGrid(false); setAnchorEl(boxRef.current || e.currentTarget); }}
-              sx={{ color: accentColor, p: 0.5, "&:hover": { bgcolor: alpha(accentColor, 0.08) } }}
-            >
-              <AccessTime sx={{ fontSize: 17 }} />
-            </IconButton>
-          </span>
-        </Tooltip>
       </Box>
+
+      {/* AM/PM is a single-click toggle — one tap flips it, no menu to open first.
+          Hard-pixel box so the width can never shift between AM and PM. */}
+      <Tooltip title="Click to switch AM/PM">
+        <Box
+          component="button"
+          type="button"
+          disabled={disabled}
+          onClick={() => { const next = ampm === "AM" ? "PM" : "AM"; setAmpm(next); emit(hh, mm, ss, next); }}
+          sx={{
+            width: 44, minWidth: 44, maxWidth: 44, height: 34, flexShrink: 0,
+            boxSizing: "border-box",
+            display: "inline-flex", alignItems: "center", justifyContent: "center",
+            appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
+            outline: "none", overflow: "hidden", whiteSpace: "nowrap",
+            fontFamily: PICKER_FONT, fontSize: "0.76rem", fontWeight: 800, letterSpacing: "0.2px", lineHeight: 1,
+            borderRadius: "8px", p: 0, m: 0,
+            cursor: disabled ? "not-allowed" : "pointer",
+            color: T.muted,
+            bgcolor: "#f4f4f4",
+            border: "1px solid rgba(0,0,0,0.14)",
+            opacity: disabled ? 0.5 : 1,
+            transition: "background-color 0.12s, color 0.12s, border-color 0.12s",
+            "&:hover": disabled ? {} : { bgcolor: alpha(accentColor, 0.08), color: accentColor, borderColor: alpha(accentColor, 0.35) },
+          }}
+        >
+          {ampm}
+        </Box>
+      </Tooltip>
+
+      <Tooltip title={patternOptions.length ? "Quick pick — from your saved patterns" : "Quick pick"}>
+        <span>
+          <IconButton
+            size="small" disabled={disabled}
+            onClick={() => { setShowCustomGrid(false); setAnchorEl(boxRef.current); }}
+            sx={{ color: alpha(accentColor, 0.7), p: 0.5, "&:hover": { color: accentColor, bgcolor: alpha(accentColor, 0.08) } }}
+          >
+            <AccessTime fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+
+      {!isEmpty && (
+        <Tooltip title="Clear">
+          <IconButton
+            size="small" disabled={disabled}
+            onClick={() => { setHh(""); setMm(""); setSs(""); setAmpm("AM"); lastEmittedRef.current = ""; onChange(""); }}
+            sx={{ color: alpha("#000", 0.35), p: 0.5, "&:hover": { color: "#c62828", bgcolor: alpha("#c62828", 0.08) } }}
+          >
+            <Close fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      )}
 
       <Popover
         open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={() => { setAnchorEl(null); setShowCustomGrid(false); }}
