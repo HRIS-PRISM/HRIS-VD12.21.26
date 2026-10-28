@@ -2493,6 +2493,30 @@ router.post("/leave_assignment/void-line", requireAdmin, async (req, res) => {
     const emp = String(seed.employee_number || "").trim();
     const leaveCode = String(seed.leave_code || "").trim();
 
+    // Approved leave request: void = cancel the approval, credits go back (same as Leave Requests)
+    if (String(seed.source_type || "").toUpperCase() === "LEAVE_REQUEST") {
+      if (seed.voided_at || toNum(seed.hours_delta) >= 0) {
+        throw new LeaveRuleError(409, "ALREADY_VOIDED", "This deduction is already voided.");
+      }
+      const [reqRow] = await queryAsync("SELECT id, leave_date, status FROM leave_request WHERE id = ? LIMIT 1", [seed.source_id]);
+      if (!reqRow || Number(reqRow.status) !== 2) {
+        throw new LeaveRuleError(409, "NOT_VOIDABLE", "This leave request is no longer approved.");
+      }
+      await leaveRules.assertNotPayrollLocked(emp, [String(reqRow.leave_date).slice(0, 10)], "void this leave request");
+      const tr = await transitionLeaveRequest({
+        req,
+        requestId: Number(reqRow.id),
+        newStatus: 4,
+        actorEmployeeNumber: actorEmpNum,
+        isAdmin: true,
+        reversalInput: { reason: `Leave request voided · ${reason}`, metadata: { source: "leave_assignment_void", void_reason: reason } },
+      });
+      await runLeaveTransitionSideEffects({ result: tr, actorEmployeeNumber: actorEmpNum, mode: "single" });
+      emitLeaveChange("leaveRequestChanged");
+      emitLeaveChange("leaveAssignmentChanged");
+      return res.json({ message: "Leave request voided and credits restored", usage_id: usageId, employeeNumber: emp, leave_code: leaveCode, restored: tr?.restored ?? 0 });
+    }
+
     const result = await withNamedLock(`halfday:${emp}`, async () => {
       const [line] = await queryAsync("SELECT * FROM leave_credit_usage WHERE id = ? LIMIT 1", [usageId]);
       if (!line || line.voided_at) {

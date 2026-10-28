@@ -842,6 +842,9 @@ const buildLeavePeriodTransactionHistory = (
         voidable: !row.voided_at && delta < 0 && (
           ["HALF_DAY_POLICY", "TARDINESS_DEDUCTION", "ATTENDANCE"].includes(st)
           || (st === "LEAVE_EARNING" && !!ledgerEarning && !ledgerEarning.voided_at && Number(ledgerEarning.voided) !== 1)
+          // Approved leave request (not a DTR leave fill, which is voided from the attendance record)
+          || (st === "LEAVE_REQUEST" && !requestInfo?.reversed && parseUsageMetadata(row.metadata).source !== "attendance_fill"
+              && Number(requestsById.get(String(row.source_id))?.status) === 2)
         ),
         created_at: row.created_at,
         voided_at: row.voided_at || null,
