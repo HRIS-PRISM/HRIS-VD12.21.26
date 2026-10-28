@@ -78,6 +78,8 @@ import {
   ViewStream as AbstractTabIcon,
   PlaylistAdd as PlaylistAddIcon,
   HourglassTop as UndeductedTabIcon,
+  ArrowForward as ArrowForwardIcon,
+  ArrowBack as ArrowBackIcon,
 } from "@mui/icons-material";
 import { LeaveInputColumn } from "./EARNINGS/LeaveEarnings";
 import { SCInputColumn } from "./EARNINGS/SCEarnings";
@@ -3969,10 +3971,11 @@ const EarningsManagement = () => {
     <Box
       sx={{
         flexShrink: 0,
-        borderTop: `1px solid ${T.divider}`,
-        bgcolor: T.accentFaint,
-        px: 1.5,
-        py: 1.1,
+        border: "1px solid #ece2e2",
+        borderRadius: "16px",
+        bgcolor: "#fff",
+        boxShadow: "0 1px 3px rgba(60,20,20,0.05)",
+        p: "18px 20px",
         display: "flex",
         flexDirection: "column", // stacked: the bar sits in the narrow side panel
         alignItems: "stretch",
@@ -3982,18 +3985,18 @@ const EarningsManagement = () => {
       <Box sx={{ minWidth: 0 }}>
         <Typography
           sx={{
-            fontSize: "0.68rem",
+            fontSize: "0.85rem",
             fontWeight: 700,
-            color: T.accent,
+            color: T.text,
             fontFamily: T.poppins,
-            lineHeight: 1.3,
+            lineHeight: 1.4,
           }}
         >
           Ready for payroll?
         </Typography>
         <Typography
           sx={{
-            fontSize: "0.62rem",
+            fontSize: "0.76rem",
             color: approvedEarningsInfo.checking
               ? T.faint
               : approvedEarningsInfo.hasApproved
@@ -4054,14 +4057,21 @@ const EarningsManagement = () => {
               !approvedEarningsInfo.hasApproved
             }
             sx={{
-              fontSize: "0.72rem",
+              fontSize: "0.85rem",
               fontWeight: 700,
               textTransform: "none",
               fontFamily: T.poppins,
               color: "#fff",
               borderRadius: "8px",
               px: 1.75,
-              py: 0.75,
+              py: 1.1,
+              "&&&": {
+                bgcolor: T.accent,
+                "&:hover": { bgcolor: T.accentDark },
+                "&.Mui-disabled": inAbstract
+                  ? { color: "#1b5e20", bgcolor: "#DDF1E4" }
+                  : { color: "rgba(255,255,255,0.7)", bgcolor: alpha(T.accent, 0.35) },
+              },
               bgcolor: T.accent,
               boxShadow: `0 2px 8px ${alpha(T.accent, 0.35)}`,
               whiteSpace: "nowrap",
@@ -4678,7 +4688,6 @@ const EarningsManagement = () => {
                       "&::after": isActive ? { content: '""', position: "absolute", bottom: -1, left: 0, right: 0, height: 2, bgcolor: "rgba(255,255,255,0.97)" } : {},
                     }}
                   >
-                    <Icon sx={{ fontSize: 13, color: isActive ? T.accent : "rgba(255,255,255,0.6)", flexShrink: 0 }} />
                     <Typography sx={{ fontSize: "0.73rem", fontWeight: isActive ? 700 : 500, color: isActive ? T.accent : "rgba(255,255,255,0.7)", fontFamily: T.poppins, whiteSpace: "nowrap", display: { xs: "none", sm: "block" } }}>
                       {t.label}
                     </Typography>
@@ -4703,37 +4712,37 @@ const EarningsManagement = () => {
           left: "63%",
           transform: "translateX(-61%)",
           px: { xs: 2, sm: 3, md: 6 },
-          pb: 0,
+          pt: 3,
+          pb: 4,
         }}
       >
         <SectionCard
           sx={{
-            borderRadius: "0 0 12px 12px",
-            borderTop: "none",
-            overflow: "hidden",
+            borderRadius: 0,
+            border: "none",
+            boxShadow: "none",
+            background: "transparent",
+            overflow: "visible",
             position: "relative",
           }}
         >
           <Box
             ref={contentAreaRef}
             sx={{
-              display: "grid",
+              display: isWorkspace ? "grid" : "none",
               gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1fr) 390px" },
-              gap: { xs: 0, lg: 2.5 },
-              height: { xs: "auto", md: contentHeight ? `${contentHeight}px` : "calc(100vh - 360px)" },
-              minHeight: { xs: "unset", md: 480 },
-              overflow: { xs: "visible", md: "hidden" },
-              visibility: isWorkspace ? "visible" : "hidden",
-              bgcolor: "#faf8f8",
+              gap: { xs: 0, lg: 3 },
+              minHeight: 480,
+              alignItems: "stretch",
+              overflow: "visible",
+              bgcolor: "transparent",
             }}
           >
             {/* ── Left: workflow stepper ── */}
             <Box
               sx={{
-                overflowY: "auto",
-                overflowX: "hidden",
-                px: { xs: 1.5, md: 2.5 },
-                py: 2,
+                px: 0,
+                py: 0,
               }}
             >
               {!selectedEmployee ? (
@@ -4743,7 +4752,8 @@ const EarningsManagement = () => {
                   </Typography>
                 </Box>
               ) : (
-                <Box sx={{ bgcolor: "#fff", border: `1px solid ${T.divider}`, borderRadius: "14px", p: { xs: 2, md: "22px 22px 24px" } }}>
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
+                  <Box sx={{ bgcolor: "#fff", border: "1px solid #EAD9DA", borderRadius: "16px", p: { xs: 2, md: "24px" } }}>
                   <LeaveCreditsPanel
                     employee={selectedEmployee}
                     year={periodYear}
@@ -4758,9 +4768,11 @@ const EarningsManagement = () => {
                     cto={periodData.cto}
                     loading={periodData.loading}
                   />
+                  </Box>
 
                   {/* Deductions stay mounted (hidden) on the Earnings tab so their status keeps updating. */}
-                  <Box sx={{ display: view === "deductions" ? "block" : "none" }}>
+                  <Box sx={{ display: view === "deductions" ? "flex" : "none", flexDirection: "column", gap: 2.5 }}>
+                  <Box sx={{ bgcolor: "#fff", border: "1px solid #EAD9DA", borderRadius: "16px", p: { xs: 2, md: "24px" } }}>
                   <StepProgress
                     steps={[
                       { key: "att", short: "Attendance", title: "Attendance & overtime", status: stepStatuses.statuses.att },
@@ -4847,14 +4859,16 @@ const EarningsManagement = () => {
                     />
                   </StepRow>
 
+                  </Box>
                   {/* End of the Deductions steps: go straight to the Earnings tab. */}
                   <Box
                     sx={{
-                      mt: 2,
-                      p: "12px 14px",
-                      borderRadius: "12px",
-                      border: `1px solid ${deductDone ? "rgba(46,125,50,0.35)" : T.divider}`,
-                      bgcolor: deductDone ? "rgba(46,125,50,0.06)" : "rgba(0,0,0,0.02)",
+                      mt: 0,
+                      p: "16px 20px",
+                      borderRadius: "16px",
+                      border: `1px solid ${deductDone ? "rgba(46,125,50,0.35)" : "#EAD9DA"}`,
+                      bgcolor: "#fff",
+                      boxShadow: "0 1px 3px rgba(60,20,20,0.05)",
                       display: "flex",
                       alignItems: "center",
                       gap: 1.5,
@@ -4882,9 +4896,10 @@ const EarningsManagement = () => {
                       disableElevation
                       onClick={() => setView("earnings")}
                       disabled={!deductDone || earningsTabLocked}
-                      sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 700, fontSize: "0.78rem", borderRadius: "9px", px: 2, bgcolor: T.accent, "&:hover": { bgcolor: T.accentDark } }}
+                      endIcon={<ArrowForwardIcon sx={{ fontSize: "16px !important" }} />}
+                      sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 700, fontSize: "0.85rem", borderRadius: "10px", px: 2.5, py: 1.1, "&&&": { bgcolor: "#7a2530", color: "#fff", "&:hover": { bgcolor: "#661e27" }, "&.Mui-disabled": { bgcolor: "#ece4e3", color: "#8f8182" } } }}
                     >
-                      Continue to Earnings →
+                      Continue to Earnings
                     </Button>
                   </Box>
                   </Box>
@@ -4916,10 +4931,11 @@ const EarningsManagement = () => {
                           </Typography>
                           <Button
                             variant="outlined"
+                            startIcon={<ArrowBackIcon sx={{ fontSize: "16px !important" }} />}
                             onClick={() => setView("deductions")}
                             sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 700, fontSize: "0.76rem", borderRadius: "9px", color: T.accent, borderColor: T.accentBorder }}
                           >
-                            ← Back to Deductions
+                            Back to Deductions
                           </Button>
                         </Box>
                       ) : (
@@ -4992,8 +5008,9 @@ const EarningsManagement = () => {
             </Box>
 
             {/* ── Right: Records | Logs | Monthly | Policy ── */}
-            <Box sx={{ boxSizing: "border-box", minHeight: 0, px: { xs: 1.5, lg: 0 }, pr: { lg: 2 }, py: 2, height: { xs: 640, lg: "100%" } }}>
+            <Box sx={{ boxSizing: "border-box", minHeight: 0, px: 0, pr: 0, py: 0, height: { xs: 760, lg: "auto" }, display: "flex", flexDirection: "column" }}>
               <SidePanelTabs
+                footer={selectedEmployee ? addToAbstractBar : null}
                 employeeNumber={selectedEmployee?.employeeNumber}
                 year={periodYear}
                 month={periodMonth}
@@ -5017,7 +5034,6 @@ const EarningsManagement = () => {
                         onCountChange={setRecordsCount}
                       />
                     </Box>
-                    {selectedEmployee && addToAbstractBar}
                   </>
                 }
                 monthly={
@@ -5049,16 +5065,13 @@ const EarningsManagement = () => {
           {!isWorkspace && (
             <Box
               sx={{
-                position: "absolute",
-                inset: 0,
                 display: "flex",
                 flexDirection: "column",
                 bgcolor: T.surface,
-                zIndex: 2,
-                overflow: "hidden",
+                minHeight: 480,
               }}
             >
-              <Box sx={{ flex: 1, overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column" }}>
+              <Box sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
                 {view === "undeducted" ? (
                   <UndeductedBorrowed year={periodYear} month={periodMonth} />
                 ) : view === "abstract" ? (

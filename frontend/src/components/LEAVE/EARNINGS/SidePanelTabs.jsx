@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { Box, Typography, CircularProgress } from "@mui/material";
+import { ExpandMore as ExpandMoreIcon } from "@mui/icons-material";
 import API_BASE_URL from "../../../apiConfig";
 
 const T = {
@@ -78,7 +79,7 @@ const LogCard = ({ r, kind, hoursPerDay }) => {
         sx={{ all: "unset", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 0.4, mt: 0.4, fontSize: "0.68rem", fontWeight: 700, color: T.accent, fontFamily: T.poppins, "&:focus-visible": { outline: `2px solid ${T.accent}`, outlineOffset: 2 } }}
       >
         Details
-        <Box component="span" aria-hidden="true" sx={{ display: "inline-block", fontSize: "0.6rem", transition: "transform .15s", transform: open ? "rotate(180deg)" : "none" }}>▾</Box>
+        <ExpandMoreIcon aria-hidden="true" sx={{ fontSize: 14, transition: "transform .15s", transform: open ? "rotate(180deg)" : "none" }} />
       </Box>
       {open && (
         <Box sx={{ mt: 0.6, pt: 0.6, borderTop: `1px dashed ${T.line}`, display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 1.5, rowGap: 0.25, fontSize: "0.68rem", fontFamily: T.poppins }}>
@@ -158,7 +159,7 @@ const AttendanceLogList = ({ employeeNumber, year, month, hoursPerDay = 8, refre
  * Right-hand panel: Records | Logs | Monthly | Policy.
  * `records`, `monthly` and `policy` are rendered by the page; Logs is loaded here.
  */
-export const SidePanelTabs = ({ records, recordsCount, monthly, policy, employeeNumber, year, month, hoursPerDay, refreshKey }) => {
+export const SidePanelTabs = ({ footer, records, recordsCount, monthly, policy, employeeNumber, year, month, hoursPerDay, refreshKey }) => {
   const [tab, setTab] = useState("records");
   const [logCount, setLogCount] = useState(0);
 
@@ -170,10 +171,11 @@ export const SidePanelTabs = ({ records, recordsCount, monthly, policy, employee
   ];
 
   return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minHeight: 0 }}>
     <Box
       component="aside"
       aria-label="Records and logs"
-      sx={{ border: `1px solid ${T.line}`, borderRadius: "16px", bgcolor: T.soft, display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}
+      sx={{ flex: 1, minHeight: 560, border: "1px solid #EAD9DA", borderRadius: "16px", bgcolor: "#fff", boxShadow: "0 1px 3px rgba(60,20,20,0.05)", display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}
     >
       <Box role="tablist" sx={{ display: "flex", borderBottom: `1px solid ${T.line}`, bgcolor: "#fff", flexShrink: 0 }}>
         {tabs.map((t) => {
@@ -217,6 +219,8 @@ export const SidePanelTabs = ({ records, recordsCount, monthly, policy, employee
       {tab === "policy" && (
         <Box role="tabpanel" sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: "10px 12px 14px" }}>{policy}</Box>
       )}
+    </Box>
+    {tab === "records" && footer}
     </Box>
   );
 };

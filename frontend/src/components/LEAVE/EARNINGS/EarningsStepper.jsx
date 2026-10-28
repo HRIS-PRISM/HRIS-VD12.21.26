@@ -133,7 +133,7 @@ export const StepPill = ({ tone = "neutral", icon, children }) => {
         display: "inline-flex",
         alignItems: "center",
         gap: "6px",
-        pl: icon ? "3px" : "9px",
+        pl: "9px",
         pr: "9px",
         py: "2px",
         borderRadius: 99,
@@ -147,11 +147,6 @@ export const StepPill = ({ tone = "neutral", icon, children }) => {
         "&:hover": { transform: "translateY(-2px)", boxShadow: `0 6px 12px -8px ${c}` },
       }}
     >
-      {icon && (
-        <Box component="i" aria-hidden="true" sx={{ fontStyle: "normal", width: 16, height: 16, borderRadius: "50%", bgcolor: c, color: "#fff", display: "grid", placeItems: "center", fontSize: "9px", lineHeight: 1 }}>
-          {icon}
-        </Box>
-      )}
       {children}
     </Box>
   );

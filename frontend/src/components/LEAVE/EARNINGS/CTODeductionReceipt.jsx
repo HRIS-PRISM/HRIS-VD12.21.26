@@ -166,7 +166,7 @@ const ChargeSourceField = ({ id, label, value, onChange, disabled, options, skip
   const pill = selected && selected.value !== skipValue ? describe(selected) : null;
   return (
     <Box sx={{ minWidth: 0 }}>
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 0.4 }}>
+      <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 0.75, mb: 1 }}>
         <Typography component="label" htmlFor={id} sx={{ display: "block", fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: T.faint, fontFamily: T.poppins }}>
           {label}
         </Typography>
@@ -192,7 +192,7 @@ const ChargeSourceField = ({ id, label, value, onChange, disabled, options, skip
                 "&:focus-visible": { outline: `2px solid ${T.accent}`, outlineOffset: 2 },
               }}
             >
-              {applied ? "✓ Recommended" : "Recommended"}: {recommended.label}
+              {applied && <CheckIcon sx={{ fontSize: 12, mr: 0.5, verticalAlign: "-2px" }} />}Recommended: {recommended.label}
               {recommended.balanceText && <Box component="span" sx={{ opacity: 0.85, fontWeight: 600 }}>· {recommended.balanceText}</Box>}
             </Box>
           );
@@ -208,7 +208,7 @@ const ChargeSourceField = ({ id, label, value, onChange, disabled, options, skip
         disabled={disabled}
         renderValue={() => (
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, minWidth: 0 }}>
-            <Typography component="span" sx={{ fontSize: "0.74rem", fontWeight: 600, fontFamily: T.poppins, color: selected && selected.value !== skipValue ? T.text : T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <Typography component="span" sx={{ fontSize: "0.88rem", fontWeight: 500, fontFamily: T.poppins, color: selected && selected.value !== skipValue ? T.text : T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {selected?.label || "Select…"}
             </Typography>
             {pill && <BalancePill text={pill.text} color={pill.color} />}
@@ -218,8 +218,8 @@ const ChargeSourceField = ({ id, label, value, onChange, disabled, options, skip
           borderRadius: "8px",
           bgcolor: "#fff",
           fontFamily: T.poppins,
-          "& .MuiSelect-select": { py: "6px", pl: "10px" },
-          "& .MuiOutlinedInput-notchedOutline": { borderColor: T.divider },
+          "& .MuiSelect-select": { py: "12px", pl: "14px" },
+          "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(0,0,0,0.16)" },
           "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accentBorder },
           "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: T.accent, borderWidth: 1 },
           "& .MuiSvgIcon-root": { fontSize: 18, color: T.faint },
@@ -413,14 +413,14 @@ const CollapsibleLedger = ({
   const borderColor =
     outline === "success" ? "rgba(46,125,50,0.45)"
     : outline === "warning" ? "rgba(230,81,0,0.38)"
-    : "rgba(0,0,0,0.1)";
+    : "transparent";
   const headerBg =
     outline === "success" ? "rgba(46,125,50,0.07)"
     : outline === "warning" ? "rgba(230,81,0,0.06)"
-    : "rgba(0,0,0,0.025)";
+    : "#f6efee";
 
   return (
-    <Box sx={{ border:`1px solid ${borderColor}`, borderRadius:1.5, overflow:"hidden", flex:1, minWidth:0, bgcolor:"#fff", display:"flex", flexDirection:"column" }}>
+    <Box sx={{ border:`1px solid ${borderColor}`, borderRadius:"14px", overflow:"hidden", flex:1, minWidth:0, bgcolor:open?"#fff":headerBg, display:"flex", flexDirection:"column" }}>
       <Box
         role="button"
         tabIndex={0}
@@ -428,27 +428,25 @@ const CollapsibleLedger = ({
         onClick={toggle}
         onKeyDown={(e)=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); toggle(); } }}
         sx={{
-          px:1.4, py:1.1, bgcolor:headerBg,
-          borderBottom: open ? `1px solid ${borderColor}` : "none",
-          display:"flex", alignItems:"center", gap:1,
+          px:2, py:1.75, bgcolor:headerBg,
+          borderBottom: open ? `1px solid ${borderColor==="transparent"?"rgba(0,0,0,0.08)":borderColor}` : "none",
+          display:"flex", alignItems:"center", gap:1.25,
           cursor:"pointer", userSelect:"none",
-          boxShadow: open ? "none" : "0 1px 2px rgba(0,0,0,0.12), inset 0 -2px 0 rgba(0,0,0,0.06)",
-          transition:"background 0.14s, box-shadow 0.14s, transform 0.1s",
-          "&:hover": { bgcolor: "rgba(109,35,35,0.07)", boxShadow: open ? "none" : "0 3px 8px rgba(109,35,35,0.18), inset 0 -2px 0 rgba(109,35,35,0.12)" },
-          "&:active": { transform:"translateY(1px)", boxShadow:"none" },
+          transition:"background 0.14s",
+          "&:hover": { bgcolor: open ? headerBg : "#f1e8e7" },
           "&:focus-visible": { outline:"2px solid #6d2323", outlineOffset:-2 },
         }}
       >
         <Box sx={{ flex:1, minWidth:0 }}>
-          <Typography sx={{ fontSize:"0.7rem", fontWeight:700, color:T.text, fontFamily:T.poppins, lineHeight:1.2 }}>
+          <Typography sx={{ fontSize:"0.72rem", fontWeight:500, color:T.muted, fontFamily:T.poppins, lineHeight:1.3 }}>
             {title}
+          </Typography>
+          <Typography sx={{ fontSize:"1.05rem", fontWeight:800, color:valueColor||T.text, fontFamily:T.poppins, lineHeight:1.3, mt:0.25 }}>
+            {valueLabel}
           </Typography>
         </Box>
         {statusBadge && <Box sx={{ flexShrink:0 }}>{statusBadge}</Box>}
-        <Typography sx={{ fontSize:"0.85rem", fontWeight:900, color:valueColor||T.text, fontFamily:T.poppins, flexShrink:0, mr:0.5 }}>
-          {valueLabel}
-        </Typography>
-        <Box sx={{ width:22, height:22, borderRadius:"50%", bgcolor:"#fff", border:"1px solid rgba(109,35,35,0.3)", display:"grid", placeItems:"center", flexShrink:0 }}>
+        <Box sx={{ width:32, height:32, borderRadius:"50%", bgcolor:"#fff", border:"1px solid rgba(0,0,0,0.18)", display:"grid", placeItems:"center", flexShrink:0 }}>
           {open
             ? <ExpandLessIcon sx={{ fontSize:16, color:"#6d2323" }} />
             : <ExpandMoreIcon sx={{ fontSize:16, color:"#6d2323" }} />
@@ -1279,7 +1277,7 @@ const CTODeductionReceipt = ({
   // ─── RENDER ────────────────────────────────────────────────────────────────
   return (
     <>
-      <Box sx={{ mt:0, display:"flex", flexDirection:"column", gap:1.25 }}>
+      <Box sx={{ mt:0, display:"flex", flexDirection:"column", gap:2 }}>
         {deductSuccess && (
           <Alert severity="success" sx={{ py:0.5, fontSize:"0.65rem", borderRadius:1.25 }}>{deductSuccess}</Alert>
         )}
@@ -1299,15 +1297,14 @@ const CTODeductionReceipt = ({
 
         {/* ═══ STEP 1 ═══ */}
         {showStep1 && (
-          <Box sx={{ borderRadius:1.5, border:`1px solid ${bothDone?"rgba(46,125,50,0.22)":"rgba(109,35,35,0.14)"}`, bgcolor:"#fff", overflow:"hidden" }}>
-            <Box sx={{ px:1.6, py:0.9, bgcolor:"rgba(0,0,0,0.03)", borderBottom:"1px solid rgba(0,0,0,0.08)", display:"flex", alignItems:"center", justifyContent:"space-between", gap:1, flexWrap:"wrap" }}>
-              <Box sx={{ display:"flex", alignItems:"center", gap:0.75, minWidth:0 }}>
-                <StepNum n={1} done={bothDone} />
-                <Typography sx={{ fontSize:"0.72rem", fontWeight:600, color:T.text, fontFamily:T.poppins }}>
-                  Absence &amp; Tardiness Offset
+          <Box sx={{ pt:1 }}>
+            <Box sx={{ pb:1.75, display:"flex", alignItems:"center", justifyContent:"space-between", gap:1, flexWrap:"wrap" }}>
+              <Box sx={{ display:"flex", alignItems:"baseline", gap:1, minWidth:0 }}>
+                <Typography sx={{ fontSize:"0.95rem", fontWeight:700, color:T.text, fontFamily:T.poppins }}>
+                  Absence &amp; tardiness offset
                 </Typography>
-                <Typography sx={{ fontSize:"0.63rem", color:T.muted, fontFamily:T.poppins }}>
-                  · click a card to expand
+                <Typography sx={{ fontSize:"0.72rem", color:T.muted, fontFamily:T.poppins }}>
+                  Select a card to expand
                 </Typography>
               </Box>
               <Box sx={{ display:"flex", alignItems:"center", gap:0.5, flexWrap:"wrap" }}>
@@ -1320,7 +1317,7 @@ const CTODeductionReceipt = ({
               </Box>
             </Box>
 
-            <Box sx={{ px:1.6, py:1.1 }}>
+            <Box>
               {showScWarningButtons && (
                 <Box sx={{ display:"flex", gap:0.75, alignItems:"flex-start", p:"8px 10px", mb:1, borderRadius:1.25, bgcolor:"#FAEEDA", border:"0.5px solid #FAC775" }}>
                   <Box sx={{ width:13,height:13,borderRadius:"50%",bgcolor:"#FAC775",color:"#633806",fontSize:"0.6rem",fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,mt:"2px" }}>!</Box>
@@ -1351,7 +1348,7 @@ const CTODeductionReceipt = ({
                 </Box>
               )}
 
-              <Box sx={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:1 }}>
+              <Box sx={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:2 }}>
                 {/* LEFT — Absence offset */}
                 <CollapsibleLedger
                   title={absenceOffsetTitle}
@@ -1486,21 +1483,20 @@ const CTODeductionReceipt = ({
 
         {/* ═══ STEP 2 ═══ */}
         {showStep2AccountsCard && (
-          <Box sx={{ borderRadius:1.5, border:"1px solid rgba(0,0,0,0.1)", bgcolor:"#fff", overflow:"hidden" }}>
-            <Box sx={{ px:1.6, py:0.9, bgcolor:"rgba(0,0,0,0.03)", borderBottom:"1px solid rgba(0,0,0,0.08)", display:"flex", alignItems:"center", gap:0.75 }}>
-              <StepNum n={2} />
+          <Box sx={{ mt:1.5, pt:3, borderTop:"1px solid rgba(0,0,0,0.08)" }}>
+            <Box sx={{ pb:1.75 }}>
               <Box>
-                <Typography sx={{ fontSize:"0.72rem", fontWeight:600, color:T.text, fontFamily:T.poppins }}>
+                <Typography sx={{ fontSize:"0.95rem", fontWeight:700, color:T.text, fontFamily:T.poppins }}>
                   Select deduction accounts
                 </Typography>
-                <Typography sx={{ fontSize:"0.63rem", color:T.muted, fontFamily:T.poppins, mt:0.1, lineHeight:1.4 }}>
+                <Typography sx={{ fontSize:"0.74rem", color:T.muted, fontFamily:T.poppins, mt:0.5, lineHeight:1.6 }}>
                   Choose where each amount posts. <strong>Absences apply first</strong>, then tardiness. Leave on <em>Select…</em> to skip that side.
                   {" "}<strong>Salary Deduction</strong> records a salary shortfall (payroll audit trail).
                 </Typography>
               </Box>
             </Box>
-            <Box sx={{ px:1.6, py:1.1 }}>
-              <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", sm:"1fr 1fr" }, gap:1 }}>
+            <Box>
+              <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", sm:"1fr 1fr" }, gap:2 }}>
                 {/* Absence source selector */}
                 {absentDays>0&&!absenceCoveredBySC&&!absenceFullyDeducted&&remainingAbsenceForSalaryApply>1e-5&&!(absencePending||absenceApproved) ? (
                   <ChargeSourceField
@@ -1521,8 +1517,8 @@ const CTODeductionReceipt = ({
                     }}
                   />
                 ) : (
-                  <Box sx={{ border:"1px dashed rgba(0,0,0,0.12)",borderRadius:1.25,p:1.25,bgcolor:"rgba(0,0,0,0.02)" }}>
-                    <Typography sx={{ fontSize:"0.65rem",color:T.muted,fontFamily:T.poppins,lineHeight:1.45 }}>
+                  <Box sx={{ border:"1px dashed rgba(109,35,35,0.25)",borderRadius:"8px",p:2,minHeight:98,display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",bgcolor:"#faf6f5" }}>
+                    <Typography sx={{ fontSize:"0.76rem",color:T.muted,fontFamily:T.poppins,lineHeight:1.5 }}>
                       {absentDays<=1e-9?NO_ABSENCES_RECORDED_MESSAGE:"Absence charge not needed — covered, N/A, or pending approval."}
                     </Typography>
                   </Box>
@@ -1548,8 +1544,8 @@ const CTODeductionReceipt = ({
                     }}
                   />
                 ) : (
-                  <Box sx={{ border:"1px dashed rgba(0,0,0,0.12)",borderRadius:1.25,p:1.25,bgcolor:"rgba(0,0,0,0.02)" }}>
-                    <Typography sx={{ fontSize:"0.65rem",color:T.muted,fontFamily:T.poppins,lineHeight:1.45 }}>
+                  <Box sx={{ border:"1px dashed rgba(109,35,35,0.25)",borderRadius:"8px",p:2,minHeight:98,display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",bgcolor:"#faf6f5" }}>
+                    <Typography sx={{ fontSize:"0.76rem",color:T.muted,fontFamily:T.poppins,lineHeight:1.5 }}>
                       No tardiness charge needed — no tardiness, already posted, or pending approval.
                     </Typography>
                   </Box>
@@ -1561,9 +1557,13 @@ const CTODeductionReceipt = ({
 
         {/* Blocked credit alerts */}
         {(absenceCreditSelectedButBlocked||tardinessCreditSelectedButBlocked)&&!bothDone&&showStep2AccountsCard&&(
-          <Alert severity="info" sx={{ py:0.5,fontSize:"0.65rem",borderRadius:1.25 }}>
-            Selected leave/credit has <strong>no usable balance</strong>. Switch to <strong>Salary Deduction</strong> in Step 2, or use <strong>Deduct from salary</strong> below.
-          </Alert>
+          <Box sx={{ display:"flex",gap:1.5,alignItems:"flex-start",px:2,py:1.5,borderRadius:"8px",bgcolor:"#fdeeee",border:"1px solid rgba(196,50,74,0.28)",fontFamily:T.poppins,fontSize:"0.8rem",lineHeight:1.55,color:"#3a1f22" }}>
+            <InfoOutlinedIcon sx={{ fontSize:18,color:"#b3261e",mt:"1px",flexShrink:0 }} />
+            <Box>
+              The selected leave or credit has <strong>no usable balance</strong>. Switch to <strong>Salary Deduction</strong> in the step above, or use <strong>Deduct from salary</strong> below.
+              {(newCtoBalance<0||newVlBalance<0)&&<Box component="div" sx={{ mt:0.5,fontSize:"0.72rem",color:T.muted }}>A negative balance is deducted directly from salary.</Box>}
+            </Box>
+          </Box>
         )}
         {(tardinessPending||tardinessApproved)&&tardDays>0&&!tardinessFullyDeducted&&(
           <Alert severity={tardinessApproved?"success":"warning"} sx={{ py:0.35,fontSize:"0.65rem" }}>Tardiness deduction already {tardinessApproved?"approved":"pending"}.</Alert>
@@ -1672,7 +1672,7 @@ const CTODeductionReceipt = ({
         )}
 
         {/* Negative balance note */}
-        {(newCtoBalance<0||newVlBalance<0)&&(
+        {(newCtoBalance<0||newVlBalance<0)&&!((absenceCreditSelectedButBlocked||tardinessCreditSelectedButBlocked)&&!bothDone&&showStep2AccountsCard)&&(
           <Box sx={{ px:1,py:0.65,borderRadius:1.25,bgcolor:"rgba(198,40,40,0.06)",border:"1px solid rgba(198,40,40,0.22)" }}>
             <Typography sx={{ fontSize:"0.62rem",color:T.muted,fontFamily:T.poppins,lineHeight:1.5 }}>
               <strong style={{ color:"#c62828" }}>Note:</strong> Negative balance will be directly deducted from salary.
@@ -1699,10 +1699,9 @@ const CTODeductionReceipt = ({
           return(
             <Box sx={{ display:"flex",flexDirection:"column",gap:0.75 }}>
               {showDeductFromSalaryButton&&(
-                <Button fullWidth variant="outlined" size="medium"
+                <Button fullWidth variant="contained" disableElevation size="medium"
                   onClick={()=>{ setSalaryOnlyModalError(""); setBorrowChoice(null); setCreditOverride(null); setSalaryOnlyModalOpen(true); }}
-                  startIcon={<MoneyOffIcon sx={{ fontSize:"16px !important" }} />}
-                  sx={{ py:0.9,fontSize:"0.82rem",fontWeight:700,textTransform:"none",fontFamily:T.poppins,borderRadius:1.25,borderColor:T.accent,color:T.accent,borderWidth:1.5,"&:hover":{borderColor:T.accentDark,bgcolor:"rgba(109,35,35,0.06)"} }}>
+                  sx={{ py:1.5,fontSize:"0.9rem",fontWeight:700,textTransform:"none",fontFamily:T.poppins,borderRadius:"10px","&&&":{ bgcolor:"#7a2530",color:"#fff","&:hover":{bgcolor:"#661e27"} } }}>
                   Deduct from salary
                 </Button>
               )}
@@ -1710,7 +1709,7 @@ const CTODeductionReceipt = ({
                 <Button fullWidth variant="contained" size="medium"
                   onClick={()=>{ if(showScWarningButtons&&(policySelection==="sc"||policySelection==="cto"))openConfirm(policySelection);else openConfirm("normal"); }}
                   startIcon={<DeductIcon sx={{ fontSize:"16px !important" }} />}
-                  sx={{ py:1,fontSize:"0.82rem",fontWeight:700,textTransform:"none",fontFamily:T.poppins,borderRadius:1.25,bgcolor:T.accent,color:"#fff",boxShadow:"none","&:hover":{bgcolor:T.accentDark,boxShadow:"none"} }}>
+                  sx={{ py:1.5,fontSize:"0.9rem",fontWeight:700,textTransform:"none",fontFamily:T.poppins,borderRadius:"10px",boxShadow:"none","&&&":{ bgcolor:"#7a2530",color:"#fff","&:hover":{bgcolor:"#661e27",boxShadow:"none"} } }}>
                   {applyIsSalaryOnly?"Apply deduction to salary":"Apply all deductions"}
                 </Button>
               )}
@@ -1984,7 +1983,7 @@ const CTODeductionReceipt = ({
     <Box sx={{ px:"28px",py:"20px",borderRight:"none",borderBottom:{ xs:"1px solid "+D.line,md:"none" },display:"flex",flexDirection:"column" }}>
       <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,mb:1.5 }}>
         <Typography sx={{ fontSize:"0.68rem",fontWeight:600,color:D.mute,fontFamily:D.font,letterSpacing:"0.08em",textTransform:"uppercase" }}>What Will Be Deducted</Typography>
-        <Tag tone="bad">{salaryModalCreditDays>1e-5?"Leave balance + Salary":"Salary"}</Tag>
+        <Tag tone="bad">{modalCreditMax>1e-5?"Leave balance + Salary":"Salary"}</Tag>
       </Box>
     {(modalAbsAvail>1e-5||modalTardAvail>1e-5)&&(
       <Box sx={{ pb:1.5 }}>
@@ -2014,7 +2013,7 @@ const CTODeductionReceipt = ({
       </Box>
     )}
     {[
-      salaryModalCreditDays>1e-5&&{ key:"credit",label:`From ${humanizeDeductionCharge(modalAbsCovered>1e-5?absenceSource:tardinessSource)}`,days:salaryModalCreditDays,color:D.ok },
+      modalCreditMax>1e-5&&{ key:"credit",label:`From ${humanizeDeductionCharge(modalAbsAvail>1e-5?absenceSource:tardinessSource)}`,days:salaryModalCreditDays,color:salaryModalCreditDays>1e-5?D.ok:D.mute },
       salaryModalAbsenceDays>1e-5&&{ key:"abs",label:"Absence",days:salaryModalAbsenceDays-modalAbsCovered,color:D.bad },
       salaryModalTardinessDays>1e-5&&{ key:"tard",label:"Tardiness",days:salaryModalTardinessDays-modalTardCovered,color:D.bad },
     ].filter(Boolean).map((r)=>(
@@ -2064,7 +2063,7 @@ const CTODeductionReceipt = ({
       checked={confirmDeductionAcknowledged}
       onChange={setConfirmDeductionAcknowledged}
       disabled={salaryOnlySubmitting}
-      label={borrowingAll?"I confirm that these credits will be left pending and settled from the employee's future earnings.":borrowDays>1e-5?"I confirm the pending credits settlement above, and that the rest will be deducted from the employee's salary for this period.":salaryModalCreditDays>1e-5?"I confirm that the remaining leave balance will be charged first and the rest deducted from the employee's salary for this period.":"I confirm that this amount will be deducted from the employee's salary for this period."}
+      label={borrowingAll?"I confirm that these credits will be left pending and settled from the employee's future earnings.":borrowDays>1e-5?"I confirm the pending credits settlement above, and that the rest will be deducted from the employee's salary for this period.":modalCreditMax>1e-5?"I confirm the amounts above: the leave balance used is charged first, and anything it does not cover is deducted from the employee's salary for this period.":"I confirm that this amount will be deducted from the employee's salary for this period."}
     />
     {salaryOnlyModalError&&<Alert severity="error" sx={{ mt:1.25,py:0.25,fontSize:"0.72rem",borderRadius:"10px" }}>{salaryOnlyModalError}</Alert>}
   </DSection>
