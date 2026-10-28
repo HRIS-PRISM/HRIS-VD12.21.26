@@ -65,6 +65,7 @@ import usePayrollPeriodLock from "../../hooks/usePayrollPeriodLock";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 import EmployeeTransactionHistory from './EmployeeTransactionHistory';
 import LeaveIndexCardDialog from './LeaveIndexCardDialog';
+import { ChangeReasonField, DeleteReasonModal, isReasonOk } from './ChangeReason';
 
 // ─── Theme tokens ──────────────────────────────────────────────────────────────
 const T = {
@@ -439,6 +440,19 @@ const GenderBadge = ({ gender, light = false }) => {
   );
 };
 
+const MONTH_NAMES_LIST = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const USAGE_SOURCE_LABELS = {
+  LEAVE_REQUEST: "Leave taken",
+  LEAVE_EARNING: "Earned credits",
+  TARDINESS_DEDUCTION: "Late/undertime deduction",
+  COMMUTATION: "Converted to cash",
+  LEGACY_OPENING: "Opening balance",
+  ABSENT: "Absence deduction",
+  TARDINESS: "Late/undertime deduction",
+};
+const usageSourceLabel = (s) => USAGE_SOURCE_LABELS[String(s || "").toUpperCase()] || "Other adjustment";
+
 // ─── EarningsBanner ───────────────────────────────────────────────────────────
 const EarningsBanner = ({
   employeeNumber, leaveCode, periodYear, periodSemester, unit,
@@ -460,7 +474,10 @@ const EarningsBanner = ({
         const all = Array.isArray(r.data?.earnings) ? r.data.earnings : [];
         const relevant = all.filter((e) => e.leave_code === leaveCode && e.earn_status !== "rejected");
         const filtered = relevant.filter((e) => !periodYear || String(e.period_year) === String(periodYear));
-        setEarnings(filtered.length > 0 ? filtered : relevant.slice(0, 5));
+        const shown = filtered.length > 0 ? filtered : relevant.slice(0, 5);
+        const isVoided = (e) => Number(e.voided) === 1 || !!e.voided_at;
+        // A voided row means the period was corrected; the raw list would show reversed + replacement rows as duplicates.
+        setEarnings(shown.some(isVoided) ? [] : shown);
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -492,21 +509,27 @@ const EarningsBanner = ({
           cursor: "pointer",
         }}>
         <EarnIcon sx={{ fontSize: subtle ? 13 : 11, color: subtle ? T.muted : (pendingHrs > 0 ? T.earnPending.color : "#2e7d32"), flexShrink: 0 }} />
-        <Typography sx={{ fontSize: subtle ? "0.72rem" : "0.62rem", fontWeight: subtle ? 500 : 700, color: subtle ? T.muted : (pendingHrs > 0 ? T.earnPending.color : "#2e7d32"), fontFamily: T.poppins }}>Earnings</Typography>
-        {approvedHrs > 0 && <Typography sx={{ fontSize: subtle ? "0.7rem" : "0.58rem", fontWeight: 500, color: subtle ? T.text : T.earnApproved.color, fontFamily: T.poppins }}>{fmt(approvedHrs)} approved</Typography>}
-        {pendingHrs > 0 && <Typography sx={{ fontSize: subtle ? "0.7rem" : "0.58rem", fontWeight: 500, color: subtle ? T.muted : T.earnPending.color, fontFamily: T.poppins }}>{fmt(pendingHrs)} pending</Typography>}
-        <Typography sx={{ fontSize: "0.65rem", color: T.faint, fontFamily: T.poppins, ml: "auto" }}>{expanded ? "Hide" : "Show"}</Typography>
+        <Typography sx={{ fontSize: subtle ? "0.78rem" : "0.74rem", fontWeight: subtle ? 500 : 700, color: subtle ? T.muted : (pendingHrs > 0 ? T.earnPending.color : "#2e7d32"), fontFamily: T.poppins }}>Credits earned this period</Typography>
+        {approvedHrs !== 0 && <Typography sx={{ fontSize: subtle ? "0.74rem" : "0.7rem", fontWeight: 600, color: subtle ? T.text : T.earnApproved.color, fontFamily: T.poppins }}>{fmt(approvedHrs)} approved</Typography>}
+        {pendingHrs !== 0 && <Typography sx={{ fontSize: subtle ? "0.74rem" : "0.7rem", fontWeight: 600, color: subtle ? T.muted : T.earnPending.color, fontFamily: T.poppins }}>{fmt(pendingHrs)} waiting for approval</Typography>}
+        <Typography sx={{ fontSize: "0.7rem", color: T.faint, fontFamily: T.poppins, ml: "auto" }}>{expanded ? "Hide details" : "Show details"}</Typography>
       </Box>
       {expanded && (
         <Box sx={{ mt: 0.4, display: "flex", flexDirection: "column", gap: 0.3 }}>
           {earnings.map((e) => {
             const isPending = e.earn_status === "pending";
             const meta = isPending ? T.earnPending : T.earnApproved;
+            const hrs = toNum(e.earned_hours);
+            const isDeduction = hrs < 0;
+            const monthName = e.period_month ? MONTH_NAMES_LIST[Number(e.period_month) - 1] : null;
+            const amount = `${isDeduction ? "−" : "+"}${fmt(Math.abs(hrs))}`;
             return (
-              <Box key={e.id} sx={{ display: "flex", alignItems: "center", gap: 0.75, px: 1, py: 0.35, borderRadius: "5px", bgcolor: meta.bg, border: `1px solid ${meta.border}` }}>
-                <Typography sx={{ fontSize: "0.6rem", fontWeight: 700, color: meta.color, fontFamily: T.poppins }}>{fmt(toNum(e.earned_hours))}</Typography>
-                <Typography sx={{ fontSize: "0.58rem", color: T.muted, fontFamily: T.poppins }}>{e.period_year}{e.period_month ? ` · M${e.period_month}` : ""}</Typography>
-                <Typography sx={{ fontSize: "0.55rem", color: meta.color, fontFamily: T.poppins, ml: "auto" }}>{isPending ? "pending" : "in total"}</Typography>
+              <Box key={e.id} sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.25, py: 0.6, borderRadius: "6px", bgcolor: meta.bg, border: `1px solid ${meta.border}` }}>
+                <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: isDeduction ? "#c62828" : meta.color, fontFamily: T.poppins, minWidth: 96 }}>{amount}</Typography>
+                <Typography sx={{ fontSize: "0.72rem", color: T.text, fontFamily: T.poppins }}>
+                  {isDeduction ? "Deducted" : "Earned"} · {monthName ? `${monthName} ` : ""}{e.period_year}
+                </Typography>
+                <Typography sx={{ fontSize: "0.68rem", fontWeight: 600, color: meta.color, fontFamily: T.poppins, ml: "auto" }}>{isPending ? "Waiting for approval" : "Approved"}</Typography>
               </Box>
             );
           })}
@@ -1221,7 +1244,7 @@ const VoidedStatusChip = ({ size = "sm" }) => (
   </Box>
 );
 
-const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurrentPeriod = false, isPeriodVoidedRow = false }) => {
+const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurrentPeriod = false, isPeriodVoidedRow = false, onVoidLine = null, isLineLocked = null }) => {
   const [auditTrailOpen, setAuditTrailOpen] = useState(true);
   // Show/hide the record table; remembered in this browser so the choice sticks across periods.
   const [recordOpen, setRecordOpen] = useState(() => {
@@ -1257,12 +1280,22 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
   const currentLines = Array.isArray(history.ledger_lines_active) ? history.ledger_lines_active : [];
   const voidedLines = Array.isArray(history.ledger_lines_voided) ? history.ledger_lines_voided : [];
 
-  const fmtLedgerAmt = (hours, { prefix = "", voided = false } = {}) => {
+  // Leave-card look (like the paper/Excel Employee's Leave Card): maroon + gold headers, peach banded rows
+  const CARD = {
+    gold: "#B8902A",
+    peach: "#FDEBDD",
+    grid: "rgba(109,35,35,0.14)",
+    red: "#c62828",
+    green: "#2e7d32",
+  };
+  const BALANCE_COLS = 5;   // Current, Deducted, Post-Deduction, Earned, Remaining
+
+  const fmtLedgerAmt = (hours, { prefix = "", voided = false, color = null } = {}) => {
     if (hours == null || !Number.isFinite(toNum(hours))) return "—";
     return (
       <Typography component="span" sx={{
         fontSize: "0.68rem", fontWeight: 600,
-        color: voided ? T.faint : T.text,
+        color: voided ? T.faint : (color || T.text),
         textDecoration: voided ? "line-through" : "none",
         fontFamily: T.poppins, fontVariantNumeric: "tabular-nums",
       }}>
@@ -1285,12 +1318,30 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
 
     return (
       <Box sx={{ overflowX: "auto", mb: voidedSection ? 0 : 1.5 }}>
-        <Table size="small" sx={{ minWidth: 880, "& .MuiTableCell-root": { py: 0.45, px: 0.6, fontSize: "0.65rem", fontFamily: T.poppins, borderColor: T.divider } }}>
+        <Table size="small" sx={{
+          minWidth: 880,
+          border: `1px solid ${CARD.grid}`,
+          "& .MuiTableCell-root": { py: 0.45, px: 0.6, fontSize: "0.65rem", fontFamily: T.poppins, borderColor: CARD.grid, borderRight: `1px solid ${CARD.grid}` },
+          "& .MuiTableCell-root:last-of-type": { borderRight: 0 },
+        }}>
           <TableHead>
-            <TableRow sx={{ bgcolor: voidedSection ? VOIDED_ROW.bg : "#f5f6f8" }}>
-              {headers.map((h) => (
-                <TableCell key={h} sx={{ fontWeight: 700, color: T.muted, whiteSpace: "nowrap", fontSize: "0.62rem" }}>{h}</TableCell>
-              ))}
+            <TableRow>
+              {headers.map((h, hi) => {
+                const isBalance = hi >= 3 && hi < 3 + BALANCE_COLS;
+                return (
+                  <TableCell
+                    key={h}
+                    align={isBalance ? "center" : "left"}
+                    sx={{
+                      fontWeight: 700, whiteSpace: "nowrap", fontSize: "0.62rem", color: "#fff",
+                      bgcolor: voidedSection ? "#8a8a8a" : isBalance ? CARD.gold : T.accent,
+                      borderColor: "rgba(255,255,255,0.28) !important",
+                    }}
+                  >
+                    {h}
+                  </TableCell>
+                );
+              })}
             </TableRow>
           </TableHead>
           <TableBody>
@@ -1303,7 +1354,8 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                   key={`${voidedSection ? "void" : "act"}-${line.id}-${idx}`}
                   sx={{
                     opacity: voided ? 0.85 : 1,
-                    bgcolor: line.is_active && !voidedSection ? "rgba(46,125,50,0.05)" : voided ? VOIDED_ROW.bgAlt : "inherit",
+                    bgcolor: voided ? VOIDED_ROW.bgAlt : idx % 2 === 1 ? CARD.peach : "#fff",
+                    "& .MuiTableCell-root:nth-of-type(n+4):nth-of-type(-n+8)": { textAlign: "center" },
                   }}
                 >
                   <TableCell>{idx + 1}</TableCell>
@@ -1323,7 +1375,7 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                       <TableCell sx={{ color: T.faint }}>—</TableCell>
                       <TableCell sx={{ color: T.faint }}>—</TableCell>
                       <TableCell>{fmtLedgerAmt(line.post_deduction, { voided })}</TableCell>
-                      <TableCell>{fmtLedgerAmt(Math.abs(toNum(line.earnings_delta)), { prefix: toNum(line.earnings_delta) < 0 ? "−" : "+", voided })}</TableCell>
+                      <TableCell>{fmtLedgerAmt(Math.abs(toNum(line.earnings_delta)), { prefix: toNum(line.earnings_delta) < 0 ? "−" : "+", voided, color: toNum(line.earnings_delta) < 0 ? CARD.red : CARD.green })}</TableCell>
                       <TableCell>{fmtLedgerAmt(line.remaining_balance, { voided })}</TableCell>
                     </>
                   ) : (
@@ -1331,8 +1383,8 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                       <TableCell>{fmtLedgerAmt(line.current_balance, { voided })}</TableCell>
                       <TableCell>
                         {toNum(line.deducted_delta) > 0
-                          ? fmtLedgerAmt(line.deducted_delta, { prefix: "−", voided: voided || !!line.reversed })
-                          : fmtLedgerAmt(line.deducted, { voided })}
+                          ? fmtLedgerAmt(line.deducted_delta, { prefix: "−", voided: voided || !!line.reversed, color: CARD.red })
+                          : fmtLedgerAmt(line.deducted, { voided, color: toNum(line.deducted) > 0 ? CARD.red : null })}
                       </TableCell>
                       <TableCell>{fmtLedgerAmt(line.post_deduction, { voided })}</TableCell>
                       <TableCell sx={{ color: T.faint }}>—</TableCell>
@@ -1349,7 +1401,30 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                     ) : line.status_label === "Restored" ? (
                       <Chip label="Restored" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: "rgba(2,136,209,0.1)", color: "#0277bd", fontFamily: T.poppins }} />
                     ) : line.is_active ? (
-                      <Chip label="Active" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: CURRENT.faint, color: CURRENT.dark, fontFamily: T.poppins }} />
+                      <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.6 }}>
+                        <Chip label="Active" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: CURRENT.faint, color: CURRENT.dark, fontFamily: T.poppins }} />
+                        {onVoidLine && line.voidable && (
+                          <Tooltip
+                            title={isLineLocked?.(line)
+                              ? "This deduction's month is already in Payroll Processing. Remove it there first, then void."
+                              : "Void this deduction and give the credits back"}
+                            placement="top"
+                            arrow
+                          >
+                            <span>
+                            <Button
+                              size="small"
+                              disabled={!!isLineLocked?.(line)}
+                              onClick={() => onVoidLine(line)}
+                              startIcon={<BlockIcon sx={{ fontSize: "12px !important" }} />}
+                              sx={{ textTransform: "none", minWidth: 0, height: 18, px: 0.7, fontSize: "0.58rem", fontWeight: 600, fontFamily: T.poppins, color: "#c62828", border: "1px solid rgba(198,40,40,0.35)", borderRadius: "4px", "&:hover": { bgcolor: "rgba(198,40,40,0.06)" } }}
+                            >
+                              Void
+                            </Button>
+                            </span>
+                          </Tooltip>
+                        )}
+                      </Box>
                     ) : isEarning ? (
                       <Chip label={line.earn_status || "approved"} size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: "rgba(46,125,50,0.1)", color: CURRENT.dark, fontFamily: T.poppins }} />
                     ) : (
@@ -1456,6 +1531,8 @@ const LeavePeriodTableRow = ({
   period, unit, isCurrent, rowIndex, periodIndex, allPeriods, onTransferPeriod,
   onEditPeriod,
   onDeletePeriod,
+  onVoidLine,
+  isMonthLocked = null,
   commuteLoadingId, earningsList,
   expanded = false, onToggleExpand, periodHistory = null, historyLoading = false, historyError = null, payrollLocked = false,
   deleteBlocked = false,
@@ -1629,8 +1706,8 @@ const LeavePeriodTableRow = ({
               {onDeletePeriod && !yearPayrollLocked && (
                 <Tooltip
                   title={deleteBlocked
-                    ? "This period has deductions or earnings, so it can't be deleted. Void it from Earnings Management (Abstract) to roll it back and keep its history."
-                    : "Delete this unused period"}
+                    ? "This period has deductions or earnings, so it can't be removed. Void it from Earnings Management (Abstract) to roll it back and keep its history."
+                    : "Remove this unused period"}
                   placement="top"
                   arrow
                 >
@@ -1649,7 +1726,7 @@ const LeavePeriodTableRow = ({
                         "&:hover": { borderColor: "#b71c1c", bgcolor: "rgba(198,40,40,0.06)" },
                       }}
                     >
-                      Delete
+                      Remove
                     </Button>
                   </span>
                 </Tooltip>
@@ -1714,6 +1791,8 @@ const LeavePeriodTableRow = ({
             error={historyError}
             isCurrentPeriod={isCurrent}
             isPeriodVoidedRow={isVoided}
+            onVoidLine={onVoidLine && isCurrent && !isVoided && !isLocked ? (line) => onVoidLine(line, period) : null}
+            isLineLocked={(line) => (isMonthLocked && line.lock_month ? !!isMonthLocked(period.employeeNumber, line.lock_year, line.lock_month) : false)}
           />
         </TableCell>
       </TableRow>
@@ -1758,9 +1837,9 @@ const pickLeaveTypeGroup = (grouped, leaveCode) => {
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** e.g. ["Jan 2026", "Feb 2026"] — months of the year already in Payroll Processing. */
-const payrollLockedMonthNamesInYear = (isLocked, employeeNumber, year) =>
+const payrollLockedMonthNamesInYear = (isLocked, employeeNumber, year, fromMonth = 1) =>
   typeof isLocked === "function"
-    ? SHORT_MONTHS.filter((_, i) => isLocked(employeeNumber, year, i + 1)).map((m) => `${m} ${year}`)
+    ? SHORT_MONTHS.filter((_, i) => i + 1 >= (parseInt(fromMonth, 10) || 1) && isLocked(employeeNumber, year, i + 1)).map((m) => `${m} ${year}`)
     : [];
 /** "Feb 2026" · "Jan–Feb 2026" · "Jan, Mar 2026" for the badge. */
 const formatLockedMonths = (names) => {
@@ -1773,7 +1852,7 @@ const formatLockedMonths = (names) => {
   return contiguous ? `${months[0]}–${months[months.length - 1]} ${year}` : `${months.join(", ")} ${year}`;
 };
 const ASSIGNMENT_PAYROLL_TOOLTIP =
-  "Locked because Payroll Processing already used this year's balance. Attendance for later months can still be processed in Earnings Management. To edit, delete or void this assignment, remove the month from Payroll Processing first.";
+  "Locked because Payroll Processing already used this balance (the month shown is in or after this period). Months before this period do not lock it. To edit, delete or void, remove that month from Payroll Processing first.";
 
 /** Tab value for the dialog's Transaction History tab (leave types use their leave_code) */
 const HISTORY_TAB = "__transaction_history__";
@@ -1792,6 +1871,7 @@ const EmployeeLeavesModal = ({
   getEmployeeInfo,
   onTransferPeriod,
   onDeletePeriod,
+  onVoidLine,
   onEditPeriod,
   commuteLoadingId,
   approvedEarnings = [],
@@ -1895,7 +1975,11 @@ const EmployeeLeavesModal = ({
       allPeriods: periods,
       onTransferPeriod,
       onEditPeriod,
-      onDeletePeriod: allowDelete ? onDeletePeriod : undefined,
+      onDeletePeriod: allowDelete
+        ? (p) => onDeletePeriod({ ...p, removeSplit: resolveCurrentBalanceSplit(p, periodIndex, periods, earningsList) })
+        : undefined,
+      onVoidLine,
+      isMonthLocked: isPeriodLockedForPayroll,
       deleteBlocked,
       commuteLoadingId,
       earningsList,
@@ -1907,7 +1991,7 @@ const EmployeeLeavesModal = ({
       payrollLocked: isPeriodLockedForPayroll
         ? isPeriodLockedForPayroll(employeeLeaves.employeeNumber, period.period_year, sem)
         : false,
-      payrollLockedMonthNames: payrollLockedMonthNamesInYear(isPeriodLockedForPayroll, employeeLeaves.employeeNumber, period.period_year),
+      payrollLockedMonthNames: payrollLockedMonthNamesInYear(isPeriodLockedForPayroll, employeeLeaves.employeeNumber, period.period_year, sem),
     };
   };
 
@@ -2721,6 +2805,7 @@ const EditAssignmentConfirmModal = ({
   open, onClose, onConfirm, loading = false, unit = "days",
   leaveLabel, employeeName, year, before, after,
   allocatedBefore, allocatedAfter, remainingBefore,
+  reason = "", onReasonChange,
 }) => {
   const allocDelta = allocatedAfter - allocatedBefore;
   const remainingAfter = remainingBefore + allocDelta;
@@ -2771,6 +2856,9 @@ const EditAssignmentConfirmModal = ({
                 </TableBody>
               </Table>
             )}
+            {!noChanges && (
+              <ChangeReasonField value={reason} onChange={onReasonChange} disabled={loading} sx={{ mt: 1.75 }} />
+            )}
             {goesNegative && (
               <Alert severity="warning" sx={{ mt: 1.5, borderRadius: 2 }}>
                 <Typography sx={{ fontSize: "0.76rem", fontFamily: T.poppins }}>The remaining balance would go below zero, because more leave has been used than the new amount.</Typography>
@@ -2779,7 +2867,7 @@ const EditAssignmentConfirmModal = ({
           </Box>
           <Box sx={{ px: 3, py: 1.5, display: "flex", justifyContent: "flex-end", gap: 1, borderTop: `1px solid ${T.divider}`, bgcolor: "#fafbfc" }}>
             <Button onClick={onClose} disabled={loading} sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 600, fontSize: "0.8rem", color: T.muted }}>Back</Button>
-            <Button variant="contained" onClick={onConfirm} disabled={noChanges || loading}
+            <Button variant="contained" onClick={onConfirm} disabled={noChanges || loading || !isReasonOk(reason)}
               startIcon={loading ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <SaveIcon sx={{ fontSize: "15px !important" }} />}
               sx={{ textTransform: "none", fontFamily: T.poppins, fontWeight: 600, fontSize: "0.8rem", bgcolor: T.accent, boxShadow: "none", borderRadius: "8px", "&:hover": { bgcolor: T.accentDark, boxShadow: "none" } }}>
               {loading ? "Saving…" : "Confirm & save"}
@@ -2987,6 +3075,12 @@ const LeaveAssignment = () => {
   // Save Changes first shows EditAssignmentConfirmModal (before → after); its confirm calls handleUpdate
   const [editConfirmOpen,     setEditConfirmOpen]     = useState(false);
   const [editSaving,          setEditSaving]          = useState(false);
+  // Editing or deleting an assignment needs a reason (audit trail, admin action trail, transaction history)
+  const [editReason,          setEditReason]          = useState("");
+  const [deleteTarget,        setDeleteTarget]        = useState(null);
+  const [deleteLoading,       setDeleteLoading]       = useState(false);
+  const [voidLineTarget,      setVoidLineTarget]      = useState(null);   // { line, period }
+  const [voidLineLoading,     setVoidLineLoading]     = useState(false);
   const [creditUsageLog,      setCreditUsageLog]      = useState([]);
   const [creditUsageLoading,  setCreditUsageLoading]  = useState(false);
 
@@ -3348,6 +3442,7 @@ assignments.forEach((a) => {
             period_year: parseInt(periodYear, 10) || new Date().getFullYear(),
             period_semester: periodMonthInt ?? existing.period_semester ?? null,
             period_month: periodMonthInt ?? existing.period_month ?? null,
+            add_credits: true,
           },
           { headers: { Authorization: `Bearer ${token}` } },
         );
@@ -3390,10 +3485,10 @@ assignments.forEach((a) => {
     setEditSaving(true);
     try {
       await axios.put(`${API_BASE_URL}/leaveRoute/leave_assignment/${id}`,
-        { leave_code: lc, employeeNumber: empNum, allocated_hours: editAllocatedHours, period_year: parseInt(editAssignment.period_year, 10) || new Date().getFullYear(), period_semester: normalizeMonth(editAssignment?.period_semester ?? editAssignment?.period_month) ?? null, period_month: month ?? null },
+        { leave_code: lc, employeeNumber: empNum, allocated_hours: editAllocatedHours, period_year: parseInt(editAssignment.period_year, 10) || new Date().getFullYear(), period_semester: normalizeMonth(editAssignment?.period_semester ?? editAssignment?.period_month) ?? null, period_month: month ?? null, reason: editReason.trim() },
         { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } }
       );
-      setEditAssignment(null); setOriginalAssignment(null); setIsEditing(false); setError("");
+      setEditAssignment(null); setOriginalAssignment(null); setIsEditing(false); setError(""); setEditReason("");
       await fetchAssignments();
       if (selectedEmployeeLeaves) {
         const updated = await axios.get(`${API_BASE_URL}/leaveRoute/leave_assignment`);
@@ -3419,10 +3514,38 @@ assignments.forEach((a) => {
     }
   };
 
-  const handleDelete = async (id, closeOuter = true) => {
-    if (!window.confirm("Are you sure you want to delete this assignment?")) return;
+  const handleDelete = (id, closeOuter = true, record = null) => setDeleteTarget({ id, closeOuter, record });
+
+  // Spell out what the removal affects, so the admin can confirm they picked the right period.
+  const removeDetails = (rec) => {
+    if (!rec) return undefined;
+    const sem = rec.period_semester ?? rec.period_month;
+    const code = rec.leave_code || selectedLeaveTypeInModal?.leave_code;
+    const rows = [];
+    const who = selectedEmployeeLeaves?.fullName || selectedEmployeeLeaves?.employeeNumber;
+    if (who) rows.push(["Employee", who]);
+    if (code) rows.push(["Leave type", getLeaveLabel(code, leaveTypes)]);
+    rows.push(["Period to remove", periodLabel(rec.period_year, sem)]);
+    const split = rec.removeSplit;
+    if (split && split.forwardedHrs > BALANCE_HRS_EPS && split.sourceLabel) {
+      // Only this period's own credits go; the carried-over part still belongs to the earlier period.
+      rows.push(["New credits removed", fmtPeriodVal(split.givenHrs, unit), "danger"]);
+      rows.push([`Carried over from ${split.sourceLabel}`, `${fmtPeriodVal(split.forwardedHrs, unit)} — kept`]);
+      rows.push(["Balance after removal", `${fmtPeriodVal(split.forwardedHrs, unit)} (back to ${split.sourceLabel})`]);
+    } else {
+      rows.push(["Credits removed", fmtPeriodVal(toNum(rec.allocated_hours), unit), "danger"]);
+      rows.push(["Balance after removal", fmtPeriodVal(0, unit)]);
+    }
+    return rows;
+  };
+
+  const confirmDelete = async (reason) => {
+    const { id, closeOuter } = deleteTarget || {};
+    if (!id) return;
+    setDeleteLoading(true);
     try {
-      await axios.delete(`${API_BASE_URL}/leaveRoute/leave_assignment/${id}`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
+      await axios.delete(`${API_BASE_URL}/leaveRoute/leave_assignment/${id}`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }, data: { reason } });
+      setDeleteTarget(null); setDeleteLoading(false);
       setEditAssignment(null); setOriginalAssignment(null); setIsEditing(false); setError("");
       if (closeOuter) {
         setEmployeeLeavesModalOpen(false); setSelectedEmployeeLeaves(null); setSelectedLeaveTypeInModal(null);
@@ -3445,7 +3568,8 @@ assignments.forEach((a) => {
       }
       setSuccessAction("delete"); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 1000);
     } catch (err) {
-      const msg = "Could not delete: " + (err.response?.data?.error || err.message);
+      setDeleteTarget(null); setDeleteLoading(false);
+      const msg = "Could not remove: " + (err.response?.data?.error || err.message);
       setError(msg);
       // From inside the employee modal the page-level error is hidden behind it, so say it here.
       if (!closeOuter) window.alert(msg);
@@ -3453,7 +3577,7 @@ assignments.forEach((a) => {
   };
 
   const handleDeletePeriod = async (period) => {
-    await handleDelete(period.id, false);
+    await handleDelete(period.id, false, period);
   };
 
 
@@ -3608,6 +3732,32 @@ assignments.forEach((a) => {
 
   useEffect(() => { refreshPeriodHistoriesRef.current = refreshPeriodHistories; }, [refreshPeriodHistories]);
 
+  // Void one deduction line: credits go back, and the server logs it to the transaction history,
+  // audit log and admin action trail.
+  const confirmVoidLine = async (reason) => {
+    const { line, period } = voidLineTarget || {};
+    if (!line?.id) return;
+    setVoidLineLoading(true);
+    try {
+      await axios.post(
+        `${API_BASE_URL}/leaveRoute/leave_assignment/void-line`,
+        { usage_id: line.id, reason },
+        { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } },
+      );
+      setVoidLineTarget(null);
+      await refreshModalState(period?.employeeNumber, period?.leave_code);
+      refreshPeriodHistories();
+      setSuccessAction("edit"); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 700);
+    } catch (err) {
+      setVoidLineTarget(null);
+      // The employee modal covers the page-level error, so say it here
+      window.alert("Could not void: " + (err.response?.data?.error || err.message));
+      if (err.response?.data?.code === "PAYROLL_LOCKED") refreshPayrollKeys?.();
+    } finally {
+      setVoidLineLoading(false);
+    }
+  };
+
   const handleTransferToCommutation = useCallback(async () => {
     if (!commutationWarning) return;
     const { period } = commutationWarning;
@@ -3751,6 +3901,28 @@ assignments.forEach((a) => {
       <Fade in timeout={400}>
         <Box sx={{ py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: "100vw", maxWidth: "100%", position: "relative", left: "63%", transform: "translateX(-61%)", px: { xs: 2, sm: 3, md: 6 } }}>
           <LoadingOverlay open={loading} message="Processing leave assignment…" />
+          <DeleteReasonModal
+            open={Boolean(deleteTarget)}
+            loading={deleteLoading}
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={confirmDelete}
+            details={removeDetails(deleteTarget?.record)}
+            description="You are about to remove this leave period and the new credits given for it. Balances carried over from earlier periods are not removed. This cannot be undone."
+          />
+          <DeleteReasonModal
+            open={Boolean(voidLineTarget)}
+            loading={voidLineLoading}
+            onClose={() => setVoidLineTarget(null)}
+            onConfirm={confirmVoidLine}
+            title="Void deduction"
+            description={voidLineTarget
+              ? `Void "${voidLineTarget.line.event_label}" (−${fmtPeriodVal(voidLineTarget.line.deducted_delta, unit)}) on ${voidLineTarget.period?.leave_code}? The credits go back to the balance and the line stays in the voided audit trail.`
+              : ""}
+            reasonLabel="Reason for voiding"
+            reasonPlaceholder="e.g. Half-day was approved by mistake"
+            confirmLabel="Void"
+            loadingLabel="Voiding…"
+          />
           <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
 
           {/* Page Header */}
@@ -4324,6 +4496,7 @@ assignments.forEach((a) => {
             commuteLoadingId={commuteLoadingId}
             onTransferPeriod={(e, period) => { e.stopPropagation(); handleOpenCommutationWarning(period); }}
             onDeletePeriod={handleDeletePeriod}
+            onVoidLine={(line, period) => setVoidLineTarget({ line, period })}
             onEditPeriod={handleOpenModal}
             onTogglePeriodExpand={togglePeriodExpand}
             periodHistoryCache={periodHistoryCache}
@@ -4341,7 +4514,7 @@ assignments.forEach((a) => {
                 {editAssignment && (() => {
                   const isCommuted   = isCommutedLocked(editAssignment);
                   // Same year-wide payroll lock as the period row; the server refuses the save too
-                  const editPayrollMonths = payrollLockedMonthNamesInYear(isPeriodLockedForPayroll, editAssignment.employeeNumber, editAssignment.period_year);
+                  const editPayrollMonths = payrollLockedMonthNamesInYear(isPeriodLockedForPayroll, editAssignment.employeeNumber, editAssignment.period_year, editAssignment.period_semester);
                   const isEditLocked = isCommuted || editPayrollMonths.length > 0;
                   const editDept     = deptMap[editAssignment.employeeNumber?.toString()] || null;
                   const editEmpCat   = empCatMap[editAssignment.employeeNumber?.toString()] || null;
@@ -4352,9 +4525,10 @@ assignments.forEach((a) => {
                         <Box sx={{ display: "flex", alignItems: "center", gap: 2, position: "relative", zIndex: 1 }}>
                           <Box sx={{ width: 40, height: 40, borderRadius: 2, bgcolor: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)", display: "flex", alignItems: "center", justifyContent: "center" }}><EditIcon sx={{ fontSize: 18, color: "#fff" }} /></Box>
                           <Box>
-                            <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "0.95rem", lineHeight: 1.2, fontFamily: T.poppins }}>Edit Leave Assignment</Typography>
+                            <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "1.05rem", lineHeight: 1.2, fontFamily: T.poppins }}>Edit Leave Assignment</Typography>
+                            <Typography sx={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.75)", fontFamily: T.poppins, mb: 0.75 }}>{editAssignment.fullName || editAssignment.employeeNumber}</Typography>
                             <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
-                              <Typography sx={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.65)", fontFamily: T.poppins }}>{editAssignment.fullName || editAssignment.employeeNumber} · {editAssignment.leave_code}</Typography>
+                              <Chip size="small" label={editAssignment.leave_code} sx={{ height: 22, fontSize: "0.68rem", fontWeight: 800, bgcolor: "#fff", color: T.accent, "& .MuiChip-label": { px: 1.25 } }} />
                               {editDept && <DeptBadge code={editDept} light />}
                               {editEmpCat && <EmpCatBadge label={editEmpCat.label} colorHex={editEmpCat.colorHex} light />}
                             </Box>
@@ -4362,9 +4536,9 @@ assignments.forEach((a) => {
                         </Box>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1, position: "relative", zIndex: 1 }}>
                           <ToggleButtonGroup value={unit} exclusive onChange={(_, v) => v && setUnit(v)} size="small"
-                            sx={{ "& .MuiToggleButton-root": { px: 1, py: 0.25, border: "1px solid rgba(255,255,255,0.3)", fontSize: "0.65rem", fontWeight: 700, color: "rgba(255,255,255,0.7)", fontFamily: T.poppins, "&.Mui-selected": { bgcolor: "rgba(255,255,255,0.2)", color: "#fff", borderColor: "rgba(255,255,255,0.5)" } } }}>
-                            <ToggleButton value="hours">hrs</ToggleButton>
-                            <ToggleButton value="days">days</ToggleButton>
+                            sx={{ bgcolor: "rgba(0,0,0,0.25)", borderRadius: "8px", p: "3px", "& .MuiToggleButtonGroup-grouped": { border: 0, borderRadius: "6px !important" }, "& .MuiToggleButton-root": { px: 1.5, py: 0.4, fontSize: "0.7rem", fontWeight: 800, color: "rgba(255,255,255,0.8)", fontFamily: T.poppins, textTransform: "uppercase", "&.Mui-selected": { bgcolor: "#fff", color: T.accent, "&:hover": { bgcolor: "#fff" } } } }}>
+                            <ToggleButton value="hours">Hrs</ToggleButton>
+                            <ToggleButton value="days">Days</ToggleButton>
                           </ToggleButtonGroup>
                           <IconButton onClick={handleCloseModal} size="small" sx={{ color: "rgba(255,255,255,0.75)", "&:hover": { bgcolor: "rgba(255,255,255,0.12)" } }}><Close sx={{ fontSize: 17 }} /></IconButton>
                         </Box>
@@ -4385,62 +4559,74 @@ assignments.forEach((a) => {
                             <Typography variant="body2" sx={{ fontWeight: 600, color: "#666", fontFamily: T.poppins }}>{ASSIGNMENT_PAYROLL_TOOLTIP}</Typography>
                           </Alert>
                         )}
-                        <Box sx={{ mb: 2.5, p: 2.5, borderRadius: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                          <Box>
-                            <Typography sx={fieldLabelSx}>Still Available</Typography>
-                            <RemainingBalance hoursLike={toNum(editAssignment.remaining_hours)} color={getStatusColor(toNum(editAssignment.remaining_hours), toNum(editAssignment.remaining_hours) + toNum(editAssignment.used_hours))} unit={unit} alignItems="flex-start" large />
-                          </Box>
-                          <Box sx={{ textAlign: "right" }}>
-                            <Typography sx={fieldLabelSx}>Period</Typography>
-                            <Typography sx={{ fontWeight: 800, color: T.text, fontSize: "1rem", fontFamily: T.poppins }}>{periodLabel(editAssignment.period_year, editAssignment.period_semester)}</Typography>
-                            <Box sx={{ mt: 0.5, display: "flex", gap: 0.5, justifyContent: "flex-end" }}>
-                              <Box sx={{ px: 1.25, py: 0.3, borderRadius: 1, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: "inline-block" }}>
-                                <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, color: T.accent, fontFamily: T.poppins }}>{editAssignment.leave_code}</Typography>
+                        {(() => {
+                          const remH = toNum(editAssignment.remaining_hours);
+                          const usedH = toNum(editAssignment.used_hours);
+                          const totH = remH + usedH;
+                          const balColor = getStatusColor(remH, totH);
+                          const pct = totH > 0 ? Math.min(100, Math.max(0, (remH / totH) * 100)) : 0;
+                          const mNum = Number(editAssignment.period_month) || (new Date().getMonth() + 1);
+                          const asOf = `${MONTH_NAMES_LIST[mNum - 1]} ${editAssignment.period_year}`.toUpperCase();
+                          const fmtU = (h) => (unit === "hours" ? `${h.toFixed(3)}h` : `${(h / 8).toFixed(3)}d`);
+                          return (
+                            <Box sx={{ mb: 2.5, p: 2.5, borderRadius: 2.5, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
+                              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+                                <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.muted, letterSpacing: 0.6, fontFamily: T.poppins }}>BALANCE AS OF {asOf}</Typography>
+                                <Chip size="small" label={editAssignment.leave_code} sx={{ height: 22, fontSize: "0.68rem", fontWeight: 800, bgcolor: T.accent, color: "#fff" }} />
+                              </Box>
+                              <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", mb: 1.5 }}>
+                                <Typography sx={{ fontWeight: 800, color: balColor, fontSize: "2.4rem", lineHeight: 1, fontFamily: T.poppins }}>
+                                  {unit === "hours" ? remH.toFixed(3) : (remH / 8).toFixed(3)}
+                                  <Typography component="span" sx={{ ml: 0.75, fontSize: "1rem", fontWeight: 600, color: balColor, fontFamily: T.poppins }}>{unit === "hours" ? "hrs" : "days"}</Typography>
+                                </Typography>
+                                <Typography sx={{ fontWeight: 700, color: T.text, fontSize: "1rem", fontFamily: T.poppins }}>
+                                  {unit === "hours" ? `${(remH / 8).toFixed(3)} days` : `${remH.toFixed(3)} hrs`}
+                                </Typography>
+                              </Box>
+                              <LinearProgress variant="determinate" value={pct} sx={{ height: 8, borderRadius: 4, bgcolor: "rgba(0,0,0,0.08)", "& .MuiLinearProgress-bar": { bgcolor: balColor, borderRadius: 4 } }} />
+                              <Box sx={{ display: "flex", justifyContent: "space-between", mt: 1 }}>
+                                <Typography sx={{ fontSize: "0.75rem", color: T.muted, fontFamily: T.poppins }}>Used <strong style={{ color: "#ed6c02" }}>{fmtU(usedH)}</strong></Typography>
+                                <Typography sx={{ fontSize: "0.75rem", color: T.muted, fontFamily: T.poppins }}>Total <strong style={{ color: T.text }}>{fmtU(totH)}</strong></Typography>
                               </Box>
                             </Box>
-                          </Box>
-                        </Box>
-                        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 1.5, mb: 2.5 }}>
-                          {[["Total Credits", toNum(editAssignment.remaining_hours) + toNum(editAssignment.used_hours), T.accent], ["Used So Far", toNum(editAssignment.used_hours), "#ed6c02"], ["Still Available", toNum(editAssignment.remaining_hours), getStatusColor(toNum(editAssignment.remaining_hours), toNum(editAssignment.remaining_hours) + toNum(editAssignment.used_hours))]].map(([label, val, color]) => (
-                            <Box key={label} sx={{ p: 1.5, borderRadius: 2, textAlign: "center", bgcolor: `${color}08`, border: `1px solid ${color}20` }}>
-                              <Typography sx={{ fontSize: "0.58rem", fontWeight: 800, color: T.muted, textTransform: "uppercase", letterSpacing: 0.5, mb: 0.25, fontFamily: T.poppins }}>{label}</Typography>
-                              <Typography sx={{ fontWeight: 900, color, fontSize: "0.95rem", lineHeight: 1, fontFamily: T.poppins }}>{unit === "hours" ? `${val.toFixed(3)}h` : `${(val / 8).toFixed(3)}d`}</Typography>
-                              <Typography sx={{ fontSize: "0.62rem", color: T.faint, fontFamily: T.poppins }}>{unit === "hours" ? `(${(val / 8).toFixed(3)}d)` : `(${val.toFixed(3)} hrs)`}</Typography>
-                            </Box>
-                          ))}
-                        </Box>
+                          );
+                        })()}
                         {!isEditLocked && (
                           <Box sx={{ mb: 2 }}>
                             <EarningsBanner employeeNumber={editAssignment.employeeNumber} leaveCode={editAssignment.leave_code} periodYear={editAssignment.period_year} periodSemester={editAssignment.period_semester} unit={unit} baseRemainingHours={editAssignment.remaining_hours} baseTotalHours={editAssignment.total_hours} />
                           </Box>
                         )}
                         <Box sx={{ mb: 2.5 }}>
-                          <Typography sx={{ fontSize: "0.75rem", fontWeight: 800, color: T.accent, mb: 1, fontFamily: T.poppins }}>Credit usage log (this assignment)</Typography>
                           {creditUsageLoading ? (
                             <LinearProgress sx={{ borderRadius: 1 }} />
                           ) : creditUsageLog.length === 0 ? (
-                            <Typography variant="body2" sx={{ color: T.muted, fontFamily: T.poppins }}>No ledger lines yet. Usage from HR-approved leave and approved earnings deductions will appear here after you run the DB migration for <Box component="span" sx={{ fontFamily: "monospace", fontSize: "0.75rem" }}>leave_credit_usage</Box>.</Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 2, py: 1.25, borderRadius: 2, bgcolor: "rgba(0,0,0,0.04)", border: `1px solid ${T.divider}` }}>
+                              <HoursIcon sx={{ fontSize: 16, color: T.muted }} />
+                              <Typography sx={{ fontSize: "0.8rem", color: T.muted, fontFamily: T.poppins }}>
+                                <strong style={{ color: T.text }}>Credit history:</strong> no leave used yet. Approved leave will appear here.
+                              </Typography>
+                            </Box>
                           ) : (
                             <Table size="small" sx={{ border: `1px solid ${T.divider}`, borderRadius: 1, "& .MuiTableCell-root": { fontFamily: T.poppins, fontSize: "0.72rem" } }}>
                               <TableHead sx={{ bgcolor: T.accentFaint }}>
-                                <TableRow><TableCell>When</TableCell><TableCell>Source</TableCell><TableCell align="right">Δ hrs</TableCell><TableCell align="right">Ref</TableCell></TableRow>
+                                <TableRow><TableCell>Date</TableCell><TableCell>What happened</TableCell><TableCell align="right">Change</TableCell></TableRow>
                               </TableHead>
                               <TableBody>
                                 {creditUsageLog.map((row) => (
                                   <TableRow key={row.id} sx={{ opacity: row.voided_at ? 0.45 : 1 }}>
-                                    <TableCell>{row.created_at ? String(row.created_at).replace("T", " ").slice(0, 19) : "—"}</TableCell>
-                                    <TableCell>{row.source_type || "—"}{row.voided_at ? " (voided)" : ""}</TableCell>
-                                    <TableCell align="right">{Number(row.hours_delta).toFixed(4)}</TableCell>
-                                    <TableCell align="right">{row.source_id != null ? row.source_id : "—"}</TableCell>
+                                    <TableCell>{row.created_at ? new Date(row.created_at).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }) : "—"}</TableCell>
+                                    <TableCell>{usageSourceLabel(row.source_type)}{row.voided_at ? " (cancelled)" : ""}</TableCell>
+                                    <TableCell align="right">{(() => { const h = Number(row.hours_delta); const v = unit === "hours" ? h : h / 8; return `${h > 0 ? "+" : h < 0 ? "−" : ""}${Math.abs(v).toFixed(3)} ${unit === "hours" ? "hrs" : "days"}`; })()}</TableCell>
                                   </TableRow>
                                 ))}
                               </TableBody>
                             </Table>
                           )}
                         </Box>
-                        <Divider sx={{ mb: 2.5, borderColor: T.divider }}>
-                          <Chip label="Edit Fields" size="small" sx={{ height: 18, fontSize: "0.68rem", bgcolor: T.accentFaint, color: T.accent, fontWeight: 700, border: `1px solid ${T.accentBorder}`, fontFamily: T.poppins }} />
-                        </Divider>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2.5 }}>
+                          <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.accent, letterSpacing: 1, whiteSpace: "nowrap", fontFamily: T.poppins }}>EDIT FIELDS</Typography>
+                          <Box sx={{ flex: 1, height: "1px", bgcolor: T.accentBorder }} />
+                        </Box>
                         <Grid container spacing={2}>
                           <Grid item xs={12} sm={6}>
                             <Typography sx={{ fontSize: "0.75rem", fontWeight: 700, color: T.accent, mb: 0.75, fontFamily: T.poppins }}>Employee Number</Typography>
@@ -4455,24 +4641,24 @@ assignments.forEach((a) => {
                               </Select>
                             </FormControl>
                           </Grid>
-                          <Grid item xs={12} sm={6}>
-                            <Box sx={{ p: 1.5, borderRadius: 2, border: `1px solid ${alpha(T.accent, 0.25)}`, bgcolor: "rgba(25,118,210,0.04)" }}>
-                              <CreditInput label={`Current Balance (${unit === "hours" ? "hrs" : "days"})`} valueHours={editAllocatedHours} onChangeHours={setEditAllocatedHours} unit={unit} disabled={isEditLocked} color="#1976d2" />
-                              <Typography sx={{ fontSize: "0.72rem", color: T.muted, mt: 0.75, fontFamily: T.poppins }}>Enter the balance in the selected unit and the system will keep the hours equivalent.</Typography>
-                            </Box>
+                          <Grid item xs={12}>
+                            <CreditInput label={`Current balance (${unit === "hours" ? "hrs" : "days"})`} valueHours={editAllocatedHours} onChangeHours={setEditAllocatedHours} unit={unit} disabled={isEditLocked} color="#1976d2" />
+                            <Typography sx={{ fontSize: "0.72rem", color: T.muted, mt: 0.75, fontFamily: T.poppins }}>Type in the unit selected above. The other unit updates automatically.</Typography>
                           </Grid>
                         </Grid>
                       </Box>
                       <Box sx={{ px: 3.5, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: "#f9f9f9", display: "flex", justifyContent: "flex-end", gap: 1, flexShrink: 0 }}>
-                        {!isEditLocked && <AccentButton onClick={() => handleDelete(editAssignment.id)} variant="outlined" startIcon={<DeleteIcon sx={{ fontSize: "13px !important" }} />} sx={{ fontSize: "0.8rem", fontFamily: T.poppins, borderColor: "#ffcdd2", color: "#c62828", mr: "auto", "&:hover": { bgcolor: "rgba(198,40,40,0.04)", borderColor: "#c62828", transform: "none" } }}>Delete</AccentButton>}
+                        {!isEditLocked && <AccentButton onClick={() => handleDelete(editAssignment.id, true, editAssignment)} variant="outlined" startIcon={<DeleteIcon sx={{ fontSize: "13px !important" }} />} sx={{ fontSize: "0.8rem", fontFamily: T.poppins, borderColor: "#ffcdd2", color: "#c62828", mr: "auto", "&:hover": { bgcolor: "rgba(198,40,40,0.04)", borderColor: "#c62828", transform: "none" } }}>Remove period</AccentButton>}
                         <AccentButton onClick={handleCloseModal} variant="outlined" sx={{ fontSize: "0.8rem", fontFamily: T.poppins, borderColor: T.accentBorder, color: T.muted, "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent, color: T.accent } }}>{isEditLocked ? "Close" : "Cancel"}</AccentButton>
-                        {!isEditLocked && <AccentButton onClick={() => setEditConfirmOpen(true)} variant="contained" startIcon={<SaveIcon sx={{ fontSize: "13px !important" }} />} sx={{ fontSize: "0.8rem", fontFamily: T.poppins, bgcolor: T.accent, color: "#fff", boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`, "&:hover": { bgcolor: T.accentDark } }}>Save Changes</AccentButton>}
+                        {!isEditLocked && <AccentButton onClick={() => { setEditReason(""); setEditConfirmOpen(true); }} variant="contained" startIcon={<SaveIcon sx={{ fontSize: "13px !important" }} />} sx={{ fontSize: "0.8rem", fontFamily: T.poppins, bgcolor: T.accent, color: "#fff", boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`, "&:hover": { bgcolor: T.accentDark } }}>Save Changes</AccentButton>}
                       </Box>
                       <EditAssignmentConfirmModal
                         open={editConfirmOpen && !isEditLocked}
                         loading={editSaving}
                         onClose={() => setEditConfirmOpen(false)}
                         onConfirm={handleUpdate}
+                        reason={editReason}
+                        onReasonChange={setEditReason}
                         unit={unit}
                         leaveLabel={getLeaveLabel(editAssignment.leave_code, leaveTypes)}
                         employeeName={editAssignment.fullName || String(editAssignment.employeeNumber || "")}

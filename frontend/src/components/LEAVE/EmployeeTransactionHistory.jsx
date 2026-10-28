@@ -87,7 +87,7 @@ const DetailRow = ({ label, children }) => (
 /** Hours → "56.000 hrs" or "7.000 days", following the dialog's Days / Hours switch */
 const formatBalance = (hours, unit) => (unit === "hours" ? `${hours.toFixed(3)} hrs` : `${(hours / 8).toFixed(3)} days`);
 
-const HistoryCard = ({ card, unit, open, onToggle }) => {
+const HistoryCard = ({ card, unit, open, onToggle, showEmployee = false }) => {
   const { Icon, color } = iconFor(card);
   const amount = formatCardAmount(card, unit);
   const amountColor = card.neutralAmount ? T.muted : (card.hours ?? card.days ?? 0) < 0 ? T.minus : T.plus;
@@ -100,6 +100,11 @@ const HistoryCard = ({ card, unit, open, onToggle }) => {
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography sx={{ fontSize: "0.9rem", fontWeight: 600, color: T.text, fontFamily: T.poppins, lineHeight: 1.3 }}>{card.title}</Typography>
+          {showEmployee && card.target && (
+            <Typography sx={{ fontSize: "0.76rem", color: T.accent, fontWeight: 600, fontFamily: T.poppins, mt: 0.15 }}>
+              {card.target.name} ({card.target.number})
+            </Typography>
+          )}
           {card.period && (
             <Typography sx={{ fontSize: "0.76rem", color: T.muted, fontFamily: T.poppins, mt: 0.15 }}>
               {/^\d{4}$/.test(card.period) ? card.period : `For ${card.period}`}
@@ -174,7 +179,8 @@ const HistoryCard = ({ card, unit, open, onToggle }) => {
 };
 
 // initialCode: open already filtered to one credit (e.g. "SC" or "CTO"); the pills still let the user see all
-const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeLeaveCodes = [], refreshKey = 0, unit = "days", initialCode = "all" }) => {
+// allEmployees (admin): every employee's changes at once, from GET /leaveRoute/leave_request/transactions
+const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeLeaveCodes = [], refreshKey = 0, unit = "days", initialCode = "all", allEmployees = false }) => {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -186,12 +192,12 @@ const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeL
   const [rowsPerPage, setRowsPerPage] = useState(10);
 
   const load = useCallback(async () => {
-    if (!employeeNumber) { setLogs([]); return; }
+    if (!allEmployees && !employeeNumber) { setLogs([]); return; }
     setLoading(true); setError("");
     try {
       const token = localStorage.getItem("token");
       const res = await axios.get(
-        `${API_BASE_URL}/leaveRoute/leave_request/transactions/${encodeURIComponent(employeeNumber)}`,
+        `${API_BASE_URL}/leaveRoute/leave_request/transactions${allEmployees ? "" : `/${encodeURIComponent(employeeNumber)}`}`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
       setLogs(Array.isArray(res.data) ? res.data : []);
@@ -201,7 +207,7 @@ const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeL
     } finally {
       setLoading(false);
     }
-  }, [employeeNumber]);
+  }, [employeeNumber, allEmployees]);
 
   // Reload when the person changes, or when the dialog's balances were reloaded (void, edit, delete…)
   useEffect(() => { load(); }, [load, refreshKey]);
@@ -248,7 +254,7 @@ const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeL
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
           <TextField
             size="small" value={search} onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search this employee's history…"
+            placeholder={allEmployees ? "Search by employee name, number, or action…" : "Search this employee's history…"}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 16, color: T.muted }} /></InputAdornment> }}
             sx={{ flex: 1, minWidth: 240, "& .MuiOutlinedInput-root": { fontSize: "0.8rem", fontFamily: T.poppins, borderRadius: "8px" } }}
           />
@@ -287,7 +293,7 @@ const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeL
         ) : filtered.length === 0 ? (
           <Box sx={{ py: 8, textAlign: "center" }}>
             <Typography sx={{ fontSize: "0.88rem", fontWeight: 600, color: T.muted, fontFamily: T.poppins }}>
-              {cards.length === 0 ? "No recorded changes for this employee yet." : "No records match your filters."}
+              {cards.length === 0 ? (allEmployees ? "No recorded changes yet." : "No recorded changes for this employee yet.") : "No records match your filters."}
             </Typography>
             <Typography sx={{ fontSize: "0.76rem", color: T.faint, fontFamily: T.poppins, mt: 0.5 }}>
               {cards.length === 0 ? "Credits added, deducted, updated, voided or deleted will appear here." : "Try a different search or filter."}
@@ -297,7 +303,7 @@ const EmployeeTransactionHistory = ({ employeeNumber, leaveTypes = [], employeeL
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25, maxWidth: 760, mx: "auto" }}>
             {pageCards.map((card) => (
               <HistoryCard
-                key={card.id} card={card} unit={unit}
+                key={card.id} card={card} unit={unit} showEmployee={allEmployees}
                 open={openId === card.id} onToggle={() => setOpenId(openId === card.id ? null : card.id)}
               />
             ))}

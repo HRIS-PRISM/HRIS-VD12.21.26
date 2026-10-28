@@ -284,17 +284,11 @@ export const getPriorPeriodCarryForwardHours = (
   usageRows = [],
   earningsList = [],
 ) => {
-  const opening = getPriorPeriodOpeningBalance(
-    assignments,
-    targetYear,
-    targetMonth,
-    usageRows,
-  );
   const prior = getPriorPeriodSnapshot(assignments, targetYear, targetMonth);
-  if (!prior) return opening;
-  const priorEarned = filterApprovedEarningsForPeriod(earningsList, prior)
-    .reduce((s, e) => s + toNum(e.earned_hours), 0);
-  return Math.max(0, opening + priorEarned);
+  if (!prior) return 0;
+  // Same formula as the Leave Assignment Records column (allocated - used + earned),
+  // so the form's balance can't drift from a stale stored remaining_hours.
+  return getDisplayRemainingHours(prior, earningsList);
 };
 
 

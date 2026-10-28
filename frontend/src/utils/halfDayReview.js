@@ -227,6 +227,12 @@ export function buildHalfDayDeductionModalContext(
   return {
     date: dateStr,
     officialSchedule,
+    actualPunches: {
+      timeIN: dailyRow?.timeIN || null,
+      breaktimeIN: dailyRow?.breaktimeIN || null,
+      breaktimeOUT: dailyRow?.breaktimeOUT || null,
+      timeOUT: dailyRow?.timeOUT || null,
+    },
     renderedTotal,
     maxOfficialTotal,
     totalTardiness,

@@ -132,7 +132,7 @@ const voidForYear = async ({ employeeNumber, year, types, reason, actor }) => {
 };
 
 /** Shared by the year rollback and the single-row void: lock check, atomic void, then the logs. */
-const voidRows = async (emp, rows, why, actor) => {
+const voidRows = async (emp, rows, why, actor, ddlIds = []) => {
   if (!rows.length) return [];
 
   const locked = await lockedMonthsOf(emp, rows);
@@ -144,18 +144,38 @@ const voidRows = async (emp, rows, why, actor) => {
     );
   }
 
-  const ids = rows.map((r) => r.id);
+  const ids = rows.map((r) => r.id).filter((id) => id != null);
+  // Half-day salary rows carry their decision as "(policy ref #n)": void it with the row
+  const refs = rows
+    .filter((r) => r.entry_type === "HALF_DAY_POLICY_SALARY")
+    .map((r) => /policy ref #(\d+)/.exec(String(r.remarks || ""))?.[1])
+    .filter(Boolean)
+    .map(Number);
+  ddlIds = [...new Set([...ddlIds, ...refs])];
   const conn = await db.promise().getConnection();
   try {
     await conn.beginTransaction();
-    await conn.query(
-      `UPDATE leave_salary_shortfall SET voided_at = NOW(), voided_by = ?, void_reason = ?
-        WHERE id IN (?) AND voided_at IS NULL`,
-      [actor ? String(actor) : null, why, ids],
-    );
-    // The attendance result is what carries a manual salary deduction to payroll
+    if (ids.length) {
+      await conn.query(
+        `UPDATE leave_salary_shortfall SET voided_at = NOW(), voided_by = ?, void_reason = ?
+          WHERE id IN (?) AND voided_at IS NULL`,
+        [actor ? String(actor) : null, why, ids],
+      );
+    }
+    // Half-day policy decisions: reopen the date for deduction (same as the leave void does)
+    if (ddlIds.length) {
+      await conn.query(
+        `UPDATE deduction_decision_log
+            SET decision = 'voided', override_reason = CONCAT_WS(' | ', NULLIF(override_reason, ''), ?)
+          WHERE id IN (?) AND decision IN ('accepted','overridden')`,
+        [`Voided:${why} (${actor || "system"}, ${new Date().toISOString().slice(0, 10)})`, ddlIds],
+      );
+    }
+    // The attendance result is what carries a salary deduction to payroll
     try {
-      await conn.query(`DELETE FROM attendance_result WHERE source_key IN (?)`, [ids.map((id) => `MANUAL_LSS:${id}`)]);
+      await conn.query(`DELETE FROM attendance_result WHERE source_key IN (?)`, [
+        [...ids.map((id) => `MANUAL_LSS:${id}`), ...ddlIds.map((id) => `HALF_DAY_DDL:${id}`)],
+      ]);
     } catch (e) {
       if (!/attendance_result/.test(String(e.message || ""))) throw e;
     }
@@ -183,13 +203,14 @@ const voidRows = async (emp, rows, why, actor) => {
         { employeeNumber: actor || emp },
         "Voided salary deduction",
         "leave_salary_shortfall",
-        r.id,
+        r.id || r.ddl_id,
         emp,
         JSON.stringify({
           message: msg,
           transaction_message: msg,
           reason: why,
           leave_salary_shortfall_id: r.id,
+          deduction_decision_log_id: r.ddl_id || null,
           shortfall_days: days,
           shortfall_hours: hours,
           leave_code: r.leave_code,
@@ -218,20 +239,36 @@ const voidRows = async (emp, rows, why, actor) => {
  */
 const MANUAL_ENTRY_TYPES = ["ATTENDANCE_SALARY_DEDUCTION", "TARDINESS_SALARY_DEDUCTION"];
 
-const loadStandalone = async (employeeNumber, ids) => {
+/** "7" / "MANUAL_LSS:7" → shortfall row 7; "HALF_DAY_DDL:5" → half-day policy decision 5. */
+const parseTargets = (tokens) => {
+  const lss = new Set();
+  const ddl = new Set();
+  for (const t of tokens || []) {
+    const m = /^(?:(MANUAL_LSS|HALF_DAY_DDL):)?(\d+)$/.exec(String(t).trim());
+    if (!m) continue;
+    const id = parseInt(m[2], 10);
+    if (id > 0) (m[1] === "HALF_DAY_DDL" ? ddl : lss).add(id);
+  }
+  return { lssIds: [...lss], ddlIds: [...ddl] };
+};
+
+const loadStandalone = async (employeeNumber, tokens) => {
   const emp = String(employeeNumber || "").trim();
-  const wanted = [...new Set((ids || []).map((i) => parseInt(i, 10)).filter((i) => Number.isFinite(i) && i > 0))];
-  if (!emp || !wanted.length) throw new SalaryVoidError(400, "BAD_REQUEST", "employeeNumber and at least one id are required");
-  const rows = await q(
-    `SELECT * FROM leave_salary_shortfall
-      WHERE id IN (?) AND TRIM(CAST(employee_number AS CHAR)) = TRIM(?) AND voided_at IS NULL`,
-    [wanted, emp],
-  );
-  if (!rows.length) throw new SalaryVoidError(404, "NOT_FOUND", "No active salary deduction found to void (it may already be voided).");
-  const keyed = await q(
-    `SELECT source_key FROM attendance_result WHERE source_key IN (?)`,
-    [rows.map((r) => `MANUAL_LSS:${r.id}`)],
-  ).catch(() => []);
+  const { lssIds, ddlIds } = parseTargets(tokens);
+  if (!emp || !(lssIds.length + ddlIds.length)) {
+    throw new SalaryVoidError(400, "BAD_REQUEST", "employeeNumber and at least one id are required");
+  }
+
+  const rows = lssIds.length
+    ? await q(
+        `SELECT * FROM leave_salary_shortfall
+          WHERE id IN (?) AND TRIM(CAST(employee_number AS CHAR)) = TRIM(?) AND voided_at IS NULL`,
+        [lssIds, emp],
+      )
+    : [];
+  const keyed = rows.length
+    ? await q(`SELECT source_key FROM attendance_result WHERE source_key IN (?)`, [rows.map((r) => `MANUAL_LSS:${r.id}`)]).catch(() => [])
+    : [];
   const keys = new Set(keyed.map((k) => k.source_key));
   const notStandalone = rows.filter(
     (r) => !keys.has(`MANUAL_LSS:${r.id}`) && !MANUAL_ENTRY_TYPES.includes(String(r.entry_type || "").trim()),
@@ -243,25 +280,72 @@ const loadStandalone = async (employeeNumber, ids) => {
       "This deduction belongs to a leave, SC or CTO entry. Void it with that balance's rollback instead.",
     );
   }
-  return rows;
+
+  // Half-day policy charged to salary: the decision, its shortfall row (linked by "policy ref #id") and its attendance result
+  const ddlRows = ddlIds.length
+    ? await q(
+        `SELECT * FROM deduction_decision_log
+          WHERE id IN (?) AND TRIM(employeeNumber) = TRIM(?)
+            AND decision_source = 'half_day_policy_manual_apply' AND decision IN ('accepted','overridden')`,
+        [ddlIds, emp],
+      )
+    : [];
+  if (ddlIds.length && ddlRows.length !== ddlIds.length) {
+    throw new SalaryVoidError(404, "NOT_FOUND", "No active salary deduction found to void (it may already be voided).");
+  }
+  for (const d of ddlRows) {
+    if (!String(d.leave_code || "").toUpperCase().includes("SALARY")) {
+      throw new SalaryVoidError(
+        409,
+        "NOT_STANDALONE",
+        "This half-day was charged to a leave credit. Void it with that balance's rollback instead.",
+      );
+    }
+    const linked = await q(
+      `SELECT * FROM leave_salary_shortfall
+        WHERE TRIM(CAST(employee_number AS CHAR)) = TRIM(?) AND entry_type = 'HALF_DAY_POLICY_SALARY'
+          AND voided_at IS NULL AND remarks LIKE ?`,
+      [emp, `%(policy ref #${d.id})%`],
+    );
+    for (const l of linked) if (!rows.some((r) => r.id === l.id)) rows.push({ ...l, ddl_id: d.id });
+    if (!linked.length) {
+      // The shortfall row was never written: still void the decision, using the policy hours
+      const date = d.leave_date ? new Date(d.leave_date) : null;
+      let applied = {};
+      try { applied = JSON.parse(d.final_applied_json || "{}"); } catch { /* keep {} */ }
+      const hours = toNum(applied.applied_hours);
+      rows.push({
+        id: null,
+        ddl_id: d.id,
+        period_year: date ? date.getFullYear() : null,
+        period_month: date ? date.getMonth() + 1 : null,
+        shortfall_hours: hours,
+        shortfall_days: toNum(applied.applied_rate_decimal) || hours / 8,
+        leave_code: "HALF_DAY",
+        entry_type: "HALF_DAY_POLICY_SALARY",
+      });
+    }
+  }
+
+  if (!rows.length) throw new SalaryVoidError(404, "NOT_FOUND", "No active salary deduction found to void (it may already be voided).");
+  return { rows, ddlIds: ddlRows.map((d) => d.id) };
 };
 
+const describe = (r) => ({
+  id: r.id ?? `HALF_DAY_DDL:${r.ddl_id}`,
+  month: r.period_month,
+  monthName: MONTHS[r.period_month - 1] || String(r.period_month),
+  days: toNum(r.shortfall_days),
+  hours: toNum(r.shortfall_hours),
+  leave_code: r.leave_code,
+  entry_type: r.entry_type,
+  kind: kindLabel(r),
+});
+
 const previewByIds = async (employeeNumber, ids) => {
-  const rows = await loadStandalone(employeeNumber, ids);
-  const lockedMonths = await lockedMonthsOf(employeeNumber, rows);
-  return {
-    lockedMonths,
-    salaryDeductions: rows.map((r) => ({
-      id: r.id,
-      month: r.period_month,
-      monthName: MONTHS[r.period_month - 1] || String(r.period_month),
-      days: toNum(r.shortfall_days),
-      hours: toNum(r.shortfall_hours),
-      leave_code: r.leave_code,
-      entry_type: r.entry_type,
-      kind: kindLabel(r),
-    })),
-  };
+  const { rows } = await loadStandalone(employeeNumber, ids);
+  const lockedMonths = await lockedMonthsOf(employeeNumber, rows.filter((r) => r.period_month));
+  return { lockedMonths, salaryDeductions: rows.map(describe) };
 };
 
 const voidByIds = async ({ employeeNumber, ids, reason, actor }) => {
@@ -269,8 +353,8 @@ const voidByIds = async ({ employeeNumber, ids, reason, actor }) => {
   if (why.length < 5) {
     throw new SalaryVoidError(400, "REASON_REQUIRED", "A reason is required to void a salary deduction (at least 5 characters).");
   }
-  const rows = await loadStandalone(employeeNumber, ids);
-  return voidRows(String(employeeNumber).trim(), rows, why, actor);
+  const { rows, ddlIds } = await loadStandalone(employeeNumber, ids);
+  return voidRows(String(employeeNumber).trim(), rows, why, actor, ddlIds);
 };
 
 module.exports = { SalaryVoidError, previewForRollback, assertNotLocked, voidForYear, findActive, previewByIds, voidByIds };

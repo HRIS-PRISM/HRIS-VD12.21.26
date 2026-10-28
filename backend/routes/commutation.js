@@ -27,6 +27,7 @@ const db      = require('../db');
 const jwt     = require('jsonwebtoken');
 const { logAudit, authenticateToken, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
 const { auditDiff } = require('../utils/auditChanges');
+const { withNamedLock } = require('../utils/namedLock');
 
 /** leave_commutation.status as words, for the audit trail. */
 const COMMUTATION_STATUS_LABELS = { 0: 'Pending', 1: 'Approved', 2: 'Released', 3: 'Cancelled' };
@@ -375,7 +376,7 @@ router.get('/leave_commutation/carried-forward/:employeeNumber/:leave_code', aut
 
 // ─── POST /leave_commutation/commute/:assignmentId ───────────────────────────
 
-router.post('/leave_commutation/commute/:assignmentId', authenticateToken, requireAdmin, async (req, res) => {
+const commuteLeaveAssignment = async (req, res) => {
   const { assignmentId } = req.params;
   const { remarks } = req.body || {};
   const actorEmpNum = getActorEmployeeNumber(req);
@@ -404,15 +405,9 @@ router.post('/leave_commutation/commute/:assignmentId', authenticateToken, requi
       });
     }
 
-    // 2. Compute effective remaining (base + any prior usage transactions)
-    const usageRows = await query(
-      `SELECT * FROM leave_credit_usage
-       WHERE leave_assignment_id = ? AND employee_number = ? AND TRIM(leave_code) = TRIM(?)
-         AND voided_at IS NULL`,
-      [asgn.id, asgn.employeeNumber, asgn.leave_code],
-    );
-    const priorDelta     = usageRows.reduce((s, u) => s + parseDbHours(u.hours_delta), 0);
-    const remainingHours = Math.max(0, parseDbHours(asgn.remaining_hours) + priorDelta);
+    // 2. Effective remaining. remaining_hours is already net of every active ledger line
+    //    (refreshLeaveAssignmentCacheFromLedger), so the ledger must not be subtracted again.
+    const remainingHours = Math.max(0, parseDbHours(asgn.remaining_hours));
 
     if (remainingHours <= 0) {
       return res.status(400).json({
@@ -548,7 +543,13 @@ router.post('/leave_commutation/commute/:assignmentId', authenticateToken, requi
     console.error('[POST /commute] error:', err.message);
     res.status(500).json({ error: 'Commutation failed: ' + err.message });
   }
-});
+};
+// One commutation of a period at a time: the "already commuted" check and the insert run under a lock.
+router.post('/leave_commutation/commute/:assignmentId', authenticateToken, requireAdmin, (req, res) =>
+  withNamedLock(`commute:leave:${req.params.assignmentId}`, () => commuteLeaveAssignment(req, res)).catch((e) => {
+    if (!res.headersSent) res.status(e.status || 500).json({ error: e.message || 'Commutation failed' });
+  }),
+);
 
 // ─── POST /leave_commutation/commute-sc/:serviceCreditId ─────────────────────
 // Transfer remaining SC period balance to Leave Commutation (mirrors leave commute).
@@ -741,7 +742,11 @@ async function commuteServiceCreditPeriod(req, res) {
   }
 }
 
-router.post('/leave_commutation/commute-sc/:serviceCreditId', authenticateToken, requireAdmin, commuteServiceCreditPeriod);
+router.post('/leave_commutation/commute-sc/:serviceCreditId', authenticateToken, requireAdmin, (req, res) =>
+  withNamedLock(`commute:sc:${req.params.serviceCreditId}`, () => commuteServiceCreditPeriod(req, res)).catch((e) => {
+    if (!res.headersSent) res.status(e.status || 500).json({ error: e.message || 'Commutation failed' });
+  }),
+);
 
 // ─── POST /leave_commutation/commute-cto/:ctoCreditId ────────────────────────
 // Transfer remaining CTO period balance to Leave Commutation (mirrors commute-sc).
@@ -938,7 +943,11 @@ async function commuteCtoPeriod(req, res) {
   }
 }
 
-router.post('/leave_commutation/commute-cto/:ctoCreditId', authenticateToken, requireAdmin, commuteCtoPeriod);
+router.post('/leave_commutation/commute-cto/:ctoCreditId', authenticateToken, requireAdmin, (req, res) =>
+  withNamedLock(`commute:cto:${req.params.ctoCreditId}`, () => commuteCtoPeriod(req, res)).catch((e) => {
+    if (!res.headersSent) res.status(e.status || 500).json({ error: e.message || 'Commutation failed' });
+  }),
+);
 
 // ─── PUT /leave_commutation/:id ───────────────────────────────────────────────
 // Edits approval details (approved_by is the signatory named on the form). Status may move

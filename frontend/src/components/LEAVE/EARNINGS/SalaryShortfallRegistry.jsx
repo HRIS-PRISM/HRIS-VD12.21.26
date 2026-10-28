@@ -21,7 +21,9 @@
     TablePagination,
   } from "@mui/material";
   import { alpha } from "@mui/material/styles";
+  import AbstractVoidDialog from "./AbstractVoidDialog";
   import {
+    Block as BlockIcon,
     Refresh as RefreshIcon,
     InfoOutlined as InfoOutlinedIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
@@ -247,6 +249,7 @@
         source: "AR",
         // "active" | "voided" | "missing" (server: the deduction/earning it came from)
         sourceState: r.source_state || "active",
+        sourceKey: r.source_key || "",
         coveredBy: r.leave_used ? String(r.leave_used).toUpperCase() : null,
         kind: deductionKindOf({ sourceKey: r.source_key, sourceType: r.source_type, remarks: r.remarks }),
         remarks: r.remarks || "",
@@ -376,6 +379,7 @@
     onPayroll,
     payrollChecking,
     asChild = false,
+    onVoid,
   }) {
     const isVoided = row.sourceState === "voided" || row.sourceState === "missing";
     const tone = rowTone(row.isDeduction, isVoided);
@@ -455,6 +459,9 @@
         <TableCell sx={{ ...cellSx, fontSize: "0.68rem", color: S.faint }}>
           {fmtWhen(row.createdAt)}
         </TableCell>
+        <TableCell sx={{ ...cellSx, width: 44, textAlign: "center", px: 0.5 }}>
+          <VoidButton entries={[row]} onVoid={onVoid} />
+        </TableCell>
       </TableRow>
     );
   }
@@ -487,6 +494,49 @@
   }
   const rowIsVoided = (r) => r.sourceState === "voided" || r.sourceState === "missing";
 
+  /** Source keys of the entries that are salary-only and can be voided here (manual shortfall, half-day on salary). */
+  const voidKeysOf = (entries) =>
+    entries
+      .filter((r) => !rowIsVoided(r) && r.isDeduction && !(Number(r.leaveHoursUsed) > 0) && /^(MANUAL_LSS|HALF_DAY_DDL):\d+$/.test(r.sourceKey || ""))
+      .map((r) => r.sourceKey);
+
+  /** Void button for one entry or a whole employee group; opens the reason dialog. */
+  function VoidButton({ entries, onVoid }) {
+    const keys = voidKeysOf(entries);
+    const first = entries[0] || {};
+    const tip = keys.length
+      ? `Void ${keys.length === 1 ? "this salary deduction" : `${keys.length} salary deductions`} (reason required)`
+      : entries.every(rowIsVoided)
+        ? "Already voided."
+        : "Nothing to void here: this is covered by leave credits, or is a deduction that belongs to a leave, SC or CTO entry. Use the Abstract or Leave Assignment void.";
+    return (
+      <Tooltip title={tip}>
+        <span>
+          <IconButton
+            size="small"
+            disabled={!keys.length || !onVoid}
+            aria-label="Void salary deduction"
+            onClick={(e) => {
+              e.stopPropagation();
+              onVoid({
+                employeeNumber: first.employeeNumber,
+                name: first.name,
+                year: first.periodYear,
+                leaveCodes: [],
+                scCtoCodes: [],
+                salaryIds: keys,
+                salaryMonth: first.periodMonth,
+              });
+            }}
+            sx={{ color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.08)" }, "&.Mui-disabled": { color: "rgba(0,0,0,0.18)" } }}
+          >
+            <BlockIcon sx={{ fontSize: 17 }} />
+          </IconButton>
+        </span>
+      </Tooltip>
+    );
+  }
+
   /**
    * One summary row per employee with a dropdown for their individual entries.
    * Totals and "Covered by" use active entries only; voided entries are counted separately.
@@ -506,9 +556,9 @@
   const CHILD_PREVIEW = 15;
 
   /** Table columns (Employee combines Emp # and Name). */
-  const COLUMN_COUNT = 8;
+  const COLUMN_COUNT = 9;
 
-  export function EmployeeGroupRows({ groups }) {
+  export function EmployeeGroupRows({ groups, onVoid }) {
     const [open, setOpen] = useState({});
     const [showAll, setShowAll] = useState({});
 
@@ -595,10 +645,13 @@
             </TableCell>
             <TableCell sx={{ ...cellSx, ...numCell, fontWeight: 700 }}>{hours.toFixed(3)}</TableCell>
             <TableCell sx={{ ...cellSx, fontSize: "0.68rem", color: S.faint }}>{fmtWhen(latest)}</TableCell>
+            <TableCell sx={{ ...cellSx, width: 44, textAlign: "center", px: 0.5 }}>
+              <VoidButton entries={list} onVoid={onVoid} />
+            </TableCell>
           </TableRow>
           {isOpen &&
             (showAll[emp] ? list : list.slice(0, CHILD_PREVIEW)).map((r) => (
-              <MergedRow key={r.key} row={r} showPayrollColumn={false} asChild />
+              <MergedRow key={r.key} row={r} showPayrollColumn={false} asChild onVoid={onVoid} />
             ))}
           {isOpen && list.length > CHILD_PREVIEW && (
             <TableRow>
@@ -647,6 +700,7 @@
     const [salaryPolicyLog, setSalaryPolicyLog] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [voidTarget, setVoidTarget] = useState(null);
 
     const filterSummary = useMemo(() => {
       const m = Math.min(Math.max(parseInt(month, 10) || 1, 1), 12);
@@ -864,6 +918,7 @@
                       { h: "To salary (d)", sx: { textAlign: "right" } },
                       { h: "Hours", sx: { textAlign: "right" } },
                       { h: "Updated" },
+                      { h: "Void", sx: { textAlign: "center", width: 44, px: 0.5 } },
                     ].map(({ h, sx }) => (
                       <TableCell key={h} sx={{ ...headCell, ...sx }}>{h}</TableCell>
                     ))}
@@ -881,13 +936,13 @@
                       {pageDeductionGroups.length > 0 && (
                         <>
                           <DividerRow label="Salary deductions" count={deductionRows.length} color={S.deduction} />
-                          <EmployeeGroupRows groups={pageDeductionGroups} />
+                          <EmployeeGroupRows groups={pageDeductionGroups} onVoid={setVoidTarget} />
                         </>
                       )}
                       {pageCoveredGroups.length > 0 && (
                         <>
                           <DividerRow label="Covered by leave credits" count={coveredRows.length} color={S.covered} />
-                          <EmployeeGroupRows groups={pageCoveredGroups} />
+                          <EmployeeGroupRows groups={pageCoveredGroups} onVoid={setVoidTarget} />
                         </>
                       )}
                     </>
@@ -917,6 +972,13 @@
             )}
           </Box>
         )}
+
+        <AbstractVoidDialog
+          open={Boolean(voidTarget)}
+          target={voidTarget}
+          onClose={() => setVoidTarget(null)}
+          onDone={() => { setVoidTarget(null); fetchRows(); }}
+        />
       </Box>
     );
   }

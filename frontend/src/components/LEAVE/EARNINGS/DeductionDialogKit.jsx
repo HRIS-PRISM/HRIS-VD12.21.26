@@ -272,7 +272,7 @@ export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I'
     {warning && (
       <Box sx={{ bgcolor: D.badBg, borderRadius: "12px", px: 1.75, py: 1.5, fontSize: "0.78rem", fontFamily: D.font, color: D.ink, lineHeight: 1.5 }}>{warning}</Box>
     )}
-    <Box component="label" sx={{ display: "flex", gap: 1, alignItems: "flex-start", mt: 1.5, fontSize: "0.82rem", cursor: disabled ? "default" : "pointer", fontFamily: D.font }}>
+    <Box component="label" sx={{ display: "flex", gap: 1, alignItems: "center", mt: warning ? 1.5 : 0, fontSize: "0.82rem", cursor: disabled ? "default" : "pointer", fontFamily: D.font }}>
       <Checkbox size="small" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} sx={{ p: 0, mt: "1px", color: D.mute, "&.Mui-checked": { color: D.brand } }} />
       <span>
         <span style={{ fontWeight: 600 }}>{label}</span>

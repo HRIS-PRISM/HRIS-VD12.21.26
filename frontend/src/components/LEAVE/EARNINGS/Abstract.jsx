@@ -85,14 +85,16 @@ const voidableLeaveCodes = (sourceRows) =>
       .map((r) => String(r.leave_used || "").trim().toUpperCase())
       .filter((c) => c && !NOT_LEAVE_CODES.includes(c)),
   )].sort();
-/** Salary deductions on the row that can be voided on their own (no credits behind them). */
+/**
+ * Salary deductions on the row that can be voided on their own (no credits behind them):
+ * manual shortfall entries and half-days charged to salary. Returned as source keys.
+ */
 const voidableSalaryIds = (sourceRows) =>
   [...new Set(
     (sourceRows || [])
-      .filter((r) => !isAttendanceRowVoided(r))
-      .map((r) => /^MANUAL_LSS:(d+)$/.exec(String(r.source_key || "")))
-      .filter(Boolean)
-      .map((m) => parseInt(m[1], 10)),
+      .filter((r) => !isAttendanceRowVoided(r) && Number(r.unpaid_hours) > 0 && !(Number(r.leave_hours_used) > 0))
+      .map((r) => String(r.source_key || "").trim())
+      .filter((k) => /^(MANUAL_LSS|HALF_DAY_DDL):\d+$/.test(k)),
   )];
 /** SC / CTO charged by the row's active entries — voided through their own rollback. */
 const voidableScCtoCodes = (sourceRows) =>
