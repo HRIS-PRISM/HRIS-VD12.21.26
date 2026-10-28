@@ -31,6 +31,12 @@
   };
   const OVERALL_AUDIT_FIELDS = Object.keys(OVERALL_AUDIT_LABELS);
   const { syncAggregatedDeviceDays } = require('../services/deviceAttendanceSyncService');
+  const {
+    normalizeClock,
+    toYmd: overrideYmd,
+    formatOverrideRow,
+    withOfficialTimeOverrides,
+  } = require('../services/officialTimeDateOverride');
 
   /**
    * Calendar YYYY-MM-DD for MySQL DATE / ISO strings without local-TZ drift.
@@ -782,7 +788,8 @@
             normDate(a.date).localeCompare(normDate(b.date)),
           );
 
-          res.json(merged);
+          withOfficialTimeOverrides(merged, personId, startDate, endDate, (r) => normDate(r.date))
+            .then((withOverrides) => res.json(withOverrides));
         });
       });
     });
@@ -1380,7 +1387,8 @@
         console.error('view-attendance error:', err.message || err);
         return res.status(500).json({ error: err.message || 'Failed to fetch attendance records' });
       }
-      res.send(results);
+      withOfficialTimeOverrides(results, personID, startDate, endDate)
+        .then((withOverrides) => res.send(withOverrides));
     });
   });
 
@@ -4356,7 +4364,8 @@
           timeOUT:      row.timeOUT      ?? '',
         }));
 
-        res.json(tagged);
+        withOfficialTimeOverrides(tagged, personID, startDate, endDate)
+          .then((withOverrides) => res.json(withOverrides));
       },
     );
   });
@@ -5189,6 +5198,144 @@
       console.error('bulk-force-sync-from-device error:', err);
       res.status(500).json({ error: err.message || 'Bulk restore failed' });
     }
+  });
+
+  // ─── One-day Official Time overrides ─────────────────────────────────────────
+  // Replaces the weekly schedule for specific dates only (e.g. a webinar day that
+  // ends at 4:00 PM). The weekly officialtime rows are never modified.
+  const OVERRIDE_MAX_DAYS = 31;
+
+  router.get('/api/official-time-overrides', authenticateToken, requireEmployeeAccess((req) => req.query.personId), (req, res) => {
+    const personId = String(req.query.personId || '').trim();
+    const startDate = overrideYmd(req.query.startDate);
+    const endDate = overrideYmd(req.query.endDate);
+    if (!personId || !startDate || !endDate) {
+      return res.status(400).json({ error: 'personId, startDate and endDate are required.' });
+    }
+    db.query(
+      `SELECT * FROM official_time_date_override
+       WHERE employeeID = ? AND override_date BETWEEN ? AND ?
+       ORDER BY override_date`,
+      [personId, startDate, endDate],
+      (err, results) => {
+        if (err) {
+          console.error('official-time-overrides GET error:', err.message || err);
+          return res.status(500).json({ error: 'Failed to load schedule overrides.' });
+        }
+        res.json((results || []).map(formatOverrideRow));
+      },
+    );
+  });
+
+  router.post('/api/official-time-overrides', authenticateToken, requireAdmin, (req, res) => {
+    const personID = String(req.body?.personID || '').trim();
+    // Either an explicit list of dates (need not be consecutive) or a from/to range.
+    const listedDates = Array.isArray(req.body?.dates)
+      ? [...new Set(req.body.dates.map(overrideYmd).filter(Boolean))].sort()
+      : null;
+    const dateFrom = listedDates ? listedDates[0] : overrideYmd(req.body?.dateFrom);
+    const dateTo = listedDates ? listedDates[listedDates.length - 1] : (overrideYmd(req.body?.dateTo) || dateFrom);
+    const timeIN = normalizeClock(req.body?.officialTimeIN);
+    const timeOUT = normalizeClock(req.body?.officialTimeOUT);
+    const breakInRaw = String(req.body?.officialBreaktimeIN ?? '').trim();
+    const breakOutRaw = String(req.body?.officialBreaktimeOUT ?? '').trim();
+    const breakIN = breakInRaw ? normalizeClock(breakInRaw) : null;
+    const breakOUT = breakOutRaw ? normalizeClock(breakOutRaw) : null;
+    const reason = String(req.body?.reason || '').trim().slice(0, 255);
+
+    if (!personID || !dateFrom) {
+      return res.status(400).json({ error: 'Employee and date are required.' });
+    }
+    if (dateTo < dateFrom) {
+      return res.status(400).json({ error: 'End date must be on or after the start date.' });
+    }
+    if (!timeIN || !timeOUT) {
+      return res.status(400).json({ error: 'Official Time In and Time Out are required (e.g. 07:00 AM).' });
+    }
+    if ((breakInRaw && !breakIN) || (breakOutRaw && !breakOUT) || (!!breakIN !== !!breakOUT)) {
+      return res.status(400).json({ error: 'Set both Break In and Break Out, or leave both blank.' });
+    }
+
+    // The listed dates as given, or every calendar date in the range (UTC math avoids timezone drift).
+    const dates = listedDates ? [...listedDates] : [];
+    if (!listedDates) {
+      const cursor = new Date(`${dateFrom}T00:00:00Z`);
+      const last = new Date(`${dateTo}T00:00:00Z`);
+      while (cursor <= last && dates.length <= OVERRIDE_MAX_DAYS) {
+        dates.push(cursor.toISOString().slice(0, 10));
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+    }
+    if (dates.length > OVERRIDE_MAX_DAYS) {
+      return res.status(400).json({ error: `Pick at most ${OVERRIDE_MAX_DAYS} days at a time.` });
+    }
+
+    const createdBy = String(req.user?.employeeNumber || req.user?.username || '').slice(0, 100) || null;
+    const values = dates.map((d) => [personID, d, timeIN, timeOUT, breakIN, breakOUT, reason || null, createdBy]);
+    db.query(
+      `INSERT INTO official_time_date_override
+         (employeeID, override_date, officialTimeIN, officialTimeOUT, officialBreaktimeIN, officialBreaktimeOUT, reason, created_by)
+       VALUES ?
+       ON DUPLICATE KEY UPDATE
+         officialTimeIN = VALUES(officialTimeIN),
+         officialTimeOUT = VALUES(officialTimeOUT),
+         officialBreaktimeIN = VALUES(officialBreaktimeIN),
+         officialBreaktimeOUT = VALUES(officialBreaktimeOUT),
+         reason = VALUES(reason),
+         created_by = VALUES(created_by)`,
+      [values],
+      (err) => {
+        if (err) {
+          console.error('official-time-overrides POST error:', err.message || err);
+          return res.status(500).json({ error: 'Failed to save the schedule override.' });
+        }
+        logAudit(req.user, 'create', 'Official Time Override', dates.join(','), personID, {
+          dates,
+          officialTimeIN: timeIN,
+          officialTimeOUT: timeOUT,
+          officialBreaktimeIN: breakIN,
+          officialBreaktimeOUT: breakOUT,
+          reason,
+        });
+        db.query(
+          `SELECT * FROM official_time_date_override WHERE employeeID = ? AND override_date IN (?) ORDER BY override_date`,
+          [personID, dates],
+          (err2, rows) => {
+            res.json({ success: true, overrides: err2 ? [] : (rows || []).map(formatOverrideRow) });
+          },
+        );
+      },
+    );
+  });
+
+  router.delete('/api/official-time-overrides/:id', authenticateToken, requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid override id.' });
+    }
+    db.query('SELECT * FROM official_time_date_override WHERE id = ?', [id], (err, rows) => {
+      if (err) {
+        console.error('official-time-overrides DELETE lookup error:', err.message || err);
+        return res.status(500).json({ error: 'Failed to remove the schedule override.' });
+      }
+      const existing = rows?.[0];
+      if (!existing) return res.status(404).json({ error: 'Schedule override not found.' });
+      db.query('DELETE FROM official_time_date_override WHERE id = ?', [id], (err2) => {
+        if (err2) {
+          console.error('official-time-overrides DELETE error:', err2.message || err2);
+          return res.status(500).json({ error: 'Failed to remove the schedule override.' });
+        }
+        logAudit(
+          req.user,
+          'delete',
+          'Official Time Override',
+          overrideYmd(existing.override_date),
+          existing.employeeID,
+          formatOverrideRow(existing),
+        );
+        res.json({ success: true });
+      });
+    });
   });
 
   module.exports = router;

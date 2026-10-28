@@ -479,6 +479,27 @@ db.query(ensureSuspensionsTableSQL, (err) => {
   });
 });
 
+// One-day Official Time overrides (Attendance Modification → "Sched. override")
+db.query(
+  `CREATE TABLE IF NOT EXISTS official_time_date_override (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    employeeID VARCHAR(50) NOT NULL,
+    override_date DATE NOT NULL,
+    officialTimeIN VARCHAR(20) NOT NULL,
+    officialTimeOUT VARCHAR(20) NOT NULL,
+    officialBreaktimeIN VARCHAR(20) NULL,
+    officialBreaktimeOUT VARCHAR(20) NULL,
+    reason VARCHAR(255) NULL,
+    created_by VARCHAR(100) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_ot_override_emp_date (employeeID, override_date)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  (err) => {
+    if (err)
+      console.error('Failed to ensure official_time_date_override table:', err.message);
+  },
+);
+
 // Ensure contact messages table exists (threaded replies)
 const ensureContactMessagesTableSQL = `
   CREATE TABLE IF NOT EXISTS contact_us_messages (

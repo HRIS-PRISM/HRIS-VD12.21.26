@@ -103,6 +103,7 @@ import {
 import AttendanceEmployeeSearchField from './AttendanceEmployeeSearchField';
 import DateCell from './AttendanceDateTile';
 import AttendanceLeaveFill, { FillLeaveButton, LeaveFillChip, leaveFillOf, parseLeaveFill } from './AttendanceLeaveFill';
+import AttendanceScheduleOverride, { ScheduleOverrideButton, ScheduleOverrideChip } from './AttendanceScheduleOverride';
 import LoadingOverlay from '../LoadingOverlay';
 import {
   buildAuditPeriodLabel,
@@ -979,11 +980,16 @@ const FillActionsCell = ({
   showFillLeave = false,
   onFillLeave,
   onViewLeaveFill,
+  record = null,
+  showScheduleOverride = false,
+  onScheduleOverride,
 }) => (
   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0, maxWidth: '100%' }}>
     {leaveFill && <LeaveFillChip fill={leaveFill} onClick={onViewLeaveFill} />}
     {showFillButton && !leaveFill && <FillSchedButton onClick={onAutoFill} />}
     {showFillLeave && !leaveFill && <FillLeaveButton onClick={onFillLeave} />}
+    {!leaveFill && record?.officialTimeOverride && <ScheduleOverrideChip record={record} onClick={onScheduleOverride} />}
+    {!leaveFill && !record?.officialTimeOverride && showScheduleOverride && <ScheduleOverrideButton onClick={onScheduleOverride} />}
   </Box>
 );
 
@@ -1064,6 +1070,7 @@ const RecordsRow = memo(function RecordsRow({
   onFillBreak,
   onFillLeave,
   onViewLeaveFill,
+  onScheduleOverride,
   active = false,
   onActivate,
 }) {
@@ -1189,6 +1196,9 @@ const RecordsRow = memo(function RecordsRow({
           showFillLeave={!!hasOfficialTimes && !rowDirty}
           onFillLeave={(anchorEl) => onFillLeave(index, anchorEl)}
           onViewLeaveFill={() => onViewLeaveFill(index)}
+          record={record}
+          showScheduleOverride={!!hasOfficialTimes}
+          onScheduleOverride={() => onScheduleOverride(record)}
         />
 
         {/* REMARKS */}
@@ -1222,6 +1232,7 @@ const FullMonthRow = memo(function FullMonthRow({
   canSelectForFill = false,
   onFillLeave,
   onViewLeaveFill,
+  onScheduleOverride,
   active = false,
   onActivate,
 }) {
@@ -1378,6 +1389,9 @@ const FullMonthRow = memo(function FullMonthRow({
           showFillLeave={hasOfficialTimes && !rowDirty && !hasTyped}
           onFillLeave={(anchorEl) => onFillLeave(index, anchorEl)}
           onViewLeaveFill={() => onViewLeaveFill(index)}
+          record={record}
+          showScheduleOverride={!!hasOfficialTimes}
+          onScheduleOverride={() => onScheduleOverride(record)}
         />
 
         {/* REMARKS */}
@@ -2626,6 +2640,67 @@ const AttendanceSearch = ({
     });
   }, [patchLeaveFillDay]);
 
+  // ── Sched. override — one-day Official Time (dialog in AttendanceScheduleOverride) ──
+  const [scheduleOverrideTarget, setScheduleOverrideTarget] = useState(null);
+
+  const handleScheduleOverride = useCallback((record) => {
+    setScheduleOverrideTarget({ record });
+  }, []);
+
+  // Patch the official-time columns of the affected days in both tabs (and their saved
+  // copies) so unsaved punch edits on other rows survive. `patchRow(row)` returns the
+  // fields to merge, or null to leave the row alone.
+  const patchOfficialTimeDays = useCallback((patchRow) => {
+    const apply = (rows) => rows.map((r) => {
+      const patch = patchRow(r);
+      return patch ? { ...r, ...patch } : r;
+    });
+    setRecords(apply); setSavedRecords(apply);
+    setFullRecords(apply); setSavedFullRecords(apply);
+    recordsCacheRef.current.clear(); fullCacheRef.current.clear();
+    setLoadedTabs((prev) => { const s = new Set(prev); s.delete(activeTabRef.current === 'records' ? 'fullMonth' : 'records'); return s; });
+  }, []);
+
+  const handleScheduleOverrideSaved = useCallback((overrides) => {
+    const byDate = new Map((overrides || []).map((o) => [String(o.date).slice(0, 10), o]));
+    patchOfficialTimeDays((r) => {
+      const o = byDate.get(String(r.date || '').slice(0, 10));
+      if (!o) return null;
+      const orig = r.officialTimeOverride;
+      const hasBreak = o.officialBreaktimeIN && o.officialBreaktimeOUT;
+      return {
+        officialTimeIN: o.officialTimeIN,
+        officialTimeOUT: o.officialTimeOUT,
+        ...(hasBreak ? { officialBreaktimeIN: o.officialBreaktimeIN, officialBreaktimeOUT: o.officialBreaktimeOUT } : {}),
+        officialTimeOverride: {
+          id: o.id,
+          reason: o.reason,
+          originalOfficialTimeIN: orig ? orig.originalOfficialTimeIN : (r.officialTimeIN ?? null),
+          originalOfficialTimeOUT: orig ? orig.originalOfficialTimeOUT : (r.officialTimeOUT ?? null),
+          originalOfficialBreaktimeIN: orig ? orig.originalOfficialBreaktimeIN : (r.officialBreaktimeIN ?? null),
+          originalOfficialBreaktimeOUT: orig ? orig.originalOfficialBreaktimeOUT : (r.officialBreaktimeOUT ?? null),
+        },
+      };
+    });
+    showSnackbar('Schedule override saved. Close this panel to refresh the DTR computation.', 'success');
+  }, [patchOfficialTimeDays]);
+
+  const handleScheduleOverrideRemoved = useCallback((record) => {
+    const day = String(record.date || '').slice(0, 10);
+    patchOfficialTimeDays((r) => {
+      if (String(r.date || '').slice(0, 10) !== day || !r.officialTimeOverride) return null;
+      const o = r.officialTimeOverride;
+      return {
+        officialTimeIN: o.originalOfficialTimeIN,
+        officialTimeOUT: o.originalOfficialTimeOUT,
+        officialBreaktimeIN: o.originalOfficialBreaktimeIN,
+        officialBreaktimeOUT: o.originalOfficialBreaktimeOUT,
+        officialTimeOverride: null,
+      };
+    });
+    showSnackbar('Schedule override removed. Close this panel to refresh the DTR computation.', 'success');
+  }, [patchOfficialTimeDays]);
+
   // ── Unsaved rows (save bar) + Discard ─────────────────────────────────────
   const recordsUnsaved = useMemo(
     () => records.filter((r, i) => isDirty(r, savedRecords[i])).length,
@@ -3097,6 +3172,7 @@ const AttendanceSearch = ({
                     onFillBreak={handleFillBreakRecords}
                     onFillLeave={handleFillLeaveRecords}
                     onViewLeaveFill={handleViewLeaveFillRecords}
+                    onScheduleOverride={handleScheduleOverride}
                     active={activeRowKey === `${record.personID}-${record.date}`}
                     onActivate={setActiveRowKey}
                   />
@@ -3169,6 +3245,7 @@ const AttendanceSearch = ({
                     canSelectForFill={canFullMonthAutoFill(record, autoFilledFullRows)}
                     onFillLeave={handleFillLeaveFull}
                     onViewLeaveFill={handleViewLeaveFillFull}
+                    onScheduleOverride={handleScheduleOverride}
                     active={activeRowKey === record.date}
                     onActivate={setActiveRowKey}
                   />
@@ -3233,6 +3310,13 @@ const AttendanceSearch = ({
           onClose={() => { setLeaveFillTarget(null); setActiveRowKey(null); }}
           onFilled={handleLeaveFilled}
           onVoided={handleLeaveFillVoided}
+        />
+
+        <AttendanceScheduleOverride
+          target={scheduleOverrideTarget}
+          onClose={() => { setScheduleOverrideTarget(null); setActiveRowKey(null); }}
+          onSaved={handleScheduleOverrideSaved}
+          onRemoved={handleScheduleOverrideRemoved}
         />
 
         <AuthorizationDialog

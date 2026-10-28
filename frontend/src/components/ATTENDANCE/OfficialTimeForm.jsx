@@ -12,8 +12,15 @@ import React, {
   useCallback,
 } from "react";
 import axios from "axios";
+import dayjs from "dayjs";
+import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
+import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
+import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import SaveIcon from "@mui/icons-material/Save";
+import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import SearchIcon from "@mui/icons-material/Search";
 import PeopleIcon from "@mui/icons-material/People";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -56,6 +63,7 @@ import { TablePagination } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import {
   Close,
+  FilterList,
   Schedule,
   UploadFile,
   Person,
@@ -87,9 +95,7 @@ import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 import AttendanceEmployeeSearchField from "./AttendanceEmployeeSearchField";
 import {
   ATTENDANCE_COMPACT_PAGE_SX,
-  AttendanceFilterHeader,
   AttendanceEmployeeSearchSection,
-  AttendanceFilterSectionLabel,
   AttendanceFilterSummaryBox,
   filterPanelScrollSx,
 } from "./attendanceFilterLayout";
@@ -125,17 +131,17 @@ const T = {
 
 // Primary (filled) button — same as the "Fetch Records" button in AttendanceDevice / AttendanceState.
 const primaryBtnSx = {
-  bgcolor: T.accent, color: "#fff", borderRadius: "6px",
-  textTransform: "none", fontWeight: 600, fontSize: "0.74rem",
-  boxShadow: `0 2px 8px ${alpha("#6d2323", 0.28)}`,
+  bgcolor: "#7b2630", color: "#fff", borderRadius: "10px",
+  textTransform: "none", fontWeight: 700, fontSize: "0.78rem",
+  boxShadow: `0 4px 12px ${alpha("#6d2323", 0.32)}`,
   "&:hover": { bgcolor: T.accentDark },
   "&.Mui-disabled": { bgcolor: alpha("#6d2323", 0.35), color: "#fff" },
 };
 
 // Secondary (outlined) button — same as AttendanceWorkflowNav's "Back".
 const secondaryBtnSx = {
-  borderRadius: "8px", textTransform: "none", fontWeight: 700, fontSize: "0.74rem",
-  color: T.accent, borderColor: T.accentBorder, bgcolor: "#fff",
+  borderRadius: "10px", textTransform: "none", fontWeight: 700, fontSize: "0.78rem",
+  color: T.accent, borderColor: alpha("#6d2323", 0.25), bgcolor: "#fff",
   "&:hover": { borderColor: T.accent, bgcolor: alpha("#6d2323", 0.06) },
 };
 
@@ -282,10 +288,21 @@ const SectionCard = styled(Card)({
   transition: "none",
 });
 
+// Panel card (Schedule Setup / schedule view / Setup by month): softer corners and shadow.
+// The page header keeps SectionCard so it stays exactly as it was.
+const PanelCard = styled(Card)({
+  borderRadius: 18,
+  boxShadow: "0 2px 16px rgba(109,35,35,0.07)",
+  border: `1px solid ${alpha("#6d2323", 0.1)}`,
+  overflow: "hidden",
+  background: T.surface,
+  transition: "none",
+});
+
 /** Small rounded icon tile, as in the Attendance main-panel toolbars. */
-const IconTile = ({ children, size = 28, sx = {} }) => (
+const IconTile = ({ children, size = 34, sx = {} }) => (
   <Box sx={{
-    width: size, height: size, borderRadius: "8px", flexShrink: 0,
+    width: size, height: size, borderRadius: "10px", flexShrink: 0,
     display: "flex", alignItems: "center", justifyContent: "center",
     bgcolor: T.accentSoft, color: T.accent, ...sx,
   }}>
@@ -298,23 +315,24 @@ const PanelHeader = ({ icon: Icon, title, hint, rightContent }) => (
   <Box
     sx={{
       px: 2.5,
-      py: 1.75,
+      py: 2,
       display: "flex",
       alignItems: "center",
+      flexWrap: "wrap",
       gap: 1.5,
-      borderBottom: `1px solid ${T.divider}`,
-      bgcolor: T.accentFaint,
+      borderBottom: `1px solid ${alpha("#6d2323", 0.1)}`,
+      bgcolor: "#fff",
       flexShrink: 0,
     }}
   >
-    {Icon && <IconTile><Icon sx={{ fontSize: 16 }} /></IconTile>}
-    <Box sx={{ minWidth: 0, flex: 1, display: "flex", alignItems: "baseline", gap: 1.25 }}>
-      <Typography sx={{ fontSize: "0.9rem", fontWeight: 800, color: T.text, letterSpacing: "-0.005em", flexShrink: 0 }} noWrap>
+    {Icon && <IconTile><Icon sx={{ fontSize: 18 }} /></IconTile>}
+    <Box sx={{ minWidth: 0, flex: 1 }}>
+      <Typography sx={{ fontSize: "1rem", fontWeight: 800, color: T.text, lineHeight: 1.25 }} noWrap>
         {title}
       </Typography>
-      {hint && <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontWeight: 600, minWidth: 0 }} noWrap>{hint}</Typography>}
+      {hint && <Typography sx={{ fontSize: "0.76rem", color: T.muted, fontWeight: 500, mt: 0.15 }} noWrap>{hint}</Typography>}
     </Box>
-    {rightContent && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}>{rightContent}</Box>}
+    {rightContent && <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", gap: 1, ml: "auto" }}>{rightContent}</Box>}
   </Box>
 );
 
@@ -323,16 +341,30 @@ const StepLabel = ({ n, children, action = null }) => (
   <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.75, mb: 0.85 }}>
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
       <Box sx={{
-        px: 0.75, py: 0.2, borderRadius: "5px", flexShrink: 0,
-        bgcolor: alpha(T.accent, 0.12), color: T.accent,
-        fontSize: "0.58rem", fontWeight: 800, letterSpacing: "0.06em",
+        px: 1, py: 0.35, borderRadius: "6px", flexShrink: 0,
+        bgcolor: "#7b2630", color: "#fff",
+        fontSize: "0.62rem", fontWeight: 800, letterSpacing: "0.06em",
       }}>
         STEP {n}
       </Box>
-      <Typography sx={{ fontSize: "0.64rem", color: T.muted, fontWeight: 600, lineHeight: 1.3 }}>{children}</Typography>
+      <Typography sx={{ fontSize: "0.76rem", color: T.muted, fontWeight: 500, lineHeight: 1.3 }}>{children}</Typography>
     </Box>
     {action}
   </Box>
+);
+
+// Rows in the pattern dropdown.
+const patternMenuItemSx = {
+  borderRadius: "10px", py: 1, px: 1.25, my: "2px", whiteSpace: "normal", alignItems: "flex-start",
+  "&:hover": { bgcolor: "rgba(109,35,35,0.06)" },
+  "&.Mui-selected, &.Mui-selected:hover": { bgcolor: "rgba(109,35,35,0.1)" },
+};
+
+/** Small uppercase caption above a sidebar field (no icon). */
+const FieldLabel = ({ children }) => (
+  <Typography sx={{ fontSize: "0.66rem", fontWeight: 700, color: "#8a6e6e", textTransform: "uppercase", letterSpacing: "0.08em", mb: 0.75 }}>
+    {children}
+  </Typography>
 );
 
 const dropdownScrollbarSx = {
@@ -407,20 +439,20 @@ const ModernTextField = styled(TextField)(() => ({
 // Same as AttendanceSummary's compactFieldSx, for raw TextFields in the sidebar.
 const compactFieldSx = {
   "& .MuiOutlinedInput-root": {
-    borderRadius: "8px", fontSize: "0.78rem", bgcolor: "#fff",
+    borderRadius: "10px", fontSize: "0.85rem", bgcolor: "#fff",
     transition: "border-color 0.18s ease, box-shadow 0.18s ease",
     "& fieldset": { borderColor: T.accentBorder, transition: "border-color 0.18s ease" },
     "&:hover fieldset": { borderColor: "rgba(109,35,35,0.28)" },
     "&.Mui-focused fieldset": { borderColor: T.accent, borderWidth: "1.5px", boxShadow: "0 0 0 3px rgba(109,35,35,0.10)" },
   },
-  "& .MuiOutlinedInput-input": { py: "7px", px: 1.25 },
+  "& .MuiOutlinedInput-input": { py: "9px", px: 1.5 },
 };
 
 const PremiumTableContainer = styled(TableContainer)(() => ({
-  borderRadius: 10,
+  borderRadius: 14,
   overflow: "auto",
   boxShadow: "none",
-  border: `1px solid ${T.divider}`,
+  border: `1px solid ${alpha("#6d2323", 0.14)}`,
   maxHeight: "500px",
   ...dropdownScrollbarSx,
   "&::-webkit-scrollbar": { width: 6, height: 6 },
@@ -436,15 +468,15 @@ const StatusBadge = ({ active }) => (
       display: "inline-flex",
       alignItems: "center",
       gap: 0.5,
-      px: 1,
-      py: 0.3,
-      borderRadius: "8px",
-      fontSize: "0.72rem",
+      px: 1.25,
+      py: 0.4,
+      borderRadius: "999px",
+      fontSize: "0.74rem",
       fontWeight: 700,
       border: "1px solid",
       ...(active
-        ? { bgcolor: "rgba(46,125,50,0.08)", color: "#2e7d32", borderColor: "rgba(46,125,50,0.3)" }
-        : { bgcolor: "rgba(237,108,2,0.08)", color: "#b45309", borderColor: "rgba(237,108,2,0.3)" }),
+        ? { bgcolor: "rgba(46,125,50,0.12)", color: "#2e7d32", borderColor: "rgba(46,125,50,0.18)" }
+        : { bgcolor: "rgba(237,108,2,0.1)", color: "#b45309", borderColor: "rgba(237,108,2,0.25)" }),
     }}
   >
     {active && (
@@ -503,8 +535,8 @@ const SCHEDULE_TABS = [
 ];
 
 const ScheduleTabBar = ({ activeTab, setTab }) => (
-  // Same pills as AttendanceFilterToggleRow, sized for a panel toolbar.
-  <Box sx={{ display: "flex", gap: "4px", flex: 1, minWidth: 280 }}>
+  // Segmented control: pale-pink track, maroon selected tab.
+  <Box sx={{ display: "flex", gap: "4px", flex: 1, minWidth: 280, p: "4px", bgcolor: alpha(T.accent, 0.1), borderRadius: "12px", border: `1px solid ${alpha(T.accent, 0.08)}` }}>
     {SCHEDULE_TABS.map(({ key, label }) => {
       const active = activeTab === key;
       return (
@@ -514,16 +546,18 @@ const ScheduleTabBar = ({ activeTab, setTab }) => (
           disableElevation
           fullWidth
           sx={{
-            borderRadius: "6px",
+            fontFamily: PICKER_FONT,
+            borderRadius: "9px",
             textTransform: "none",
-            fontWeight: active ? 700 : 500,
-            fontSize: "0.76rem",
-            py: 0.6,
-            border: `1px solid ${active ? T.accent : T.accentBorder}`,
-            bgcolor: active ? T.accent : "#fff",
-            color: active ? "#fff" : T.text,
+            fontWeight: active ? 700 : 600,
+            fontSize: "0.8rem",
+            py: 0.8,
+            border: "none",
+            bgcolor: active ? "#7b2630" : "transparent",
+            color: active ? "#fff" : T.accentDark,
+            boxShadow: active ? "0 3px 10px rgba(109,35,35,0.3)" : "none",
             transition: "all 0.14s ease",
-            "&:hover": active ? { bgcolor: T.accentDark } : { bgcolor: T.accentFaint, borderColor: T.accent },
+            "&:hover": active ? { bgcolor: "#7b2630" } : { bgcolor: alpha(T.accent, 0.08) },
           }}
         >
           {label}
@@ -615,6 +649,102 @@ const AcademicYearAutocomplete = ({ value, onChange, onBlur, sx, size = "small",
 // ─────────────────────────────────────────────────────────────────────────────
 // TIME PICKER FIELD
 // ─────────────────────────────────────────────────────────────────────────────
+const PICKER_FONT = "'Poppins', sans-serif";
+
+// Modal footer + buttons shared by the create / edit schedule dialogs.
+const dialogFooterSx = {
+  borderTop: `1px solid ${alpha("#6d2323", 0.1)}`, bgcolor: "#fbf6f6",
+  px: 3, py: 2, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1.5,
+};
+const dialogCancelBtnSx = {
+  fontFamily: PICKER_FONT, textTransform: "none", fontWeight: 700, borderRadius: "10px",
+  px: 3, py: 0.9, color: "#6b6b6b", bgcolor: "#fff", border: `1px solid ${alpha("#6d2323", 0.22)}`,
+  "&:hover": { bgcolor: "rgba(109,35,35,0.06)", borderColor: alpha("#6d2323", 0.5) },
+};
+const dialogSaveBtnSx = {
+  fontFamily: PICKER_FONT, textTransform: "none", fontWeight: 700, borderRadius: "10px",
+  px: 3, py: 0.95, minWidth: 150, bgcolor: "#7b2630", color: "#fff",
+  boxShadow: "0 4px 12px rgba(109,35,35,0.35)",
+  "&:hover": { bgcolor: "#5a1d1d" },
+  "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff", boxShadow: "none" },
+};
+const dialogToolBtnSx = {
+  fontFamily: PICKER_FONT, textTransform: "none", fontWeight: 700, fontSize: "0.78rem", borderRadius: "10px",
+  color: "#6d2323", bgcolor: "#fff", border: `1px solid ${alpha("#6d2323", 0.25)}`, px: 1.75,
+  "&:hover": { bgcolor: "rgba(109,35,35,0.06)", borderColor: alpha("#6d2323", 0.5) },
+};
+const infoCardSx = {
+  display: "flex", flexWrap: "wrap", gap: 4, mb: 2.5, px: 3, py: 2.25,
+  bgcolor: "#fbf3f3", border: `1px solid ${alpha("#6d2323", 0.14)}`, borderRadius: "16px", alignItems: "flex-end",
+};
+const infoLabelSx = {
+  fontFamily: PICKER_FONT, fontSize: "0.64rem", fontWeight: 700, color: "#8a6e6e",
+  textTransform: "uppercase", letterSpacing: "0.08em", mb: 0.75,
+};
+const infoValueSx = { fontFamily: PICKER_FONT, fontWeight: 700, color: "#1a1a1a", fontSize: "0.95rem", minHeight: 38, display: "flex", alignItems: "center" };
+const scheduleTableBoxSx = {
+  border: `1px solid ${alpha("#6d2323", 0.14)}`, borderRadius: "14px", overflow: "auto", mb: 3,
+  // Fixed layout: column widths never depend on which row buttons are showing.
+  "& table": { tableLayout: "fixed", minWidth: 1000 },
+};
+
+// Popup calendar: white rounded card, maroon selected day, maroon Clear / Today.
+const calendarLayoutSx = {
+  fontFamily: PICKER_FONT,
+  "& *": { fontFamily: `${PICKER_FONT} !important` },
+  "& .MuiDateCalendar-root": { height: "auto", maxHeight: "none", pb: 0.5 },
+  "& .MuiPickersCalendarHeader-root": { px: 2.5, pt: 1.5, mt: 0 },
+  "& .MuiPickersCalendarHeader-label": { fontWeight: 700, color: "#3d1414", fontSize: "0.9rem" },
+  "& .MuiPickersArrowSwitcher-button, & .MuiPickersCalendarHeader-switchViewButton": { color: "#6d2323" },
+  "& .MuiPickersArrowSwitcher-button .MuiSvgIcon-root": { fontSize: 18 },
+  "& .MuiDayCalendar-header": { px: 1 },
+  "& .MuiDayCalendar-weekDayLabel": { color: "#a08486", fontSize: "0.72rem", fontWeight: 700 },
+  "& .MuiPickersDay-root": { fontSize: "0.82rem", fontWeight: 500, color: "#1a1a1a", borderRadius: "10px" },
+  "& .MuiPickersDay-root.MuiPickersDay-today": { border: `1px solid ${alpha("#6d2323", 0.5)}` },
+  "& .MuiPickersDay-root.Mui-selected, & .MuiPickersDay-root.Mui-selected:hover, & .MuiPickersDay-root.Mui-selected:focus": { bgcolor: "#7b2630", color: "#fff", fontWeight: 700 },
+  "& .MuiPickersDay-root:not(.Mui-selected):hover": { bgcolor: "rgba(109,35,35,0.06)" },
+  "& .MuiPickersDay-dayOutsideMonth": { color: alpha("#6d2323", 0.35) },
+  "& .MuiDialogActions-root": { px: 1.5, py: 1.25, mx: 2.5, mt: 0.5, borderTop: `1px solid ${alpha("#6d2323", 0.12)}`, justifyContent: "space-between" },
+  "& .MuiDialogActions-root .MuiButton-root": { color: "#6d2323", fontWeight: 700, textTransform: "none", fontSize: "0.8rem" },
+};
+
+/** Rounded date field with the styled popup calendar. value / onChange use "YYYY-MM-DD". */
+const ModalDateField = ({ value, onChange, min, max, width = 170 }) => (
+  <LocalizationProvider dateAdapter={AdapterDayjs}>
+    <DatePicker
+      value={value ? dayjs(value) : null}
+      onChange={(d) => onChange(d && d.isValid() ? d.format("YYYY-MM-DD") : "")}
+      minDate={min ? dayjs(min) : undefined}
+      maxDate={max ? dayjs(max) : undefined}
+      format="MM/DD/YYYY"
+      showDaysOutsideCurrentMonth
+      fixedWeekNumber={6}
+      dayOfWeekFormatter={(d) => d.format("dd")}
+      slots={{ openPickerIcon: CalendarToday, leftArrowIcon: ArrowUpwardIcon, rightArrowIcon: ArrowDownwardIcon, switchViewIcon: ExpandMoreIcon }}
+      slotProps={{
+        textField: {
+          size: "small",
+          sx: {
+            width, bgcolor: "#fff", borderRadius: "10px",
+            "& .MuiOutlinedInput-root": {
+              borderRadius: "10px", fontFamily: PICKER_FONT, fontSize: "0.88rem", fontWeight: 500,
+              "& fieldset": { borderColor: alpha("#6d2323", 0.3) },
+              "&:hover fieldset": { borderColor: alpha("#6d2323", 0.55) },
+              "&.Mui-focused fieldset": { borderColor: "#6d2323", borderWidth: 1 },
+            },
+            "& .MuiOutlinedInput-input": { py: "8px" },
+          },
+        },
+        openPickerButton: { sx: { color: "#6d2323" } },
+        openPickerIcon: { sx: { fontSize: 17 } },
+        actionBar: { actions: ["clear", "today"] },
+        layout: { sx: calendarLayoutSx },
+        desktopPaper: { sx: { borderRadius: "16px", overflow: "hidden", bgcolor: "#fff", boxShadow: "0 12px 40px rgba(0,0,0,0.22)", mt: 0.75 } },
+        popper: { modifiers: [{ name: "preventOverflow", options: { padding: 8 } }, { name: "flip", enabled: true }] },
+      }}
+    />
+  </LocalizationProvider>
+);
 const TimePickerField = ({ value, onChange, label, size = "small", disabled = false, accentColor = T.accent, patterns = [], direction }) => {
   const parseVal = (v) => {
     if (!v || !String(v).trim()) return { hh: "", mm: "", ss: "", ampm: "AM" };
@@ -635,6 +765,7 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   // to the original hour/minute grid without losing that shortcut.
   const [showCustomGrid, setShowCustomGrid] = useState(false);
   const lastEmittedRef = useRef(value);
+  const boxRef = useRef(null);
   const hhRef = useRef(null);
   const mmRef = useRef(null);
   const ssRef = useRef(null);
@@ -661,8 +792,8 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   }, [emit]);
 
   const segStyle = {
-    width: 24, textAlign: "center", border: "none", outline: "none",
-    background: "transparent", fontSize: "0.82rem", fontFamily: "monospace",
+    width: 22, textAlign: "center", border: "none", outline: "none",
+    background: "transparent", fontSize: "0.84rem", fontFamily: PICKER_FONT,
     fontWeight: 600, color: disabled ? "#aaa" : T.text, padding: 0,
     cursor: disabled ? "not-allowed" : "text",
   };
@@ -700,14 +831,15 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
   const showPatternList = patternOptions.length > 0 && !showCustomGrid;
 
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.4, width: "100%", minWidth: 0 }}>
+    <Box sx={{ width: "100%", minWidth: 0 }}>
       <Box
+        ref={boxRef}
         onClick={() => !disabled && hhRef.current?.focus()}
         sx={{
-          flex: 1, display: "flex", alignItems: "center", minWidth: 0,
-          px: 1, py: 0.65,
-          border: `1px solid ${focused ? accentColor : "rgba(0,0,0,0.23)"}`,
-          borderRadius: "4px",
+          display: "flex", alignItems: "center", minWidth: 0, height: 34,
+          pl: 1.25, pr: 0.5,
+          border: `1px solid ${focused ? accentColor : alpha(accentColor, 0.28)}`,
+          borderRadius: "10px",
           boxShadow: focused ? `0 0 0 1px ${accentColor}` : "none",
           transition: "border-color 0.15s, box-shadow 0.15s",
           bgcolor: disabled ? "#f5f5f5" : "#fff",
@@ -716,12 +848,12 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
         }}
       >
         {label && (
-          <Box component="span" sx={{ position: "absolute", top: -8, left: 7, px: 0.4, bgcolor: disabled ? "#f5f5f5" : "#fff", fontSize: "0.62rem", color: focused ? accentColor : "rgba(0,0,0,0.55)", lineHeight: 1, pointerEvents: "none", transition: "color 0.15s", whiteSpace: "nowrap" }}>
+          <Box component="span" sx={{ position: "absolute", top: -8, left: 9, px: 0.4, bgcolor: disabled ? "#f5f5f5" : "#fff", fontSize: "0.62rem", color: focused ? accentColor : "rgba(0,0,0,0.55)", lineHeight: 1, pointerEvents: "none", transition: "color 0.15s", whiteSpace: "nowrap" }}>
             {label}
           </Box>
         )}
         <input
-          ref={hhRef} type="text" inputMode="numeric" maxLength={2} placeholder="HH" value={hh} disabled={disabled}
+          ref={hhRef} type="text" inputMode="numeric" maxLength={2} placeholder="--" value={hh} disabled={disabled}
           onChange={(e) => {
             const r = e.target.value.replace(/\D/g, "").slice(0, 2);
             if (r.length === 2) {
@@ -740,9 +872,9 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           }}
           style={segStyle}
         />
-        <span style={{ fontSize: "0.82rem", fontFamily: "monospace", color: "#bbb", lineHeight: 1, margin: "0 1px", userSelect: "none" }}>:</span>
+        <span style={{ fontSize: "0.84rem", fontFamily: PICKER_FONT, color: isEmpty ? "#bbb" : T.text, lineHeight: 1, margin: "0 1px", userSelect: "none" }}>:</span>
         <input
-          ref={mmRef} type="text" inputMode="numeric" maxLength={2} placeholder="MM" value={mm} disabled={disabled}
+          ref={mmRef} type="text" inputMode="numeric" maxLength={2} placeholder="--" value={mm} disabled={disabled}
           onChange={(e) => {
             const r = e.target.value.replace(/\D/g, "").slice(0, 2);
             if (r.length === 2) {
@@ -775,61 +907,41 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           }}
           style={{ ...segStyle, display: "none" }}
         />
-      </Box>
 
-      {/* [NEW #K] AM/PM is now a single-click toggle instead of a dropdown —
-          one tap flips it, no menu to open first. Uses a hard-pixel box (not
-          MUI Button) so the width can never shift between AM and PM. */}
-      <Tooltip title="Click to switch AM/PM">
-        <Box
-          component="button"
-          type="button"
-          disabled={disabled}
-          onClick={() => { const next = ampm === "AM" ? "PM" : "AM"; setAmpm(next); emit(hh, mm, ss, next); }}
-          sx={{
-            width: 44, minWidth: 44, maxWidth: 44, height: 32, flexShrink: 0,
-            boxSizing: "border-box",
-            display: "inline-flex", alignItems: "center", justifyContent: "center",
-            appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
-            outline: "none", overflow: "hidden", whiteSpace: "nowrap",
-            fontFamily: "inherit", fontSize: "0.76rem", fontWeight: 800, letterSpacing: "0.2px", lineHeight: 1,
-            borderRadius: "5px", p: 0, m: 0,
-            cursor: disabled ? "not-allowed" : "pointer",
-            color: T.muted,
-            bgcolor: "#f4f4f4",
-            border: "1px solid rgba(0,0,0,0.14)",
-            opacity: disabled ? 0.5 : 1,
-            transition: "background-color 0.12s, color 0.12s, border-color 0.12s",
-            "&:hover": disabled ? {} : { bgcolor: alpha(accentColor, 0.08), color: accentColor, borderColor: alpha(accentColor, 0.35) },
-          }}
-        >
-          {ampm}
-        </Box>
-      </Tooltip>
+        {/* AM/PM sits inside the field as plain text; one click flips it. */}
+        {!isEmpty && (
+          <Tooltip title="Click to switch AM/PM">
+            <Box
+              component="button"
+              type="button"
+              disabled={disabled}
+              onClick={(e) => { e.stopPropagation(); const next = ampm === "AM" ? "PM" : "AM"; setAmpm(next); emit(hh, mm, ss, next); }}
+              sx={{
+                ml: 0.5, p: 0, border: "none", bgcolor: "transparent", outline: "none",
+                fontFamily: PICKER_FONT, fontSize: "0.84rem", fontWeight: 600, lineHeight: 1,
+                color: disabled ? "#aaa" : T.text, cursor: disabled ? "not-allowed" : "pointer",
+                "&:hover": disabled ? {} : { color: accentColor },
+              }}
+            >
+              {ampm}
+            </Box>
+          </Tooltip>
+        )}
 
-      <Tooltip title={patternOptions.length ? "Quick pick — from your saved patterns" : "Quick pick"}>
-        <span>
-          <IconButton
-            size="small" disabled={disabled}
-            onClick={(e) => { setShowCustomGrid(false); setAnchorEl(e.currentTarget); }}
-            sx={{ color: alpha(accentColor, 0.7), p: 0.5, "&:hover": { color: accentColor, bgcolor: alpha(accentColor, 0.08) } }}
-          >
-            <AccessTime fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
+        <Box sx={{ flex: 1 }} />
 
-      {!isEmpty && (
-        <Tooltip title="Clear">
-          <IconButton
-            size="small" disabled={disabled}
-            onClick={() => { setHh(""); setMm(""); setSs(""); setAmpm("AM"); lastEmittedRef.current = ""; onChange(""); }}
-            sx={{ color: alpha("#000", 0.35), p: 0.5, "&:hover": { color: "#c62828", bgcolor: alpha("#c62828", 0.08) } }}
-          >
-            <Close fontSize="small" />
-          </IconButton>
+        <Tooltip title={patternOptions.length ? "Quick pick — from your saved patterns" : "Quick pick"}>
+          <span>
+            <IconButton
+              size="small" disabled={disabled}
+              onClick={(e) => { e.stopPropagation(); setShowCustomGrid(false); setAnchorEl(boxRef.current || e.currentTarget); }}
+              sx={{ color: accentColor, p: 0.5, "&:hover": { bgcolor: alpha(accentColor, 0.08) } }}
+            >
+              <AccessTime sx={{ fontSize: 17 }} />
+            </IconButton>
+          </span>
         </Tooltip>
-      )}
+      </Box>
 
       <Popover
         open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={() => { setAnchorEl(null); setShowCustomGrid(false); }}
@@ -837,9 +949,8 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         PaperProps={{
           sx: {
-            borderRadius: 2, boxShadow: "0 8px 32px rgba(0,0,0,0.22)",
-            border: `1px solid ${alpha(accentColor, 0.18)}`,
-            p: 0, width: 300, maxHeight: 340, overflow: "hidden",
+            fontFamily: "'Poppins', sans-serif", mt: 0.75, borderRadius: "16px", boxShadow: "0 12px 40px rgba(0,0,0,0.22)",
+            p: 0, width: 332, maxWidth: "92vw", maxHeight: "min(470px, 90vh)", overflow: "hidden",
             display: "flex", flexDirection: "column",
           },
         }}
@@ -881,52 +992,52 @@ const TimePickerField = ({ value, onChange, label, size = "small", disabled = fa
           </>
         ) : (
           <>
-            <Box sx={{ bgcolor: accentColor, px: 2, py: 1, flexShrink: 0, display: "flex", alignItems: "center", gap: 1 }}>
+            <Box sx={{ p: 1.5, overflowY: "auto", flex: 1 }}>
               {patternOptions.length > 0 && (
-                <IconButton size="small" onClick={() => setShowCustomGrid(false)} sx={{ color: "#fff", p: 0.25, mr: 0.25 }}>
-                  <ArrowBack sx={{ fontSize: 15 }} />
-                </IconButton>
+                <Button size="small" startIcon={<ArrowBack sx={{ fontSize: 14 }} />} onClick={() => setShowCustomGrid(false)}
+                  sx={{ mb: 0.75, px: 0.5, minWidth: 0, fontSize: "0.72rem", fontWeight: 700, color: accentColor, textTransform: "none" }}>
+                  From your patterns
+                </Button>
               )}
-              <Typography sx={{ color: "#fff", fontWeight: 700, fontSize: "0.78rem", letterSpacing: "0.5px", textTransform: "uppercase" }}>
-                Quick Pick
-              </Typography>
-            </Box>
-            <Box sx={{ overflowY: "auto", flex: 1 }}>
-              {["AM", "PM"].map((ap) => (
-                <Box key={ap}>
-                  <Box sx={{ px: 2, py: 0.6, bgcolor: ap === "AM" ? "#e3f0fb" : "#f7f0f0", position: "sticky", top: 0, zIndex: 1 }}>
-                    <Typography sx={{ fontSize: "0.7rem", fontWeight: 800, color: ap === "AM" ? "#1565c0" : accentColor, letterSpacing: "0.6px" }}>
-                      {ap}
-                    </Typography>
+              <Box sx={{ display: "flex", p: "3px", mb: 1.25, bgcolor: alpha(accentColor, 0.1), borderRadius: "10px" }}>
+                {["AM", "PM"].map((ap) => (
+                  <Box
+                    key={ap} component="button" type="button"
+                    onClick={() => { setAmpm(ap); emit(hh, mm, ss, ap); }}
+                    sx={{
+                      flex: 1, py: 0.9, border: "none", borderRadius: "8px", cursor: "pointer",
+                      fontFamily: "'Poppins', sans-serif", fontSize: "0.8rem", fontWeight: 700,
+                      bgcolor: ampm === ap ? accentColor : "transparent",
+                      color: ampm === ap ? "#fff" : accentColor,
+                      transition: "background-color 0.15s",
+                    }}
+                  >
+                    {ap}
                   </Box>
-                  <Box sx={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "3px", px: 1.25, py: 0.75 }}>
-                    {HOURS.map((h) =>
-                      MINUTES.map((min) => (
-                        <Button
-                          key={`${h}${min}${ap}`} size="small"
-                          onClick={() => { setHh(h); setMm(min); setSs("00"); setAmpm(ap); emit(h, min, "00", ap); setAnchorEl(null); }}
-                          sx={{
-                            minWidth: 0, height: 26, fontSize: "0.68rem", fontWeight: 600,
-                            fontFamily: "monospace", px: 0, borderRadius: 1, textTransform: "none",
-                            bgcolor: alpha(ap === "AM" ? "#1565c0" : accentColor, 0.06),
-                            color: ap === "AM" ? "#1565c0" : accentColor,
-                            border: `1px solid ${alpha(ap === "AM" ? "#1565c0" : accentColor, 0.18)}`,
-                            "&:hover": { bgcolor: alpha(ap === "AM" ? "#1565c0" : accentColor, 0.18), transform: "scale(1.05)" },
-                            transition: "all 0.1s ease",
-                          }}
-                        >
-                          {h}:{min}
-                        </Button>
-                      )),
-                    )}
-                  </Box>
-                </Box>
-              ))}
-            </Box>
-            <Box sx={{ px: 2, py: 0.75, borderTop: `1px solid ${alpha(accentColor, 0.12)}`, display: "flex", justifyContent: "flex-end", flexShrink: 0, bgcolor: "#fafafa" }}>
-              <Button size="small" onClick={() => setAnchorEl(null)} sx={{ fontSize: "0.72rem", color: "#555", textTransform: "none", minWidth: 0, px: 1.5 }}>
-                Close
-              </Button>
+                ))}
+              </Box>
+              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: "6px" }}>
+                {HOURS.map((h) =>
+                  MINUTES.map((min) => {
+                    const selected = hh === h && mm === min;
+                    return (
+                      <Box
+                        key={`${h}${min}`} component="button" type="button"
+                        onClick={() => { setHh(h); setMm(min); setSs("00"); emit(h, min, "00", ampm); setAnchorEl(null); }}
+                        sx={{
+                          py: 0.85, px: 0, borderRadius: "8px", cursor: "pointer",
+                          border: `1px solid ${selected ? accentColor : alpha(accentColor, 0.15)}`,
+                          bgcolor: selected ? accentColor : "#fff", color: selected ? "#fff" : T.text,
+                          fontFamily: "'Poppins', sans-serif", fontSize: "0.74rem", fontWeight: selected ? 700 : 600,
+                          "&:hover": { bgcolor: selected ? accentColor : T.accentFaint, borderColor: accentColor },
+                        }}
+                      >
+                        {h}:{min}
+                      </Box>
+                    );
+                  }),
+                )}
+              </Box>
             </Box>
           </>
         )}
@@ -1178,14 +1289,14 @@ const formatHours = (mins) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // ACTION BUTTON — reusable labeled pill button for row actions
 // ─────────────────────────────────────────────────────────────────────────────
-const ActionBtn = ({ onClick, disabled, icon: Icon, label, variant = "default", tooltip }) => {
+const ActionBtn = ({ onClick, disabled, label, variant = "default", tooltip, slot }) => {
+  // Plain outlined pills (no icons): "Clear row" is maroon, the rest are dark.
   const styles = {
-    default: { color: disabled ? T.faint : T.faint, borderColor: T.divider, bgcolor: "transparent", hoverBg: "rgba(0,0,0,0.05)" },
-    clear:   { color: "#a32d2d", borderColor: "rgba(198,40,40,0.3)", bgcolor: "rgba(198,40,40,0.04)", hoverBg: "rgba(198,40,40,0.10)" },
-    copy:    { color: T.accent, borderColor: alpha(T.accent, 0.32), bgcolor: T.accentFaint, hoverBg: alpha(T.accent, 0.12) },
-    apply:   { color: "#185fa5", borderColor: "rgba(21,101,192,0.32)", bgcolor: "rgba(21,101,192,0.05)", hoverBg: "rgba(21,101,192,0.12)" },
-    // [CHANGE B] new variant for Fill Break
-    break:   { color: "#6a1f8a", borderColor: "rgba(106,31,138,0.32)", bgcolor: "rgba(106,31,138,0.05)", hoverBg: "rgba(106,31,138,0.13)" },
+    default: { color: T.text, borderColor: alpha(T.accent, 0.22), hoverBg: T.accentFaint },
+    clear:   { color: T.accent, borderColor: alpha(T.accent, 0.28), hoverBg: alpha(T.accent, 0.08) },
+    copy:    { color: T.text, borderColor: alpha(T.accent, 0.22), hoverBg: T.accentFaint },
+    apply:   { color: T.text, borderColor: alpha(T.accent, 0.22), hoverBg: T.accentFaint },
+    break:   { color: T.text, borderColor: alpha(T.accent, 0.22), hoverBg: T.accentFaint },
   };
   const s = styles[variant] || styles.default;
 
@@ -1194,17 +1305,14 @@ const ActionBtn = ({ onClick, disabled, icon: Icon, label, variant = "default", 
       size="small"
       onClick={onClick}
       disabled={disabled}
-      startIcon={<Icon sx={{ fontSize: "13px !important" }} />}
       sx={{
-        fontSize: "0.66rem", fontWeight: 600, textTransform: "none",
-        px: 0.9, py: 0.35, borderRadius: "6px",
-        border: `0.5px solid ${disabled ? T.divider : s.borderColor}`,
-        color: disabled ? T.faint : s.color,
-        bgcolor: disabled ? "transparent" : s.bgcolor,
-        minWidth: 0, lineHeight: 1.4, whiteSpace: "nowrap", gap: 0.4,
-        "& .MuiButton-startIcon": { mr: 0.4 },
-        "&:hover": { bgcolor: disabled ? "transparent" : s.hoverBg, borderColor: disabled ? T.divider : s.borderColor },
-        "&.Mui-disabled": { opacity: 0.38, color: T.faint, borderColor: T.divider, bgcolor: "transparent" },
+        fontFamily: PICKER_FONT, fontSize: "0.7rem", fontWeight: 700, textTransform: "none",
+        px: 1.6, py: 0.55, borderRadius: "8px",
+        border: `1px solid ${s.borderColor}`,
+        color: s.color, bgcolor: "#fff",
+        minWidth: 0, lineHeight: 1.3, whiteSpace: "nowrap",
+        "&:hover": { bgcolor: s.hoverBg, borderColor: alpha(T.accent, 0.5) },
+        "&.Mui-disabled": { opacity: 0.4, color: s.color, borderColor: alpha(T.accent, 0.15), bgcolor: "#fff" },
         transition: "background 0.12s, border-color 0.12s",
       }}
     >
@@ -1212,9 +1320,13 @@ const ActionBtn = ({ onClick, disabled, icon: Icon, label, variant = "default", 
     </Button>
   );
 
-  return tooltip && !disabled ? (
-    <Tooltip title={tooltip} placement="top" arrow><span>{btn}</span></Tooltip>
-  ) : btn;
+  return (
+    <Box sx={{ gridColumn: slot, minWidth: 0, "& > span": { display: "block" }, "& .MuiButton-root": { width: "100%" } }}>
+      {tooltip && !disabled ? (
+        <Tooltip title={tooltip} placement="top" arrow><span>{btn}</span></Tooltip>
+      ) : btn}
+    </Box>
+  );
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1276,44 +1388,29 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
   return (
     <>
       <TableHead>
-        <TableRow sx={{ bgcolor: T.accent }}>
-          <TableCell
-            sx={{
-              color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 1.25,
-              width: 100, position: "sticky", top: 0, zIndex: 1, bgcolor: T.accent,
-            }}
-          >
-            Day
-          </TableCell>
-          {fields.map((f) => (
+        <TableRow>
+          {[
+            { key: "day", label: "Day", sx: { width: 110 } },
+            ...fields.map((f) => ({ key: f.key, label: f.label, sx: { minWidth: readOnly ? 130 : 150 } })),
+            { key: "hours", label: "Hours", sx: { width: 80 } },
+            ...(!readOnly ? [{ key: "actions", label: "Actions", sx: { width: 400 } }] : []),
+          ].map((c) => (
             <TableCell
-              key={f.key}
+              key={c.key}
               sx={{
-                color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 1.25,
-                minWidth: readOnly ? 130 : 170, position: "sticky", top: 0, zIndex: 1, bgcolor: T.accent,
+                fontFamily: PICKER_FONT, fontWeight: 700, fontSize: "0.68rem",
+                letterSpacing: "0.07em", textTransform: "uppercase", py: 1.5,
+                position: "sticky", top: 0, zIndex: 1,
+                ...(readOnly
+                  ? { color: "#fff", bgcolor: "#7b2630", borderBottom: "none" }
+                  : { color: T.accentDark, bgcolor: alpha(T.accent, 0.09), borderBottom: `1px solid ${alpha(T.accent, 0.1)}` }),
+                ...(readOnly && c.key === "hours" ? { textAlign: "right" } : {}),
+                ...c.sx,
               }}
             >
-              {f.label}
+              {c.label}
             </TableCell>
           ))}
-          <TableCell
-            sx={{
-              color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 1.25,
-              width: 80, position: "sticky", top: 0, zIndex: 1, bgcolor: T.accent,
-            }}
-          >
-            Hours
-          </TableCell>
-          {!readOnly && (
-            <TableCell
-              sx={{
-                color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 1.25,
-                width: 220, position: "sticky", top: 0, zIndex: 1, bgcolor: T.accent,
-              }}
-            >
-              Actions
-            </TableCell>
-          )}
         </TableRow>
       </TableHead>
 
@@ -1330,16 +1427,16 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
           return (
             <TableRow
               key={record.day || index}
-              sx={{ "&:nth-of-type(even)": { bgcolor: T.rowOdd }, "&:hover": { bgcolor: T.rowHover } }}
+              sx={{ bgcolor: "#fff", "&:hover": { bgcolor: alpha(T.accent, 0.03) }, "& > td": { borderBottom: `1px solid ${alpha(T.accent, 0.09)}` } }}
             >
-              <TableCell sx={{ fontWeight: 700, color: T.text, fontSize: "0.82rem", py: 0.75, verticalAlign: "middle" }}>
+              <TableCell sx={{ fontFamily: PICKER_FONT, fontWeight: 700, color: T.text, fontSize: "0.86rem", py: 1, verticalAlign: "middle" }}>
                 {record.day}
               </TableCell>
 
               {fields.map((f) => (
-                <TableCell key={f.key} sx={{ py: 0.6, minWidth: readOnly ? 130 : 170, verticalAlign: "middle" }}>
+                <TableCell key={f.key} sx={{ py: 0.9, minWidth: readOnly ? 130 : 150, verticalAlign: "middle" }}>
                   {readOnly ? (
-                    <Typography sx={{ color: T.text, fontSize: "0.82rem", fontFamily: "monospace" }}>
+                    <Typography sx={{ color: record[f.key] ? T.text : T.faint, fontSize: "0.84rem", fontWeight: 500, fontFamily: PICKER_FONT }}>
                       {record[f.key] || "—"}
                     </Typography>
                   ) : (
@@ -1359,13 +1456,13 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                 </TableCell>
               ))}
 
-              <TableCell sx={{ py: 0.6, verticalAlign: "middle", fontSize: "0.82rem", fontFamily: "monospace", color: rowMinutes[index] ? T.text : T.faint }}>
+              <TableCell sx={{ py: 0.9, verticalAlign: "middle", fontSize: "0.84rem", fontWeight: 700, fontFamily: PICKER_FONT, color: rowMinutes[index] ? T.text : T.faint, textAlign: readOnly ? "right" : "left" }}>
                 {rowMinutes[index] ? formatHours(rowMinutes[index]) : "—"}
               </TableCell>
 
               {!readOnly && (
-                <TableCell sx={{ py: 0.6, verticalAlign: "middle" }}>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.6, flexWrap: "nowrap" }}>
+                <TableCell sx={{ py: 0.9, verticalAlign: "middle" }}>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "80px 88px 98px 102px", gap: "6px", alignItems: "center" }}>
 
                     {/* 1. Clear this row */}
                     <ActionBtn
@@ -1373,6 +1470,7 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                       disabled={!hasValues}
                       icon={ClearAll}
                       label="Clear row"
+                      slot={1}
                       variant="clear"
                       tooltip={`Clear all ${scheduleView} times for ${record.day}`}
                     />
@@ -1383,6 +1481,7 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                         onClick={() => fillBreak(index)}
                         icon={AccessTime}
                         label="Fill break"
+                        slot={2}
                         variant="break"
                         tooltip={`Auto-fill Break In (12:00 PM) & Break Out (1:00 PM) for ${record.day}`}
                       />
@@ -1394,6 +1493,7 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                         onClick={() => copyFromAbove(index)}
                         icon={ArrowBack}
                         label="Copy above"
+                        slot={3}
                         variant="copy"
                         tooltip={`Copy ${records[index - 1].day}'s times to ${record.day}`}
                       />
@@ -1405,6 +1505,7 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
                         onClick={() => applyToAllBelow(index)}
                         icon={ArrowForward}
                         label="Apply to all"
+                        slot={4}
                         variant="apply"
                         tooltip={`Apply ${record.day}'s times to all days below`}
                       />
@@ -1417,22 +1518,22 @@ const ScheduleTimeRows = ({ records, onChangeRecord, scheduleView, readOnly = fa
           );
         })}
 
-        <TableRow sx={{ bgcolor: T.accentFaint }}>
+        <TableRow sx={{ bgcolor: "#fbf6f6" }}>
           <TableCell
             colSpan={fields.length + 1}
             align="right"
-            sx={{ fontWeight: 700, color: T.text, fontSize: "0.8rem", py: 1 }}
+            sx={{ fontFamily: PICKER_FONT, fontWeight: 600, color: T.muted, fontSize: "0.8rem", py: 1.25, borderBottom: "none" }}
           >
             Weekly total
           </TableCell>
-          <TableCell sx={{ py: 1 }}>
+          <TableCell sx={{ py: 1.25, borderBottom: "none" }}>
             <Chip
               size="small"
               label={formatHours(totalMinutes)}
-              sx={{ fontWeight: 700, fontSize: "0.75rem", bgcolor: T.accent, color: "#fff" }}
+              sx={{ fontFamily: PICKER_FONT, fontWeight: 800, fontSize: "0.78rem", bgcolor: "#7b2630", color: "#fff", borderRadius: "999px", px: 0.75 }}
             />
           </TableCell>
-          {!readOnly && <TableCell sx={{ py: 1 }} />}
+          {!readOnly && <TableCell sx={{ py: 1.25, borderBottom: "none" }} />}
         </TableRow>
       </TableBody>
     </>
@@ -1551,7 +1652,7 @@ const MonthSetupStatusCard = ({
   }, [safePage, query, filter, department]);
 
   return (
-    <SectionCard
+    <PanelCard
       sx={{
         height: embedded ? "100%" : { lg: "calc(100vh - 280px)" },
         minHeight: embedded ? 0 : { lg: "calc(100vh - 280px)" },
@@ -1574,9 +1675,9 @@ const MonthSetupStatusCard = ({
               bgcolor: doneCount === totalCount && totalCount > 0 ? alpha("#2e7d32", 0.12) : alpha(T.accent, 0.1),
               color: doneCount === totalCount && totalCount > 0 ? "#2e7d32" : T.accent,
               border: `0.5px solid ${doneCount === totalCount && totalCount > 0 ? "rgba(46,125,50,0.28)" : T.accentBorder}`,
-              borderRadius: "9px",
-              px: 0.9,
-              py: 0.2,
+              borderRadius: "999px",
+              px: 1.25,
+              py: 0.4,
               whiteSpace: "nowrap",
             }}
           >
@@ -1591,12 +1692,12 @@ const MonthSetupStatusCard = ({
             size="small"
             onClick={() => onShiftMonth(-1)}
             aria-label="Previous month"
-            sx={{ width: 28, height: 28, color: T.accent, border: `1px solid ${T.accentBorder}`, borderRadius: 1.25, "&:hover": { bgcolor: T.accentFaint } }}
+            sx={{ width: 34, height: 34, color: T.accent, border: `1px solid ${alpha("#6d2323", 0.2)}`, borderRadius: "10px", "&:hover": { bgcolor: T.accentFaint } }}
           >
             <ArrowBack sx={{ fontSize: 14 }} />
           </IconButton>
           <Box sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
-            <Typography sx={{ fontSize: "0.82rem", fontWeight: 800, color: T.accent, letterSpacing: "0.01em", lineHeight: 1.2 }}>
+            <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: T.text, lineHeight: 1.2 }}>
               {monthLabel}
             </Typography>
             <Typography sx={{ fontSize: "0.62rem", color: T.faint, fontWeight: 600, lineHeight: 1.2, mt: 0.15 }}>
@@ -1607,7 +1708,7 @@ const MonthSetupStatusCard = ({
             size="small"
             onClick={() => onShiftMonth(1)}
             aria-label="Next month"
-            sx={{ width: 28, height: 28, color: T.accent, border: `1px solid ${T.accentBorder}`, borderRadius: 1.25, "&:hover": { bgcolor: T.accentFaint } }}
+            sx={{ width: 34, height: 34, color: T.accent, border: `1px solid ${alpha("#6d2323", 0.2)}`, borderRadius: "10px", "&:hover": { bgcolor: T.accentFaint } }}
           >
             <ArrowForward sx={{ fontSize: 14 }} />
           </IconButton>
@@ -1622,7 +1723,7 @@ const MonthSetupStatusCard = ({
               {pct}%
             </Typography>
           </Box>
-          <Box sx={{ height: 6, borderRadius: 99, bgcolor: "rgba(0,0,0,0.08)", overflow: "hidden" }}>
+          <Box sx={{ height: 6, borderRadius: 99, bgcolor: alpha("#6d2323", 0.12), overflow: "hidden" }}>
             <Box sx={{ width: `${pct}%`, height: "100%", bgcolor: pct === 100 && totalCount > 0 ? "#2e7d32" : T.accent, transition: "width 0.25s ease" }} />
           </Box>
         </Box>
@@ -1641,16 +1742,17 @@ const MonthSetupStatusCard = ({
           }}
           sx={{
             "& .MuiOutlinedInput-root": {
-              borderRadius: "8px",
-              fontSize: "0.78rem",
+              borderRadius: "10px",
+              fontSize: "0.85rem",
               bgcolor: "#fff",
+              "& fieldset": { borderColor: alpha("#6d2323", 0.22) },
               "&:hover fieldset": { borderColor: T.accent },
               "&.Mui-focused fieldset": { borderColor: T.accent },
             },
           }}
         />
 
-        <Box sx={{ display: "flex", gap: 0.6 }}>
+        <Box sx={{ display: "flex", gap: "4px", p: "4px", bgcolor: alpha("#6d2323", 0.1), borderRadius: "12px" }}>
           {[
             { key: "all", label: "All" },
             { key: "done", label: "Done" },
@@ -1666,15 +1768,16 @@ const MonthSetupStatusCard = ({
                   flex: 1,
                   minWidth: 0,
                   px: 0.5,
-                  py: 0.35,
-                  fontSize: "0.68rem",
+                  py: 0.7,
+                  fontSize: "0.76rem",
                   fontWeight: 700,
                   textTransform: "none",
-                  borderRadius: "7px",
-                  color: active ? "#fff" : T.accent,
-                  bgcolor: active ? T.accent : "transparent",
-                  border: `1px solid ${active ? T.accent : T.accentBorder}`,
-                  "&:hover": { bgcolor: active ? T.accentDark : T.accentFaint },
+                  borderRadius: "9px",
+                  color: active ? "#fff" : T.accentDark,
+                  bgcolor: active ? "#7b2630" : "transparent",
+                  border: "none",
+                  boxShadow: active ? "0 3px 10px rgba(109,35,35,0.3)" : "none",
+                  "&:hover": { bgcolor: active ? "#7b2630" : alpha("#6d2323", 0.08) },
                 }}
               >
                 {label}
@@ -1689,9 +1792,9 @@ const MonthSetupStatusCard = ({
             onChange={onDepartment}
             departments={departments}
             allLabel="All departments"
-            fontSize="0.75rem"
+            fontSize="0.82rem"
             inputSx={{
-              borderRadius: "8px",
+              borderRadius: "10px",
               bgcolor: "#fff",
               py: "1px !important",
               "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accent },
@@ -1733,10 +1836,10 @@ const MonthSetupStatusCard = ({
                   display: "flex",
                   alignItems: "flex-start",
                   gap: 1,
-                  px: 1.5,
-                  py: 1,
+                  px: 2,
+                  py: 1.35,
                   cursor: "pointer",
-                  borderBottom: `1px solid ${T.divider}`,
+                  borderBottom: `1px solid ${alpha("#6d2323", 0.08)}`,
                   bgcolor: selected ? alpha(T.accent, 0.07) : "transparent",
                   borderLeft: selected ? `3px solid ${T.accent}` : "3px solid transparent",
                   "&:hover": { bgcolor: T.accentFaint },
@@ -1745,14 +1848,14 @@ const MonthSetupStatusCard = ({
                 <Tooltip title={row.covered ? "Official time covers this month" : "Not set up for this month"}>
                   <Box sx={{ mt: 0.15, flexShrink: 0, display: "flex" }}>
                     {row.covered ? (
-                      <CheckCircle sx={{ fontSize: 18, color: "#2e7d32" }} />
+                      <CheckCircle sx={{ fontSize: 22, color: "#2e7d32" }} />
                     ) : (
-                      <RadioButtonUnchecked sx={{ fontSize: 18, color: "#c4a0a0" }} />
+                      <RadioButtonUnchecked sx={{ fontSize: 22, color: "#c4a0a0" }} />
                     )}
                   </Box>
                 </Tooltip>
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Typography sx={{ fontSize: "0.78rem", fontWeight: 700, color: T.text, lineHeight: 1.25 }} noWrap>
+                  <Typography sx={{ fontSize: "0.88rem", fontWeight: 700, color: T.text, lineHeight: 1.25 }} noWrap>
                     {name}
                   </Typography>
                   <Typography sx={{ fontSize: "0.68rem", color: T.muted, mt: 0.15 }} noWrap>
@@ -1800,7 +1903,7 @@ const MonthSetupStatusCard = ({
           </Box>
         </Box>
       )}
-    </SectionCard>
+    </PanelCard>
   );
 };
 
@@ -3097,9 +3200,15 @@ const OfficialTimeForm = ({
   );
 
   const dialogHeaderSx = {
-    bgcolor: T.accent, px: 3, py: 2,
+    background: "linear-gradient(135deg, #8B2E35 0%, #6d2323 60%, #5a1d1d 100%)", px: 3, py: 2.25,
     display: "flex", alignItems: "center", justifyContent: "space-between",
   };
+  // Rounded translucent tile that holds the header icon.
+  const dialogIconTile = (icon) => (
+    <Box sx={{ width: 38, height: 38, borderRadius: "10px", bgcolor: "rgba(255,255,255,0.16)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      {icon}
+    </Box>
+  );
   const dialogCloseBtn = (onClose, disabled) => (
     <IconButton size="small" onClick={onClose} disabled={disabled} sx={{ color: "#fff", ml: 1, flexShrink: 0, "&:hover": { bgcolor: "rgba(255,255,255,0.15)" } }} aria-label="Close">
       <Close fontSize="small" />
@@ -3237,8 +3346,8 @@ const OfficialTimeForm = ({
                 }}
               >
                 {/* ─── LEFT: sidebar — same layout as the other Attendance filter panels ─── */}
-                <SectionCard sx={{ height: embedded ? "100%" : { xs: "auto", lg: "calc(100vh - 280px)" }, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
-                  <AttendanceFilterHeader title="Schedule Setup" />
+                <PanelCard sx={{ height: embedded ? "100%" : { xs: "auto", lg: "calc(100vh - 280px)" }, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                  <PanelHeader icon={FilterList} title="Schedule Setup" />
                   <Box sx={{ ...filterPanelScrollSx, py: 1.25 }}>
                     <AttendanceEmployeeSearchSection selected={Boolean(selectedEmployee)}>
                       <AttendanceEmployeeSearchField
@@ -3253,10 +3362,10 @@ const OfficialTimeForm = ({
                     <Box sx={{ opacity: selectedEmployee ? 1 : 0.55, transition: "opacity 0.2s", pointerEvents: selectedEmployee ? "auto" : "none" }}>
                       <StepLabel n={2}>Set the schedule period, then create it</StepLabel>
 
-                      <AttendanceFilterSectionLabel icon={CalendarToday}>Academic year</AttendanceFilterSectionLabel>
+                      <FieldLabel>Academic year</FieldLabel>
                       <AcademicYearAutocomplete value={draftAcademicYear} onChange={setDraftAcademicYear} label="" sx={{ mb: 1.25, ...compactFieldSx }} />
 
-                      <AttendanceFilterSectionLabel icon={CalendarToday}>Semester</AttendanceFilterSectionLabel>
+                      <FieldLabel>Semester</FieldLabel>
                       <Autocomplete
                         freeSolo
                         options={["1st Semester","2nd Semester","Summer","Vacation","Christmas break","Midyear","Enrollment period"]}
@@ -3269,14 +3378,14 @@ const OfficialTimeForm = ({
                         sx={{ mb: 1.25 }}
                       />
 
-                      <AttendanceFilterSectionLabel icon={CalendarToday}>Date range</AttendanceFilterSectionLabel>
+                      <FieldLabel>Date range</FieldLabel>
                       <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", mb: 1.25 }}>
-                        <TextField size="small" type="date" value={draftStartDate} onChange={(e) => setDraftStartDate(e.target.value)} inputProps={{ "aria-label": "Start date", max: draftEndDate || undefined }} sx={compactFieldSx} />
-                        <TextField size="small" type="date" value={draftEndDate} onChange={(e) => setDraftEndDate(e.target.value)} inputProps={{ "aria-label": "End date", min: draftStartDate || undefined }} sx={compactFieldSx} />
+                        <ModalDateField value={draftStartDate} onChange={setDraftStartDate} max={draftEndDate || undefined} width="100%" />
+                        <ModalDateField value={draftEndDate} onChange={setDraftEndDate} min={draftStartDate || undefined} width="100%" />
                       </Box>
 
                       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <AttendanceFilterSectionLabel icon={AccessTime}>Pattern (optional)</AttendanceFilterSectionLabel>
+                        <FieldLabel>Pattern (optional)</FieldLabel>
                         <Box sx={{ mb: 0.75 }}>
                           <HelpTip title="Optional. A pattern pre-fills the daily times so you don't type them each time." />
                         </Box>
@@ -3288,7 +3397,22 @@ const OfficialTimeForm = ({
                             size="small" fullWidth displayEmpty
                             value={selectedPatternId}
                             onChange={(e) => setSelectedPatternId(e.target.value)}
-                            sx={{ borderRadius: "8px", fontSize: "0.78rem", bgcolor: "#fff", "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accentBorder }, "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accent }, "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: T.accent, borderWidth: "1.5px" }, "& .MuiSelect-select": { py: "7px !important" } }}
+                            MenuProps={{
+                              anchorOrigin: { vertical: "bottom", horizontal: "left" },
+                              transformOrigin: { vertical: "top", horizontal: "left" },
+                              marginThreshold: 12,
+                              slotProps: {
+                                paper: {
+                                  sx: {
+                                    mt: 0.75, maxHeight: 340, minWidth: 280, borderRadius: "14px", overflowY: "auto",
+                                    border: `1px solid ${alpha("#6d2323", 0.12)}`, boxShadow: "0 12px 40px rgba(0,0,0,0.2)",
+                                    ...dropdownScrollbarSx,
+                                  },
+                                },
+                              },
+                              MenuListProps: { sx: { p: 0.75 } },
+                            }}
+                            sx={{ borderRadius: "10px", fontSize: "0.85rem", bgcolor: "#fff", "& .MuiOutlinedInput-notchedOutline": { borderColor: alpha("#6d2323", 0.25) }, "&:hover .MuiOutlinedInput-notchedOutline": { borderColor: T.accent }, "&.Mui-focused .MuiOutlinedInput-notchedOutline": { borderColor: T.accent, borderWidth: "1px" }, "& .MuiSelect-select": { py: "9px !important" } }}
                             renderValue={(val) => {
                               if (!val) return <Typography sx={{ fontSize: "0.78rem", color: T.muted }}>No pattern — start blank</Typography>;
                               const found = patterns.find((p) => p.id === val);
@@ -3302,16 +3426,21 @@ const OfficialTimeForm = ({
                               );
                             }}
                           >
-                            <MenuItem value="" sx={{ fontSize: "0.78rem" }}>No pattern — start blank</MenuItem>
+                            <MenuItem value="" sx={patternMenuItemSx}>
+                              <Typography sx={{ fontSize: "0.84rem", fontWeight: 600, color: T.muted }}>No pattern — start blank</Typography>
+                            </MenuItem>
                             {patterns.map((p) => (
-                              <MenuItem key={p.id} value={p.id} sx={{ fontSize: "0.78rem" }}>
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
-                                  <Box sx={{ width: 9, height: 9, borderRadius: "3px", bgcolor: p.color || T.accent, flexShrink: 0 }} />
-                                  <Box sx={{ minWidth: 0 }}>
-                                    <Typography sx={{ fontSize: "0.78rem", lineHeight: 1.25 }}>{p.name}</Typography>
-                                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, lineHeight: 1.25 }}>
-                                      {patternTimeLabel(p)}{p.days?.length ? ` · ${p.days.map((d) => d.slice(0, 3)).join(", ")}` : ""}
-                                    </Typography>
+                              <MenuItem key={p.id} value={p.id} sx={patternMenuItemSx}>
+                                <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.25, minWidth: 0, width: "100%" }}>
+                                  <Box sx={{ width: 10, height: 10, borderRadius: "3px", bgcolor: p.color || T.accent, flexShrink: 0, mt: "5px" }} />
+                                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Typography sx={{ fontSize: "0.84rem", fontWeight: 700, color: T.text, lineHeight: 1.3 }}>{p.name}</Typography>
+                                    <Typography sx={{ fontSize: "0.74rem", color: T.muted, lineHeight: 1.35 }}>{patternTimeLabel(p)}</Typography>
+                                    {p.days?.length > 0 && (
+                                      <Typography sx={{ fontSize: "0.7rem", color: T.faint, lineHeight: 1.35 }}>
+                                        {p.days.map((d) => d.slice(0, 3)).join(", ")}
+                                      </Typography>
+                                    )}
                                   </Box>
                                 </Box>
                               </MenuItem>
@@ -3338,7 +3467,7 @@ const OfficialTimeForm = ({
                         onClick={openCreateScheduleModal}
                         disabled={!selectedEmployee || !draftAcademicYear || !draftStartDate || !draftEndDate}
                         startIcon={<Add sx={{ fontSize: "15px !important" }} />}
-                        sx={{ ...primaryBtnSx, py: 0.75, mb: 0.75 }}
+                        sx={{ ...primaryBtnSx, py: 1.15, mb: 0.75, borderRadius: "12px", fontSize: "0.9rem" }}
                       >
                         Create Schedule
                       </Button>
@@ -3362,7 +3491,7 @@ const OfficialTimeForm = ({
 
                     <Box sx={{ mt: 1.75, pt: 1.5, borderTop: `1px solid ${T.divider}` }}>
                       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <AttendanceFilterSectionLabel icon={CloudUploadIcon}>Excel upload (optional)</AttendanceFilterSectionLabel>
+                        <FieldLabel>Excel upload (optional)</FieldLabel>
                         <Box sx={{ mb: 0.75 }}>
                           <HelpTip title={'Choose a file, then Validate to preview it before anything is saved. A "Name" column is allowed for readability only — matching is always done by Employee Number.'} />
                         </Box>
@@ -3379,10 +3508,10 @@ const OfficialTimeForm = ({
                       />
                     </Box>
                   </Box>
-                </SectionCard>
+                </PanelCard>
 
                 {/* ─── CENTER PANEL ─── */}
-                <SectionCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 280px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 280px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                <PanelCard sx={{ height: embedded ? "100%" : { lg: "calc(100vh - 280px)" }, minHeight: embedded ? 0 : { lg: "calc(100vh - 280px)" }, maxHeight: embedded ? "100%" : { lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
                   {!selectedEmployee ? (
                     <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, minHeight: 0, gap: 1.75, p: 4, textAlign: "center", bgcolor: T.canvas }}>
                       <IconTile size={64} sx={{ borderRadius: 3 }}><Person sx={{ fontSize: 30 }} /></IconTile>
@@ -3411,31 +3540,31 @@ const OfficialTimeForm = ({
                         icon={Schedule}
                         title={formatScheduleDisplayText(activeBlockData.academicYear) || "Schedule"}
                         hint={`${employeeLabel(selectedEmployee) || selectedEmployee.name} · #${employeeID}`}
-                        rightContent={<StatusBadge active={String(activeBlockData.status || "active").toLowerCase() === "active"} />}
+                        rightContent={
+                          <>
+                            <Chip
+                              size="small"
+                              icon={<CalendarToday sx={{ fontSize: "14px !important" }} />}
+                              label={`${formatDateLong(activeBlockData.startDate) || formatDateOnly(activeBlockData.startDate)} – ${formatDateLong(activeBlockData.endDate) || formatDateOnly(activeBlockData.endDate)}`}
+                              sx={{ height: 34, fontSize: "0.8rem", fontWeight: 600, bgcolor: "#fff", color: T.text, border: `1px solid ${alpha("#6d2323", 0.2)}`, borderRadius: "10px", "& .MuiChip-icon": { color: T.accent } }}
+                            />
+                            <Tooltip title="Total Work Days hours per week (breaks excluded)" arrow>
+                              <Chip
+                                size="small"
+                                icon={<AccessTime sx={{ fontSize: "14px !important" }} />}
+                                label={`${formatHours(activeBlockRecords.reduce((sum, r) => sum + computeRowMinutes(r, "workDays"), 0))} / week`}
+                                sx={{ height: 34, fontSize: "0.8rem", fontWeight: 700, bgcolor: "#7b2630", color: "#fff", borderRadius: "10px", "& .MuiChip-icon": { color: "#fff" } }}
+                              />
+                            </Tooltip>
+                            <StatusBadge active={String(activeBlockData.status || "active").toLowerCase() === "active"} />
+                          </>
+                        }
                       />
 
                       <Box sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflow: "auto", ...dropdownScrollbarSx }}>
-                        {/* Summary chips */}
-                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 2, alignItems: "center" }}>
-                          <Chip
-                            size="small"
-                            icon={<CalendarToday sx={{ fontSize: "14px !important" }} />}
-                            label={`${formatDateLong(activeBlockData.startDate) || formatDateOnly(activeBlockData.startDate)} – ${formatDateLong(activeBlockData.endDate) || formatDateOnly(activeBlockData.endDate)}`}
-                            sx={{ height: 30, fontSize: "0.78rem", fontWeight: 600, bgcolor: "#fff", color: T.text, border: `1px solid ${T.divider}`, borderRadius: 1.25, "& .MuiChip-icon": { color: T.accent } }}
-                          />
-                          <Tooltip title="Total Work Days hours per week (breaks excluded)" arrow>
-                            <Chip
-                              size="small"
-                              icon={<AccessTime sx={{ fontSize: "14px !important" }} />}
-                              label={`${formatHours(activeBlockRecords.reduce((sum, r) => sum + computeRowMinutes(r, "workDays"), 0))} / week`}
-                              sx={{ height: 30, fontSize: "0.78rem", fontWeight: 700, background: T.headerGrad, color: "#fff", borderRadius: 1.25, "& .MuiChip-icon": { color: "#fff" } }}
-                            />
-                          </Tooltip>
-                        </Box>
-
                         {/* All schedules for this employee */}
-                        <Box sx={{ mb: 2, border: `1px solid ${T.divider}`, borderRadius: 1.75, overflow: "hidden", bgcolor: "#fff" }}>
-                          <Box sx={{ px: 1.75, py: 1, display: "flex", alignItems: "center", gap: 0.75, borderBottom: `1px solid ${T.divider}`, bgcolor: T.canvas }}>
+                        <Box sx={{ mb: 2, border: `1px solid ${alpha("#6d2323", 0.14)}`, borderRadius: "14px", overflow: "hidden", bgcolor: "#fff" }}>
+                          <Box sx={{ px: 2, py: 1.25, display: "flex", alignItems: "center", gap: 0.75, borderBottom: `1px solid ${alpha("#6d2323", 0.1)}`, bgcolor: "#fbf3f3" }}>
                             <Typography sx={{ fontSize: "0.8rem", color: T.text, fontWeight: 700 }}>All schedules</Typography>
                             <Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 700, bgcolor: T.accentSoft, color: T.accent, borderRadius: 1, px: 0.8, py: 0.1 }}>
                               {scheduleBlocks.length}
@@ -3511,7 +3640,7 @@ const OfficialTimeForm = ({
                         </PremiumTableContainer>
                       </Box>
 
-                      <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: T.canvas, px: 2.5, py: 1.5, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1, flexShrink: 0 }}>
+                      <Box sx={{ borderTop: `1px solid ${alpha("#6d2323", 0.1)}`, bgcolor: "#fbf6f6", px: 2.5, py: 1.5, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1.25, flexShrink: 0 }}>
                         <Typography sx={{ fontSize: "0.72rem", color: T.muted, flex: 1 }}>
                           {isOfficialTimeAdmin
                             ? "Admin mode — edit or delete regardless of status"
@@ -3521,9 +3650,9 @@ const OfficialTimeForm = ({
                         </Typography>
                         {(String(activeBlockData.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
                           <Button
-                            variant="text" size="small" startIcon={<Delete sx={{ fontSize: 15 }} />}
+                            variant="outlined" size="small" startIcon={<Delete sx={{ fontSize: 15 }} />}
                             onClick={() => requestDeleteInactiveSchedule(activeBlockData)}
-                            sx={{ color: "#c62828", textTransform: "none", fontWeight: 700, borderRadius: "10px", height: 36, px: 1.5, "&:hover": { bgcolor: "rgba(198,40,40,0.06)" } }}
+                            sx={{ color: "#c62828", bgcolor: "#fff", textTransform: "none", fontWeight: 700, borderRadius: "10px", height: 40, px: 2.25, borderColor: "rgba(198,40,40,0.35)", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
                           >
                             Delete
                           </Button>
@@ -3532,7 +3661,7 @@ const OfficialTimeForm = ({
                           <Button
                             variant="contained" disableElevation size="small" startIcon={<Edit sx={{ fontSize: 15 }} />}
                             onClick={() => openScheduleForEdit(activeBlockData)}
-                            sx={{ ...primaryBtnSx, height: 36, px: 2.25 }}
+                            sx={{ ...primaryBtnSx, height: 40, px: 3, fontSize: "0.82rem" }}
                           >
                             Edit Schedule
                           </Button>
@@ -3540,7 +3669,7 @@ const OfficialTimeForm = ({
                       </Box>
                     </>
                   )}
-                </SectionCard>
+                </PanelCard>
                 {monthStatusCard}
               </Box>
             </Fade>
@@ -3561,11 +3690,11 @@ const OfficialTimeForm = ({
                 }}
               >
                 {/* ─── LEFT: sidebar — same layout as the other Attendance filter panels ─── */}
-                <SectionCard sx={{ height: { xs: "auto", lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
-                  <AttendanceFilterHeader title="Bulk Actions" />
+                <PanelCard sx={{ height: { xs: "auto", lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                  <PanelHeader icon={FilterList} title="Bulk Actions" />
                   <Box sx={{ ...filterPanelScrollSx, py: 1.25 }}>
                     <StepLabel n={1}>Tick employees in the table, or fill everyone missing</StepLabel>
-                    <AttendanceFilterSectionLabel icon={PeopleIcon}>Bulk create</AttendanceFilterSectionLabel>
+                    <FieldLabel>Bulk create</FieldLabel>
                     <Button
                       fullWidth variant="contained" size="small"
                       onClick={openBulkModalForSelected}
@@ -3592,7 +3721,7 @@ const OfficialTimeForm = ({
 
                     <Box sx={{ mt: 1.75, pt: 1.5, borderTop: `1px solid ${T.divider}` }}>
                       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <AttendanceFilterSectionLabel icon={CloudUploadIcon}>Upload by department</AttendanceFilterSectionLabel>
+                        <FieldLabel>Upload by department</FieldLabel>
                         <Box sx={{ mb: 0.75 }}>
                           <HelpTip title={'Optional. Only rows for employees in the selected department are processed. A "Name" column is allowed for readability only — Department is always taken from the system by Employee Number.'} />
                         </Box>
@@ -3631,7 +3760,7 @@ const OfficialTimeForm = ({
                         the type's color from EmploymentCategoryManagement.jsx. */}
                     <Box sx={{ mt: 1.75, pt: 1.5, borderTop: `1px solid ${T.divider}` }}>
                       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <AttendanceFilterSectionLabel icon={CloudUploadIcon}>Upload by employment category</AttendanceFilterSectionLabel>
+                        <FieldLabel>Upload by employment category</FieldLabel>
                         <Box sx={{ mb: 0.75 }}>
                           <HelpTip title={'Optional. Only rows for employees in the selected employment category are processed. A "Name" column is allowed for readability only — the category is always taken from the system by Employee Number.'} />
                         </Box>
@@ -3681,10 +3810,10 @@ const OfficialTimeForm = ({
                       )}
                     </Box>
                   </Box>
-                </SectionCard>
+                </PanelCard>
 
                 {/* ─── RIGHT PANEL — table card, with Search & Filter bar at the top ─── */}
-                <SectionCard sx={{ height: { lg: "calc(100vh - 280px)" }, minHeight: { lg: "calc(100vh - 280px)" }, maxHeight: { lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
+                <PanelCard sx={{ height: { lg: "calc(100vh - 280px)" }, minHeight: { lg: "calc(100vh - 280px)" }, maxHeight: { lg: "calc(100vh - 280px)" }, display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box" }}>
                   <PanelHeader
                     icon={PeopleIcon}
                     title="All Users — Official Time Status"
@@ -3892,7 +4021,7 @@ const OfficialTimeForm = ({
                       </>
                     )}
                   </Box>
-                </SectionCard>
+                </PanelCard>
                 {monthStatusCard}
               </Box>
             </Fade>
@@ -3905,13 +4034,13 @@ const OfficialTimeForm = ({
             open={showScheduleModal}
             onClose={() => { if (saving) return; setShowScheduleModal(false); setIsBulkSchedule(false); setBulkTargetEmployees([]); }}
             maxWidth={false}
-            PaperProps={{ sx: { borderRadius: 2, overflow: "hidden", width: "96vw", maxWidth: "1500px" } }}
+            PaperProps={{ sx: { borderRadius: "16px", overflow: "hidden", width: "96vw", maxWidth: "1500px", boxShadow: "0 24px 60px rgba(0,0,0,0.3)" } }}
           >
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                <Schedule sx={{ color: "#fff", fontSize: 20 }} />
+                {dialogIconTile(<Schedule sx={{ color: "#fff", fontSize: 20 }} />)}
                 <Box>
-                  <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "1rem", lineHeight: 1.25 }}>
+                  <Typography sx={{ fontWeight: 800, color: "#fff", fontSize: "1.02rem", lineHeight: 1.25 }}>
                     {isBulkSchedule ? "Bulk Schedule — Step 2 of 2" : "Create New Schedule"}
                   </Typography>
                   <Typography sx={{ color: "rgba(255,255,255,0.8)", fontSize: "0.78rem", mt: 0.25 }}>
@@ -3922,8 +4051,8 @@ const OfficialTimeForm = ({
               {dialogCloseBtn(() => { if (saving) return; setShowScheduleModal(false); setIsBulkSchedule(false); setBulkTargetEmployees([]); }, saving)}
             </Box>
             <Box sx={{ bgcolor: "#fff", px: 3, pt: 2.5, pb: 0 }}>
-              <Box sx={{ bgcolor: "#f7f0f0", border: `1px solid ${T.accentBorder}`, borderRadius: 1.5, p: 2, mb: 2.5 }}>
-                <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px", mb: 1.5 }}>
+              <Box sx={{ ...infoCardSx, display: "block" }}>
+                <Typography sx={{ ...infoLabelSx, color: T.accent, mb: 1.5 }}>
                   Schedule Period (read-only — set before opening)
                 </Typography>
                 <Grid container spacing={1.5}>
@@ -3934,8 +4063,8 @@ const OfficialTimeForm = ({
                     { label: "End Date", value: formatDateLong(draftEndDate) || draftEndDate },
                   ].map(({ label, value }) => (
                     <Grid item xs={6} sm={3} key={label}>
-                      <Typography sx={{ fontSize: "0.65rem", color: "#999", textTransform: "uppercase", letterSpacing: "0.4px", mb: 0.25 }}>{label}</Typography>
-                      <Typography sx={{ fontSize: "0.85rem", fontWeight: 600, color: T.text }}>{value || "—"}</Typography>
+                      <Typography sx={{ ...infoLabelSx, mb: 0.4 }}>{label}</Typography>
+                      <Typography sx={{ fontFamily: PICKER_FONT, fontSize: "0.9rem", fontWeight: 700, color: T.text }}>{value || "—"}</Typography>
                     </Grid>
                   ))}
                 </Grid>
@@ -3945,19 +4074,19 @@ const OfficialTimeForm = ({
                 <ScheduleTabBar activeTab={modalScheduleView} setTab={setModalScheduleView} />
                 <Box sx={{ display: "flex", gap: 1, flexShrink: 0 }}>
                   <Button size="small" variant="outlined" onClick={handleClearModalTimes} startIcon={<ClearAll fontSize="small" />}
-                    sx={{ borderColor: T.accentBorder, color: T.accent, fontWeight: 600, textTransform: "none", fontSize: "0.78rem", "&:hover": { bgcolor: T.accentFaint } }}
+                    sx={dialogToolBtnSx}
                   >
                     Clear Tab
                   </Button>
                   <Button size="small" variant="outlined" onClick={handleResetModalToDefault}
-                    sx={{ borderColor: T.accentBorder, color: "#555", fontWeight: 600, textTransform: "none", fontSize: "0.78rem", "&:hover": { bgcolor: "#f5f5f5" } }}
+                    sx={dialogToolBtnSx}
                   >
                     Reset Default
                   </Button>
                 </Box>
               </Box>
 
-              <TableContainer sx={{ border: `1px solid ${T.divider}`, borderRadius: 1.5, overflow: "auto", mb: 3 }}>
+              <TableContainer sx={{ ...scheduleTableBoxSx, overflow: "auto" }}>
                 <Table size="small">
                   <ScheduleTimeRows
                     records={modalRecords}
@@ -3969,15 +4098,15 @@ const OfficialTimeForm = ({
                 </Table>
               </TableContainer>
             </Box>
-            <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 2, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1.5 }}>
+            <Box sx={dialogFooterSx}>
               <Button variant="outlined" onClick={() => { if (saving) return; setShowScheduleModal(false); setIsBulkSchedule(false); setBulkTargetEmployees([]); }} disabled={saving}
-                sx={{ borderColor: "#ccc", color: "#444", fontWeight: 600, textTransform: "none" }}
+                sx={dialogCancelBtnSx}
               >
                 Cancel
               </Button>
               <Button variant="contained" disableElevation onClick={handleSubmitFromModal} disabled={saving}
                 startIcon={saving ? <CircularProgress size={15} sx={{ color: "#fff" }} /> : <SaveIcon />}
-                sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 140, "&:hover": { bgcolor: T.accentDark }, "&.Mui-disabled": { bgcolor: "#c0a0a0", color: "#fff" } }}
+                sx={dialogSaveBtnSx}
               >
                 {saving ? "Saving…" : "Save Schedule"}
               </Button>
@@ -3993,9 +4122,9 @@ const OfficialTimeForm = ({
           >
             <Box sx={dialogHeaderSx}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
-                {isEditingViewSchedule ? <Edit sx={{ color: "#fff", fontSize: 20 }} /> : <Visibility sx={{ color: "#fff", fontSize: 20 }} />}
+                {dialogIconTile(isEditingViewSchedule ? <Edit sx={{ color: "#fff", fontSize: 19 }} /> : <Visibility sx={{ color: "#fff", fontSize: 19 }} />)}
                 <Box>
-                  <Typography sx={{ fontWeight: 700, color: "#fff", fontSize: "0.975rem", lineHeight: 1.25 }}>
+                  <Typography sx={{ fontWeight: 800, color: "#fff", fontSize: "1.02rem", lineHeight: 1.25 }}>
                     {isEditingViewSchedule ? "Edit Official Time Schedule" : "View Official Time Schedule"}
                   </Typography>
                   <Typography sx={{ color: "rgba(255,255,255,0.75)", fontSize: "0.78rem", mt: 0.25 }}>
@@ -4008,44 +4137,40 @@ const OfficialTimeForm = ({
             <Box sx={{ bgcolor: "#fff", px: 3, pt: 2.5, pb: 0 }}>
               {viewScheduleInfo && (
                 <>
-                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, mb: 2.5, p: 2, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: "12px", alignItems: "flex-end" }}>
+                  <Box sx={infoCardSx}>
                     <Box>
-                      <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px" }}>Academic Year</Typography>
-                      <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.88rem", mt: 0.25 }}>{viewScheduleInfo.academicYear || "—"}</Typography>
+                      <Typography sx={infoLabelSx}>Academic Year</Typography>
+                      <Typography sx={infoValueSx}>{viewScheduleInfo.academicYear || "—"}</Typography>
                     </Box>
                     <Box>
-                      <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px", mb: 0.5 }}>
+                      <Typography sx={infoLabelSx}>
                         Start Date
-                        {isEditingViewSchedule && <Box component="span" sx={{ ml: 0.75, fontSize: "0.65rem", color: "#2e7d32", fontWeight: 600, textTransform: "none" }}>(editable)</Box>}
+                        {isEditingViewSchedule && <Box component="span" sx={{ ml: 0.75, fontSize: "0.64rem", color: "#2e7d32", fontWeight: 600, textTransform: "none", letterSpacing: 0 }}>(editable)</Box>}
                       </Typography>
                       {isEditingViewSchedule ? (
-                        <TextField size="small" type="date" InputLabelProps={{ shrink: true }} value={editViewStartDate} onChange={(e) => setEditViewStartDate(e.target.value)} inputProps={{ max: editViewEndDate || undefined }}
-                          sx={{ bgcolor: "#fff", minWidth: 160, "& .MuiOutlinedInput-root": { fontSize: "0.85rem", borderRadius: "8px", "&.Mui-focused fieldset": { borderColor: T.accent } }, "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accent } }}
-                        />
+                        <ModalDateField value={editViewStartDate} onChange={setEditViewStartDate} max={editViewEndDate || undefined} />
                       ) : (
-                        <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.88rem" }}>
+                        <Typography sx={infoValueSx}>
                           {formatDateLong(viewScheduleInfo.startDate) || formatDateOnly(viewScheduleInfo.startDate)}
                         </Typography>
                       )}
                     </Box>
                     <Box>
-                      <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px", mb: 0.5 }}>
+                      <Typography sx={infoLabelSx}>
                         End Date
-                        {isEditingViewSchedule && <Box component="span" sx={{ ml: 0.75, fontSize: "0.65rem", color: "#2e7d32", fontWeight: 600, textTransform: "none" }}>(editable)</Box>}
+                        {isEditingViewSchedule && <Box component="span" sx={{ ml: 0.75, fontSize: "0.64rem", color: "#2e7d32", fontWeight: 600, textTransform: "none", letterSpacing: 0 }}>(editable)</Box>}
                       </Typography>
                       {isEditingViewSchedule ? (
-                        <TextField size="small" type="date" InputLabelProps={{ shrink: true }} value={editViewEndDate} onChange={(e) => setEditViewEndDate(e.target.value)} inputProps={{ min: editViewStartDate || normalizeDateStr(viewScheduleInfo.startDate) || undefined }}
-                          sx={{ bgcolor: "#fff", minWidth: 160, "& .MuiOutlinedInput-root": { fontSize: "0.85rem", borderRadius: "8px", "&.Mui-focused fieldset": { borderColor: T.accent } }, "& .MuiOutlinedInput-notchedOutline": { borderColor: T.accent } }}
-                        />
+                        <ModalDateField value={editViewEndDate} onChange={setEditViewEndDate} min={editViewStartDate || normalizeDateStr(viewScheduleInfo.startDate) || undefined} />
                       ) : (
-                        <Typography sx={{ fontWeight: 600, color: T.text, fontSize: "0.88rem" }}>
+                        <Typography sx={infoValueSx}>
                           {formatDateLong(viewScheduleInfo.endDate) || formatDateOnly(viewScheduleInfo.endDate)}
                         </Typography>
                       )}
                     </Box>
                     <Box>
-                      <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.4px" }}>Status</Typography>
-                      <Box sx={{ mt: 0.5 }}><StatusBadge active={String(viewScheduleInfo.status || "active").toLowerCase() === "active"} /></Box>
+                      <Typography sx={infoLabelSx}>Status</Typography>
+                      <Box sx={{ minHeight: 38, display: "flex", alignItems: "center" }}><StatusBadge active={String(viewScheduleInfo.status || "active").toLowerCase() === "active"} /></Box>
                     </Box>
                   </Box>
                   <Box sx={{ mb: 2 }}>
@@ -4054,7 +4179,7 @@ const OfficialTimeForm = ({
                       setTab={isEditingViewSchedule ? setEditViewScheduleView : setViewScheduleView}
                     />
                   </Box>
-                  <TableContainer sx={{ border: `1px solid ${T.divider}`, borderRadius: "10px", overflow: "hidden", mb: 3 }}>
+                  <TableContainer sx={scheduleTableBoxSx}>
                     <Table size="small">
                       {isEditingViewSchedule ? (
                         <ScheduleTimeRows
@@ -4081,12 +4206,12 @@ const OfficialTimeForm = ({
                 </>
               )}
             </Box>
-            <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fafafa", px: 3, py: 2, display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1.5 }}>
+            <Box sx={dialogFooterSx}>
               {isEditingViewSchedule ? (
                 <>
-                  <Button variant="outlined" onClick={handleCancelEditViewSchedule} disabled={editViewSaving} sx={{ fontWeight: 700, textTransform: "none", borderColor: "#ccc", color: "#444", "&:hover": { bgcolor: "#f5f5f5" } }}>Cancel</Button>
+                  <Button variant="outlined" onClick={handleCancelEditViewSchedule} disabled={editViewSaving} sx={dialogCancelBtnSx}>Cancel</Button>
                   <Button variant="contained" disableElevation startIcon={editViewSaving ? <CircularProgress size={15} sx={{ color: "#fff" }} /> : <SaveIcon />} onClick={handleSaveEditedSchedule} disabled={editViewSaving}
-                    sx={{ bgcolor: T.accent, color: "#fff", fontWeight: 700, textTransform: "none", minWidth: 130, "&:hover": { bgcolor: T.accentDark } }}
+                    sx={dialogSaveBtnSx}
                   >
                     {editViewSaving ? "Saving…" : "Save Changes"}
                   </Button>
@@ -4095,14 +4220,14 @@ const OfficialTimeForm = ({
                 <>
                   {viewScheduleInfo && (String(viewScheduleInfo.status || "active").toLowerCase() !== "active" || isOfficialTimeAdmin) && (
                     <Button variant="outlined" startIcon={<Delete />} onClick={() => requestDeleteInactiveSchedule(viewScheduleInfo)}
-                      sx={{ fontWeight: 700, textTransform: "none", borderColor: "rgba(198,40,40,0.4)", color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
+                      sx={{ ...dialogCancelBtnSx, color: "#c62828", borderColor: "rgba(198,40,40,0.4)", "&:hover": { bgcolor: "rgba(198,40,40,0.06)", borderColor: "#c62828" } }}
                     >
                       Delete
                     </Button>
                   )}
                   {viewScheduleInfo && (String(viewScheduleInfo.status || "active").toLowerCase() === "active" || isOfficialTimeAdmin) && (
                     <Button variant="contained" disableElevation startIcon={<Edit />} onClick={handleStartEditViewSchedule}
-                      sx={{ fontWeight: 700, textTransform: "none", bgcolor: T.accent, color: "#fff", "&:hover": { bgcolor: T.accentDark } }}
+                      sx={dialogSaveBtnSx}
                     >
                       Edit Schedule
                     </Button>
