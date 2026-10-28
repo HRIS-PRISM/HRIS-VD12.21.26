@@ -51,7 +51,7 @@ const minutesLabel = (mins) => {
   return `${h12}:${String(m).padStart(2, "0")} ${ap}`;
 };
 
-export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = false, width = 480, children, footer }) => (
+export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = false, width = 480, children, footer, soft = false }) => (
   <Dialog
     open={open}
     onClose={() => !busy && onClose()}
@@ -67,12 +67,12 @@ export const DeductionDialog = ({ open, onClose, busy, title, subtitle, wide = f
       },
     }}
   >
-    <Box sx={{ background: `linear-gradient(135deg,#5a1d1d,${D.brand})`, color: "#fff", px: "22px", py: "16px", display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+    <Box sx={{ background: soft ? "#75202b" : `linear-gradient(135deg,#5a1d1d,${D.brand})`, color: "#fff", px: soft ? "28px" : "22px", py: soft ? "20px" : "16px", display: "flex", alignItems: soft ? "center" : "flex-start", gap: 1.5 }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography sx={{ fontSize: "1.05rem", fontWeight: 700, fontFamily: D.font, lineHeight: 1.3 }}>{title}</Typography>
-        {subtitle && <Typography sx={{ fontSize: "0.78rem", opacity: 0.8, fontFamily: D.font }}>{subtitle}</Typography>}
+        <Typography sx={{ fontSize: soft ? "1.15rem" : "1.05rem", fontWeight: soft ? 800 : 700, fontFamily: D.font, lineHeight: 1.3 }}>{title}</Typography>
+        {subtitle && <Typography sx={{ fontSize: soft ? "0.72rem" : "0.78rem", opacity: soft ? 1 : 0.8, color: soft ? "#f6d4d9" : undefined, fontFamily: D.font }}>{subtitle}</Typography>}
       </Box>
-      <IconButton size="small" onClick={onClose} disabled={busy} aria-label="Close" sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.14)", "&:hover": { bgcolor: "rgba(255,255,255,0.24)" } }}>
+      <IconButton size="small" onClick={onClose} disabled={busy} aria-label="Close" sx={{ color: "#fff", bgcolor: "rgba(255,255,255,0.14)", ...(soft ? { borderRadius: "10px", width: 34, height: 34, border: "1px solid rgba(255,255,255,0.25)" } : {}), "&:hover": { bgcolor: "rgba(255,255,255,0.24)" } }}>
         <Close sx={{ fontSize: 16 }} />
       </IconButton>
     </Box>
@@ -88,7 +88,7 @@ export const DSection = ({ title, children, last = false, sx }) => (
   </Box>
 );
 
-export const EmployeeStrip = ({ name, meta, balanceLabel, balanceText, balanceColor }) => {
+export const EmployeeStrip = ({ name, meta, balanceLabel, balanceText, balanceColor, card = false }) => {
   const initials = String(name || "")
     .split(/[\s,]+/)
     .filter(Boolean)
@@ -96,7 +96,7 @@ export const EmployeeStrip = ({ name, meta, balanceLabel, balanceText, balanceCo
     .map((n) => n[0]?.toUpperCase())
     .join("");
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, ...(card ? { bgcolor: D.soft, border: `1px solid ${D.line}`, borderRadius: "14px", px: 2, py: 1.5 } : {}) }}>
       <Box sx={{ width: 42, height: 42, borderRadius: "50%", background: `linear-gradient(135deg,${D.brand},${D.brand2})`, color: "#fff", display: "grid", placeItems: "center", fontWeight: 700, fontSize: "0.85rem", flex: "none", fontFamily: D.font }}>
         {initials || "—"}
       </Box>
@@ -106,7 +106,7 @@ export const EmployeeStrip = ({ name, meta, balanceLabel, balanceText, balanceCo
       </Box>
       {balanceLabel && (
         <Box sx={{ textAlign: "right", flex: "none" }}>
-          <Typography sx={{ fontSize: "0.72rem", color: D.mute, fontFamily: D.font }}>{balanceLabel}</Typography>
+          <Typography sx={{ fontSize: "0.72rem", color: D.mute, fontFamily: D.font, ...(card ? { fontSize: "0.62rem", fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase" } : {}) }}>{balanceLabel}</Typography>
           <Typography sx={{ fontSize: "1.15rem", fontWeight: 800, color: balanceColor || D.vl, fontFamily: D.font, fontVariantNumeric: "tabular-nums" }}>{balanceText}</Typography>
         </Box>
       )}

@@ -1956,6 +1956,7 @@ const CTODeductionReceipt = ({
   onClose={()=>setSalaryOnlyModalOpen(false)}
   busy={salaryOnlySubmitting}
   width={880}
+  soft
   title={borrowingAll?"Confirm Pending Credits Settlement":borrowDays>1e-5?"Confirm Settlement and Salary Deduction":"Confirm Salary Deduction"}
   subtitle={borrowDays>1e-5?"Pending Credits Settlement":"Salary Shortfall"}
   footer={
@@ -1968,69 +1969,72 @@ const CTODeductionReceipt = ({
     />
   }
 >
-  <DSection>
+  <DSection sx={{ px:"28px",pt:"20px",pb:"4px",borderBottom:"none" }}>
     <EmployeeStrip
       name={employee?.fullName||employee?.employeeNumber||"Employee"}
       meta={`#${employee?.employeeNumber||"—"}${empCatDisplay?` · ${empCatDisplay}`:""}`}
       balanceLabel="Period"
       balanceText={`${monthName(month)} ${year}`}
       balanceColor={D.ink}
+      card
     />
   </DSection>
 
-  <Box sx={{ display:"grid",gridTemplateColumns:{ xs:"1fr",md:"1fr 1.3fr" },borderBottom:"1px solid "+D.line }}>
-    <Box sx={{ px:"22px",py:"14px",borderRight:{ md:"1px solid "+D.line },borderBottom:{ xs:"1px solid "+D.line,md:"none" },display:"flex",flexDirection:"column" }}>
-      <Typography sx={{ fontSize:"0.78rem",fontWeight:600,color:D.mute,fontFamily:D.font,mb:1.1 }}>What Will Be Deducted</Typography>
-    <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,pb:0.9 }}>
-      <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>Charge to</Typography>
-      <Tag tone="bad">{salaryModalCreditDays>1e-5?"Leave balance + Salary":"Salary"}</Tag>
-    </Box>
+  <Box sx={{ display:"grid",gridTemplateColumns:{ xs:"1fr",md:"1fr 1.1fr" },borderBottom:"1px solid "+D.line }}>
+    <Box sx={{ px:"28px",py:"20px",borderRight:"none",borderBottom:{ xs:"1px solid "+D.line,md:"none" },display:"flex",flexDirection:"column" }}>
+      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,mb:1.5 }}>
+        <Typography sx={{ fontSize:"0.68rem",fontWeight:600,color:D.mute,fontFamily:D.font,letterSpacing:"0.08em",textTransform:"uppercase" }}>What Will Be Deducted</Typography>
+        <Tag tone="bad">{salaryModalCreditDays>1e-5?"Leave balance + Salary":"Salary"}</Tag>
+      </Box>
     {(modalAbsAvail>1e-5||modalTardAvail>1e-5)&&(
-      <Box sx={{ pb:0.9 }}>
-        <Typography sx={{ fontSize:"0.76rem",fontFamily:D.font,lineHeight:1.4,mb:0.6 }}>
-          {`Charge to ${humanizeDeductionCharge(modalAbsAvail>1e-5?absenceSource:tardinessSource)} first (days) — ${modalCreditMax.toFixed(3)} d available. The rest goes to salary.`}
+      <Box sx={{ pb:1.5 }}>
+        <Typography sx={{ fontSize:"0.95rem",fontWeight:700,fontFamily:D.font,color:D.ink }}>
+          {`Charge to ${humanizeDeductionCharge(modalAbsAvail>1e-5?absenceSource:tardinessSource)} first`}
         </Typography>
-        <Box sx={{ display:"flex",gap:0.75,alignItems:"center" }}>
+        <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font,lineHeight:1.45,mt:0.25,mb:1 }}>
+          {`${modalCreditMax.toFixed(3)} d available. Anything the balance can't cover goes to salary.`}
+        </Typography>
+        <Box sx={{ display:"flex",gap:1,alignItems:"center" }}>
           <TextField
             size="small" type="number" disabled={salaryOnlySubmitting}
             value={creditOverride===null?modalCreditMax.toFixed(3):creditOverride}
             onChange={(e)=>setCreditOverride(e.target.value)}
             onBlur={()=>setCreditOverride((v)=>v===null?null:String(Number(Math.min(modalCreditMax,Math.max(0,parseFloat(v)||0)).toFixed(3))))}
             inputProps={{ min:0,max:modalCreditMax,step:0.001 }}
-            sx={{ width:130,"& input":{ fontSize:"0.84rem",fontFamily:D.font } }}
+            InputProps={{ endAdornment:<Typography sx={{ fontSize:"0.7rem",color:D.mute,fontFamily:D.font,ml:0.5 }}>days</Typography> }}
+            sx={{ width:150,"& .MuiOutlinedInput-root":{ borderRadius:"12px",fontWeight:700,bgcolor:"#fff","& fieldset":{ borderColor:D.brand,borderWidth:1.5 },"&:hover fieldset":{ borderColor:D.brand },"&.Mui-focused fieldset":{ borderColor:D.brand } },"& input":{ fontSize:"0.9rem",fontWeight:700,fontFamily:D.font,MozAppearance:"textfield" },"& input::-webkit-outer-spin-button, & input::-webkit-inner-spin-button":{ WebkitAppearance:"none",margin:0 } }}
           />
-          <Button size="small" disabled={salaryOnlySubmitting} onClick={()=>setCreditOverride(null)} sx={{ textTransform:"none",fontSize:"0.72rem",fontFamily:D.font }}>Max</Button>
-          <Button size="small" disabled={salaryOnlySubmitting} onClick={()=>setCreditOverride("0")} sx={{ textTransform:"none",fontSize:"0.72rem",fontFamily:D.font }}>All to salary</Button>
+          {[{label:"Max",value:null},{label:"All to salary",value:"0"}].map((b)=>(
+            <Button key={b.label} disabled={salaryOnlySubmitting} onClick={()=>setCreditOverride(b.value)}
+              sx={{ textTransform:"none",fontSize:"0.78rem",fontWeight:700,fontFamily:D.font,color:D.ink,bgcolor:"#fff",border:"1px solid "+D.line,borderRadius:"12px",px:1.75,py:0.8,whiteSpace:"nowrap","&:hover":{ bgcolor:D.soft,borderColor:D.brand2 } }}>
+              {b.label}
+            </Button>
+          ))}
         </Box>
       </Box>
     )}
-    {salaryModalCreditDays>1e-5&&(
-      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:0.9,borderTop:"1px dashed "+D.line }}>
-        <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>From {humanizeDeductionCharge(modalAbsCovered>1e-5?absenceSource:tardinessSource)}</Typography>
-        <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.ok,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {salaryModalCreditDays.toFixed(3)} d</Typography>
+    {[
+      salaryModalCreditDays>1e-5&&{ key:"credit",label:`From ${humanizeDeductionCharge(modalAbsCovered>1e-5?absenceSource:tardinessSource)}`,days:salaryModalCreditDays,color:D.ok },
+      salaryModalAbsenceDays>1e-5&&{ key:"abs",label:"Absence",days:salaryModalAbsenceDays-modalAbsCovered,color:D.bad },
+      salaryModalTardinessDays>1e-5&&{ key:"tard",label:"Tardiness",days:salaryModalTardinessDays-modalTardCovered,color:D.bad },
+    ].filter(Boolean).map((r)=>(
+      <Box key={r.key} sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:1.1,borderTop:"1px solid "+D.line }}>
+        <Box sx={{ display:"flex",alignItems:"center",gap:1 }}>
+          <Box sx={{ width:7,height:7,borderRadius:"50%",bgcolor:r.color,flexShrink:0 }} />
+          <Typography sx={{ fontSize:"0.84rem",fontWeight:500,fontFamily:D.font }}>{r.label}</Typography>
+        </Box>
+        <Typography sx={{ fontSize:"0.9rem",fontWeight:700,color:r.color,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {r.days.toFixed(3)} d</Typography>
       </Box>
-    )}
-    {salaryModalAbsenceDays>1e-5&&(
-      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:0.9,borderTop:"1px dashed "+D.line }}>
-        <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>Absence</Typography>
-        <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {(salaryModalAbsenceDays-modalAbsCovered).toFixed(3)} d</Typography>
-      </Box>
-    )}
-    {salaryModalTardinessDays>1e-5&&(
-      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,py:0.9,borderTop:"1px dashed "+D.line }}>
-        <Typography sx={{ fontSize:"0.84rem",fontWeight:600,fontFamily:D.font }}>Tardiness</Typography>
-        <Typography sx={{ fontSize:"0.95rem",fontWeight:700,color:D.bad,fontFamily:D.font,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap" }}>− {(salaryModalTardinessDays-modalTardCovered).toFixed(3)} d</Typography>
-      </Box>
-    )}
+    ))}
       <Box sx={{ mt:"auto",pt:1.5 }}>
-      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,px:1.75,py:1.4,minHeight:68,borderRadius:"12px",bgcolor:D.soft }}>
+      <Box sx={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:1.5,px:2,py:1.6,minHeight:68,borderRadius:"14px",background:`linear-gradient(135deg, ${D.brand} 0%, ${D.brand2} 100%)`,color:"#fff" }}>
       <Box>
-        <Typography sx={{ fontSize:"0.78rem",fontWeight:600,color:D.mute,fontFamily:D.font }}>Total Deducted from Salary</Typography>
+        <Typography sx={{ fontSize:"0.78rem",fontWeight:500,color:"rgba(255,255,255,0.85)",fontFamily:D.font }}>Total deducted from salary</Typography>
         {borrowDays>1e-5&&(
-          <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font }}>{borrowDays.toFixed(3)} d borrowed instead</Typography>
+          <Typography sx={{ fontSize:"0.72rem",color:"rgba(255,255,255,0.7)",fontFamily:D.font }}>{borrowDays.toFixed(3)} d borrowed instead</Typography>
         )}
       </Box>
-      <Typography sx={{ fontSize:"1.6rem",fontWeight:800,color:salaryAfterBorrowDays>1e-5?D.bad:D.ok,fontFamily:D.font,fontVariantNumeric:"tabular-nums",lineHeight:1 }}>{salaryAfterBorrowDays.toFixed(3)} d</Typography>
+      <Typography sx={{ fontSize:"1.6rem",fontWeight:800,color:"#fff",fontFamily:D.font,fontVariantNumeric:"tabular-nums",lineHeight:1 }}>{salaryAfterBorrowDays.toFixed(3)} <Box component="span" sx={{ fontSize:"0.9rem",fontWeight:600 }}>d</Box></Typography>
     </Box>
     <Typography sx={{ mt:1.25,fontSize:"0.76rem",color:D.mute,fontFamily:D.font,lineHeight:1.5,minHeight:"3em" }}>
       {borrowDays>1e-5
@@ -2041,13 +2045,14 @@ const CTODeductionReceipt = ({
     </Typography>
       </Box>
     </Box>
-    <Box sx={{ px:"22px",py:"14px" }}>
-      <Typography sx={{ fontSize:"0.78rem",fontWeight:600,color:D.mute,fontFamily:D.font,mb:1.1 }}>How to Cover It</Typography>
+    <Box sx={{ px:"28px",py:"20px" }}>
+      <Typography sx={{ fontSize:"0.68rem",fontWeight:600,color:D.mute,fontFamily:D.font,mb:1.5,letterSpacing:"0.08em",textTransform:"uppercase" }}>How to Cover It</Typography>
     <BorrowChoice
       employeeNumber={employee?.employeeNumber}
       year={parseInt(year,10)}
       month={parseInt(month,10)}
       totalDays={salaryModalRestDays}
+      stacked
       disabled={salaryOnlySubmitting}
       onChange={setBorrowChoice}
     />
