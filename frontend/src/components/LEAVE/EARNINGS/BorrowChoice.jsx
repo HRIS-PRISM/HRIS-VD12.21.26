@@ -96,7 +96,7 @@ const UnitSwitch = ({ unit, onChange, disabled }) => (
  * Reports its choice through onChange: null (salary) or
  *   { code, hours, hoursPerDay, days }   — hours the employee borrows (rest goes to salary).
  */
-export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange }) => {
+export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false }) => {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [mode, setMode] = useState("salary");
   const [code, setCode] = useState("");
@@ -172,7 +172,7 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
-      <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", gap: 1 }}>
+      <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", flexDirection: stacked ? "column" : "row", gap: 1 }}>
         <Seg on={mode === "salary"} disabled={disabled} onClick={() => setMode("salary")} desc="Deducted from Payroll">Salary</Seg>
         <Seg on={mode === "borrow"} disabled={disabled || !options.length} onClick={() => setMode("borrow")} desc="Settled from Next Earnings">Pending Credits Settlement</Seg>
       </Box>
@@ -185,9 +185,9 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
       {mode === "salary" && options.length > 0 && (
         <Box sx={{ border: `1px solid ${D.line}`, bgcolor: D.soft, borderRadius: "12px", p: 1.5, minHeight: PANEL_MIN_H, display: "flex", flexDirection: "column", gap: 1.25 }}>
-          <Typography sx={{ fontSize: "0.78rem", fontWeight: 600, color: D.mute, fontFamily: D.font }}>Salary Deduction</Typography>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-            <Typography sx={{ fontSize: "1.5rem", fontWeight: 800, color: D.bad, fontFamily: D.font, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, whiteSpace: "nowrap" }}>
+          <Typography sx={{ fontSize: stacked ? "0.66rem" : "0.78rem", fontWeight: 600, color: D.mute, fontFamily: D.font, ...(stacked ? { letterSpacing: "0.08em", textTransform: "uppercase" } : {}) }}>Salary Deduction</Typography>
+          <Box sx={{ display: "flex", flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 1 : 2 }}>
+            <Typography sx={{ fontSize: stacked ? "2.1rem" : "1.5rem", fontWeight: 800, color: D.bad, fontFamily: D.font, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, whiteSpace: "nowrap" }}>
               {r3(toNum(totalDays)).toFixed(3)} <Box component="span" sx={{ fontSize: "0.85rem", fontWeight: 500, color: D.mute }}>days</Box>
             </Typography>
             <Typography sx={{ fontSize: "0.78rem", color: D.ink, fontFamily: D.font, lineHeight: 1.5 }}>
