@@ -58,6 +58,7 @@ import {
   Info,
   CalendarToday,
   Close,
+  Email,
 } from '@mui/icons-material';
 import SearchIcon from '@mui/icons-material/Search';
 import TextField from '@mui/material/TextField';
@@ -1586,6 +1587,30 @@ const PayrollReleased = () => {
             }}
           >
             Save to Excel
+          </AccentButton>
+
+          <AccentButton
+            variant="contained"
+            startIcon={<Email sx={{ fontSize: '16px !important' }} />}
+            onClick={() => {
+              if (selectedRows.length > 0) {
+                const selectedEmployeeNumbers = filteredReleasedData
+                  .filter((row) => selectedRows.includes(row.id))
+                  .map((row) => row.employeeNumber);
+                localStorage.setItem('selectedEmployeeNumbers', JSON.stringify(selectedEmployeeNumbers));
+              }
+              window.location.href = '/distribution-payslip';
+            }}
+            disabled={selectedRows.length === 0}
+            size="large"
+            sx={{
+              bgcolor: T.accent, color: '#fff',
+              boxShadow: `0 4px 14px ${alpha(T.accent, 0.35)}`,
+              '&:hover': { bgcolor: T.accentDark },
+              '&:disabled': { bgcolor: alpha(T.accent, 0.25), color: alpha('#fff', 0.5) },
+            }}
+          >
+            Distribute Payslips via Emails{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
           </AccentButton>
         </Box>
 

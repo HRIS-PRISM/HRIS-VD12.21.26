@@ -88,7 +88,22 @@ import {
 /** Skip sentinel */
 const DEDUCTION_SKIP_VALUE = "__DEDUCTION_SKIP__";
 
+const DEDUCT_ORDER_STORAGE_KEY = "hris.deductionSourceOrder.v1";
 const DEFAULT_DEDUCT_ORDER = ["SC", "CTO", "VL", "SL", "SALARY_DEDUCTION"]; // policy: Service Credits before CTO
+const readStoredDeductOrder = () => {
+  try {
+    const a = JSON.parse(localStorage.getItem(DEDUCT_ORDER_STORAGE_KEY) || "null");
+    return Array.isArray(a) && a.length ? a.map((c) => String(c).toUpperCase()) : null;
+  } catch {
+    return null;
+  }
+};
+const storeDeductOrder = (order) => {
+  try {
+    if (order) localStorage.setItem(DEDUCT_ORDER_STORAGE_KEY, JSON.stringify(order));
+    else localStorage.removeItem(DEDUCT_ORDER_STORAGE_KEY);
+  } catch { /* private window: the order still works for this session */ }
+};
 /** The sources offered, in the order they are tried when recommending where to deduct. */
 const effectiveDeductOrder = (saved, available) => {
   const avail = available.filter(Boolean);
@@ -505,6 +520,55 @@ const resolveHalfDayLeaveOverlay = (dateKey, leaveByDate, filedLeaveByDate) => {
   return null;
 };
 
+/** Step 2 header row: pick what to deduct first once; both pickers below are then filled automatically. */
+const DeductOrderBar = ({ order, saved, onPick, onClear }) => (
+  <Box sx={{ px: 1.6, py: 1, borderBottom: "1px solid rgba(0,0,0,0.06)", bgcolor: "rgba(109,35,35,0.025)" }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
+      <Typography sx={{ fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase", color: T.faint, fontFamily: T.poppins, mr: 0.25 }}>
+        Deduct first from
+      </Typography>
+      {order.map((code, i) => {
+        const first = saved && i === 0;
+        return (
+          <Box
+            key={code}
+            role="button"
+            tabIndex={0}
+            onClick={() => onPick(code)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(code); } }}
+            title={first ? "Deducted first" : "Click to deduct from this one first"}
+            sx={{
+              display: "inline-flex", alignItems: "center", gap: 0.5, px: 1, py: 0.25, borderRadius: 99, cursor: "pointer", userSelect: "none",
+              fontSize: "0.7rem", fontWeight: 700, fontFamily: T.poppins,
+              border: `1px solid ${first ? T.accent : T.divider}`, color: first ? "#fff" : T.text, bgcolor: first ? T.accent : "#fff",
+              "&:hover": { borderColor: T.accent },
+            }}
+          >
+            {saved && <Box component="span" sx={{ opacity: 0.7, fontSize: "0.62rem" }}>{i + 1}</Box>}
+            {humanizeDeductionCharge(code)}
+          </Box>
+        );
+      })}
+      {saved && (
+        <Typography
+          component="button"
+          type="button"
+          onClick={onClear}
+          sx={{ ml: "auto", border: 0, bgcolor: "transparent", cursor: "pointer", p: 0, fontSize: "0.64rem", color: T.muted, textDecoration: "underline", fontFamily: T.poppins }}
+        >
+          Choose by hand
+        </Typography>
+      )}
+    </Box>
+    <Typography sx={{ mt: 0.5, fontSize: "0.62rem", color: T.muted, fontFamily: T.poppins, lineHeight: 1.45 }}>
+      {saved
+        ? "Absences and tardiness are filled in this order, moving to the next source when a balance is not enough. Saved for next time; you can still change either picker below."
+        : "Pick what to deduct first and it is chosen for you every time, so you do not have to select it again. You can still change it below."}
+    </Typography>
+  </Box>
+);
+
+
 const CTODeductionReceipt = ({
   employee, attendanceData, year, month, onDeductSuccess, refreshKey, empCat,
   onDeductHalfDayVLRequested, halfDayDeductDate, halfDayPendingDates,
@@ -514,6 +578,8 @@ const CTODeductionReceipt = ({
 }) => {
   const [absenceDeductionOptions, setAbsenceDeductionOptions] = useState([]);
   const [tardinessDeductionOptions, setTardinessDeductionOptions] = useState([]);
+  const [sourceOrder, setSourceOrder] = useState(readStoredDeductOrder); // null = recommend only
+  const [autoPickedKey, setAutoPickedKey] = useState("");
   const [absenceSource, setAbsenceSource] = useState("CTO");
   const [tardinessSource, setTardinessSource] = useState("VL");
   // "Use what the balance has left, then charge the rest to salary / pending credits settlement" — per side, per confirm dialog
@@ -919,7 +985,7 @@ const CTODeductionReceipt = ({
   const sourceCodesOffered=[...new Set([...absenceOptionsUi,...tardinessOptionsUi]
     .filter((o)=>o.value!==DEDUCTION_SKIP_VALUE&&!o.existingBalanceOnly)
     .map((o)=>String(o.value||"").toUpperCase()))];
-  const deductOrderUi=effectiveDeductOrder(null,sourceCodesOffered);
+  const deductOrderUi=effectiveDeductOrder(sourceOrder,sourceCodesOffered);
   const recommendedFor=(opts,ctx,need,taken)=>{
     if(!opts.length||balLoading||deductionOptionsLoading)return null;
     const v=pickSourceFromOrder(deductOrderUi,opts,ctx,need,taken);
@@ -930,6 +996,34 @@ const CTODeductionReceipt = ({
   const recommendedAbsence=absenceNeedsChoice?recommendedFor(absenceOptionsUi,deductionCreditCtxAbsence,remainingAbsence,{}):null;
   const absTakenCode=String(absenceSource||"").toUpperCase();
   const recommendedTardiness=tardinessNeedsChoice?recommendedFor(tardinessOptionsUi,deductionCreditCtxTardiness,remainingTardiness,absenceNeedsChoice&&!absenceIsSkipped&&absTakenCode&&absTakenCode!=="SALARY_DEDUCTION"?{[absTakenCode]:remainingAbsence}:{}):null;
+
+  const orderKey=sourceOrder?`${employee?.employeeNumber}|${year}|${month}|${sourceOrder.join(",")}`:"";
+  useEffect(()=>{
+    if(!sourceOrder||!orderKey||autoPickedKey===orderKey)return;
+    if(deductionOptionsLoading||balLoading||deductionsLoading)return;
+    if(!absenceOptionsUi.length||!tardinessOptionsUi.length)return;
+    const order=effectiveDeductOrder(sourceOrder,sourceCodesOffered);
+    let absChosen=String(absenceSource||"").toUpperCase();
+    if(absenceNeedsChoice){
+      const pick=pickSourceFromOrder(order,absenceOptionsUi,deductionCreditCtxAbsence,remainingAbsence);
+      if(pick!=null){setAbsenceSource(pick);absChosen=String(pick).toUpperCase();}
+    }
+    if(tardinessNeedsChoice){
+      // absences post first, so tardiness is checked against what is left in the same pool
+      const taken=absenceNeedsChoice&&absChosen&&absChosen!=="SALARY_DEDUCTION"?{[absChosen]:remainingAbsence}:{};
+      const pick=pickSourceFromOrder(order,tardinessOptionsUi,deductionCreditCtxTardiness,remainingTardiness,taken);
+      if(pick!=null)setTardinessSource(pick);
+    }
+    setAutoPickedKey(orderKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[orderKey,autoPickedKey,deductionOptionsLoading,balLoading,deductionsLoading,absenceOptionsUi,tardinessOptionsUi,absenceNeedsChoice,tardinessNeedsChoice,remainingAbsence,remainingTardiness,deductionCreditCtxAbsence,deductionCreditCtxTardiness]);
+  const pickDeductFirst=(code)=>{
+    const next=[code,...deductOrderUi.filter((c)=>c!==code)];
+    storeDeductOrder(next);
+    setSourceOrder(next);
+  };
+  const clearDeductOrder=()=>{storeDeductOrder(null);setSourceOrder(null);setAutoPickedKey("");};
+
 
   // A side the picked source cannot take in full (the test handleDeduct refuses on). HR can switch it to another
   // source, or "use what is left" there and charge the rest to salary / pending credits settlement (split).
@@ -1496,7 +1590,10 @@ const CTODeductionReceipt = ({
               </Box>
             </Box>
             <Box>
-              <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", sm:"1fr 1fr" }, gap:2 }}>
+              {deductOrderUi.length>1&&(
+                <DeductOrderBar order={deductOrderUi} saved={Boolean(sourceOrder)} onPick={pickDeductFirst} onClear={clearDeductOrder} />
+              )}
+                <Box sx={{ display:"grid", gridTemplateColumns:{ xs:"1fr", sm:"1fr 1fr" }, gap:2 }}>
                 {/* Absence source selector */}
                 {absentDays>0&&!absenceCoveredBySC&&!absenceFullyDeducted&&remainingAbsenceForSalaryApply>1e-5&&!(absencePending||absenceApproved) ? (
                   <ChargeSourceField

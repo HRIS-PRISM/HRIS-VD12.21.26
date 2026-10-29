@@ -3930,9 +3930,10 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       employeeNumber,
       {
         operation: "update",
-        description: decisionText,
+        description: sourceLabel ? `${decisionText} via ${sourceLabel}` : decisionText,
         leave_code,
         leave_date: leave_date ? String(leave_date).slice(0, 10) : null,
+        ...(decision_context?.audit_source ? { source: String(decision_context.audit_source).slice(0, 80) } : {}),
         changes: transitionChanges,
       },
     );
