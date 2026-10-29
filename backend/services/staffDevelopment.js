@@ -1,0 +1,140 @@
+const db=require('../db'),fs=require('fs/promises'),path=require('path'),crypto=require('crypto');
+const {isBlockedStatus}=require('../middleware/auth');
+const {empMatchSql,bindEmpMatchParams}=require('../utils/supervisorPageAccess');
+const {lockAttendanceDay,unlockAttendanceDay}=require('./attendanceDayLock');
+const {ensureMobileClockSchema}=require('./mobileClockSaving');
+const {createProspectiveDailyGuard}=require('./mobileDailyGuard');
+const fail=(message,status=409)=>Object.assign(new Error(message),{status});
+const fields=['timeIN','breaktimeIN','breaktimeOUT','timeOUT'];
+function datesBetween(start,end){
+ const valid=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ if(!valid(start)||!valid(end)||start>end||(Date.parse(end)-Date.parse(start))/86400000>365)throw fail('Choose a valid date range of up to 366 days.',400);
+ const dates=[];for(let d=Date.parse(start);d<=Date.parse(end);d+=86400000)dates.push(new Date(d).toISOString().slice(0,10));return dates;
+}
+function officialTime(value){
+ const s=String(value||'').trim();if(!s||/^0{1,2}:00(?::00)?\s*(AM)?$/i.test(s))return null;
+ let m=s.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?\s*(AM|PM)$/i),hour;
+ if(m){hour=Number(m[1]);if(hour<1||hour>12)throw fail('An official schedule contains an invalid time. Ask HR to correct it.');hour=hour%12+(m[4].toUpperCase()==='PM'?12:0);}
+ else {m=s.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/);if(!m||Number(m[1])>23)throw fail('An official schedule contains an invalid time. Ask HR to correct it.');hour=Number(m[1]);}
+ const seconds=hour*3600+Number(m[2])*60+Number(m[3]||0);return {seconds,text:`${String(hour%12||12).padStart(2,'0')}:${m[2]}:${m[3]||'00'} ${hour>=12?'PM':'AM'}`};
+}
+function scheduleFor(rows,date){
+ const day=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(date+'T00:00:00Z').getUTCDay()];
+ const row=rows.filter(r=>String(r.day).trim().toLowerCase()===day.toLowerCase()&&String(r.startDate).slice(0,10)<=date&&String(r.endDate).slice(0,10)>=date).sort((a,b)=>Number(b.id)-Number(a.id))[0];
+ if(!row)return {skip:'No official schedule',day};
+ const times=[row.officialTimeIN,row.officialBreaktimeIN,row.officialBreaktimeOUT,row.officialTimeOUT].map(officialTime);
+ if(!times[0]&&!times[3]&&!times[1]&&!times[2])return {skip:'No scheduled work',day};
+ if(!times[0]||!times[3]||Boolean(times[1])!==Boolean(times[2]))throw fail(`Official schedule is incomplete for ${date}. Ask HR to correct it.`);
+ const present=times.filter(Boolean);if(present.some((t,i)=>i&&t.seconds<present[i-1].seconds))throw fail(`Official times are out of order on ${date}. Ask HR to correct the schedule.`);
+ return {day,officialtimeId:Number(row.id),times:Object.fromEntries(fields.map((f,i)=>[f,times[i]?.text||null])),breaksConfigured:!!times[1]};
+}
+function createStaffDevelopment({pool=db,ensureAttendance=ensureMobileClockSchema,ensureDaily=createProspectiveDailyGuard({pool}),seedPresident='20131150'}={}){
+ const org=require('./organizationUnits').createOrganizationUnits({pool});
+ let schema;
+ const q=async(sql,args=[],connection)=>(await (connection||pool.promise()).query(sql,args))[0];
+ const ensure=()=>schema||(schema=(async()=>{await org.ensure();for(const sql of (await fs.readFile(path.join(__dirname,'../migrations/create_staff_development_order.sql'),'utf8')).split(';').map(s=>s.trim()).filter(Boolean))await q(sql);if(seedPresident)await q("INSERT IGNORE INTO staff_development_approver(id,employee_number) SELECT 1,employeeNumber FROM users WHERE employeeNumber=?",[seedPresident]);})().catch(e=>{schema=null;throw e;}));
+ const active=async(employee,c)=>{const rows=await q('SELECT employeeNumber,status FROM users WHERE employeeNumber=?'+(c?' LOCK IN SHARE MODE':''),[employee],c);if(rows.length!==1||isBlockedStatus(rows[0].status))throw fail('An active employee account is required.',403);};
+ const departments=async(employee,c)=>q(`SELECT departmentCode,role FROM supervisor_assignment sa WHERE ${empMatchSql('sa.supervisorEmployeeNumber')} AND sa.status=0${c?' LOCK IN SHARE MODE':''}`,bindEmpMatchParams(employee),c);
+ const president=async(employee,c)=>{await active(employee,c);const rows=await q('SELECT employee_number FROM staff_development_approver WHERE id=1 AND enabled=1'+(c?' LOCK IN SHARE MODE':''),[],c);return rows[0]?.employee_number===employee;};
+ const scopedEmployees=(manager,employees,c)=>org.soEmployees(manager,employees,c);
+ function validate(body){
+  if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['employees','startDate','endDate','purpose','requestKey','invitationId','officeCode','notedByKey','letterEdits'].includes(k)))throw fail('Send employees, date range and purpose only.',400);
+  datesBetween(body.startDate,body.endDate);
+  if(!Array.isArray(body.employees)||!body.employees.length||body.employees.length>100||body.employees.some(e=>typeof e!=='string'||!e.trim()||e.length>64))throw fail('Select between 1 and 100 employees.',400);
+  if(typeof body.purpose!=='string'||body.purpose.trim().length<5||body.purpose.length>1000)throw fail('Enter the SO purpose (5 to 1,000 characters).',400);
+  if(body.invitationId!=null&&!/^[0-9a-f-]{36}$/.test(body.invitationId))throw fail('Invalid invitation. Upload it again.',400);
+  for(const k of ['officeCode','notedByKey'])if(body[k]!=null&&(typeof body[k]!=='string'||body[k].length>100))throw fail('Invalid office or signatory selection.',400);
+  let letterEdits;
+  if(body.letterEdits!=null){const e=body.letterEdits,limits={subject:200,salutation:150,body:10000,closing:150};if(typeof e!=='object'||Array.isArray(e)||Object.keys(e).some(k=>!Object.hasOwn(limits,k))||Object.keys(limits).some(k=>typeof e[k]!=='string'||!e[k].trim()||e[k].length>limits[k]||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(e[k])))throw fail('Complete the letter subject, salutation, body and closing within the length limits.',400);letterEdits=Object.fromEntries(Object.keys(limits).map(k=>[k,e[k].trim()]));}
+  return {...(letterEdits?{letterEdits}:{}),...(body.officeCode?{officeCode:body.officeCode}:{}),...(body.notedByKey?{notedByKey:body.notedByKey}:{}),...(body.invitationId?{invitationId:body.invitationId}:{}),employees:[...new Set(body.employees.map(e=>e.trim()))].sort(),startDate:body.startDate,endDate:body.endDate,purpose:body.purpose.trim()};
+ }
+ const plan=async(manager,input,c)=>{
+  await active(manager,c);if(input.invitationId){const invitation=await q('SELECT id FROM staff_development_invitation WHERE id=? AND owner=?',[input.invitationId,manager],c);if(!invitation.length)throw fail('Invitation not found in your account. Upload it again.',403);}
+  const employees=await scopedEmployees(manager,input.employees,c);
+  const chosen=input.employees.map(id=>employees.find(r=>r.employeeNumber===id));
+  if(chosen.some(e=>!e||isBlockedStatus(e.status)))throw fail('Every selected employee must be active and either yourself or under your assigned department.',403);
+  const letter=await org.letter(manager,input,c);if(input.letterEdits)letter.textEdits=input.letterEdits;
+  const dates=datesBetween(input.startDate,input.endDate),items=[],skipped=[];if(dates.length*chosen.length>5000)throw fail('This range is too large. Split it into smaller SO requests.',400);
+  for(const employee of chosen){
+   const schedules=await q("SELECT *,DATE_FORMAT(startDate,'%Y-%m-%d') AS startDate,DATE_FORMAT(endDate,'%Y-%m-%d') AS endDate FROM officialtime WHERE employeeID=? AND startDate<=? AND endDate>=? ORDER BY id"+(c?' FOR UPDATE':''),[employee.employeeNumber,input.endDate,input.startDate],c);
+   for(const date of dates){const schedule=scheduleFor(schedules,date);if(schedule.skip){skipped.push({employee:employee.employeeNumber,date,reason:schedule.skip});continue;}items.push({employee:employee.employeeNumber,employeeName:employee.employeeName,departmentCode:employee.departmentCode,date,...schedule});}
+  }
+  if(!items.length)throw fail('No selected employee has a working official schedule in this range. Ask HR to configure official times.');
+  if(items.length>1000)throw fail('This order exceeds 1,000 scheduled employee-days. Split it into smaller orders.',400);
+  return {input,letter,employees:chosen,items,skipped,reviewHash:crypto.createHash('sha256').update(JSON.stringify({items,skipped,letter})).digest('hex')};
+ };
+ const list=async actor=>{
+  await ensure();await active(actor);const isPresident=await president(actor);
+  return q(`SELECT r.id,r.requester,CONCAT_WS(' ',p.firstName,p.lastName) requesterName,DATE_FORMAT(r.start_date,'%Y-%m-%d') startDate,DATE_FORMAT(r.end_date,'%Y-%m-%d') endDate,r.purpose,r.status,r.created_at,r.decided_by,r.decision_remarks,(SELECT COUNT(*) FROM staff_development_employee e WHERE e.request_id=r.id) employeeCount FROM staff_development_request r LEFT JOIN person_table p ON p.agencyEmployeeNum=r.requester WHERE ?=1 OR r.requester=? OR EXISTS(SELECT 1 FROM staff_development_employee e WHERE e.request_id=r.id AND e.employee_number=?) ORDER BY r.id DESC LIMIT 100`,[isPresident?1:0,actor,actor]);
+ };
+ const detail=async(actor,id,c)=>{
+  const rows=await q("SELECT *,DATE_FORMAT(start_date,'%Y-%m-%d') startDate,DATE_FORMAT(end_date,'%Y-%m-%d') endDate FROM staff_development_request WHERE id=?"+(c?' FOR UPDATE':''),[id],c);if(!rows.length)throw fail('SO request not found.',404);
+  const r=rows[0],people=await q('SELECT employee_number employeeNumber,department_code departmentCode FROM staff_development_employee WHERE request_id=? ORDER BY employee_number',[id],c);
+  if(r.requester!==actor&&!people.some(e=>e.employeeNumber===actor)&&!await president(actor,c))throw fail('You cannot view this SO request.',403);
+  return {...r,employees:people};
+ };
+ return {ensure,
+  async uploadInvitation(actor,file){await ensure();await active(actor);await org.access(actor);
+   await q('DELETE i FROM staff_development_invitation i LEFT JOIN staff_development_request r ON r.invitation_id=i.id WHERE r.id IS NULL AND i.created_at<DATE_SUB(NOW(),INTERVAL 1 DAY)');
+   const counts=await q('SELECT COUNT(*) n FROM staff_development_invitation WHERE owner=? AND created_at>DATE_SUB(NOW(),INTERVAL 1 DAY)',[actor]);if(counts[0].n>=10)throw fail('Daily invitation upload limit reached. Reuse your uploaded invitation or try tomorrow.',429);
+   const extracted=await require('./soInvitation').extractInvitation(file.buffer),draft=require('./soInvitationDraft').draftInvitation(extracted.text),id=crypto.randomUUID();
+   const filename=String(file.originalname||'invitation.pdf').split(/[\\/]/).pop().replace(/[^a-zA-Z0-9 ._()-]/g,'_').slice(0,175)||'invitation.pdf';
+   const sha256=crypto.createHash('sha256').update(file.buffer).digest('hex');const c=await pool.promise().getConnection();try{await c.beginTransaction();await c.query('INSERT INTO staff_development_invitation(id,owner,filename,sha256,pdf,draft_json) VALUES(?,?,?,?,?,?)',[id,actor,filename,sha256,Buffer.alloc(0),JSON.stringify({...draft,pages:extracted.pages,ocrPages:extracted.ocrPages})]);for(let offset=0,index=0;offset<file.buffer.length;offset+=128*1024,index++)await c.query('INSERT INTO staff_development_invitation_chunk VALUES(?,?,?)',[id,index,file.buffer.subarray(offset,offset+128*1024)]);await c.commit();}catch(e){await c.rollback();throw e;}finally{c.release();}return {invitationId:id,filename,...draft,pages:extracted.pages,ocrPages:extracted.ocrPages};
+  },
+  async invitation(actor,id){await ensure();await active(actor);const r=await detail(actor,id);if(r.requester!==actor&&!await president(actor))throw fail('Only the requester and President can download the invitation.',403);const rows=await q('SELECT filename,pdf FROM staff_development_invitation WHERE id=?',[r.invitation_id]);if(!rows.length)throw fail('No invitation is attached to this request.',404);if(!rows[0].pdf.length){const chunks=await q('SELECT data FROM staff_development_invitation_chunk WHERE invitation_id=? ORDER BY chunk_index',[r.invitation_id]);rows[0].pdf=Buffer.concat(chunks.map(c=>c.data));}return rows[0];},
+  async requestDocument(actor,id){await ensure();await active(actor);const r=await detail(actor,id);if(r.requester!==actor&&!await president(actor))throw fail('Only the requester and President can download the full request letter.',403);
+   const people=await q("SELECT e.employee_number employeeNumber,CONCAT_WS(' ',p.firstName,p.middleName,p.lastName,p.nameExtension) employeeName,dt.description departmentName FROM staff_development_employee e LEFT JOIN person_table p ON p.agencyEmployeeNum=e.employee_number LEFT JOIN department_table dt ON dt.code=e.department_code WHERE e.request_id=? ORDER BY e.employee_number",[id]);
+   const names=await q("SELECT CONCAT_WS(' ',firstName,middleName,lastName,nameExtension) name FROM person_table WHERE agencyEmployeeNum=? LIMIT 1",[r.requester]);const depts=await departments(r.requester);const invitations=r.invitation_id?await q('SELECT filename FROM staff_development_invitation WHERE id=?',[r.invitation_id]):[];
+   const letter=r.letter_context?JSON.parse(r.letter_context):null;
+   return {...(letter?{letterEdits:letter.textEdits||null,notedBy:letter.notedBy,filingMode:letter.mode}:{}),id:r.id,startDate:r.startDate,endDate:r.endDate,purpose:r.purpose,status:r.status,createdAt:r.created_at,decidedAt:r.decided_at,requesterName:letter?.requesterName||names[0]?.name||r.requester,requesterNumber:r.requester,requesterRole:letter?.requesterRole||[...new Set(depts.map(d=>d.role))].join(' / '),departments:letter?.officeName||[...new Set(people.map(p=>p.departmentName).filter(Boolean))].join(' / '),employees:people,invitationFilename:invitations[0]?.filename||null};
+  },
+  async context(actor){await ensure();await active(actor);const depts=await departments(actor),access=await org.access(actor);return {isManager:access.mode==='manager',isHead:access.mode==='head',canFile:true,isPresident:await president(actor),departments:depts,...await org.choices(actor)};},
+  async employees(actor){await ensure();await active(actor);const rows=await scopedEmployees(actor);const distinct=new Map();for(const row of rows)if(!isBlockedStatus(row.status)&&!distinct.has(row.employeeNumber))distinct.set(row.employeeNumber,row);return [...distinct.values()];},
+  async draftDocument(actor,body){await ensure();const prepared=await plan(actor,validate(body));
+   const names=await q("SELECT CONCAT_WS(' ',firstName,middleName,lastName,nameExtension) name FROM person_table WHERE agencyEmployeeNum=? LIMIT 1",[actor]);const depts=await departments(actor);const invitations=prepared.input.invitationId?await q('SELECT filename FROM staff_development_invitation WHERE id=? AND owner=?',[prepared.input.invitationId,actor]):[];
+   return {letterEdits:prepared.letter.textEdits||null,notedBy:prepared.letter.notedBy,filingMode:prepared.letter.mode,id:'DRAFT',status:'draft',createdAt:new Date(),startDate:prepared.input.startDate,endDate:prepared.input.endDate,purpose:prepared.input.purpose,requesterName:prepared.letter.requesterName,requesterNumber:actor,requesterRole:prepared.letter.requesterRole,departments:prepared.letter.officeName,employees:prepared.employees,invitationFilename:invitations[0]?.filename||null};
+  },
+  async preview(actor,body){await ensure();return plan(actor,validate(body));},
+  async submit(actor,body){await ensure();const input=validate(body);if(typeof body.requestKey!=='string'||! /^[a-zA-Z0-9-]{16,64}$/.test(body.requestKey))throw fail('A request key is required. Reopen the SO form.',400);
+   const hash=crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex');const existing=await q('SELECT id,payload_hash FROM staff_development_request WHERE requester=? AND request_key=?',[actor,body.requestKey]);if(existing.length){if(existing[0].payload_hash!==hash)throw fail('This request key was already used for different details. Reopen the form.');return {id:existing[0].id,reused:true};}
+   const prepared=await plan(actor,input);const c=await pool.promise().getConnection();try{await c.beginTransaction();const [insert]=await c.query('INSERT INTO staff_development_request(requester,request_key,payload_hash,start_date,end_date,purpose,invitation_id,letter_context,filing_context) VALUES(?,?,?,?,?,?,?,?,?)',[actor,body.requestKey,hash,input.startDate,input.endDate,input.purpose,input.invitationId||null,JSON.stringify(prepared.letter),JSON.stringify({officeCode:prepared.letter.officeCode,notedByKey:prepared.letter.notedByKey,...(input.letterEdits?{letterEdits:input.letterEdits}:{})})]);for(const e of prepared.employees)await c.query('INSERT INTO staff_development_employee VALUES(?,?,?)',[insert.insertId,e.employeeNumber,e.departmentCode]);await c.commit();return {id:insert.insertId,status:'pending',scheduledDays:prepared.items.length,skippedDays:prepared.skipped.length};}catch(e){await c.rollback();if(e.code==='ER_DUP_ENTRY'){const rows=await q('SELECT id,payload_hash FROM staff_development_request WHERE requester=? AND request_key=?',[actor,body.requestKey]);if(rows[0]?.payload_hash===hash)return {id:rows[0].id,reused:true};}throw e;}finally{c.release();}
+  },list,
+  async detail(actor,id){await ensure();await active(actor);const request=await detail(actor,id);let review=null;if(request.status==='pending'&&(request.requester===actor||await president(actor))){try{review=await plan(request.requester,{...(request.filing_context?JSON.parse(request.filing_context):{}),employees:request.employees.map(e=>e.employeeNumber),startDate:request.startDate,endDate:request.endDate,purpose:request.purpose});}catch(e){review={error:e.message};}}
+   const fills=await q('SELECT employee_number employeeNumber,DATE_FORMAT(attendance_date,\'%Y-%m-%d\') date,officialtime_id officialtimeId,before_json beforeTimes,after_json afterTimes FROM staff_development_fill WHERE request_id=? ORDER BY employee_number,attendance_date',[id]);const canSeeAll=request.requester===actor||await president(actor);const {request_key,payload_hash,...publicRequest}=request;return {canDownloadRequest:canSeeAll,request:{...publicRequest,employees:canSeeAll?request.employees:request.employees.filter(e=>e.employeeNumber===actor)},review,fills:canSeeAll?fills:fills.filter(f=>f.employeeNumber===actor)};
+  },
+  async decide(actor,id,body){
+   await ensure();if(!body||Object.keys(body).some(k=>!['decision','remarks','reviewHash'].includes(k))||!['approve','deny'].includes(body.decision)||typeof body.remarks!=='string'||body.remarks.length>500)throw fail('Choose approve or deny and valid remarks.',400);
+   if(!await president(actor))throw fail('Only the designated President account may decide SO requests.',403);
+   await ensureAttendance();await ensureDaily();const c=await pool.promise().getConnection(),locks=[];let requestLock;
+   try{
+    requestLock='so-request:'+crypto.createHash('sha256').update(String(id)).digest('hex').slice(0,40);const [[lock]]=await c.query('SELECT GET_LOCK(?,5) acquired',[requestLock]);if(Number(lock.acquired)!==1)throw fail('This SO request is being reviewed. Try again.');
+    await c.beginTransaction();if(!await president(actor,c))throw fail('Only the designated President account may decide SO requests.',403);
+    const request=await detail(actor,id,c);if(request.status!=='pending')throw fail('This SO request already has a decision. Refresh the list.');
+    if(body.decision==='deny'){await c.query("UPDATE staff_development_request SET status='denied',decided_by=?,decided_at=NOW(),decision_remarks=? WHERE id=?",[actor,body.remarks.trim(),id]);await c.commit();return {id,status:'denied',filled:0};}
+    if(typeof body.reviewHash!=='string'||! /^[a-f0-9]{64}$/.test(body.reviewHash))throw fail('Review the latest official times before approving.',400);
+    const input={...(request.filing_context?JSON.parse(request.filing_context):{}),employees:request.employees.map(e=>e.employeeNumber),startDate:request.startDate,endDate:request.endDate,purpose:request.purpose};
+    // Plan under a current read; the final plan is reloaded after employee/day locks.
+    const proposed=await plan(request.requester,input,c);
+    for(const item of proposed.items.sort((a,b)=>(a.employee+a.date).localeCompare(b.employee+b.date)))locks.push(await lockAttendanceDay(c,item.employee,item.date));
+    for(const employee of proposed.employees){
+     const [accounts]=await c.query('SELECT status FROM users WHERE employeeNumber=? FOR UPDATE',[employee.employeeNumber]);if(!accounts.length||isBlockedStatus(accounts[0].status))throw fail('A selected employee is no longer active.');
+     const [leaves]=await c.query('SELECT id FROM leave_request WHERE employeeNumber=? AND leave_date BETWEEN ? AND ? AND status IN (0,1,2) FOR UPDATE',[employee.employeeNumber,input.startDate,input.endDate]);if(leaves.length)throw fail(`Employee ${employee.employeeNumber} has pending or approved leave in this range. HR must resolve it before SO approval.`);
+     const [payroll]=await c.query('SELECT id FROM payroll_processing WHERE TRIM(CAST(employeeNumber AS CHAR)) IN (?,?) AND LEFT(startDate,10)<=? AND LEFT(endDate,10)>=? FOR UPDATE',[employee.employeeNumber,employee.employeeNumber.replace(/^0+/,''),input.endDate,input.startDate]);if(payroll.length)throw fail(`Employee ${employee.employeeNumber} has payroll processing in this range. HR must resolve the payroll lock first.`);
+    }
+    const final=await plan(request.requester,input,c);if(JSON.stringify(final.items)!==JSON.stringify(proposed.items))throw fail('Official schedules changed during approval. Review the request again.');
+    if(body.reviewHash!==final.reviewHash)throw fail('Official schedules changed since review. Reload the request before approving.');
+    for(const item of final.items){
+     const [existing]=await c.query('SELECT * FROM attendancerecord WHERE personID=? AND date=? FOR UPDATE',[item.employee,item.date]);if(existing.length>1)throw fail(`Employee ${item.employee} has duplicate attendance on ${item.date}. HR must reconcile it first.`);
+     const row=existing[0]||null;if(row?.leave_fill)throw fail('An attendance row has leave-fill evidence. HR must resolve it before applying SO.');
+     const before=row?Object.fromEntries(['id',...fields,'remarks','manually_modified','modified_at','modified_by','mobile_clock_managed','autofill_remarks'].map(f=>[f,row[f]??null])):null;
+     let attendanceId=row?.id;const values=fields.map(f=>item.times[f]);
+     if(row)await c.query("UPDATE attendancerecord SET timeIN=?,breaktimeIN=?,breaktimeOUT=?,timeOUT=?,manually_modified=1,modified_at=NOW(),modified_by=?,mobile_clock_managed=1,autofill_remarks=CONCAT_WS('\n',NULLIF(autofill_remarks,''),?) WHERE id=?",[...values,actor,'Staff Development Order #'+id+' - President approved',attendanceId]);
+     else {const [saved]=await c.query('INSERT INTO attendancerecord(personID,date,Day,timeIN,breaktimeIN,breaktimeOUT,timeOUT,manually_modified,modified_at,modified_by,mobile_clock_managed,autofill_remarks) VALUES(?,?,?,?,?,?,?,1,NOW(),?,1,?)',[item.employee,item.date,item.day,...values,actor,'Staff Development Order #'+id+' - President approved']);attendanceId=saved.insertId;}
+     await c.query('INSERT INTO staff_development_fill(request_id,employee_number,attendance_date,attendance_id,officialtime_id,before_json,after_json,approved_by) VALUES(?,?,?,?,?,?,?,?)',[id,item.employee,item.date,attendanceId,item.officialtimeId,JSON.stringify(before),JSON.stringify(item.times),actor]);
+    }
+    await c.query("UPDATE staff_development_request SET status='approved',decided_by=?,decided_at=NOW(),decision_remarks=? WHERE id=?",[actor,body.remarks.trim(),id]);await c.commit();return {id,status:'approved',filled:final.items.length,skipped:final.skipped.length};
+   }catch(e){await c.rollback();throw e;}finally{for(const lock of locks.reverse())await unlockAttendanceDay(c,lock).catch(()=>{});if(requestLock)await c.query('SELECT RELEASE_LOCK(?)',[requestLock]).catch(()=>{});c.release();}
+  },
+ };
+}
+module.exports={createStaffDevelopment,datesBetween,officialTime,scheduleFor};

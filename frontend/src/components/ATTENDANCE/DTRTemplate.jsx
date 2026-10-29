@@ -1,5 +1,5 @@
 import React from 'react';
-import earistLogo from '../../assets/earistLogo.png';
+import earistLogo from '../../assets/earistlogo.PNG';
 import {
   resolveDtrLateUndertimeDisplay,
   isDtrDateScheduledByOfficialTime,

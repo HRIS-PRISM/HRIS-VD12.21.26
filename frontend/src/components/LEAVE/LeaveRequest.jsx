@@ -242,14 +242,14 @@ const Wireframe = () => (
 const statusOptions = [
   { value: '0', label: 'Pending Review',                  short: 'Pending',     color: '#F57C00', bg: '#FFF3E0', icon: AccessTime  },
   { value: '1', label: 'Immediate Supervisor Approved',   short: 'Supervisor',  color: '#1565C0', bg: '#E3F2FD', icon: CheckCircle },
-  { value: '2', label: 'HR Approved',                     short: 'HR Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
+  { value: '2', label: 'Submit HR credit review',                     short: 'HR credit review', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
   { value: '3', label: 'Denied',                          short: 'Denied',      color: '#C62828', bg: '#FFEBEE', icon: Block       },
 ];
 
 const allStatusOptions = [
   { value: '0', label: 'Pending Review',                  short: 'Pending',     color: '#F57C00', bg: '#FFF3E0', icon: AccessTime  },
   { value: '1', label: 'Immediate Supervisor Approved',   short: 'Supervisor',  color: '#1565C0', bg: '#E3F2FD', icon: CheckCircle },
-  { value: '2', label: 'HR Approved',                     short: 'HR Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
+  { value: '2', label: 'President Approved',                     short: 'President Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
   { value: '3', label: 'Denied',                          short: 'Denied',      color: '#C62828', bg: '#FFEBEE', icon: Block       },
   { value: '4', label: 'Cancelled',                       short: 'Cancelled',   color: '#757575', bg: '#F5F5F5', icon: CancelIcon  },
 ];
@@ -1177,7 +1177,7 @@ const ViewModal = ({
   const CurrentIcon = currentOpt.icon;
 
   const lockedMessages = {
-    '2': { title: 'HR Approved — Record Locked',  body: 'This request has been approved by HR and is now final.', color: '#2E7D32' },
+    '2': { title: 'President Approved — Record Locked',  body: 'This request has final approval. New requests require President approval after HR credit review.', color: '#2E7D32' },
     '3': { title: 'Denied — Record Locked',        body: 'This request has been denied and is now final.',        color: '#C62828' },
     '4': { title: 'Cancelled — Record Locked',     body: 'This request was cancelled by the employee.',           color: '#757575' },
   };
@@ -1288,7 +1288,7 @@ const ViewModal = ({
                     </>
                   )}
                   <Typography sx={{ fontSize: '0.76rem', color: T.muted, mt: 1 }}>
-                    Balances shown are current remaining. Deduction applied on HR approval.
+                    Balances shown are current remaining. Deduction applies only after President final approval.
                   </Typography>
                 </Box>
               )}
@@ -1382,7 +1382,7 @@ const ViewModal = ({
                     <HrDeductionAppliedCard request={request} leaveTypes={leaveTypes} chargeTypeDesc={chargeTypeDesc} />
                   ) : (
                     <Box sx={{ p: 2, borderRadius: 2, border: `1px dashed ${LR.line}`, bgcolor: '#fff' }}>
-                      <Typography sx={{ fontSize: '0.8rem', color: T.muted, lineHeight: 1.55 }}>HR approved with no deduction record stored on this request.</Typography>
+                      <Typography sx={{ fontSize: '0.8rem', color: T.muted, lineHeight: 1.55 }}>Final approval has no deduction record stored on this request.</Typography>
                     </Box>
                   )}
                   <Typography sx={{ fontSize: '0.78rem', color: T.faint, textAlign: 'center', mt: 'auto', py: 2 }}>
@@ -1417,7 +1417,7 @@ const ViewModal = ({
                     <Typography sx={{ fontSize: '0.9rem', fontWeight: 700, color: T.muted, mb: 0.5 }}>No deduction required</Typography>
                     <Typography sx={{ fontSize: '0.8rem', color: T.faint, lineHeight: 1.6 }}>
                       Set the status to{' '}
-                      <Box component="span" sx={{ fontWeight: 700, color: '#2E7D32' }}>HR Approved</Box>
+                      <Box component="span" sx={{ fontWeight: 700, color: '#2E7D32' }}>President Approved</Box>
                       {' '}on the left to set the leave deduction.
                     </Typography>
                   </Box>
@@ -1444,7 +1444,7 @@ const ViewModal = ({
                     : isHrApprovalFlow ? <DoneAllIcon sx={{ fontSize: '15px !important' }} /> : <SaveIcon sx={{ fontSize: '15px !important' }} />
                 }
                 sx={{ textTransform: 'none', fontWeight: 700, fontSize: '0.85rem', borderRadius: 2.5, px: 2.5, bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: '#ddd', color: '#999' } }}>
-                {statusUpdating || (isHrApprovalFlow && hrApproveModal.loading) ? 'Saving…' : isHrApprovalFlow ? 'Confirm HR approval' : 'Save Status'}
+                {statusUpdating || (isHrApprovalFlow && hrApproveModal.loading) ? 'Saving…' : isHrApprovalFlow ? 'Submit HR credit review' : 'Save Status'}
               </Button>
             )}
           </Box>
@@ -2171,7 +2171,7 @@ const LeaveRequest = () => {
           deduction_hours_each: Number.isFinite(hoursN) && hoursN > 0 ? hoursN : undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        setSuccessAction('credit review forwarded to President'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
         setSelectedRequests([]); setSelectMode(false); fetchAll(); closeHrApproveModal();
       } else {
         const base = hrApproveModal.pendingRequest;
@@ -2183,11 +2183,11 @@ const LeaveRequest = () => {
           charge_to: hrApproveModal.chargeTo || undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        setSuccessAction('credit review forwarded to President'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
         fetchAll(); setViewRequest(null); closeHrApproveModal();
       }
     } catch (e) {
-      showError('HR Approval Failed', e.response?.data?.error || e.response?.data?.message || e.message);
+      showError('HR Credit Review Failed', e.response?.data?.error || e.response?.data?.message || e.message);
     } finally { setHrApproveModal((p) => ({ ...p, loading: false })); }
   };
 
@@ -2442,7 +2442,7 @@ const LeaveRequest = () => {
     submitted:           { label: 'Submitted',          color: T.accent,  bg: T.accentFaint, Icon: AddIcon      },
     pending:             { label: 'Pending',             color: '#F57C00', bg: '#FFF8E1',     Icon: AccessTime   },
     supervisor_approved: { label: 'Supervisor Approved', color: '#1565C0', bg: '#E3F2FD',     Icon: CheckCircle  },
-    hr_approved:         { label: 'HR Approved',         color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
+    hr_approved:         { label: 'President Approved',         color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
     approved:            { label: 'Approved',            color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
     denied:              { label: 'Denied',              color: '#C62828', bg: '#FFEBEE',     Icon: Block        },
     cancelled:           { label: 'Cancelled',           color: '#757575', bg: '#F5F5F5',     Icon: CancelIcon   },
@@ -2502,7 +2502,7 @@ const LeaveRequest = () => {
     <Fade in timeout={400}>
       <Box sx={{ py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 } }}>
         <LoadingOverlay open={loading} message="Processing leave request…" />
-        <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
+        <SuccessfulOverlay message={successAction==='credit review forwarded to President'?'HR credit review saved. Awaiting President final approval.':undefined} open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
         <ErrorModal   open={errorModal.open}   onClose={closeError}   title={errorModal.title}   message={errorModal.message}   icon={errorModal.icon}     iconColor={errorModal.iconColor}     iconBg={errorModal.iconBg} />
         <ConfirmModal open={confirmModal.open} onClose={closeConfirm} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} confirmLabel={confirmModal.confirmLabel} confirmColor={confirmModal.confirmColor} confirmHoverColor={confirmModal.confirmHoverColor} icon={confirmModal.icon} iconColor={confirmModal.iconColor} iconBg={confirmModal.iconBg} loading={confirmModal.loading} />
 
@@ -2944,7 +2944,7 @@ const LeaveRequest = () => {
                         <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: T.accent }}>{selectedRequests.length === 0 ? 'Select items' : `${selectedRequests.length} selected`}</Typography>
                       </Box>
                       <Box sx={{ display: 'flex', gap: 1 }}>
-                        {[{ label: 'Supervisor', status: 1, color: '#1565C0', hov: '#0D47A1', Icon: CheckCircle }, { label: 'HR Approve', status: 2, color: '#2E7D32', hov: '#1B5E20', Icon: DoneAllIcon }, { label: 'Deny', status: 3, color: '#C62828', hov: '#B71C1C', Icon: ThumbDownIcon }].map(({ label, status, color, hov, Icon }) => (
+                        {[{ label: 'Supervisor', status: 1, color: '#1565C0', hov: '#0D47A1', Icon: CheckCircle }, { label: 'HR Credit Review', status: 2, color: '#2E7D32', hov: '#1B5E20', Icon: DoneAllIcon }, { label: 'Deny', status: 3, color: '#C62828', hov: '#B71C1C', Icon: ThumbDownIcon }].map(({ label, status, color, hov, Icon }) => (
                           <AccentButton key={label} onClick={() => handleBulkStatusUpdate(status)} disabled={selectedRequests.length === 0 || bulkLoading} variant="contained" size="small"
                             startIcon={bulkLoading ? <CircularProgress size={11} /> : <Icon sx={{ fontSize: '13px !important' }} />}
                             sx={{ fontSize: '0.72rem', px: 1.25, height: 28, bgcolor: color, '&:hover': { bgcolor: hov }, '&:disabled': { bgcolor: '#ccc' } }}>
@@ -3017,7 +3017,7 @@ const LeaveRequest = () => {
         <Modal open={hrApproveModal.open} onClose={hrApproveModal.loading ? undefined : closeHrApproveModal} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1600 }}>
           <Box sx={{ width: '100%', maxWidth: 440, borderRadius: 3, overflow: 'hidden', bgcolor: T.surface, boxShadow: '0 24px 64px rgba(0,0,0,0.22)' }}>
             <Box sx={{ px: 3, py: 2.25, background: T.headerGrad, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>HR approval — bulk deduction</Typography>
+              <Typography sx={{ fontWeight: 700, color: '#fff', fontSize: '0.95rem' }}>HR credit review — forward to President</Typography>
               <IconButton size="small" disabled={hrApproveModal.loading} onClick={closeHrApproveModal} sx={{ color: 'rgba(255,255,255,0.8)' }}><Close sx={{ fontSize: 18 }} /></IconButton>
             </Box>
             <Box sx={{ px: 3, py: 2.5 }}>
@@ -3026,7 +3026,7 @@ const LeaveRequest = () => {
               ) : (
                 <>
                   <Typography sx={{ fontSize: '0.82rem', color: T.text, mb: 2 }}>
-                    Approving <strong>{hrApproveModal.pendingBulkIds?.length ?? 0}</strong> request(s). Sample row uses employee #
+                    Reviewing credits for <strong>{hrApproveModal.pendingBulkIds?.length ?? 0}</strong> request(s). Sample row uses employee #
                     <strong>{leaveRequests.find((r) => r.id === hrApproveModal.pendingBulkIds[0])?.employeeNumber ?? '—'}</strong> for category reference.
                   </Typography>
                   <HrDeductionPanel modal={hrApproveModal} setModal={setHrApproveModal} disabled={hrApproveModal.loading} balances={[]} />
@@ -3036,7 +3036,7 @@ const LeaveRequest = () => {
             <Box sx={{ px: 3, py: 2, borderTop: `1px solid ${T.divider}`, bgcolor: '#f9f9f9', display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
               <Button variant="outlined" size="small" disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={closeHrApproveModal} sx={{ fontSize: '0.8rem', borderColor: T.accentBorder, color: T.muted }}>Cancel</Button>
               <Button variant="contained" size="small" disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={confirmHrApprove} sx={{ fontSize: '0.8rem', bgcolor: '#2E7D32', color: '#fff', '&:hover': { bgcolor: '#1B5E20' } }}>
-                {hrApproveModal.loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : 'Confirm HR approval'}
+                {hrApproveModal.loading ? <CircularProgress size={18} sx={{ color: '#fff' }} /> : 'Submit HR credit review'}
               </Button>
             </Box>
           </Box>

@@ -1,0 +1,22 @@
+const express=require('express');
+function createStaffDevelopmentRouter({auth,service,notify=()=>{}}){
+ const router=express.Router();router.use('/api/staff-development',auth.authenticateToken,(req,res,next)=>{res.set('Cache-Control','no-store');if(!String(req.user?.employeeNumber||'').trim())return res.sendStatus(403);if(Object.keys(req.query).length)return res.status(400).json({error:'Identity and approval authority come from your session.'});next();});
+ const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(error){if(!error.status)console.error('staff-development:',error.code||'unavailable');res.status(error.status||503).json({error:error.status?error.message:'The SO request could not be completed. Refresh before retrying.'});}};
+ const actor=req=>String(req.user.employeeNumber).trim();
+ const id=req=>{if(!/^[1-9]\d{0,14}$/.test(req.params.id))throw Object.assign(new Error('Invalid SO request.'),{status:400});return Number(req.params.id);};
+ router.get('/api/staff-development/context',wrap(async(req,res)=>res.json(await service.context(actor(req)))));
+ router.get('/api/staff-development/employees',wrap(async(req,res)=>res.json(await service.employees(actor(req)))));
+ router.get('/api/staff-development/requests',wrap(async(req,res)=>res.json(await service.list(actor(req)))));
+ const upload=require('multer')({storage:require('multer').memoryStorage(),limits:{fileSize:8*1024*1024,files:1,fields:0}}).single('invitation');
+ router.post('/api/staff-development/invitations',(req,res,next)=>upload(req,res,error=>error?res.status(400).json({error:'Upload one PDF invitation up to 8 MB.'}):next()),wrap(async(req,res)=>{if(!req.file)return res.status(400).json({error:'Select a PDF invitation.'});const result=await service.uploadInvitation(actor(req),req.file);auth.logAudit(req.user,'Uploaded SO invitation','staff_development_invitation',result.invitationId,actor(req),{filename:result.filename});res.json(result);}));
+ router.get('/api/staff-development/requests/:id/pdf',wrap(async(req,res)=>{const data=await service.requestDocument(actor(req),id(req)),pdf=await require('../services/staffDevelopmentPdf').renderStaffDevelopmentPdf(data);auth.logAudit(req.user,'Downloaded SO request letter','staff_development_request',id(req),actor(req));res.set({'Content-Type':'application/pdf','Content-Disposition':`inline; filename="SO-Request-${id(req)}.pdf"`,'X-Content-Type-Options':'nosniff'}).send(pdf);}));
+ router.get('/api/staff-development/requests/:id/invitation',wrap(async(req,res)=>{const file=await service.invitation(actor(req),id(req));auth.logAudit(req.user,'Downloaded SO invitation','staff_development_request',id(req),actor(req));res.set({'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="SO-Invitation-${id(req)}.pdf"`,'X-Content-Type-Options':'nosniff'}).send(file.pdf);}));
+ router.post('/api/staff-development/preview/letter',wrap(async(req,res)=>{const model=await service.draftDocument(actor(req),req.body);res.json({text:require('../services/staffDevelopmentPdf').letterText(model)});}));
+ router.post('/api/staff-development/preview/pdf',wrap(async(req,res)=>{const data=await service.draftDocument(actor(req),req.body),pdf=await require('../services/staffDevelopmentPdf').renderStaffDevelopmentPdf(data);res.set({'Content-Type':'application/pdf','Content-Disposition':'inline; filename="SO-Request-DRAFT.pdf"','X-Content-Type-Options':'nosniff'}).send(pdf);}));
+ router.post('/api/staff-development/preview',wrap(async(req,res)=>res.json(await service.preview(actor(req),req.body))));
+ router.post('/api/staff-development/requests',wrap(async(req,res)=>{const result=await service.submit(actor(req),req.body);auth.logAudit(req.user,'Submitted Staff Development Order','staff_development_request',result.id,actor(req),{status:'pending',reused:!!result.reused});res.json(result);}));
+ router.get('/api/staff-development/requests/:id',wrap(async(req,res)=>res.json(await service.detail(actor(req),id(req)))));
+ router.post('/api/staff-development/requests/:id/decision',wrap(async(req,res)=>{const result=await service.decide(actor(req),id(req),req.body);auth.logAudit(req.user,'President decided Staff Development Order','staff_development_request',result.id,null,{status:result.status,filled:result.filled||0});if(result.status==='approved')notify('updated',{scope:'attendancerecord',source:'staff_development_order',requestId:result.id});res.json(result);}));
+ return router;
+}
+module.exports={createStaffDevelopmentRouter};

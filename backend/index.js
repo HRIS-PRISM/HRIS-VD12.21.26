@@ -722,6 +722,63 @@ app.use('/api/leave-salary-shortfall', leaveSalaryShortfallRoutes);
 app.use('/api/leave-borrow', leaveBorrowRoutes);
 app.use('/api/attendance-result', attendanceResultRoutes);
 app.use('/api/attendance-computation-view-state', attendanceComputationViewStateRoutes);
+app.use('/', require('./routes/mobileDtr').createMobileDtrRouter({
+  ...require('./middleware/auth'),
+  loadData: require('./services/mobileDtrData').loadMobileDtrData,
+  renderPdf: require('./services/mobileDtrPdf').renderMobileDtrPdf,
+}));
+const organizationUnits = require('./services/organizationUnits').createOrganizationUnits();
+organizationUnits.ensure().catch(e=>console.error('Organization setup:',e.code||'unavailable'));
+app.use('/',require('./routes/organizationUnits').createOrganizationRouter({auth:require('./middleware/auth'),service:organizationUnits}));
+const staffDevelopment = require('./services/staffDevelopment').createStaffDevelopment();
+staffDevelopment.ensure().catch(error=>console.error('SO setup:',error.code||error.message));
+app.use('/', require('./routes/staffDevelopment').createStaffDevelopmentRouter({auth:require('./middleware/auth'),service:staffDevelopment,notify:require('./socket/socketService').notifyAttendanceChanged}));
+app.use('/', require('./routes/mobileRecords').createMobileRecordsRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  loadRecords: require('./services/mobileRecords').createMobileRecords(),
+}));
+const facialAttendanceSetup = require('./services/facialAttendanceSetup');
+app.use('/', require('./routes/localLiveness').createLocalLivenessRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  service: require('./services/localLiveness').createLocalLiveness({
+    service: facialAttendanceSetup,
+    loadStatus: require('./services/mobileClockStatus').createMobileClockStatus(),
+  }),
+}));
+app.use('/', require('./routes/localFaceDiagnostic').createLocalFaceDiagnosticRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  match: require('./services/localFaceMatching').createFaceMatchDiagnostic({
+    service: facialAttendanceSetup,
+    loadStatus: require('./services/mobileClockStatus').createMobileClockStatus(),
+  }),
+}));
+const mobileAttendanceRuntime = require('./services/mobileAttendance').createMobileAttendance({
+  faceService: facialAttendanceSetup,
+  checkLocation: require('./services/outsideAttendancePolicy').checkEmployeeLocation,
+});
+mobileAttendanceRuntime.prepare().then(() => console.log('Mobile attendance trial ready.')).catch(error => {
+  console.error('Mobile attendance preparation:', error.code || error.message);
+});
+app.use('/', require('./routes/mobileAttendance').createMobileAttendanceRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  service: mobileAttendanceRuntime,
+}));
+app.use('/', require('./routes/mobileClock').createMobileClockRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  loadStatus: mobileAttendanceRuntime.status,
+  savePunch: mobileAttendanceRuntime.writer,
+  loadSetup: require('./services/mobileClockSetup').createMobileClockSetup({loadStatus:mobileAttendanceRuntime.status}),
+  checkLocation: require('./services/outsideAttendancePolicy').checkEmployeeLocation,
+}));
+facialAttendanceSetup.ensureFacialAttendanceSchema().catch(error => {
+  console.error('Facial attendance setup initialization:', error.message);
+});
+app.use('/api/facial-attendance/admin', require('./routes/facialAttendanceAdmin').createFacialAttendanceAdminRouter({
+  auth: require('./middleware/auth'),
+  service: facialAttendanceSetup,
+  reviewService: mobileAttendanceRuntime.store,
+  recordingStatus: mobileAttendanceRuntime.isReady,
+}));
 
 // ── Serve the production frontend build (retire the server) ──
 // Registered AFTER all API routes so existing endpoints keep priority; static

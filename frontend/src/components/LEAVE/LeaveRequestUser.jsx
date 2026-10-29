@@ -1702,7 +1702,7 @@ const LeaveRequestUser = () => {
                 <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 2, flexWrap: "wrap", gap: 1.5 }}>
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
                     <TableRowsIcon sx={{ fontSize: 17, color: T.accent }} />
-                    <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>My Leave Request Records</Typography>
+                    <Typography sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}>My Leave Request Records</Typography><Button href="/leave-form" size="small">Approved leave forms</Button>
                   </Box>
                   <FieldInput
                     value={reqSearchTerm}

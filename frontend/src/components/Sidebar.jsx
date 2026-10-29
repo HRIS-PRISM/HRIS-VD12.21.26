@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { CameraAltOutlined } from '@mui/icons-material';
 import React, { useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import {
@@ -307,6 +308,7 @@ const Sidebar = ({
   ];
 
   const attendanceManagementItems = [
+    "facial-attendance",
     "my-attendance",
     "view_attendance",
     "attendance_form",
@@ -2891,6 +2893,12 @@ const Sidebar = ({
 
                   <Collapse in={open2} timeout="auto" unmountOnExit>
                     <List component="div" disablePadding sx={{ pl: 5.4 }}>
+                      {shouldShowMenuItem('/facial-attendance') && <ListItem button component={Link} to="/facial-attendance"
+                        onClick={() => handleItemClick('facial-attendance')}
+                        sx={{ color: settings.textSecondaryColor, bgcolor: selectedItem === 'facial-attendance' ? 'rgba(255,255,255,.12)' : 'inherit', '&:hover': {bgcolor:settings.hoverColor||'#6D2323'} }}>
+                        <ListItemIcon sx={{color:settings.textSecondaryColor}}><CameraAltOutlined/></ListItemIcon>
+                        <ListItemText primary="Facial Attendance Setup"/>
+                      </ListItem>}
                       {/* DEVICE RECORD */}
                       <ListItem
                         button

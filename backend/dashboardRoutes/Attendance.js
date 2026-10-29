@@ -1325,9 +1325,8 @@
   });
 
   // Fetch records
-  router.post('/api/view-attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
-    const { personID, startDate, endDate } = req.body;
-
+  // One reader for the web DTR and the employee mobile PDF.
+  async function readDtrRecords(personID, startDate, endDate) {
     const query = `
       SELECT
         ar.personID,
@@ -1375,13 +1374,19 @@
     `;
 
     const { startTimestamp: ariStartMs, endTimestamp: ariEndMs } = manilaDayRangeMs(startDate, endDate);
-    db.query(query, [personID, ariStartMs, ariEndMs, personID, startDate, endDate], (err, results) => {
-      if (err) {
-        console.error('view-attendance error:', err.message || err);
-        return res.status(500).json({ error: err.message || 'Failed to fetch attendance records' });
-      }
-      res.send(results);
+    return new Promise((resolve, reject) => {
+      db.query(query, [personID, ariStartMs, ariEndMs, personID, startDate, endDate], (err, results) => err ? reject(err) : resolve(results));
     });
+  }
+  router.readDtrRecords = readDtrRecords;
+
+  router.post('/api/view-attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), async (req, res) => {
+    try {
+      res.send(await readDtrRecords(req.body.personID, req.body.startDate, req.body.endDate));
+    } catch (err) {
+      console.error('view-attendance error:', err.message || err);
+      res.status(500).json({ error: err.message || 'Failed to fetch attendance records' });
+    }
   });
 
   // ─── OPTIMIZED: Lightweight employee list for instant table render ────────────

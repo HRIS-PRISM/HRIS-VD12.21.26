@@ -153,7 +153,8 @@ const LEAVE_DETAILS = [
 ];
 
 /* ── Leave rows block ── */
-const LeaveRows = () => (
+const LEAVE_INDEX={VL:0,FL:1,MFL:1,SL:2,ML:3,PL:4,SPL:5,SOL:6,STL:7,VAWCL:8,RL:9,SLBW:10,SEC:11,AL:12};
+const LeaveRows = ({leaveCode,leaveDescription}={}) => (
   <table style={tbl}>
     <Colgroup />
     <tbody>
@@ -162,7 +163,7 @@ const LeaveRows = () => (
           <tr>
             <td style={cell(bL)} />
             <td style={cell({ verticalAlign: 'middle', textAlign: 'center' })}>
-              ☐
+              {LEAVE_INDEX[leaveCode]===i ? '☑' : '☐'}
             </td>
             <td colSpan={4} style={cell({ verticalAlign: 'middle' })}>
               <div
@@ -225,7 +226,7 @@ const LeaveRows = () => (
       <tr>
         <td style={cell(bL)} />
         <td colSpan={5} style={cell()}>
-          _____________________________________
+          {leaveCode && LEAVE_INDEX[leaveCode]===undefined ? leaveDescription : '_____________________________________'}
         </td>
         <td style={cell(bL)} />
         <td colSpan={2} style={cell(bR)}>
@@ -256,7 +257,11 @@ const LeaveRows = () => (
    Main Leave component
 ════════════════════════════════════════════════════════════ */
 
-const Leave = () => {
+const Leave = ({data=null,printOnly=false}) => {
+  const applicantName=data?[data.applicant?.lastName,data.applicant?.firstName,data.applicant?.middleName,data.applicant?.nameExtension].filter(Boolean).join(', '):'';
+  const recordedDate=event=>event?.created_at?String(event.created_at).slice(0,16):'';
+  const creditHours=code=>(data?.creditSnapshots||[]).filter(r=>r.chargeTo===code&&r.hours!=null).reduce((sum,r)=>sum+Number(r.hours),0);
+
   const formRef = useRef(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [snackbar, setSnackbar] = useState({
@@ -444,16 +449,16 @@ const Leave = () => {
 
           <tr style={{ height: '24px' }}>
             <td colSpan={4} style={b(bB, bL,  { padding: '2px' })}>
-              &nbsp;
+              {data?.department || '\u00a0'}
             </td>
             <td colSpan={5} style={b(bB, bR, { padding: '2px' })}>
-              &nbsp;
+              {applicantName || '\u00a0'}
             </td>
           </tr>
 
         <tr style={{ height: '26px' }}>
   <td colSpan={4} style={cell(b(bT, bL, { fontSize: '10px', verticalAlign: 'middle', paddingTop: '10px'}))}>
-    3.&nbsp;&nbsp; DATE OF FILING &nbsp;______________
+    3.&nbsp;&nbsp; DATE OF FILING &nbsp;{data?.filedDate || '______________'}
   </td>
   <td colSpan={5} style={cell(b(bT, bR, { fontSize: '10px', verticalAlign: 'middle', paddingTop: '10px'}))}>
     4.&nbsp;&nbsp; POSITION
@@ -502,7 +507,7 @@ const Leave = () => {
       </table>
 
       {/* ══════════════════════ LEAVE TYPE ROWS ══════════════════════ */}
-      <LeaveRows />
+      <LeaveRows leaveCode={data?.leaveCode} leaveDescription={data?.leaveDescription}/>
 
       {/* ══════════════════════ 6C / 6D ══════════════════════ */}
       <table style={tbl}>
@@ -522,7 +527,7 @@ const Leave = () => {
           <tr style={{ height: '18px' }}>
             <td style={cell(bL)} />
             <td colSpan={5} style={cell()}>
-              ________________________________________
+              {data ? `${data.workingDays} working day(s)` : '________________________________________'}
             </td>
             <td colSpan={3} style={cell(b(bL, bR))}>
               &nbsp;&nbsp;☐ Not Requested
@@ -545,7 +550,7 @@ const Leave = () => {
           <tr style={{ height: '12px' }}>
             <td style={cell(bL)} />
             <td colSpan={5} style={cell()}>
-              ________________________________________
+              {data?.dates?.join(', ') || '________________________________________'}
             </td>
             <td colSpan={3} style={cell(b(bL, bR))} />
           </tr>
@@ -616,10 +621,10 @@ const Leave = () => {
             <td style={cell(bL)} />
             <td />
             <td colSpan={4} style={cell()}>
-              As of _______________________
+              As of {data?.hr ? recordedDate(data.hr) : '_______________________'}
             </td>
             <td colSpan={3} style={cell(b(bL, bR))}>
-              &nbsp;&nbsp;☐ For approval
+              &nbsp;&nbsp;{data?.manager?'☑':'☐'} For approval
             </td>
           </tr>
 
@@ -690,8 +695,8 @@ const Leave = () => {
   <td style={{ border: '1px solid #000', textAlign: 'center', fontSize: '9px', fontStyle: 'italic', padding: '1px' }}>
     Less this application
   </td>
-  <td style={{ border: '1px solid #000', padding: '1px', width: '60px' }}>&nbsp;</td>
-  <td style={{ border: '1px solid #000', padding: '1px', width: '60px' }}>&nbsp;</td>
+  <td style={{ border: '1px solid #000', padding: '1px', width: '60px' }}>{data && creditHours('VL') ? `${creditHours('VL')} hrs` : '\u00a0'}</td>
+  <td style={{ border: '1px solid #000', padding: '1px', width: '60px' }}>{data && creditHours('SL') ? `${creditHours('SL')} hrs` : '\u00a0'}</td>
   <td style={bR} />
 <td colSpan={3} style={cell(b(bL, bR, { fontSize: '9px', paddingLeft: '20px' }))}>
   _____________________________________________________
@@ -732,7 +737,7 @@ const Leave = () => {
       margin: '0 auto',
       paddingTop: '2px',
     }}>
-      (Authorized Officer)
+      {data?.hr && <><strong>{data.hr.actor_name}</strong><br/><small>{recordedDate(data.hr)}</small><br/></>}(Authorized Officer)
     </div>
   </td>
   <td />
@@ -752,7 +757,7 @@ const Leave = () => {
   margin: '0 auto',
   marginTop: '-20px',  
 }}>
-  (Immediate Supervisor)
+  {data?.manager && <><strong>{data.manager.actor_name}</strong><br/><small>{recordedDate(data.manager)}</small><br/></>}(Immediate Supervisor)
 </div>
   </td>
 </tr>
@@ -797,7 +802,7 @@ const Leave = () => {
             <td style={cell(bL)} />
             <td />
             <td colSpan={4} style={cell()}>
-              _______ days with pay
+              {data?.approvedPaidDays ?? '_______'} days with pay
             </td>
             <td colSpan={3} style={cell(b( bR, { fontSize: '10px' }))}>
               &nbsp;&nbsp;___________________________________________
@@ -835,8 +840,9 @@ const Leave = () => {
       }),
     )}
   >
-    _________________________________
+    {data?.president?.actor_name || '_________________________________'}
     <br />
+    {data?.president && <><small>President • Approved electronically {recordedDate(data.president)}</small><br/></>}
     (Authorized Official)
   </td>
 </tr>
@@ -845,6 +851,8 @@ const Leave = () => {
     </>
   );
 
+  const footer=data?<div style={{fontSize:'7px',marginTop:'4px'}}>Application reference #{data.requestId}. Recorded approvals are typed names, not handwritten signatures. {data.warnings?.join(' ')} Unrecorded fields remain blank. Leave-credit charges are shown in recorded hours.</div>:null;
+  if(printOnly)return <div id="leave-form-content" style={formStyle}>{renderFormContent()}{footer}</div>;
   return (
     <Box
       id="leave-print-root"
@@ -861,7 +869,7 @@ const Leave = () => {
         <main className="form-print-area" ref={formRef}>
           <div className="form-print-scale">
             <div className="form-page" id="leave-form-content" style={formStyle}>
-              {renderFormContent()}
+              {renderFormContent()}{footer}
             </div>
           </div>
         </main>

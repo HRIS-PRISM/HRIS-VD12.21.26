@@ -1449,6 +1449,7 @@ const SupervisorAssignment = () => {
                 >
                   Supervisor Assignment Management
                 </Typography>
+<Button component="a" href="/organization-units" size="small">Sub-departments and designations</Button>
                 <Typography
                   sx={{
                     fontSize: "0.82rem",

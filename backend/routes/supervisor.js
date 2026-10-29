@@ -1,3 +1,4 @@
+const leaveWorkflow=require('../services/leaveWorkflow');
 const express = require('express');
 const router  = express.Router();
 const db      = require('../db');
@@ -651,13 +652,14 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
       const departmentCode = vRows[0].departmentCode;
 
       // Update leave_request status
-      db.query(
-        'UPDATE leave_request SET status = ? WHERE id = ?',
-        [Number(newStatus), leaveRequestId],
-        async (updateErr) => {
+      const finishUpdate=async (updateErr, updateResult) => {
           if (updateErr) {
             logAudit({ employeeNumber: actorEmpNum }, 'Supervisor Action Failed', 'leave_request', leaveRequestId, request.employeeNumber);
-            return res.status(500).json({ error: 'Failed to update leave request status' });
+            return res.status(updateErr.status||500).json({ error: updateErr.status?updateErr.message:'Failed to update leave request status' });
+          }
+
+          if (Number(updateResult?.affectedRows) !== 1) {
+            return res.status(409).json({ error: 'This request changed during review. Refresh before trying again.' });
           }
 
           const actionLabel = Number(newStatus) === 1 ? 'approved' : 'denied';
@@ -718,8 +720,8 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
             id:     leaveRequestId,
             status: Number(newStatus),
           });
-        },
-      );
+        };
+      leaveWorkflow.managerDecision(actorEmpNum,[Number(leaveRequestId)],Number(newStatus)).then(r=>finishUpdate(null,r)).catch(e=>finishUpdate(e));
     });
   });
 });
@@ -781,11 +783,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
 
         const pendingIds = pending.map((r) => r.id);
         const idPH       = pendingIds.map(() => '?').join(',');
-        db.query(
-          `UPDATE leave_request SET status = ? WHERE id IN (${idPH})`,
-          [Number(newStatus), ...pendingIds],
-          async (updateErr) => {
-            if (updateErr) return res.status(500).json({ error: 'Bulk update failed' });
+        const finishBulk=async(updateErr)=>{
+            if (updateErr) return res.status(updateErr.status||500).json({error:updateErr.status?updateErr.message:'Bulk update failed'});
             const actionLabel = Number(newStatus) === 1 ? 'approved' : 'denied';
             try {
               const [supName] = await Promise.all([getEmployeeFullName(actingSupervisor)]);
@@ -832,8 +831,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
               );
             } catch (e) { console.error('[supervisor-leave] bulk action log error:', e.message); }
             res.json({ message: `${pendingIds.length} request(s) ${actionLabel} by supervisor.`, updated: pendingIds.length, newStatus: Number(newStatus) });
-          },
-        );
+          };
+        leaveWorkflow.managerDecision(actorEmpNum,pendingIds,Number(newStatus)).then(()=>finishBulk(null)).catch(e=>finishBulk(e));
       });
     },
   );
