@@ -3,6 +3,7 @@
  * This is used to check page access for sidebar menu items
  */
 export const routeToComponentMap = {
+  '/facial-attendance': 'facial-attendance',
   '/home': null, // Home doesn't need access check
   '/admin-home': null, // Admin home doesn't need access check
   '/profile': null, // Profile doesn't need access check

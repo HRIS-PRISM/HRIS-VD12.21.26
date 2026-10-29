@@ -2831,6 +2831,7 @@ const OverallAttendance = () => {
                                           hoverBg={T.accentFaint}
                                           onClick={() => requestEditRecord(record)}
                                         />
+                                        {/* Delete hidden for now — only Edit is offered.
                                         <IconAction
                                           icon={<DeleteIcon sx={{ fontSize: 13 }} />}
                                           label="Delete"
@@ -2838,6 +2839,7 @@ const OverallAttendance = () => {
                                           hoverBg="rgba(153,27,27,0.07)"
                                           onClick={() => deleteRecord(record.id, record.personID, record)}
                                         />
+                                        */}
                                       </>
                                     )}
                                   </Box>

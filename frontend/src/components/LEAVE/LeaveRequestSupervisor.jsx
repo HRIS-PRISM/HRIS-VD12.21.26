@@ -733,7 +733,7 @@ const SupervisorLeaveApproval = () => {
       setRequests(list);
       return list;
     } catch { setRequests([]); return null; } finally { setLoading(false); }
-  }, [deptFilter]);
+  }, [statusFilter, deptFilter]);
 
   const fetchTxLogs = useCallback(async () => {
     if (!supervisorEmpNum) return;
@@ -782,7 +782,7 @@ const SupervisorLeaveApproval = () => {
           targetEmployeeName: deptFilter !== 'all' ? deptFilter : 'All assigned departments',
           auditEvent: 'leave_supervisor_view',
           recordsCount: list.length,
-          viewType: 'All statuses',
+          viewType: statusFilter !== 'all' ? `Status: ${statusFilter}` : 'All statuses',
         });
       }
     };

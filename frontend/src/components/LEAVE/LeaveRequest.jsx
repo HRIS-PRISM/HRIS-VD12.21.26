@@ -243,14 +243,14 @@ const Wireframe = () => (
 const statusOptions = [
   { value: '0', label: 'Pending Review',                  short: 'Pending',     color: '#F57C00', bg: '#FFF3E0', icon: AccessTime  },
   { value: '1', label: 'Immediate Supervisor Approved',   short: 'Supervisor',  color: '#1565C0', bg: '#E3F2FD', icon: CheckCircle },
-  { value: '2', label: 'HR Approved',                     short: 'HR Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
+  { value: '2', label: 'Submit HR credit review',                     short: 'HR credit review', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
   { value: '3', label: 'Denied',                          short: 'Denied',      color: '#C62828', bg: '#FFEBEE', icon: Block       },
 ];
 
 const allStatusOptions = [
   { value: '0', label: 'Pending Review',                  short: 'Pending',     color: '#F57C00', bg: '#FFF3E0', icon: AccessTime  },
   { value: '1', label: 'Immediate Supervisor Approved',   short: 'Supervisor',  color: '#1565C0', bg: '#E3F2FD', icon: CheckCircle },
-  { value: '2', label: 'HR Approved',                     short: 'HR Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
+  { value: '2', label: 'President Approved',                     short: 'President Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
   { value: '3', label: 'Denied',                          short: 'Denied',      color: '#C62828', bg: '#FFEBEE', icon: Block       },
   { value: '4', label: 'Cancelled',                       short: 'Cancelled',   color: '#757575', bg: '#F5F5F5', icon: CancelIcon  },
 ];
@@ -1299,7 +1299,7 @@ const ViewModal = ({
   const CurrentIcon = currentOpt.icon;
 
   const lockedMessages = {
-    '2': { title: 'HR Approved — Record Locked',  body: 'This request has been approved by HR and is now final.', color: '#2E7D32' },
+    '2': { title: 'President Approved — Record Locked',  body: 'This request has final approval. New requests require President approval after HR credit review.', color: '#2E7D32' },
     '3': { title: 'Denied — Record Locked',        body: 'This request has been denied and is now final.',        color: '#C62828' },
     '4': { title: 'Cancelled — Record Locked',     body: 'This request was cancelled by the employee.',           color: '#757575' },
   };
@@ -1568,7 +1568,7 @@ const ViewModal = ({
               >
                 {statusUpdating || (isHrApprovalFlow && hrApproveModal.loading)
                   ? 'Saving…'
-                  : isHrApprovalFlow ? `Confirm & deduct ${confirmDays.toFixed(3)} d` : 'Save Status'}
+                  : isHrApprovalFlow ? 'Submit HR credit review' : 'Save Status'}
               </ModalPrimaryBtn>
             )}
           </ModalFooter>
@@ -2552,7 +2552,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           deduction_hours_each: Number.isFinite(hoursN) && hoursN > 0 ? hoursN : undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        setSuccessAction('credit review forwarded to President'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
         setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.(); closeHrApproveModal();
       } else {
         const base = hrApproveModal.pendingRequest;
@@ -2564,11 +2564,11 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           charge_to: hrApproveModal.chargeTo || undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        setSuccessAction('credit review forwarded to President'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
         fetchAll(); onChanged?.(); setViewRequest(null); closeHrApproveModal();
       }
     } catch (e) {
-      showError('HR Approval Failed', e.response?.data?.error || e.response?.data?.message || e.message);
+      showError('HR Credit Review Failed', e.response?.data?.error || e.response?.data?.message || e.message);
     } finally { setHrApproveModal((p) => ({ ...p, loading: false })); }
   };
 
@@ -2833,7 +2833,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     submitted:           { label: 'Submitted',          color: T.accent,  bg: T.accentFaint, Icon: AddIcon      },
     pending:             { label: 'Pending',             color: '#F57C00', bg: '#FFF8E1',     Icon: AccessTime   },
     supervisor_approved: { label: 'Supervisor Approved', color: '#1565C0', bg: '#E3F2FD',     Icon: CheckCircle  },
-    hr_approved:         { label: 'HR Approved',         color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
+    hr_approved:         { label: 'President Approved',         color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
     approved:            { label: 'Approved',            color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
     denied:              { label: 'Denied',              color: '#C62828', bg: '#FFEBEE',     Icon: Block        },
     cancelled:           { label: 'Cancelled',           color: '#757575', bg: '#F5F5F5',     Icon: CancelIcon   },
@@ -2909,7 +2909,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           : { py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 } }),
         fontFamily: LR.font, '& .MuiTypography-root, & .MuiButton-root, & .MuiInputBase-root, & .MuiTab-root, & .MuiMenuItem-root': { fontFamily: 'inherit' } }}>
         <LoadingOverlay open={loading} message="Processing leave request…" />
-        <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
+        <SuccessfulOverlay message={successAction==='credit review forwarded to President'?'HR credit review saved. Awaiting President final approval.':undefined} open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
         <ErrorModal   open={errorModal.open}   onClose={closeError}   title={errorModal.title}   message={errorModal.message}   icon={errorModal.icon}     iconColor={errorModal.iconColor}     iconBg={errorModal.iconBg} />
         <ConfirmModal open={confirmModal.open} onClose={closeConfirm} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} confirmLabel={confirmModal.confirmLabel} confirmColor={confirmModal.confirmColor} confirmHoverColor={confirmModal.confirmHoverColor} icon={confirmModal.icon} iconColor={confirmModal.iconColor} iconBg={confirmModal.iconBg} loading={confirmModal.loading} />
 
@@ -3351,7 +3351,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                         <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: T.accent }}>{selectedRequests.length === 0 ? 'Select items' : `${selectedRequests.length} selected`}</Typography>
                       </Box>
                       <Box sx={{ display: 'flex', gap: 1 }}>
-                        {[{ label: 'Supervisor', status: 1, color: '#1565C0', hov: '#0D47A1', Icon: CheckCircle }, { label: 'HR Approve', status: 2, color: '#2E7D32', hov: '#1B5E20', Icon: DoneAllIcon }, { label: 'Deny', status: 3, color: '#C62828', hov: '#B71C1C', Icon: ThumbDownIcon }].map(({ label, status, color, hov, Icon }) => (
+                        {[{ label: 'Supervisor', status: 1, color: '#1565C0', hov: '#0D47A1', Icon: CheckCircle }, { label: 'HR Credit Review', status: 2, color: '#2E7D32', hov: '#1B5E20', Icon: DoneAllIcon }, { label: 'Deny', status: 3, color: '#C62828', hov: '#B71C1C', Icon: ThumbDownIcon }].map(({ label, status, color, hov, Icon }) => (
                           <AccentButton key={label} onClick={() => handleBulkStatusUpdate(status)} disabled={selectedRequests.length === 0 || bulkLoading} variant="contained" size="small"
                             startIcon={bulkLoading ? <CircularProgress size={11} /> : <Icon sx={{ fontSize: '13px !important' }} />}
                             sx={{ fontSize: '0.72rem', px: 1.25, height: 28, bgcolor: color, '&:hover': { bgcolor: hov }, '&:disabled': { bgcolor: '#ccc' } }}>

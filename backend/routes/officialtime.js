@@ -349,11 +349,11 @@ function getCoveringSupervisorDepartments(supervisorEmployeeNumber) {
   });
 }
 
-function getUnauthorizedEmployeeIDs(employeeIDs, departmentCodes) {
+function getUnauthorizedEmployeeIDs(employeeIDs, departmentCodes, selfEmployeeID) {
   return new Promise((resolve, reject) => {
     const ids = [
       ...new Set(
-        (employeeIDs || []).map((v) => String(v).trim()).filter(Boolean),
+        (employeeIDs || []).map((v) => String(v).trim()).filter(v => v && v !== String(selfEmployeeID || "").trim()),
       ),
     ];
     const codes = [
@@ -388,6 +388,7 @@ async function attachSupervisorDepartments(status, supervisorEmployeeNumber) {
     ...status,
     departments,
     departmentCodes: departments.map((d) => d.code),
+    selfEmployeeID: String(supervisorEmployeeNumber).trim(),
   };
 }
 
@@ -431,6 +432,7 @@ async function assertEmployeesInSupervisorScope(res, supervisorStatus, employeeI
   const unauthorized = await getUnauthorizedEmployeeIDs(
     employeeIDs,
     supervisorStatus.departmentCodes,
+    supervisorStatus.selfEmployeeID,
   );
   if (!unauthorized.length) return true;
   res.status(403).json({
@@ -467,6 +469,7 @@ async function filterScheduleListToSupervisorScope(supervisorStatus, scheduleLis
   const unauthorized = await getUnauthorizedEmployeeIDs(
     ids,
     supervisorStatus.departmentCodes,
+    supervisorStatus.selfEmployeeID,
   );
   if (!unauthorized.length) return { scheduleList, skipped: [] };
   const blocked = new Set(unauthorized);
@@ -2231,6 +2234,16 @@ function getDepartmentEmployeeIDs(department) {
     );
   });
 }
+
+// Only a currently assigned supervisor receives the self-selection entry.
+router.get('/officialtime/supervisor-self', authenticateToken, async(req,res)=>{
+ const status=await ensureActiveSupervisorAssignment(req,res);if(!status)return;
+ const own=String(req.user?.employeeNumber||req.user?.employeeID||req.user?.id||'').trim();
+ db.query("SELECT u.employeeNumber personID,p.firstName,p.middleName,p.lastName FROM users u LEFT JOIN person_table p ON TRIM(CAST(p.agencyEmployeeNum AS CHAR))=TRIM(CAST(u.employeeNumber AS CHAR)) WHERE u.employeeNumber=? LIMIT 1",[own],(err,rows)=>{
+  if(err)return res.status(503).json({message:'Your employee details could not be loaded.'});
+  res.set('Cache-Control','no-store');res.json((rows||[]).map(r=>({...r,isSelf:true})));
+ });
+});
 
 router.get("/officialtime/departments", authenticateToken, async (req, res) => {
   try {

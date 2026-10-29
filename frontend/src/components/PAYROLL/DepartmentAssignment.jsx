@@ -1689,6 +1689,7 @@ const DepartmentAssignment = () => {
                 </Avatar>
                 <Box>
                   <Typography sx={{ fontSize: '1.3rem', fontWeight: 800, color: T.accent, lineHeight: 1.2, mb: 0.4, letterSpacing: '-0.015em' }}>Department Assignment Management</Typography>
+<Button component="a" href="/organization-units" size="small">Sub-departments and designations</Button>
                   <Typography sx={{ fontSize: '0.82rem', color: T.muted, fontWeight: 500 }}>Administrative Panel • Assign and manage employee department records</Typography>
                 </Box>
               </Box>

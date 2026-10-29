@@ -1,3 +1,5 @@
+const leaveWorkflow=require('../services/leaveWorkflow');
+leaveWorkflow.ensure().catch(e=>console.error('Leave workflow setup:',e.code||e.message));
 const express = require("express");
 const router = express.Router();
 const db = require("../db");
@@ -3423,7 +3425,8 @@ const transitionLeaveRequest = async ({
   // Optional wording/tags for the restore ledger line when an approval is reversed.
   reversalInput = {},
 }) => {
-  const { deduction_hours, rate_decimal, charge_to, decision_context } = deductionInput;
+  let { deduction_hours, rate_decimal, charge_to, decision_context } = deductionInput;
+  await leaveWorkflow.ensure();
   const conn = await getPromiseConnection();
   const afterCommit = [];
   // SC/CTO ledgers write through the pool (outside this transaction). If anything after
@@ -3437,6 +3440,12 @@ const transitionLeaveRequest = async ({
     if (!request) throw new LeaveRuleError(404, "NOT_FOUND", "Leave request not found");
     const oldStatus = parseInt(request.status, 10);
 
+    if(newStatus===1) throw new LeaveRuleError(403,'MANAGER_REQUIRED','Use the assigned manager review to pre-approve leave.');
+    if(newStatus===2){
+      if(req.leavePresidentDecision?.requestId!==requestId)throw new LeaveRuleError(403,'PRESIDENT_REQUIRED','Final approval is performed only by the President after HR credit review.');
+      const reviewed=await leaveWorkflow.authorizeFinal(conn,actorEmployeeNumber,request,req.leavePresidentDecision.version);
+      ({deduction_hours,rate_decimal,charge_to,decision_context}=reviewed);
+    }
     if (!isAdmin) {
       const own = employeeNumbersMatch(request.employeeNumber, req.user?.employeeNumber);
       if (!own || newStatus !== 4 || ![0, 1].includes(oldStatus)) {
@@ -3706,6 +3715,7 @@ const transitionLeaveRequest = async ({
       result = { ...base, kind: "status" };
     }
 
+    if(newStatus===2)await leaveWorkflow.event(conn,requestId,'president_approved',actorEmployeeNumber,'EARIST President');
     await conn.commit();
   } catch (e) {
     try {
@@ -3920,10 +3930,9 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       employeeNumber,
       {
         operation: "update",
-        description: sourceLabel ? `${decisionText} via ${sourceLabel}` : decisionText,
+        description: decisionText,
         leave_code,
         leave_date: leave_date ? String(leave_date).slice(0, 10) : null,
-        ...(decision_context?.audit_source ? { source: String(decision_context.audit_source).slice(0, 80) } : {}),
         changes: transitionChanges,
       },
     );
@@ -4539,6 +4548,8 @@ router.post("/leave_request/attendance-fill/void", requireAdmin, async (req, res
 // approves. Non-admins may file only for themselves.
 // ============================================================
 router.post("/leave_request", async (req, res) => {
+  try{await leaveWorkflow.ensure();}catch(e){return res.status(503).json({error:'Leave filing is temporarily unavailable.'});}
+  const applicationId=require('crypto').randomUUID();
   const { employeeNumber, leave_code, leave_dates } = req.body || {};
   const actorEmployeeNumber = getActorEmployeeNumber(req, employeeNumber);
   const emp = String(employeeNumber || "").trim();
@@ -4624,8 +4635,8 @@ router.post("/leave_request", async (req, res) => {
       await conn.beginTransaction();
       for (const date of dates) {
         await conn.execute(
-          "INSERT INTO leave_request (employeeNumber, leave_code, leave_date, status, created_at) VALUES (?, ?, ?, 0, NOW())",
-          [emp, code, date],
+          "INSERT INTO leave_request (employeeNumber, leave_code, leave_date, status, created_at,application_id) VALUES (?, ?, ?, 0, NOW(),?)",
+          [emp, code, date,applicationId],
         );
       }
       await conn.commit();
@@ -4733,6 +4744,7 @@ router.put("/leave_request/bulk-update", requireAdmin, async (req, res) => {
       continue;
     }
     try {
+      if(newStatus===2){await leaveWorkflow.saveReview(actorEmployeeNumber,requestId,{deduction_hours:deduction_hours_each,rate_decimal:hr_approval_rate,charge_to,decision_context});results.push({id:requestId,ok:true,creditReviewSaved:true});continue;}
       const result = await transitionLeaveRequest({
         req,
         requestId,
@@ -4760,7 +4772,7 @@ router.put("/leave_request/bulk-update", requireAdmin, async (req, res) => {
   const failed = results.filter((r) => !r.ok);
   const updated = results.length - failed.length;
   if (!failed.length) {
-    return res.json({ message: "Bulk update successful", updated, newStatus });
+    return res.json({ message: newStatus===2?"HR credit reviews saved. Awaiting President final approval.":"Bulk update successful", updated, newStatus: newStatus===2?1:newStatus, creditReviewSaved:newStatus===2 });
   }
   return res.status(409).json({
     error: `${updated} of ${results.length} request(s) updated. Failed: ${failed
@@ -4788,6 +4800,7 @@ router.put("/leave_request/:id", async (req, res) => {
   const actorEmployeeNumber = getActorEmployeeNumber(req);
 
   try {
+    if(newStatus===2 && isAdminRole(req.user?.role))return res.json(await leaveWorkflow.saveReview(actorEmployeeNumber,requestId,{deduction_hours,rate_decimal,charge_to,decision_context}));
     const result = await transitionLeaveRequest({
       req,
       requestId,
@@ -5022,3 +5035,16 @@ module.exports = router;
 
 
 
+
+router.get('/workflow/context',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.context(String(req.user.employeeNumber)));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave workflow unavailable.'});}});
+router.get('/workflow/president-queue',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.queue(String(req.user.employeeNumber)));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave review queue unavailable.'});}});
+router.post('/workflow/:id/final-approve',async(req,res)=>{try{
+ const requestId=Number(req.params.id);if(!Number.isSafeInteger(requestId)||requestId<1||!req.body||Object.keys(req.body).some(k=>k!=='version')||!Number.isInteger(req.body.version))return res.status(400).json({error:'Send the current HR review version only.'});
+ if(!await leaveWorkflow.president(String(req.user.employeeNumber)))return res.status(403).json({error:'President approval access required.'});
+ req.leavePresidentDecision={requestId,version:req.body.version};
+ const actorEmployeeNumber=String(req.user.employeeNumber),result=await transitionLeaveRequest({req,requestId,newStatus:2,actorEmployeeNumber,isAdmin:true});await runLeaveTransitionSideEffects({result,actorEmployeeNumber,mode:'single'});emitLeaveChange('leaveRequestChanged');emitLeaveChange('leaveAssignmentChanged');res.json({id:requestId,status:2,message:'President final approval recorded.'});
+ }catch(e){sendLeaveError(res,e,'Final approval could not be completed. Refresh before retrying.');}});
+router.get('/workflow/forms',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.forms(String(req.user.employeeNumber),req.user.role));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave forms unavailable.'});}});
+router.get('/workflow/form/:id',async(req,res)=>{try{const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.sendStatus(400);res.set('Cache-Control','no-store');res.json(await leaveWorkflow.form(String(req.user.employeeNumber),req.user.role,id));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave form unavailable.'});}});
+
+router.get('/workflow/form/:id/pdf',async(req,res)=>{try{const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.sendStatus(400);if(Object.keys(req.query).length)return res.status(400).json({error:'Request identity comes from your session.'});const data=await leaveWorkflow.form(String(req.user.employeeNumber),req.user.role,id);const pdf=await require('../services/leaveFormPdf').renderLeavePdf(data);logAudit(req.user,'Downloaded approved leave form','leave_request',id,data.employeeNumber,{source:'Shared web/mobile leave form'});res.set({'Content-Type':'application/pdf','Content-Disposition':`inline; filename="Leave-Application-${id}.pdf"`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}).send(pdf);}catch(e){res.status(e.status||503).json({error:e.status?e.message:'The leave form could not be generated.'});}});

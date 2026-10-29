@@ -47,6 +47,11 @@ import {
 } from '@mui/icons-material';
 
 export const componentMapping = {
+  'facial-attendance': {
+    componentPath: 'components/ATTENDANCE/FacialAttendanceAdmin.jsx',
+    routePath: '/facial-attendance', componentName: 'FacialAttendanceAdmin',
+    description: 'Employee face references and campus attendance areas', icon: Badge,
+  },
   pds1: {
     componentPath: 'components/PDS/PDS1.jsx',
     routePath: '/pds1',

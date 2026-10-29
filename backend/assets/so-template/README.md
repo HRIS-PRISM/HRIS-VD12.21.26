@@ -1,0 +1,1 @@
+Seal extracted unchanged from the user-provided Staff Development Order Request - Cybercrime Training October 26-30 2026.docx. Source document remains unchanged. PDF service adapts the letter structure to employee selections and request details; source example names, apologies and training-specific facts are not reused as employee data.

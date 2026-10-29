@@ -122,6 +122,7 @@ export default function DtrFitPreview({
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
               width: w || 'max-content',
+              willChange: 'transform',
               cursor: enlargeable ? 'zoom-in' : undefined,
             }}
           >

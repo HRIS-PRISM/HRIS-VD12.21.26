@@ -1746,6 +1746,7 @@ const LeaveRequestUser = () => {
                       <TableRowsIcon sx={{ fontSize: 16, color: T.accent }} />
                     </Box>
                     <Typography sx={{ fontSize: "0.95rem", fontWeight: 700, color: LR.title }}>My leave request records</Typography>
+                    <Button href="/leave-form" size="small">Approved leave forms</Button>
                   </Box>
                   <AccentButton
                     onClick={clearRequestFilters}

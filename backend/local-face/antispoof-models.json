@@ -1,0 +1,16 @@
+{
+  "sourceCommit": "b6d5f04ad78778917853b25c778acef6d5626d15",
+  "exporter": "torch 2.6.0 CPU, ONNX opset 11",
+  "models": [
+    {
+      "file": "2.7_80x80_MiniFASNetV2.onnx",
+      "sha256": "8ae49744782f482090d56bb874c9d91b16f06fa3b9025d8c108c71e398969cc8",
+      "scale": 2.7
+    },
+    {
+      "file": "4_0_0_80x80_MiniFASNetV1SE.onnx",
+      "sha256": "5d48dfa64fb249c15b9466c9ce5d4024a6eafc125a23ee2eaeaf185883649333",
+      "scale": 4.0
+    }
+  ]
+}

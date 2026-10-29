@@ -1,3 +1,4 @@
+const leaveWorkflow=require('../services/leaveWorkflow');
 const express = require('express');
 const router  = express.Router();
 const db      = require('../db');
@@ -134,6 +135,23 @@ const resolveActorEmployeeNumber = async (req) => {
     }
   }
   return raw && raw !== 'unknown' ? raw : null;
+};
+
+// Records WHICH supervisor acted (home-department vs designated-office) after the workflow applies the decision.
+const recordSupervisorActed = async (ids, supervisorEmployeeNumber, role, departmentCode) => {
+  try {
+    const name = (await getEmployeeFullName(supervisorEmployeeNumber).catch(() => null)) || null;
+    await new Promise((resolve) =>
+      db.query(
+        `UPDATE leave_request
+            SET supervisor_acted_by = ?, supervisor_acted_name = ?,
+                supervisor_acted_role = ?, supervisor_acted_dept = ?, supervisor_acted_at = NOW()
+          WHERE id IN (${ids.map(() => '?').join(',')})`,
+        [String(supervisorEmployeeNumber).trim(), name, role || 'Supervisor', departmentCode || null, ...ids],
+        () => resolve(),
+      ),
+    );
+  } catch (e) { console.error('[supervisor-leave] acted-by record error:', e.message); }
 };
 
 const getEmployeeFullName = (employeeNumber) =>
@@ -660,19 +678,15 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
       const supRole        = vRows[0].role;
       const departmentCode = vRows[0].departmentCode;
 
-      // Update leave_request status and record WHICH supervisor acted, so the
-      // home-department and designated-office supervisors never conflict.
-      const actedName = (await getEmployeeFullName(supervisorEmployeeNumber).catch(() => null)) || null;
-      db.query(
-        `UPDATE leave_request
-            SET status = ?, supervisor_acted_by = ?, supervisor_acted_name = ?,
-                supervisor_acted_role = ?, supervisor_acted_dept = ?, supervisor_acted_at = NOW()
-          WHERE id = ? AND status = 0`,
-        [Number(newStatus), String(supervisorEmployeeNumber).trim(), actedName, supRole, departmentCode, leaveRequestId],
-        async (updateErr, updateResult) => {
+      // Update leave_request status
+      const finishUpdate=async (updateErr, updateResult) => {
           if (updateErr) {
             logAudit({ employeeNumber: actorEmpNum }, 'Supervisor Action Failed', 'leave_request', leaveRequestId, request.employeeNumber);
-            return res.status(500).json({ error: 'Failed to update leave request status' });
+            return res.status(updateErr.status||500).json({ error: updateErr.status?updateErr.message:'Failed to update leave request status' });
+          }
+
+          if (Number(updateResult?.affectedRows) !== 1) {
+            return res.status(409).json({ error: 'This request changed during review. Refresh before trying again.' });
           }
           // The other supervisor (home department / designated office) acted first.
           if (updateResult && updateResult.affectedRows === 0) {
@@ -737,8 +751,8 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
             id:     leaveRequestId,
             status: Number(newStatus),
           });
-        },
-      );
+        };
+      leaveWorkflow.managerDecision(actorEmpNum,[Number(leaveRequestId)],Number(newStatus)).then(async r=>{await recordSupervisorActed([Number(leaveRequestId)],supervisorEmployeeNumber,supRole,departmentCode);return r;}).then(r=>finishUpdate(null,r)).catch(e=>finishUpdate(e));
     });
   });
 });
@@ -801,22 +815,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
 
         const pendingIds = pending.map((r) => r.id);
         const idPH       = pendingIds.map(() => '?').join(',');
-        const actedName = (await getEmployeeFullName(actingSupervisor)) || null;
-        const [actedAssign] = await new Promise((resolve) =>
-          db.query(
-            `SELECT role, departmentCode FROM supervisor_assignment WHERE ${supervisorEmpMatchSql('supervisorEmployeeNumber')} AND status = 0 LIMIT 1`,
-            bindEmpMatchParams(actingSupervisor),
-            (e, r) => resolve([r && r[0] ? r[0] : {}]),
-          ),
-        );
-        db.query(
-          `UPDATE leave_request
-              SET status = ?, supervisor_acted_by = ?, supervisor_acted_name = ?,
-                  supervisor_acted_role = ?, supervisor_acted_dept = ?, supervisor_acted_at = NOW()
-            WHERE id IN (${idPH}) AND status = 0`,
-          [Number(newStatus), String(actingSupervisor).trim(), actedName, actedAssign.role || 'Supervisor', actedAssign.departmentCode || null, ...pendingIds],
-          async (updateErr) => {
-            if (updateErr) return res.status(500).json({ error: 'Bulk update failed' });
+        const finishBulk=async(updateErr)=>{
+            if (updateErr) return res.status(updateErr.status||500).json({error:updateErr.status?updateErr.message:'Bulk update failed'});
             const actionLabel = Number(newStatus) === 1 ? 'approved' : 'denied';
             try {
               const [supName] = await Promise.all([getEmployeeFullName(actingSupervisor)]);
@@ -863,8 +863,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
               );
             } catch (e) { console.error('[supervisor-leave] bulk action log error:', e.message); }
             res.json({ message: `${pendingIds.length} request(s) ${actionLabel} by supervisor.`, updated: pendingIds.length, newStatus: Number(newStatus) });
-          },
-        );
+          };
+        leaveWorkflow.managerDecision(actorEmpNum,pendingIds,Number(newStatus)).then(async()=>{const [a]=await new Promise(rs=>db.query(`SELECT role, departmentCode FROM supervisor_assignment WHERE ${supervisorEmpMatchSql('supervisorEmployeeNumber')} AND status = 0 LIMIT 1`,bindEmpMatchParams(actingSupervisor),(e,r)=>rs([r&&r[0]?r[0]:{}])));await recordSupervisorActed(pendingIds,actingSupervisor,a.role,a.departmentCode);}).then(()=>finishBulk(null)).catch(e=>finishBulk(e));
       });
     },
   );

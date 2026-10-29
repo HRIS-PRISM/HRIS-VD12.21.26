@@ -87,6 +87,7 @@ import AttendanceModuleFaculty40 from "./components/ATTENDANCE/AttendanceModuleF
 import OverallAttendancePage from "./components/ATTENDANCE/AttendanceSummary";
 import OfficialTimeForm from "./components/ATTENDANCE/OfficialTimeForm";
 import MyAttendance from "./components/MyAttendance";
+import FacialAttendanceAdmin from "./components/ATTENDANCE/FacialAttendanceAdmin";
 import AttendanceAdjustmentReports from "./components/ATTENDANCE/AttendanceAdjustmentReports";
 
 import Remittances from "./components/PAYROLL/Remittances";
@@ -138,11 +139,12 @@ import LeaveRequest from "./components/LEAVE/LeaveRequest";
 import LeaveDatePickerModal from "./components/LEAVE/LeaveDatePicker";
 import LeaveAssignment from "./components/LEAVE/LeaveAssignment";
 import LeaveCredits from "./components/LEAVE/LeaveCredits";
-import Leave from "./components/FORMS/Leave";
+import Leave from "./components/FORMS/LeavePage";
 import LeaveBack from "./components/FORMS/LeaveBack";
 import LeaveCommutation from "./components/LEAVE/LeaveCommutation";
 import ServiceCredits from "./components/LEAVE/ServiceCredits";
 import LeaveRequestSupervisor from "./components/LEAVE/LeaveRequestSupervisor";
+import OrganizationUnits from "./components/LEAVE/OrganizationUnits";
 import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
 
 import UsersList from "./components/UsersList";
@@ -1551,7 +1553,7 @@ function App() {
             />
             <Route
               path="/leave-form"
-              element={adminPage(Leave, 'leave-form', 'You do not have permission to access Leave forms.')}
+              element={<ProtectedRoute allowedRoles={['staff','employee','faculty','administrator','admin','superadmin','technical']}><Leave/></ProtectedRoute>}
             />
             <Route
               path="/leave-back"
@@ -1786,6 +1788,7 @@ function App() {
               path="/earnings-management"
               element={adminPage(EarningsManagement, 'earnings-management', 'You do not have permission to access Earnings Management.')}
             />
+            <Route path="/organization-units" element={<ProtectedRoute allowedRoles={["staff","employee","faculty","administrator","admin","superadmin","technical"]}><OrganizationUnits /></ProtectedRoute>} />
             <Route
               path="/supervisor-assignment"
               element={
@@ -1826,6 +1829,11 @@ function App() {
               path="/users-list"
               element={superTechPage(UsersList, 'users-list', 'You do not have permission to access User Management.')}
             />
+            <Route path="/facial-attendance" element={
+              <ProtectedRoute allowedRoles={ADMIN_ROUTE_ROLES}>
+                {adminPage(FacialAttendanceAdmin, 'facial-attendance', 'You do not have access to Facial Attendance Setup.')}
+              </ProtectedRoute>
+            } />
             <Route
               path="/pages-list"
               element={technicalPage(PagesList, 'pages-list', 'You do not have permission to access Page Management.')}
