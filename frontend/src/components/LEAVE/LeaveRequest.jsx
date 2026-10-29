@@ -2175,7 +2175,15 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
   const AUDIT_PER_PAGE = TX_LOGS_PER_PAGE;
 
   // "Transaction History" tab: every logged change for ONE employee (including deletions)
-  const [rightTab,    setRightTab]    = useState('records'); // 'records' | 'history'
+  const [rightTab,    setRightTab]    = useState('records'); // 'records' | 'history' | 'employee'
+  const [ehEmp,     setEhEmp]     = useState('');
+  const [ehLogs,    setEhLogs]    = useState([]);
+  const [ehLoading, setEhLoading] = useState(false);
+  const [ehError,   setEhError]   = useState('');
+  const [ehPage,    setEhPage]    = useState(1);
+  const [ehSearch,  setEhSearch]  = useState('');
+  const [ehAction,  setEhAction]  = useState('all');
+  const [ehLeave,   setEhLeave]   = useState('all');
   const [histPage,    setHistPage]    = useState(1);
   const [histSearch,  setHistSearch]  = useState('');
   const [histAction,  setHistAction]  = useState('all');
@@ -2648,6 +2656,28 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
 
   useEffect(() => { if (rightTab === 'history') fetchTxLogs(); }, [rightTab]); // eslint-disable-line
   useEffect(() => { setHistPage(1); }, [histSearch, histAction, histLeave, histDate]);
+  // One employee's history: GET /leave_request/transactions/:employeeNumber (self or admin only)
+  const fetchEmployeeHistory = async (emp) => {
+    if (!emp) { setEhLogs([]); setEhError(''); return; }
+    setEhLoading(true); setEhError('');
+    try {
+      const res = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request/transactions/${encodeURIComponent(emp)}`, getAuthHeaders());
+      const sorted = (Array.isArray(res.data) ? res.data : []).sort(
+        (a, b) => new Date(b.created_at || b.createdAt || b.timestamp) - new Date(a.created_at || a.createdAt || a.timestamp),
+      );
+      if (!employeeNames[emp]) {
+        const opt = employeeOptions.find((o) => String(o.employeeNumber) === String(emp));
+        const label = opt ? (opt._displayName || buildDisplayName(opt)) : '';
+        if (label) setEmployeeNames((prev) => ({ ...prev, [emp]: label }));
+      }
+      setEhLogs(sorted); setEhPage(1);
+    } catch (e) {
+      setEhError(e.response?.data?.error || 'Failed to load transaction history.'); setEhLogs([]);
+    } finally { setEhLoading(false); }
+  };
+
+  useEffect(() => { if (rightTab === 'employee') fetchEmployeeHistory(ehEmp); }, [rightTab, ehEmp]); // eslint-disable-line
+  useEffect(() => { setEhPage(1); }, [ehSearch, ehAction, ehLeave]);
 
   // DTR panel: only this employee's requests that touch the DTR period (when those scopes are on)
   const scopedRequests = useMemo(() => {
@@ -2884,6 +2914,15 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     base.forEach((log) => { c[txGroupOf(getTxKind(log))] += 1; });
     return c;
   }, [txLogs, histSearch, histLeave, histDate, leaveTypes, employeeNames]); // eslint-disable-line
+
+  const filteredEhLogs = useMemo(
+    () => applyTxFilters(ehLogs, ehSearch, ehAction, ehLeave),
+    [ehLogs, ehSearch, ehAction, ehLeave, leaveTypes, employeeNames], // eslint-disable-line
+  );
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(Math.max(filteredEhLogs.length, 0) / AUDIT_PER_PAGE));
+    if (ehPage > maxPage) setEhPage(maxPage);
+  }, [ehPage, filteredEhLogs.length]);
 
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(Math.max(filteredTxLogs.length, 0) / AUDIT_PER_PAGE));
@@ -3160,7 +3199,11 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
               <Box sx={{ height: embedded ? 'calc(100dvh - 250px)' : 'calc(100vh - 280px)', minHeight: embedded ? 420 : undefined, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <Tabs
                   value={rightTab}
-                  onChange={(_, v) => setRightTab(v)}
+                  onChange={(_, v) => {
+                    setRightTab(v);
+                    // Open the history of the employee already chosen in the form
+                    if (v === 'employee' && !ehEmp && newRequest?.employeeNumber) setEhEmp(newRequest.employeeNumber);
+                  }}
                   sx={{
                     minHeight: 38, flexShrink: 0, borderBottom: `1px solid ${T.divider}`,
                     '& .MuiTabs-indicator': { bgcolor: T.accent, height: 2, borderRadius: '2px 2px 0 0' },
@@ -3170,6 +3213,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                 >
                   <Tab value="records" icon={<FormatListBulletedIcon sx={{ fontSize: 15 }} />} iconPosition="start" label="Leave requests" />
                   <Tab value="history" icon={<AccessTime sx={{ fontSize: 15 }} />} iconPosition="start" label="Transaction history" />
+                  <Tab value="employee" icon={<PersonIcon sx={{ fontSize: 15 }} />} iconPosition="start" label="Employee history" />
                 </Tabs>
                 {rightTab === 'history' ? (
                   <TransactionHistoryTab
@@ -3184,6 +3228,58 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                     kindMap={kindMap} getTxKind={getTxKind} renderTxSentence={renderTxSentence}
                     emptyTitle="No transactions yet"
                     emptyText="Requests, approvals, assignments, voids and deletions will appear here."
+                  />
+                ) : rightTab === 'employee' ? (
+                  <TransactionLogsSurface variant="tab"
+                    logs={filteredEhLogs} totalCount={ehLogs.length} filteredTotal={filteredEhLogs.length}
+                    loading={ehLoading} error={ehError}
+                    employeeNames={employeeNames} leaveTypes={leaveTypes}
+                    auditPage={ehPage} setAuditPage={setEhPage}
+                    searchTerm={ehSearch} setSearchTerm={setEhSearch}
+                    actionFilter={ehAction} setActionFilter={setEhAction}
+                    leaveFilter={ehLeave} setLeaveFilter={setEhLeave}
+                    kindMap={kindMap} getTxKind={getTxKind} renderTxSentence={renderTxSentence}
+                    emptyTitle={ehEmp ? 'No recorded changes for this employee.' : 'Select an employee'}
+                    emptyText={ehEmp ? 'Requests, approvals, assignments, voids and deletions will appear here.' : 'Choose a person above to see every change made on their leave.'}
+                    headerSlot={(
+                      <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+                        <Autocomplete
+                          value={employeeOptions.find((o) => String(o.employeeNumber) === String(ehEmp)) || null}
+                          onChange={(e, v) => { setEhEmp(v?.employeeNumber || ''); setEhSearch(''); setEhAction('all'); setEhLeave('all'); }}
+                          options={employeeOptions} autoHighlight
+                          getOptionLabel={(o) => {
+                            if (!o) return '';
+                            const label = o._displayName || buildDisplayName(o);
+                            return o.employeeNumber ? `${label} (${o.employeeNumber})` : label;
+                          }}
+                          isOptionEqualToValue={(o, v) => o.employeeNumber === v.employeeNumber}
+                          filterOptions={(options, { inputValue }) => { const s = inputValue.toLowerCase().trim(); if (!s) return options.slice(0, 80); return options.filter((o) => (o._searchKey || '').includes(s)).slice(0, 80); }}
+                          renderOption={(props, option) => {
+                            const { key, ...rest } = props;
+                            return (
+                              <li key={key} {...rest}>
+                                <EmployeeProfileRow employee={option} deptMap={deptMap} empCatMap={empCatMap} sexMap={sexMap} />
+                              </li>
+                            );
+                          }}
+                          renderInput={(params) => (
+                            <FieldInput {...params} fullWidth size="small" placeholder="Search employee name or ID to view their history…"
+                              InputProps={{ ...params.InputProps, startAdornment: (<><InputAdornment position="start"><PersonIcon sx={{ fontSize: 15, color: T.muted }} /></InputAdornment>{params.InputProps.startAdornment}</>) }}
+                            />
+                          )}
+                          sx={{ flex: 1 }}
+                          noOptionsText="No employees found"
+                        />
+                        <Tooltip title="Reload this employee's history">
+                          <span>
+                            <IconButton size="small" onClick={() => fetchEmployeeHistory(ehEmp)} disabled={!ehEmp || ehLoading}
+                              sx={{ width: 34, height: 34, borderRadius: 1.5, border: `1px solid ${T.accentBorder}`, color: T.accent }}>
+                              <RefreshIcon sx={{ fontSize: 17 }} />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                      </Box>
+                    )}
                   />
                 ) : (
               <SectionCard sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
