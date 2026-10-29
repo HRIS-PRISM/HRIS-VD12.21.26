@@ -4204,6 +4204,7 @@ const AdminHome = () => {
                       color: "#fff",
                       lineHeight: 1.2,
                       fontWeight: 800,
+                      textTransform: "uppercase",
                     }}
                   >
                     Hello, <span style={{ color: "#fff" }}>{fullName || username}</span>
@@ -4220,6 +4221,7 @@ const AdminHome = () => {
                       fontSize: "0.74rem",
                       fontWeight: 500,
                       color: "rgba(255,255,255,0.85)",
+                      textTransform: "uppercase",
                     }}
                   >
                     {[

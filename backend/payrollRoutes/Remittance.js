@@ -225,20 +225,23 @@ router.get(
           ) AS surnameFirst` : ''}
         FROM users u
         LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
-        LEFT JOIN department_assignment da ON da.employeeNumber = u.employeeNumber
         WHERE p.firstName IS NOT NULL
       `;
 
       const queryParams = [];
 
-      // Supervisor can only see employees in their department
+      // Supervisor can only see employees in their department.
+      // EXISTS (not a JOIN) so several assignment rows can't duplicate an employee.
       if (!isPrivileged) {
         if (!departmentCode) {
           return res.json([]);
         }
 
         sql += `
-          AND da.code = ?
+          AND EXISTS (
+            SELECT 1 FROM department_assignment da
+            WHERE da.employeeNumber = u.employeeNumber AND da.code = ?
+          )
         `;
 
         queryParams.push(departmentCode);

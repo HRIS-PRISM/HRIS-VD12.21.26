@@ -5,7 +5,7 @@ import {
   Box, Grid, Modal, IconButton, CircularProgress, Snackbar, Alert,
   Paper, ToggleButton, ToggleButtonGroup, List, ListItem, Card,
   Typography, Fade, Avatar, Tooltip, Button, TextField, Chip, Checkbox, MenuItem, Pagination,
-  Radio, RadioGroup, FormControlLabel,
+  Radio, RadioGroup, FormControlLabel, ClickAwayListener,
 } from '@mui/material';
 import {
   Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon,
@@ -313,16 +313,17 @@ const PanelHeader = ({ icon, title, hint, children, sx = {} }) => (
 
 /** Numbered field label — the form is a real sequence (employee → department → budget). */
 const StepLabel = ({ n, children, required = false, action = null }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.85 }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, mb: 0.85 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
       <Box sx={{
         width: 20, height: 20, borderRadius: '50%', bgcolor: T.accent, color: '#fff',
         fontSize: '0.68rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontVariantNumeric: 'tabular-nums',
       }}>{n}</Box>
-      <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text }}>
+      <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.12em', whiteSpace: 'nowrap' }}>
         {children}{required && <Box component="span" sx={{ color: T.danger, ml: 0.4 }}>*</Box>}
       </Typography>
+      <Box sx={{ flex: 1, height: '1px', bgcolor: T.divider, minWidth: 16 }} />
     </Box>
     {action}
   </Box>
@@ -330,7 +331,12 @@ const StepLabel = ({ n, children, required = false, action = null }) => (
 
 /** Field label used in the detail view. */
 const FieldLabel = ({ children }) => (
-  <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.muted, mb: 1 }}>{children}</Typography>
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.25 }}>
+    <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.12em', whiteSpace: 'nowrap' }}>
+      {children}
+    </Typography>
+    <Box sx={{ flex: 1, height: '1px', bgcolor: T.divider }} />
+  </Box>
 );
 
 /** Person chip card used after choosing an employee. */
@@ -949,6 +955,8 @@ const DepartmentAssignment = () => {
   const [departmentList, setDepartmentList] = useState([]);
 
   const [selectedCode, setSelectedCode]     = useState('');
+  const [assignOfficeCode, setAssignOfficeCode] = useState('');
+  const [empDropOpen, setEmpDropOpen]       = useState(false); // multi-select employee dropdown
   const [assignBudgetCode, setAssignBudgetCode] = useState('');
   // Kind of payroll charge target: 'department' or 'employment_category'
   const [assignBudgetType, setAssignBudgetType] = useState(BUDGET_TARGET_DEPARTMENT);
@@ -1451,7 +1459,8 @@ const DepartmentAssignment = () => {
       try {
         const r = await axios.post(
           `${API_BASE_URL}/api/department-assignment`,
-          { code: selectedCode, budgetCode: assignBudgetCode, budgetType: assignBudgetType, employeeNumber: emp.employeeNumber, name: emp.name },
+          // A blank office is omitted so it keeps whatever the employee already has
+          { code: selectedCode, designatedOfficeCode: assignOfficeCode || undefined, budgetCode: assignBudgetCode, budgetType: assignBudgetType, employeeNumber: emp.employeeNumber, name: emp.name },
           getAuthHeaders(),
         );
         if (r.data?.updated) updated++;   // an existing record was updated instead of a new one
@@ -1465,6 +1474,7 @@ const DepartmentAssignment = () => {
     setSingleEmployee(null); setSingleEmpNum('');
     exitSelectMode();
     setSelectedCode('');
+    setAssignOfficeCode('');
     setAssignBudgetCode('');
     setAssignBudgetType(BUDGET_TARGET_DEPARTMENT);
     fetchAssignments();
@@ -1571,6 +1581,7 @@ const DepartmentAssignment = () => {
   const hasChanges = () =>
     editAssignment && originalAssignment &&
     (editAssignment.code !== originalAssignment.code ||
+      (editAssignment.designatedOfficeCode || '') !== (originalAssignment.designatedOfficeCode || '') ||
       (editAssignment.budgetCode || '') !== (originalAssignment.budgetCode || '') ||
       budgetTargetKind(editAssignment.budgetType) !== budgetTargetKind(originalAssignment.budgetType) ||
       editAssignment.employeeNumber !== originalAssignment.employeeNumber);
@@ -1695,12 +1706,9 @@ const DepartmentAssignment = () => {
             </Box>
           </SectionCard>
 
-          {/* Duplicate assignments (e.g. "22415839" and "22415839-M") — warn + review */}
-          <DuplicateAssignmentsWarning refreshKey={data} onChanged={fetchAssignments} />
-
           <Grid container spacing={2}>
             {/* LEFT: Assign Form */}
-            <Grid item xs={12} lg={5}>
+            <Grid item xs={12} lg={4}>
               <SectionCard sx={{ height: panelHeight, display: 'flex', flexDirection: 'column' }}>
                 <PanelHeader icon={<AddIcon sx={{ fontSize: 17 }} />} title="Assign to Department" hint="Employee, then department, then budget charge" />
 
@@ -1712,7 +1720,7 @@ const DepartmentAssignment = () => {
                     required
                     action={
                       <AccentButton size="small" variant={selectMode ? 'contained' : 'outlined'}
-                        onClick={() => { if (selectMode) exitSelectMode(); else { setSelectMode(true); setSingleEmployee(null); setSingleEmpNum(''); } }}
+                        onClick={() => { if (selectMode) { exitSelectMode(); setEmpDropOpen(false); } else { setSelectMode(true); setEmpDropOpen(true); setSingleEmployee(null); setSingleEmpNum(''); } }}
                         startIcon={selectMode ? <CheckBoxIcon sx={{ fontSize: '14px !important' }} /> : <CheckBoxOutlineBlankIcon sx={{ fontSize: '14px !important' }} />}
                         sx={{ fontSize: '0.72rem', px: 1.4, py: 0.3, height: 28, bgcolor: selectMode ? T.accent : 'transparent', color: selectMode ? '#fff' : T.accent, borderColor: T.accentBorder, '&:hover': { bgcolor: selectMode ? T.accentDark : T.accentFaint, borderColor: T.accent } }}>
                         {selectMode ? 'Cancel' : 'Select multiple'}
@@ -1754,9 +1762,12 @@ const DepartmentAssignment = () => {
                   )}
 
                   {selectMode && (
-                    <Box>
+                    <ClickAwayListener onClickAway={() => setEmpDropOpen(false)}>
+                    <Box sx={{ position: 'relative' }}>
                       <FieldInput value={empSearchQuery}
-                        onChange={(e) => { const v = e.target.value; setEmpSearchQuery(v); clearTimeout(empDebRef.current); empDebRef.current = setTimeout(() => fetchEmpList(v), 300); }}
+                        onChange={(e) => { const v = e.target.value; setEmpSearchQuery(v); setEmpDropOpen(true); clearTimeout(empDebRef.current); empDebRef.current = setTimeout(() => fetchEmpList(v), 300); }}
+                        onFocus={() => setEmpDropOpen(true)}
+                        onClick={() => setEmpDropOpen(true)}
                         placeholder="Search employees…" fullWidth autoComplete="off" size="small"
                         InputProps={{ startAdornment: <SearchIcon sx={{ fontSize: 16, color: T.muted, mr: 0.75 }} /> }} />
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 1, px: 0.25 }}>
@@ -1769,24 +1780,21 @@ const DepartmentAssignment = () => {
                           <Box onClick={handleDeselectAll} sx={{ px: 1.25, py: 0.35, borderRadius: R.tag, fontSize: '0.7rem', fontWeight: 700, color: T.muted, bgcolor: 'rgba(0,0,0,0.03)', border: `1px solid ${T.divider}`, cursor: 'pointer', userSelect: 'none', transition: 'background-color 0.13s, color 0.13s', '&:hover': { bgcolor: 'rgba(0,0,0,0.07)', color: T.danger } }}>Deselect all</Box>
                         </Box>
                       </Box>
-                    </Box>
-                  )}
 
-                </Box>
-
-                {selectMode && (
-                  <Box sx={{ px: 3, pb: 1, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                      {/* Employee dropdown — opens under the search field, stays open while ticking */}
+                      {empDropOpen && (
+                        <Box sx={{ position: 'absolute', top: '100%', mt: 0.5, left: 0, right: 0, zIndex: 30, maxHeight: 260, display: 'flex', flexDirection: 'column', p: 0.75, bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, borderRadius: R.item, boxShadow: T.lift }}>
                     {empListLoading ? (
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 1 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 3, gap: 1 }}>
                         <CircularProgress size={16} sx={{ color: T.accent }} />
                         <Typography sx={{ fontSize: '0.8rem', color: T.muted }}>Loading…</Typography>
                       </Box>
                     ) : empList.length === 0 ? (
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, borderRadius: R.item, border: `1.5px dashed ${T.accentBorder}`, bgcolor: T.accentFaint }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 3 }}>
                         <Typography sx={{ fontSize: '0.8rem', color: T.faint }}>No employees found</Typography>
                       </Box>
                     ) : (
-                      <Box sx={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0.4, ...scrollbarSx }}>
+                      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0.4, ...scrollbarSx }}>
                         {empList.map((emp) => {
                           const isSel = selectedNums.has(String(emp.employeeNumber));
                           return (
@@ -1807,20 +1815,41 @@ const DepartmentAssignment = () => {
                         })}
                       </Box>
                     )}
-                  </Box>
-                )}
+                        </Box>
+                      )}
+                    </Box>
+                    </ClickAwayListener>
+                  )}
+
+                </Box>
 
                 {/* 2 & 3. Where the assignment goes: the department, then the optional
                     payroll charge — which points at a department or an employment category. */}
-                <Box sx={{ px: 3, pt: 2, pb: 2, flexShrink: 0, borderTop: `1px solid ${T.divider}`, mt: 1, overflowY: 'auto', maxHeight: selectMode ? '48%' : 'none', ...scrollbarSx }}>
-                  <StepLabel n={2}>Department Code</StepLabel>
-                  <DeptCodeAutocomplete value={selectedCode} onChange={setSelectedCode} departmentList={departmentList} />
-                  {selectedDeptObj?.description && (
-                    <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.6, ml: 0.5 }}>{selectedDeptObj.description}</Typography>
-                  )}
+                <Box sx={{ px: 3, pt: 2, pb: 2, flexShrink: 1, minHeight: 0, borderTop: `1px solid ${T.divider}`, mt: 1, overflowY: 'auto', ...scrollbarSx }}>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 2 }}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <StepLabel n={2}>DEPARTMENT</StepLabel>
+                      <DeptCodeAutocomplete value={selectedCode} onChange={setSelectedCode} departmentList={departmentList} placeholder="Select department…" />
+                      {selectedDeptObj?.description && (
+                        <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.6, ml: 0.5 }}>{selectedDeptObj.description}</Typography>
+                      )}
+                    </Box>
+                    <Box sx={{ minWidth: 0 }}>
+                      <StepLabel n={3}>Designated Office</StepLabel>
+                      <DeptCodeAutocomplete
+                        value={assignOfficeCode}
+                        onChange={setAssignOfficeCode}
+                        departmentList={departmentList}
+                        placeholder="Optional…"
+                      />
+                    </Box>
+                  </Box>
+                  <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.75, ml: 0.5, lineHeight: 1.45 }}>
+                    Designated Office is optional — where the employee works. Supervisors of the Department and of the Office can both see the employee.
+                  </Typography>
 
                   <Box sx={{ mt: 2.25 }}>
-                    <StepLabel n={3}>Budget Department (payroll charge)</StepLabel>
+                    <StepLabel n={4}>Budget Department (payroll charge)</StepLabel>
                     {/* The charge can point at either axis of the Appendix 33 layout */}
                     <BudgetKindToggle
                       value={assignBudgetType}
@@ -1880,6 +1909,8 @@ const DepartmentAssignment = () => {
                 {!selectMode && <Box sx={{ flex: 1 }} />}
 
                 <Box sx={{ px: 3, py: 1.75, borderTop: `1px solid ${T.divider}`, bgcolor: T.canvas, flexShrink: 0 }}>
+                  {/* Duplicate assignments (e.g. "22415839" and "22415839-M") — warn + review */}
+                  <DuplicateAssignmentsWarning compact refreshKey={data} onChanged={fetchAssignments} />
                   <AccentButton onClick={handleAssign} variant="contained"
                     startIcon={loading ? <CircularProgress size={14} color="inherit" /> : <AddIcon sx={{ fontSize: '16px !important' }} />}
                     fullWidth disabled={loading || !canAssign}
@@ -1891,7 +1922,7 @@ const DepartmentAssignment = () => {
             </Grid>
 
             {/* RIGHT: Records */}
-            <Grid item xs={12} lg={7}>
+            <Grid item xs={12} lg={8}>
               <SectionCard sx={{ height: panelHeight, display: 'flex', flexDirection: 'column' }}>
                 <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.canvas, flexShrink: 0 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
@@ -2443,7 +2474,7 @@ const DepartmentAssignment = () => {
 
                                 {/* Department Code field */}
                                 <Box>
-                                  <FieldLabel>Department Code</FieldLabel>
+                                  <FieldLabel>DEPARTMENT</FieldLabel>
                                   {isEditingModal ? (
                                     <Box>
                                       <DeptCodeAutocomplete
@@ -2477,6 +2508,29 @@ const DepartmentAssignment = () => {
                                         )}
                                       </Box>
                                     </Box>
+                                  )}
+                                </Box>
+
+                                {/* Designated Office field */}
+                                <Box>
+                                  <FieldLabel>Designated Office (where the employee works)</FieldLabel>
+                                  {isEditingModal ? (
+                                    <Box>
+                                      <DeptCodeAutocomplete
+                                        value={editAssignment.designatedOfficeCode || ''}
+                                        onChange={(val) => setEditAssignment((p) => ({ ...p, designatedOfficeCode: val }))}
+                                        departmentList={departmentList}
+                                      />
+                                      <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.6, ml: 0.5, lineHeight: 1.45 }}>
+                                        Optional. Supervisors of the Department above and of this office can both see this employee in the Supervisor Panel.
+                                      </Typography>
+                                    </Box>
+                                  ) : (
+                                    <Typography sx={{ fontSize: '0.92rem', fontWeight: 600, color: editAssignment.designatedOfficeCode ? T.accent : T.muted, ml: 0.5 }}>
+                                      {editAssignment.designatedOfficeCode
+                                        ? `${editAssignment.designatedOfficeCode}${departmentList.find((d) => d.code === editAssignment.designatedOfficeCode)?.description ? ` — ${departmentList.find((d) => d.code === editAssignment.designatedOfficeCode).description}` : ''}`
+                                        : 'Same as department'}
+                                    </Typography>
                                   )}
                                 </Box>
 

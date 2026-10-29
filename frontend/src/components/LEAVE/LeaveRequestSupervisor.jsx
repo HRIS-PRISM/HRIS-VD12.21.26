@@ -501,6 +501,11 @@ const DetailModal = ({ open, onClose, request, supervisorCtx, onAction, actionLo
                 <InfoCard label="Department">
                   <Typography sx={{ fontSize: '0.8rem', fontWeight: 600, color: T.text }}>{request.departmentCode || '—'}</Typography>
                   {request.departmentDescription && <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>{request.departmentDescription}</Typography>}
+                  {request.designatedOfficeCode && (
+                    <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.5 }}>
+                      Designated office: <Box component="span" sx={{ fontWeight: 600, color: T.text }}>{request.designatedOfficeDescription || request.designatedOfficeCode}</Box>
+                    </Typography>
+                  )}
                 </InfoCard>
               </Grid>
               <Grid item xs={6}>
@@ -520,6 +525,14 @@ const DetailModal = ({ open, onClose, request, supervisorCtx, onAction, actionLo
                   {isLocked && !isPending && (
                     <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>
                       {String(request.status) === '1' ? 'Awaiting final HR approval.' : String(request.status) === '2' ? 'Fully approved by HR.' : 'No further actions available.'}
+                    </Typography>
+                  )}
+                  {request.supervisor_acted_name && (
+                    <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.25 }}>
+                      {String(request.status) === '3' ? 'Denied' : 'Approved'} by{' '}
+                      <Box component="span" sx={{ fontWeight: 600, color: T.text }}>{request.supervisor_acted_name}</Box>
+                      {request.supervisor_acted_role ? ` (${request.supervisor_acted_role})` : ''}
+                      {request.supervisor_acted_at ? ` · ${new Date(request.supervisor_acted_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}
                     </Typography>
                   )}
                 </Box>
@@ -1140,13 +1153,20 @@ const SupervisorLeaveApproval = () => {
                               {selectMode && !locked && (<Checkbox checked={isSelected} onChange={() => handleSelectRequest(req.id)} onClick={(e) => e.stopPropagation()} sx={{ p: 0, color: T.accent, '&.Mui-checked': { color: T.accent } }} size="small" />)}
                               <Box sx={{ minWidth: 0 }}>
                                 <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, lineHeight: 1.3 }} noWrap>{req.employeeName || '—'}</Typography>
-                                <Typography sx={{ fontSize: '0.66rem', color: T.muted, lineHeight: 1.3 }} noWrap>{req.employeeNumber}{req.departmentCode ? ` · ${req.departmentCode}` : ''}</Typography>
+                                <Typography sx={{ fontSize: '0.66rem', color: T.muted, lineHeight: 1.3 }} noWrap>{req.employeeNumber}{req.departmentCode ? ` · ${req.departmentCode}` : ''}{req.designatedOfficeCode ? ` → ${req.designatedOfficeCode}` : ''}</Typography>
                               </Box>
                             </Box>
                             <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{req.leave_description || req.leave_code}</Typography>
                             <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{formatShortDates(req.leave_date)}</Typography>
                             <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{formatFiled(req)}</Typography>
-                            <Box><StatusPill status={req.status} /></Box>
+                            <Box>
+                              <StatusPill status={req.status} />
+                              {req.supervisor_acted_name && (
+                                <Typography sx={{ fontSize: '0.62rem', color: T.muted, mt: 0.25, lineHeight: 1.2 }} noWrap title={req.supervisor_acted_role || ''}>
+                                  by {req.supervisor_acted_name}
+                                </Typography>
+                              )}
+                            </Box>
                           </Box>
                         );
                       })}

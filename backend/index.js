@@ -919,6 +919,30 @@ ensureDepartmentAssignmentBudgetTarget
     Promise.resolve(),
   );
 
+// Designated office: where an employee actually works when that differs from
+// their home department (department_assignment.code). Supervisors of EITHER
+// the home department or the designated office can see the employee in the
+// Supervisor Panel. leave_request.supervisor_acted_* records which supervisor
+// approved/denied, so two supervisors with visibility never conflict.
+[
+  `ALTER TABLE department_assignment ADD COLUMN designatedOfficeCode VARCHAR(50) NULL COMMENT 'Optional office the employee works in; its supervisors also see the employee' AFTER code`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_by VARCHAR(50) NULL COMMENT 'Employee number of the supervisor who approved/denied'`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_name VARCHAR(255) NULL`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_role VARCHAR(100) NULL`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_dept VARCHAR(50) NULL COMMENT 'Department/office code the supervisor acted under'`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_at DATETIME NULL`,
+].reduce(
+  (chain, sql) => chain.then(() => new Promise((resolve) => {
+    db.query(sql, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME' && err.code !== 'ER_BAD_FIELD_ERROR') {
+        console.error('designated office / supervisor action column ensure:', err.message);
+      }
+      resolve();
+    });
+  })),
+  Promise.resolve(),
+);
+
 // Employee numbers can contain letters (part-timers use 'PT2026099C').
 // These columns were INT, which silently stored such IDs as 0. Convert them to
 // VARCHAR, all on utf8mb4_general_ci: once IDs are text, joining two ID columns

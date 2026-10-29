@@ -384,6 +384,7 @@ router.get('/api/department-assignment-status', (req, res) => {
       END AS surnameFirst,
       da.id AS assignmentId,
       da.code,
+      da.designatedOfficeCode,
       da.budgetCode,
       da.budgetType
     FROM users u
@@ -419,6 +420,9 @@ router.get('/api/department-assignment/:id', (req, res) => {
 router.post('/api/department-assignment', async (req, res) => {
   const { code } = req.body;
   const budgetType = normalizeBudgetType(req.body.budgetType);
+  // undefined = not sent (keep what the employee has); '' = cleared
+  const officeSent = req.body.designatedOfficeCode !== undefined;
+  const officeCode = String(req.body.designatedOfficeCode ?? '').trim() || null;
 
   // Only registered employees, stored with their exact employee number (no "…-M" variants).
   let verified;
@@ -462,7 +466,7 @@ router.post('/api/department-assignment', async (req, res) => {
   // One active assignment per employee: update it when it already exists instead
   // of inserting a second row for the same person.
   db.query(
-    'SELECT id, code, budgetCode, budgetType FROM department_assignment WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
+    'SELECT id, code, designatedOfficeCode, budgetCode, budgetType FROM department_assignment WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
     [employeeNumber],
     (findErr, rows) => {
       if (findErr) {
@@ -477,19 +481,21 @@ router.post('/api/department-assignment', async (req, res) => {
         // The assign form fills in one or both fields; a blank field keeps what the
         // employee already has, so assigning a budget later does not wipe the
         // department (and vice versa). Clearing a field is done from the Edit modal.
+        const designatedOfficeCode = officeSent ? officeCode : existing.designatedOfficeCode || null;
         const saved = budgetCode
-          ? { code: deptCode || existing.code || '', budgetCode, budgetType }
+          ? { code: deptCode || existing.code || '', designatedOfficeCode, budgetCode, budgetType }
           : {
             code: deptCode,
+            designatedOfficeCode,
             budgetCode: existing.budgetCode || null,
             budgetType: normalizeBudgetType(existing.budgetType),
           };
         const updateSql = `
           UPDATE department_assignment
-          SET code = ?, budgetCode = ?, budgetType = ?, name = COALESCE(?, name)
+          SET code = ?, designatedOfficeCode = ?, budgetCode = ?, budgetType = ?, name = COALESCE(?, name)
           WHERE id = ?
         `;
-        db.query(updateSql, [saved.code, saved.budgetCode, saved.budgetType, name ?? null, existingId], (updErr) => {
+        db.query(updateSql, [saved.code, saved.designatedOfficeCode, saved.budgetCode, saved.budgetType, name ?? null, existingId], (updErr) => {
           if (updErr) {
             try {
               logAudit(req.user, 'Update Failed', 'department_assignment', existingId, employeeNumber);
@@ -503,8 +509,8 @@ router.post('/api/department-assignment', async (req, res) => {
         return;
       }
 
-      const insertSql = `INSERT INTO department_assignment (code, budgetCode, budgetType, name, employeeNumber) VALUES (?, ?, ?, ?, ?)`;
-      db.query(insertSql, [deptCode, budgetCode, budgetType, name, employeeNumber], (insErr, result) => {
+      const insertSql = `INSERT INTO department_assignment (code, designatedOfficeCode, budgetCode, budgetType, name, employeeNumber) VALUES (?, ?, ?, ?, ?, ?)`;
+      db.query(insertSql, [deptCode, officeCode, budgetCode, budgetType, name, employeeNumber], (insErr, result) => {
         if (insErr) {
           try {
             logAudit(req.user, 'Insert Failed', 'department_assignment', null, employeeNumber);
@@ -513,7 +519,7 @@ router.post('/api/department-assignment', async (req, res) => {
           }
           return res.status(500).send(insErr);
         }
-        finish(false, result.insertId, 'Insert', { code: deptCode, budgetCode, budgetType });
+        finish(false, result.insertId, 'Insert', { code: deptCode, designatedOfficeCode: officeCode, budgetCode, budgetType });
       });
     },
   );
@@ -524,6 +530,7 @@ router.put('/api/department-assignment/:id', async (req, res) => {
   const { id } = req.params;
   const { code } = req.body;
   const budgetType = normalizeBudgetType(req.body.budgetType);
+  const officeCode = String(req.body.designatedOfficeCode ?? '').trim() || null;
 
   // Registered employee only. When the edit moves the row to a DIFFERENT employee, that
   // employee must not already have an assignment (existing duplicates of the same
@@ -555,8 +562,8 @@ router.put('/api/department-assignment/:id', async (req, res) => {
     return res.status(400).json({ error: 'Choose a Department and/or a Budget Department.' });
   }
 
-  const sql = `UPDATE department_assignment SET code = ?, budgetCode = ?, budgetType = ?, name = ?, employeeNumber = ? WHERE id = ?`;
-  db.query(sql, [deptCode, budgetCode, budgetType, name, employeeNumber, id], async (err, result) => {
+  const sql = `UPDATE department_assignment SET code = ?, designatedOfficeCode = ?, budgetCode = ?, budgetType = ?, name = ?, employeeNumber = ? WHERE id = ?`;
+  db.query(sql, [deptCode, officeCode, budgetCode, budgetType, name, employeeNumber, id], async (err, result) => {
     if (err) {
       try {
         logAudit(req.user, 'Update Failed', 'department_assignment', id, employeeNumber);
@@ -593,7 +600,7 @@ router.put('/api/department-assignment/:id', async (req, res) => {
 
     try {
       logAudit(req.user, 'Update', 'department_assignment', id, employeeNumber,
-        auditDiff('update', before, { code: deptCode, budgetCode, budgetType, name, employeeNumber }));
+        auditDiff('update', before, { code: deptCode, designatedOfficeCode: officeCode, budgetCode, budgetType, name, employeeNumber }));
     } catch (e) {
       console.error('Audit log error:', e);
     }

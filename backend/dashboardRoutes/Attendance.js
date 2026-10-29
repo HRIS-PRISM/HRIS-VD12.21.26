@@ -2676,7 +2676,8 @@
               JOIN department_assignment supervisorScope
                 ON supervisorScope.employeeNumber = oar.personID
               WHERE sa.supervisorEmployeeNumber = ?
-                AND sa.departmentCode = supervisorScope.code
+                AND (sa.departmentCode = supervisorScope.code
+                  OR sa.departmentCode = supervisorScope.designatedOfficeCode)
             )
           )
         ORDER BY

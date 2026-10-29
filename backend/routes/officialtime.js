@@ -367,8 +367,9 @@ function getUnauthorizedEmployeeIDs(employeeIDs, departmentCodes) {
       `SELECT DISTINCT da.employeeNumber AS employeeID
        FROM department_assignment da
        WHERE da.employeeNumber IN (${ids.map(() => "?").join(",")})
-         AND da.code IN (${codes.map(() => "?").join(",")})`,
-      [...ids, ...codes],
+         AND (da.code IN (${codes.map(() => "?").join(",")})
+           OR da.designatedOfficeCode IN (${codes.map(() => "?").join(",")}))`,
+      [...ids, ...codes, ...codes],
       (err, rows) => {
         if (err) return reject(err);
         const allowed = new Set((rows || []).map((r) => String(r.employeeID)));
@@ -3503,7 +3504,8 @@ router.get("/officialtime/users-status", authenticateToken, (req, res) => {
           SELECT 1
           FROM supervisor_assignment sa
           WHERE sa.supervisorEmployeeNumber = ?
-            AND sa.departmentCode = da.code
+            AND (sa.departmentCode = da.code
+              OR sa.departmentCode = da.designatedOfficeCode)
         )
       )
 
@@ -3689,7 +3691,8 @@ router.get("/officialtime/month-coverage", authenticateToken, (req, res) => {
           SELECT 1
           FROM supervisor_assignment sa
           WHERE sa.supervisorEmployeeNumber = ?
-            AND sa.departmentCode = da.code
+            AND (sa.departmentCode = da.code
+              OR sa.departmentCode = da.designatedOfficeCode)
         )
       )
     GROUP BY
@@ -4633,11 +4636,11 @@ router.get(
                SELECT 1
                FROM department_assignment da
                WHERE TRIM(CAST(da.employeeNumber AS CHAR)) = TRIM(CAST(h.employeeID AS CHAR))
-                 AND da.code = ?
+                 AND (da.code = ? OR da.designatedOfficeCode = ?)
              )
            GROUP BY h.employeeID, name
            ORDER BY name IS NULL, name ASC`,
-          [Number(id), departmentCode],
+          [Number(id), departmentCode, departmentCode],
           (err2, rows) => {
             if (err2) return res.status(500).json({ error: err2.message });
             res.json(

@@ -1,6 +1,12 @@
 const db = require('../db');
 const { isAdminRole, employeeNumbersMatch, enrichUserFromDb } = require('../middleware/auth');
-const { fetchSupervisorDepartments, empMatchSql, bindEmpMatchParams } = require('./supervisorPageAccess');
+const {
+  fetchSupervisorDepartments,
+  empMatchSql,
+  bindEmpMatchParams,
+  scopeMatchSql,
+  scopeMatchParams,
+} = require('./supervisorPageAccess');
 
 /**
  * Who may touch which employee's records.
@@ -36,8 +42,8 @@ async function supervisorCoversAll(caller, targets) {
   for (const target of targets) {
     const [rows] = await db.promise().query(
       `SELECT 1 FROM department_assignment da
-        WHERE ${empMatchSql('da.employeeNumber')} AND da.code IN (${marks}) LIMIT 1`,
-      [...bindEmpMatchParams(target), ...codes],
+        WHERE ${empMatchSql('da.employeeNumber')} AND ${scopeMatchSql('da', marks)} LIMIT 1`,
+      [...bindEmpMatchParams(target), ...scopeMatchParams(codes)],
     );
     if (!rows.length) return false;
   }
@@ -114,7 +120,10 @@ async function employeeScope(req) {
   if (codes.length) {
     const [rows] = await db
       .promise()
-      .query(`SELECT employeeNumber FROM department_assignment WHERE code IN (${codes.map(() => '?').join(',')})`, codes);
+      .query(
+        `SELECT employeeNumber FROM department_assignment da WHERE ${scopeMatchSql('da', codes.map(() => '?').join(','))}`,
+        scopeMatchParams(codes),
+      );
     rows.forEach((r) => r.employeeNumber && numbers.add(String(r.employeeNumber).trim()));
   }
   return { numbers: [...numbers] };

@@ -286,7 +286,15 @@ const AttendanceEmployeeSearchField = ({
       })
       .then((res) => {
         const list = Array.isArray(res.data) ? res.data : [];
-        setResults(list.slice(0, 20));
+        const seen = new Set();
+        const unique = list.filter((e) => {
+          const id = getEmployeeIdentifier(e);
+          if (!id) return true;
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+        setResults(unique.slice(0, 20));
         setHighlightIndex(0);
       })
       .catch((err) => {

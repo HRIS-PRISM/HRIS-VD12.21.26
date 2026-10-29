@@ -483,6 +483,29 @@ const Sidebar = ({
     }
   }, [employeeNumber]);
 
+  // The Profile page fires "profilePictureUpdated" after an upload/removal; reload only the photo.
+  // The file URL does not change, so a timestamp keeps the browser from showing the cached image.
+  useEffect(() => {
+    const reloadPicture = async () => {
+      const { employeeNumber: emp } = getUserInfo();
+      if (!emp || !localStorage.getItem("token")) return;
+      try {
+        const res = await axios.get(
+          `${API_BASE_URL}/personalinfo/person_table/${encodeURIComponent(emp)}`,
+          getAuthHeaders(),
+        );
+        const pic = res.data?.profile_picture;
+        setProfilePicture(pic ? `${API_BASE_URL}${pic}?t=${Date.now()}` : "");
+      } catch (error) {
+        console.error("Error refreshing sidebar profile picture:", error);
+      }
+    };
+    window.addEventListener("profilePictureUpdated", reloadPicture);
+    return () => {
+      window.removeEventListener("profilePictureUpdated", reloadPicture);
+    };
+  }, []);
+
   useEffect(() => {
     const handlePageAccessUpdated = () => {
       setPageAccessVersion((prev) => prev + 1);

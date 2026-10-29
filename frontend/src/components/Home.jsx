@@ -1154,11 +1154,11 @@ const Home = () => {
                   <WbSunnyIcon sx={{ fontSize: 20, color: "#fff3cf" }} />
                 </Box>
                 <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff", lineHeight: 1.2 }}>
+                  <Typography sx={{ fontSize: "1.05rem", fontWeight: 800, color: "#fff", lineHeight: 1.2, textTransform: "uppercase" }}>
                     Hello, <span style={{ color: "#fff" }}>{fullName || username}</span>
                   </Typography>
                   {/* Who is signed in: employee number • employment category • department */}
-                  <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.25, mt: 0.35, fontSize: "0.74rem", fontWeight: 500, color: "rgba(255,255,255,0.85)" }}>
+                  <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.25, mt: 0.35, fontSize: "0.74rem", fontWeight: 500, color: "rgba(255,255,255,0.85)", textTransform: "uppercase" }}>
                     {[
                       employeeNumber && { key: "emp", icon: <BadgeOutlinedIcon sx={{ fontSize: 13 }} />, text: employeeNumber, strong: true },
                       employmentCategory && { key: "cat", icon: <WorkOutlineIcon sx={{ fontSize: 13 }} />, text: employmentCategory },
