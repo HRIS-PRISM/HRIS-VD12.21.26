@@ -2255,7 +2255,15 @@ setSuspensionByDate(scopedSuspensionByDate);
       }
     } catch (e) {
       console.error('Duplicate-check failed:', e);
-      showModal('Verification Failed', 'Could not verify existing records. Saving has been aborted.\n\nPlease try again or contact your administrator.', 'error');
+      const conflictIds = e?.response?.data?.conflictingIds;
+      const serverMsg = e?.response?.data?.message;
+      showModal(
+        'Verification Failed',
+        conflictIds?.length
+          ? `Another summary (id ${conflictIds.join(', ')}) already exists for employee ${employeeNumber} (${startDate} to ${endDate}), so this one can't be updated. Delete the duplicate in Attendance Summary, then save again.`
+          : `Could not verify existing records. Saving has been aborted.${serverMsg ? `\n\nServer says: ${serverMsg}` : ''}\n\nPlease try again or contact your administrator.`,
+        'error',
+      );
       return;
     } finally { setSaving(false); }
     setSaving(true);

@@ -2892,6 +2892,7 @@
           if (checkResults.length > 0) {
             return res.status(400).json({
               message: 'Duplicate record found with the same personID, startDate, and endDate',
+              conflictingIds: checkResults.map((r) => r.id),
             });
           }
 
