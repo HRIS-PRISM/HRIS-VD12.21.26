@@ -2260,7 +2260,7 @@ setSuspensionByDate(scopedSuspensionByDate);
       showModal(
         'Verification Failed',
         conflictIds?.length
-          ? `Another summary (id ${conflictIds.join(', ')}) already exists for employee ${employeeNumber} (${startDate} to ${endDate}), so this one can't be updated. Delete the duplicate in Attendance Summary, then save again.`
+          ? `Duplicate summary found. This record can't be updated.\n\nEmployee: ${employeeNumber}\nPeriod: ${startDate} to ${endDate}\nConflicting record ID: ${conflictIds.join(', ')}\n\nTo fix: delete the duplicate in Attendance Summary, then save again.`
           : `Could not verify existing records. Saving has been aborted.${serverMsg ? `\n\nServer says: ${serverMsg}` : ''}\n\nPlease try again or contact your administrator.`,
         'error',
       );
