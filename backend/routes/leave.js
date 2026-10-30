@@ -3442,8 +3442,10 @@ const transitionLeaveRequest = async ({
 
     if(newStatus===1) throw new LeaveRuleError(403,'MANAGER_REQUIRED','Use the assigned manager review to pre-approve leave.');
     if(newStatus===2){
-      if(req.leavePresidentDecision?.requestId!==requestId)throw new LeaveRuleError(403,'PRESIDENT_REQUIRED','Final approval is performed only by the President after HR credit review.');
-      const reviewed=await leaveWorkflow.authorizeFinal(conn,actorEmployeeNumber,request,req.leavePresidentDecision.version);
+      if(req.leavePresidentDecision?.requestId!==requestId && req.leaveHrFallback?.requestId!==requestId)throw new LeaveRuleError(403,'PRESIDENT_REQUIRED','Use the authorized final approval workflow.');
+      const reviewed=req.leaveHrFallback?.requestId===requestId
+        ? await leaveWorkflow.authorizeHrFallback(conn,actorEmployeeNumber,request,deductionInput,req.leaveHrFallback.reason)
+        : await leaveWorkflow.authorizeFinal(conn,actorEmployeeNumber,request,req.leavePresidentDecision.version);
       ({deduction_hours,rate_decimal,charge_to,decision_context}=reviewed);
     }
     if (!isAdmin) {
@@ -3715,7 +3717,7 @@ const transitionLeaveRequest = async ({
       result = { ...base, kind: "status" };
     }
 
-    if(newStatus===2)await leaveWorkflow.event(conn,requestId,'president_approved',actorEmployeeNumber,'EARIST President');
+    if(newStatus===2 && !req.leaveHrFallback)await leaveWorkflow.event(conn,requestId,'president_approved',actorEmployeeNumber,'EARIST President');
     await conn.commit();
   } catch (e) {
     try {
@@ -5037,6 +5039,19 @@ module.exports = router;
 
 
 
+// Explicit HR fallback; session identity and locked request are rechecked in the transaction.
+router.post('/workflow/:id/hr-final-approve',async(req,res)=>{try{
+ const requestId=Number(req.params.id);
+ if(!Number.isSafeInteger(requestId)||requestId<1)return res.status(400).json({error:'Invalid request id.'});
+ if(!isAdminRole(req.user?.role))return res.status(403).json({error:'HR approval access required.'});
+ const {reason,deduction_hours,rate_decimal,charge_to,decision_context}=req.body||{};
+ req.leaveHrFallback={requestId,reason};
+ const actorEmployeeNumber=String(req.user.employeeNumber);
+ const result=await transitionLeaveRequest({req,requestId,newStatus:2,actorEmployeeNumber,isAdmin:true,deductionInput:{deduction_hours,rate_decimal,charge_to,decision_context}});
+ await runLeaveTransitionSideEffects({result,actorEmployeeNumber,mode:'single'});
+ emitLeaveChange('leaveRequestChanged');emitLeaveChange('leaveAssignmentChanged');
+ res.json({id:requestId,status:2,message:'HR final approval recorded; manager unavailable.'});
+ }catch(e){sendLeaveError(res,e,'HR final approval could not be completed.');}});
 router.get('/workflow/context',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.context(String(req.user.employeeNumber)));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave workflow unavailable.'});}});
 router.get('/workflow/president-queue',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.queue(String(req.user.employeeNumber)));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave review queue unavailable.'});}});
 router.post('/workflow/:id/final-approve',async(req,res)=>{try{

@@ -1299,7 +1299,7 @@ const ViewModal = ({
   const CurrentIcon = currentOpt.icon;
 
   const lockedMessages = {
-    '2': { title: 'President Approved — Record Locked',  body: 'This request has final approval. New requests require President approval after HR credit review.', color: '#2E7D32' },
+    '2': { title: 'Finally Approved — Record Locked',  body: 'This request has final approval. New requests require President approval after HR credit review.', color: '#2E7D32' },
     '3': { title: 'Denied — Record Locked',        body: 'This request has been denied and is now final.',        color: '#C62828' },
     '4': { title: 'Cancelled — Record Locked',     body: 'This request was cancelled by the employee.',           color: '#757575' },
   };
@@ -1553,6 +1553,7 @@ const ViewModal = ({
             )}
           </Box>
 
+          {isHrApprovalFlow && String(request.status)==='0' && <Button disabled={confirmBlocked || hrApproveModal.loadingContext || hrApproveModal.loading} onClick={()=>onConfirmHrApprove(true)}>HR final approval — manager unavailable</Button>}
           {/* Footer */}
           <ModalFooter>
             <ModalGhostBtn onClick={onClose}>{isLocked ? 'Close' : 'Cancel'}</ModalGhostBtn>
@@ -2522,7 +2523,15 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     });
   };
 
-  const confirmHrApprove = async () => {
+  const confirmHrApprove = async (fallback = false) => {
+    let fallbackReason='';
+    if(fallback){
+      const pending=hrApproveModal.pendingRequest;
+      if(hrApproveModal.mode==='bulk'||!pending||String(pending.status)!=='0'){showError('Open one pending request','HR fallback is available per request awaiting its manager.');return;}
+      fallbackReason=window.prompt('Why is the manager unavailable? HR will give FINAL approval and apply the reviewed leave deduction. Enter 10–1000 characters.','')?.trim()||'';
+      if(fallbackReason.length<10||fallbackReason.length>1000){showError('Reason required','Enter 10–1000 characters explaining manager unavailability.');return;}
+      if(!window.confirm('Finalize this leave as HR without manager pre-approval? The reason and your identity will be recorded.'))return;
+    }
     const rateDec  = parseFloat(hrApproveModal.rateDecimal);
     const hoursN   = parseFloat(hrApproveModal.hoursInput);
     if (!(Number.isFinite(rateDec) && rateDec > 0) && !(Number.isFinite(hoursN) && hoursN > 0)) {
@@ -2565,14 +2574,15 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
       } else {
         const base = hrApproveModal.pendingRequest;
         if (!base) { closeHrApproveModal(); return; }
-        await axios.put(`${API_BASE_URL}/leaveRoute/leave_request/${base.id}`, {
+        await axios[fallback?'post':'put'](fallback?`${API_BASE_URL}/leaveRoute/workflow/${base.id}/hr-final-approve`:`${API_BASE_URL}/leaveRoute/leave_request/${base.id}`, {
+          ...(fallback?{reason:fallbackReason}:{}),
           employeeNumber: base.employeeNumber, leave_code: base.leave_code, leave_date: base.leave_date, status: 2,
           deduction_hours: Number.isFinite(hoursN) && hoursN > 0 ? hoursN : undefined,
           rate_decimal: Number.isFinite(rateDec) && rateDec > 0 ? rateDec : undefined,
           charge_to: hrApproveModal.chargeTo || undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('credit review forwarded to President'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        setSuccessAction(fallback?'finally approved by HR (manager unavailable)':'credit review forwarded to President'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
         fetchAll(); onChanged?.(); setViewRequest(null); closeHrApproveModal();
       }
     } catch (e) {
