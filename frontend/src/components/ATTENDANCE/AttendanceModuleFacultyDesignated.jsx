@@ -1793,10 +1793,26 @@ const StyledModal = ({
     },
   };
   const cfg = typeConfig[type] || typeConfig.info;
-  const lines = message
+  // Lines prefixed "@kv " render as label/value rows (consecutive ones share one card);
+  // a line prefixed "@fix " renders as a highlighted "To fix" callout. Everything else is unchanged.
+  const lines = [];
+  message
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .forEach((l) => {
+      if (l.startsWith('@kv ')) {
+        const [label, ...val] = l.slice(4).split('|');
+        const row = { label: label.trim(), value: val.join('|').trim() };
+        const prev = lines[lines.length - 1];
+        if (prev && prev.kvRows) prev.kvRows.push(row);
+        else lines.push({ kvRows: [row] });
+      } else if (l.startsWith('@fix ')) {
+        lines.push({ fix: l.slice(5) });
+      } else {
+        lines.push(l);
+      }
+    });
   const isListItem = (l) =>
     l.startsWith('•') ||
     l.startsWith('-') ||
@@ -1925,6 +1941,28 @@ const StyledModal = ({
         }}
       >
         {lines.map((line, i) => {
+          if (line.kvRows) {
+            return (
+              <Box key={i} sx={{ my: 1.5, px: 2, py: 1.25, borderRadius: '8px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderLeft: `4px solid ${alpha(T.accent, 0.7)}` }}>
+                {line.kvRows.map((r, j) => (
+                  <Box key={j} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, py: 0.5 }}>
+                    <Typography sx={{ fontSize: '0.84rem', color: T.muted, fontWeight: 500 }}>{r.label}</Typography>
+                    <Typography sx={{ fontSize: '0.84rem', color: T.accent, fontWeight: 800, textAlign: 'right' }}>{r.value}</Typography>
+                  </Box>
+                ))}
+              </Box>
+            );
+          }
+          if (line.fix) {
+            const [lead, ...rest] = line.fix.split('|');
+            return (
+              <Box key={i} sx={{ mt: 1.5, px: 1.75, py: 1.25, borderRadius: '8px', bgcolor: alpha('#991b1b', 0.07) }}>
+                <Typography sx={{ fontSize: '0.8rem', color: T.muted, fontWeight: 500, lineHeight: 1.6 }}>
+                  <b style={{ color: T.accent }}>{lead.trim()}</b> {rest.join('|').trim()}
+                </Typography>
+              </Box>
+            );
+          }
           if (isListItem(line)) {
             const clean = line.replace(/^[•\-]\s*/, '');
             const [empPart, ...rest] = clean.split(':');
@@ -3521,9 +3559,13 @@ const AttendanceModuleFacultyDesignated = ({
       }
     } catch (e) {
       console.error('Duplicate-check failed:', e);
+      const conflictIds = e?.response?.data?.conflictingIds;
+      const serverMsg = e?.response?.data?.message;
       showModal(
         'Verification Failed',
-        'Could not verify existing records. Saving has been aborted.\n\nPlease try again or contact your administrator.',
+        conflictIds?.length
+          ? `Duplicate summary found. This record can't be updated.\n@kv Employee|${employeeNumber}\n@kv Period|${startDate} to ${endDate}\n@kv Conflicting record ID|${conflictIds.join(', ')}\n@fix To fix:|delete the duplicate in Attendance Summary, then save again.`
+          : `Could not verify existing records. Saving has been aborted.${serverMsg ? `\n\nServer says: ${serverMsg}` : ''}\n\nPlease try again or contact your administrator.`,
         'error',
       );
       return;
