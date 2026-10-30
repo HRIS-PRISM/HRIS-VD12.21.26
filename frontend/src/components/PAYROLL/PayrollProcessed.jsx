@@ -1,4 +1,5 @@
 import { logDownloadAudit, fileFormatOf } from '../../utils/auditOutput';
+import { requireConfidential } from '../../utils/confidentialGate';
 import API_BASE_URL from '../../apiConfig';
 import { getUserInfo } from '../../utils/auth';
 import React, { useEffect, useState, useMemo } from 'react';
@@ -908,8 +909,9 @@ const PayrollProcessed = () => {
     setOpenReleaseConfirm(true);
   };
 
-  const handleExportToExcel = () => {
+  const handleExportToExcel = async () => {
     if (filteredFinalizedData.length === 0) { alert('No data to export.'); return; }
+    if (!(await requireConfidential('exportPayroll', 'export processed payroll data'))) return;
     const getMonthName = (dateString) => {
       if (!dateString) return 'Unknown';
       const date = new Date(dateString);
@@ -1009,6 +1011,7 @@ const PayrollProcessed = () => {
     }
     if (exportAvailability.loading) return;
     if (exportAvailability.count === 0) return;
+    if (!(await requireConfidential('exportPayroll', 'download the Appendix 33 payroll'))) return;
 
     setOverlayLoading(true);
     try {

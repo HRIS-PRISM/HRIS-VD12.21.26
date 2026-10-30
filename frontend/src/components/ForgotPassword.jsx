@@ -33,6 +33,7 @@ import {
 } from "@mui/icons-material";
 import logo from "../assets/logo.PNG";
 import bg from "../assets/EaristBG.PNG";
+import { usePasswordRules, PasswordRulesChecklist } from "./PasswordRules";
 
 const ForgotPassword = () => {
   const [currentStep, setCurrentStep] = useState(0);
@@ -53,6 +54,7 @@ const ForgotPassword = () => {
   const [recaptchaToken, setRecaptchaToken] = useState("");
   const [resetToken, setResetToken] = useState("");
 
+  const { rules: pwRules, allOk: pwAllOk } = usePasswordRules(formData.newPassword);
   const steps = ["Enter Email", "Verify Code", "New Password"];
 
   const primaryGradient = "linear-gradient(135deg, #800020, #A52A2A)";
@@ -145,8 +147,8 @@ const ForgotPassword = () => {
       setErrorMessage("Passwords do not match.");
       return;
     }
-    if (formData.newPassword.length < 6) {
-      setErrorMessage("Password must be at least 6 characters long.");
+    if (!pwAllOk) {
+      setErrorMessage("Your new password does not meet all the rules yet.");
       return;
     }
     if (!passwordConfirmed) {
@@ -366,6 +368,8 @@ const ForgotPassword = () => {
               ),
             }}
           />
+
+          <PasswordRulesChecklist rules={pwRules} muted={mediumText} />
 
           <TextField
             type={showPasswords.confirm ? "text" : "password"}

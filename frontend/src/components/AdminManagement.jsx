@@ -1,8 +1,9 @@
 import API_BASE_URL from "../apiConfig";
 import React, { useState, useEffect, useMemo } from "react";
 import axios from "axios";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { getUserInfo } from "../utils/auth";
+import CredentialEmailSender from "./CredentialEmailSender";
 import {
   Alert,
   TextField,
@@ -59,14 +60,13 @@ const POLICY_KEY  = "confidential_password_policy";
 const ACTIONS_KEY = "confidential_password_actions";
 
 const DEFAULT_POLICY = {
-  minLength: 12,
+  minLength: 8,
   upperLower: true,
   requireNumber: true,
   requireSymbol: true,
   blockCommon: true,
   preventReuse: 5,
   requireCurrent: true,
-  expiryDays: 90,
   lockAttempts: 5,
   lockMinutes: 15,
   idleMinutes: 15,
@@ -82,7 +82,6 @@ const POLICY_LABELS = {
   blockCommon: "Block common passwords",
   preventReuse: "Prevent reuse",
   requireCurrent: "Ask for current password",
-  expiryDays: "Password expiry",
   lockAttempts: "Lock after wrong attempts",
   lockMinutes: "Lock duration",
   idleMinutes: "Ask again after idle",
@@ -132,15 +131,9 @@ const reuseOptions = [
   { value: 5,  label: "Last 5"  },
   { value: 10, label: "Last 10" },
 ];
-const expiryOptions = [
-  { value: 0,   label: "Never"          },
-  { value: 30,  label: "Every 30 days"  },
-  { value: 60,  label: "Every 60 days"  },
-  { value: 90,  label: "Every 90 days"  },
-  { value: 180, label: "Every 180 days" },
-];
 const attemptOptions = [3, 5, 10].map(n => ({ value: n, label: `${n} attempts` }));
-const lockOptions = [5, 15, 30, 60].map(n => ({ value: n, label: `${n} minutes` }));
+const lockOptions = [3, 5, 15, 30, 60].map(n => ({ value: n, label: `${n} minutes` }));
+const idleOptions = [5, 15, 30, 60].map(n => ({ value: n, label: `${n} minutes` }));
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const getToken = () => localStorage.getItem("token") || sessionStorage.getItem("token");
@@ -345,6 +338,9 @@ const FieldLabel = ({ label, hint }) => (
 const AdminSecurity = () => {
   const { settings: systemSettings } = useSystemSettings();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Set by the Registration page so the admin can hop back after switching the sender off
+  const returnTo = typeof location.state?.returnTo === "string" ? location.state.returnTo : null;
 
   const [loading,        setLoading]        = useState(false);
   const [errMessage,     setErrorMessage]   = useState("");
@@ -375,6 +371,9 @@ const AdminSecurity = () => {
 
   const isTechnicalViewer = String(userRole || "").toLowerCase() === "technical";
   const showPasswordSection = userRole === "superadmin" || userRole === "technical";
+  const isSuperadminViewer = String(userRole || "").toLowerCase() === "superadmin";
+  const canSeeActions = isTechnicalViewer || isSuperadminViewer;
+  const isAdminViewer = ["administrator", "superadmin", "technical"].includes(String(userRole || "").toLowerCase());
 
   const addActivity = (text, color = T.accent) =>
     setActivity(prev => [{ at: new Date(), text, color }, ...prev].slice(0, 50));
@@ -435,9 +434,9 @@ const AdminSecurity = () => {
   const safeguards = useMemo(() => {
     const list = [
       {
-        on: policy.minLength >= 12,
-        label: policy.minLength >= 12
-          ? `Long passwords (${policy.minLength}+ characters)`
+        on: policy.minLength >= 8,
+        label: policy.minLength >= 8
+          ? `Minimum ${policy.minLength} characters`
           : `Short minimum length (${policy.minLength} characters)`,
       },
       {
@@ -447,34 +446,25 @@ const AdminSecurity = () => {
       { on: policy.blockCommon,     label: "Blocks common passwords" },
       { on: policy.preventReuse > 0, label: "Prevents reusing old passwords" },
       { on: policy.requireCurrent,  label: "Current password required to change" },
-      {
-        on: policy.expiryDays > 0,
-        label: policy.expiryDays > 0
-          ? `Password expires every ${policy.expiryDays} days`
-          : "Password never expires",
-      },
     ];
     return list;
   }, [policy]);
 
   const safeCount = safeguards.filter(s => s.on).length;
+  const safeTotal = safeguards.length;
   const protectionLabel =
-    safeCount === 6 ? "Maximum protection"
+    safeCount === safeTotal ? "Maximum protection"
     : safeCount >= 4 ? "Strong protection"
     : safeCount >= 2 ? "Fair protection"
     : "Weak protection";
   const protectionNote =
-    safeCount === 6 ? "Every safeguard is on."
-    : `${6 - safeCount} safeguard${6 - safeCount === 1 ? " is" : "s are"} off.`;
+    safeCount === safeTotal ? "Every safeguard is on."
+    : `${safeTotal - safeCount} safeguard${safeTotal - safeCount === 1 ? " is" : "s are"} off.`;
 
   const requiredCount = fieldList.filter(f => fieldRequirements[f.key]).length;
 
   const updatedAt = passwordInfo?.updated_at ? new Date(passwordInfo.updated_at) : null;
   const daysAgo = updatedAt ? Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 86400000)) : null;
-  const expiresAt = updatedAt && policy.expiryDays > 0
-    ? new Date(updatedAt.getTime() + policy.expiryDays * 86400000)
-    : null;
-  const daysLeft = expiresAt ? Math.ceil((expiresAt.getTime() - Date.now()) / 86400000) : null;
 
   const askedBefore = [
     "deletePayroll", "viewAudit",
@@ -484,20 +474,18 @@ const AdminSecurity = () => {
   const slides = [
     {
       tag: "Safeguards",
-      title: `${safeCount} of 6 safeguards are on`,
-      body: safeCount === 6 ? "Every protection is on. Nothing to do here." : "Turn on the rest to reach maximum protection.",
+      title: `${safeCount} of ${safeTotal} safeguards are on`,
+      body: safeCount === safeTotal ? "Every protection is on. Nothing to do here." : "Turn on the rest to reach maximum protection.",
     },
     {
       tag: "Lockout",
       title: `Locks after ${policy.lockAttempts} wrong attempts`,
-      body: `A locked account waits ${policy.lockMinutes} minutes before trying again.`,
+      body: `The first lock lasts ${policy.lockMinutes} minutes and grows each time. After ${3} locks an administrator must reset the account.`,
     },
     {
-      tag: "Expiry",
-      title: policy.expiryDays > 0 ? `Changes every ${policy.expiryDays} days` : "Never expires",
-      body: policy.expiryDays > 0
-        ? "A regular change limits the damage if a password leaks."
-        : "Set an expiry to force a regular change.",
+      tag: "Idle",
+      title: `Asks "I'm still here" after ${policy.idleMinutes} minutes`,
+      body: "Anyone who doesn't answer the prompt is signed out.",
     },
     {
       tag: "Login code",
@@ -518,7 +506,7 @@ const AdminSecurity = () => {
 
   useEffect(() => {
     if (paused) return undefined;
-    const t = setTimeout(() => setSlide(s => (s + 1) % 6), 6000);
+    const t = setTimeout(() => setSlide(s => (s + 1) % slides.length), 6000);
     return () => clearTimeout(t);
   }, [slide, paused]);
 
@@ -652,6 +640,7 @@ const AdminSecurity = () => {
     setErrorMessage("");
     try {
       await putSetting(POLICY_KEY, next);
+      window.dispatchEvent(new Event("hris-password-policy"));
       addActivity(`${POLICY_LABELS[key]} changed`, T.accent);
     } catch {
       setPolicy(prev);
@@ -704,7 +693,7 @@ const AdminSecurity = () => {
             <circle cx="40" cy="40" r={RING_R} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="7" />
             <circle
               cx="40" cy="40" r={RING_R} fill="none" stroke="#8fe39a" strokeWidth="7" strokeLinecap="round"
-              strokeDasharray={RING_C} strokeDashoffset={RING_C * (1 - safeCount / 6)}
+              strokeDasharray={RING_C} strokeDashoffset={RING_C * (1 - safeCount / safeTotal)}
               style={{ transition: "stroke-dashoffset 0.4s ease" }}
             />
           </svg>
@@ -712,7 +701,7 @@ const AdminSecurity = () => {
             position: "absolute", inset: 0, display: "flex", flexDirection: "column",
             alignItems: "center", justifyContent: "center",
           }}>
-            <Typography sx={{ fontSize: "1.1rem", fontWeight: 800, lineHeight: 1 }}>{safeCount}/6</Typography>
+            <Typography sx={{ fontSize: "1.1rem", fontWeight: 800, lineHeight: 1 }}>{safeCount}/{safeTotal}</Typography>
             <Typography sx={{ fontSize: "0.5rem", fontWeight: 700, opacity: 0.8 }}>safeguards</Typography>
           </Box>
         </Box>
@@ -804,16 +793,6 @@ const AdminSecurity = () => {
           <Typography sx={{ fontSize: "0.65rem", opacity: 0.7 }}>Last changed</Typography>
           <Typography sx={{ fontSize: "0.76rem", fontWeight: 800 }}>
             {daysAgo === null ? "Not set yet" : daysAgo === 0 ? "Today" : `${daysAgo} day${daysAgo === 1 ? "" : "s"} ago`}
-          </Typography>
-        </Box>
-        <Box>
-          <Typography sx={{ fontSize: "0.65rem", opacity: 0.7 }}>Expires</Typography>
-          <Typography sx={{ fontSize: "0.76rem", fontWeight: 800 }}>
-            {policy.expiryDays === 0
-              ? "Never"
-              : expiresAt
-                ? `${formatLongDate(expiresAt)} · ${daysLeft > 0 ? `${daysLeft} days left` : "expired"}`
-                : "—"}
           </Typography>
         </Box>
       </Box>
@@ -987,7 +966,7 @@ const AdminSecurity = () => {
     <SectionCard>
       <PanelHeader
         icon={ShieldOutlined} title="Password rules and protection"
-        right={<PanelHint>{editable ? "saves automatically" : "technical role can edit"}</PanelHint>}
+        right={<PanelHint>saves automatically</PanelHint>}
       />
       <Box sx={{ px: 2.5, pt: 1.5, pb: 1.5 }}>
         <GroupLabel>Strength</GroupLabel>
@@ -1003,10 +982,9 @@ const AdminSecurity = () => {
         <Box sx={{ mt: 1.5 }}><GroupLabel>Access control</GroupLabel></Box>
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, columnGap: 4 }}>
           {ruleRow("requireCurrent", "Ask for current password", "Needed before it can be changed", sw("requireCurrent"))}
-          {ruleRow("expiryDays", "Password expires", "Forces a regular change", sel("expiryDays", expiryOptions))}
           {ruleRow("lockAttempts", "Lock after wrong attempts", "Stops guessing attacks", sel("lockAttempts", attemptOptions))}
-          {ruleRow("lockMinutes", "Lock duration", "How long the lock lasts", sel("lockMinutes", lockOptions))}
-          {ruleRow("idleMinutes", "Ask again after idle", "Re-enter it after no activity", sel("idleMinutes", lockOptions))}
+          {ruleRow("lockMinutes", "Lock duration", "First lock; each repeat is longer, then an admin must reset", sel("lockMinutes", lockOptions))}
+          {ruleRow("idleMinutes", "Ask again after idle", "Shows \"I'm still here\"; signs out if not answered", sel("idleMinutes", idleOptions))}
         </Box>
       </Box>
     </SectionCard>
@@ -1034,9 +1012,34 @@ const AdminSecurity = () => {
           ["changeRoles", "Change user roles", "Promote or demote accounts"],
         ].map(([key, label, desc]) => (
           <SettingRow key={key} label={label} description={desc}>
-            <PillSwitch checked={!!actions[key]} disabled={!editable} onChange={e => updateAction(key, e.target.checked)} />
+            <PillSwitch checked={!!actions[key]} disabled={!canSeeActions} onChange={e => updateAction(key, e.target.checked)} />
           </SettingRow>
         ))}
+      </Box>
+    </SectionCard>
+  );
+
+  // Fills the space under the actions card so it lines up with the confidential password card
+  const protectedNow = [
+    "Delete payroll records",
+    "View audit logs",
+    ...[["exportPayroll", "Export payroll data"], ["editSalary", "Edit salary rates"], ["changeRoles", "Change user roles"]]
+      .filter(([key]) => actions[key]).map(([, label]) => label),
+  ];
+  const protectedSummaryCard = (
+    <SectionCard sx={{ flex: 1, display: "flex", flexDirection: "column" }}>
+      <PanelHeader icon={LockOutlined} title="Protected right now" right={<PanelHint>{protectedNow.length} of 5</PanelHint>} />
+      <Box sx={{ px: 2.5, py: 1.5, flex: 1, display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+          {protectedNow.map(label => (
+            <Box key={label} sx={{ px: 1.25, py: 0.35, borderRadius: "999px", bgcolor: T.greenBg, border: `1px solid ${T.greenBorder}` }}>
+              <Typography sx={{ fontSize: "0.7rem", fontWeight: 700, color: T.green }}>{label}</Typography>
+            </Box>
+          ))}
+        </Box>
+        <Typography sx={{ fontSize: "0.76rem", color: T.faint, lineHeight: 1.6, mt: "auto" }}>
+          Anyone doing one of these is asked for the confidential password first. Turn a switch off above to stop asking for that action.
+        </Typography>
       </Box>
     </SectionCard>
   );
@@ -1295,6 +1298,21 @@ const AdminSecurity = () => {
           </Box>
         </SectionCard>
 
+        {returnTo && (
+          <Box sx={{ mb: 1.5 }}>
+            <Button
+              onClick={() => navigate(returnTo)}
+              sx={{
+                textTransform: "none", fontWeight: 700, fontSize: "0.8rem", borderRadius: 2,
+                color: T.accent, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, px: 1.75,
+                "&:hover": { bgcolor: alpha(T.accent, 0.1) },
+              }}
+            >
+              ← Back to registration
+            </Button>
+          </Box>
+        )}
+
         {/* ── Alerts ── */}
         {errMessage && (
           <Alert severity="error" sx={{ mb: 1.5, borderRadius: 2, fontSize: "0.82rem" }} onClose={() => setErrorMessage("")}>
@@ -1309,32 +1327,42 @@ const AdminSecurity = () => {
 
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
 
-          {/* ── Confidential password hero ── */}
+          {/* ── Confidential password, with the actions that ask for it beside it ── */}
           {showPasswordSection && (
-            <SectionCard>
-              <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "320px 1fr" } }}>
-                {darkPanel}
-                {formPanel}
-              </Box>
-            </SectionCard>
+            <Box sx={{
+              display: "grid", gap: 2, alignItems: "stretch",
+              gridTemplateColumns: { xs: "1fr", lg: canSeeActions ? "minmax(0, 1fr) 360px" : "1fr" },
+            }}>
+              <SectionCard>
+                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "320px 1fr" } }}>
+                  {darkPanel}
+                  {formPanel}
+                </Box>
+              </SectionCard>
+              {canSeeActions && (
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  {actionsCard}
+                  {protectedSummaryCard}
+                </Box>
+              )}
+            </Box>
           )}
 
-          {/* ── Rules / actions / MFA / activity ── */}
-          {(showPasswordSection || isTechnicalViewer) && (
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1.15fr 1fr" }, gap: 2, alignItems: "stretch" }}>
+          {/* ── Password rules + activity (technical), login code / MFA (technical, superadmin) ── */}
+          {canSeeActions && (
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: isTechnicalViewer ? "1.15fr 1fr" : "1fr" }, gap: 2, alignItems: "stretch" }}>
               <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                {showPasswordSection && rulesCard}
-                {isTechnicalViewer && mfaCard}
+                {isTechnicalViewer && rulesCard}
+                {mfaCard}
               </Box>
-              {showPasswordSection && (
+              {isTechnicalViewer && (
                 // The left column sets the row height; on desktop the right column fills it
                 // exactly and the activity list scrolls inside its card.
-                <Box sx={{ position: "relative", minHeight: { md: 540 } }}>
+                <Box sx={{ position: "relative", minHeight: { md: 420 } }}>
                   <Box sx={{
                     display: "flex", flexDirection: "column", gap: 2,
                     position: { xs: "static", md: "absolute" }, inset: { md: 0 },
                   }}>
-                    {actionsCard}
                     {activityCard}
                   </Box>
                 </Box>
@@ -1342,8 +1370,11 @@ const AdminSecurity = () => {
             </Box>
           )}
 
-          {/* ── Registration field requirements (technical only) ── */}
-          {isTechnicalViewer && registrationCard}
+          {/* ── Login credential emails (administrator, superadmin, technical) ── */}
+          {isAdminViewer && <CredentialEmailSender />}
+
+          {/* ── Registration field requirements (administrator, superadmin, technical) ── */}
+          {isAdminViewer && registrationCard}
         </Box>
       </Box>
     </Fade>

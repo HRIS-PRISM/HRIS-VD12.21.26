@@ -1,4 +1,5 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
+import { requireConfidential } from '../../utils/confidentialGate';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
@@ -532,7 +533,8 @@ const PayrollReleased = () => {
       maximumFractionDigits: dec,
     });
 
-  const handleSaveToExcel = () => {
+  const handleSaveToExcel = async () => {
+    if (!(await requireConfidential('exportPayroll', 'export released payroll data'))) return;
     const ws_data = [
       [
         'No.',

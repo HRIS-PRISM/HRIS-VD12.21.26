@@ -423,8 +423,21 @@ router.put('/api/system-settings', authenticateToken, requireTechnical, (req, re
   });
 });
 
+// Who may save which setting. Everything not listed here stays technical-only (e.g. the password rules).
+const SETTING_WRITERS = {
+  global_mfa_enabled: ['technical', 'superadmin'],
+  confidential_password_actions: ['technical', 'superadmin'],
+  registration_field_requirements: ['technical', 'superadmin', 'administrator'],
+};
+const requireSettingWriter = (req, res, next) => {
+  const role = String(req.user?.role || '').toLowerCase();
+  const allowed = SETTING_WRITERS[req.params.key] || ['technical'];
+  if (allowed.includes(role)) return next();
+  return res.status(403).json({ error: 'You do not have permission to change this setting.' });
+};
+
 // UPDATE single setting by key (technical only — includes the global two-factor switch)
-router.put('/api/system-settings/:key', authenticateToken, requireTechnical, (req, res) => {
+router.put('/api/system-settings/:key', authenticateToken, requireSettingWriter, (req, res) => {
   const { key } = req.params;
   const { value } = req.body;
 

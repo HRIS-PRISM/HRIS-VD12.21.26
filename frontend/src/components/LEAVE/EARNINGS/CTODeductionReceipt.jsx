@@ -1964,7 +1964,7 @@ const CTODeductionReceipt = ({
         <span style={{ fontSize:"1.05rem",fontWeight:800,color:"#8a5d06",fontVariantNumeric:"tabular-nums" }}>{restDays.toFixed(3)} d</span>
       </Box>
     )}
-    <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font,mt:1,textAlign:"right" }}>Total {total.toFixed(3)} {Math.abs(total-1)<1e-9?"day":"days"} · {(total*8).toFixed(3)} hrs</Typography>
+    <Typography sx={{ fontSize:"0.72rem",color:D.mute,fontFamily:D.font,mt:1,textAlign:"right" }}>Total {total.toFixed(3)} {Math.abs(total-1)<1e-9?"day":"days"} · {(()=>{const m=Math.round((Math.abs(total-tardDays)<0.0005?tardHrs:total*8)*60);return `${Math.floor(m/60)} hrs ${m%60} mins`;})()}</Typography>
   </Box>
   )}
 

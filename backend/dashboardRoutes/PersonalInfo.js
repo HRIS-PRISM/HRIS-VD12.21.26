@@ -99,6 +99,16 @@ router.post('/person_table', requireAdmin, (req, res) => {
 
 
 
+// The login email (users.email) and the personal-info email must stay the same.
+// A blank value is ignored so clearing the field here can never lock someone out of the login code.
+const syncUserEmail = (employeeNumber, email) => {
+  const value = typeof email === 'string' ? email.trim() : '';
+  if (!employeeNumber || !value) return;
+  db.query('UPDATE users SET email = ? WHERE employeeNumber = ?', [value, employeeNumber], (err) => {
+    if (err) console.error('Failed to sync users.email from personal info:', err.message);
+  });
+};
+
 router.put('/person_table/:id', requireRowOwner('person_table', { ownerColumn: 'agencyEmployeeNum', bodyField: 'agencyEmployeeNum' }), (req, res) => {
   const { id } = req.params;
   const {
@@ -139,6 +149,7 @@ router.put('/person_table/:id', requireRowOwner('person_table', { ownerColumn: '
       }
 
       logDashboardUpdate(req, 'person_table', id, oldRow, req.body);
+      syncUserEmail(agencyEmployeeNum, emailAddress);
 
       socketService.notifyPersonalInfoChanged('updated', {
         id: Number(id),
@@ -250,12 +261,14 @@ router.put('/person_table/by-employee/:employeeNumber', requireEmployeeAccess((r
       return res.status(404).json({ error: 'Employee not found' });
     }
 
+    syncUserEmail(employeeNumber, emailAddress);
+
     // Socket.IO (Option A): notify others to refresh
     socketService.notifyPersonalInfoChanged('updated', {
       employeeNumber: employeeNumber,
     });
 
-    
+
     res.status(200).json({ message: 'Person record updated successfully' });
   });
 });

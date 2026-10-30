@@ -593,6 +593,38 @@ const Settings = ({ scope = "account" } = {}) => {
   const [currentStep, setCurrentStep]               = useState(0);
   const [activeSection, setActiveSection]           = useState(scope === "admin" ? "about" : "password");
   const [formData, setFormData]                     = useState({ currentPassword: "", verificationCode: "", newPassword: "", confirmPassword: "" });
+  // Password rules set by an admin (Admin Security > Password rules); these are the defaults until they load
+  const [pwPolicy, setPwPolicy] = useState({ minLength: 8, upperLower: true, requireNumber: true, requireSymbol: true, blockCommon: true, preventReuse: 5, requireCurrent: true });
+  // Re-read the rules when the page opens, when the tab is focused again, and every 20 seconds,
+  // so a change made in Admin Security shows up here without a reload.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      fetch(`${API_BASE_URL}/api/system-settings/confidential_password_policy`, { cache: "no-store" })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (cancelled || !d?.setting_value) return;
+          try { setPwPolicy(prev => ({ ...prev, ...JSON.parse(d.setting_value) })); } catch { /* keep what we have */ }
+        })
+        .catch(() => {});
+    load();
+    const onVisible = () => { if (document.visibilityState === "visible") load(); };
+    window.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("hris-password-policy", load);
+    const timer = setInterval(load, 20000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", load);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("hris-password-policy", load);
+      clearInterval(timer);
+    };
+  }, []);
+  // Someone holding a generated password lands here straight from login: start on the password tab
+  useEffect(() => {
+    if (localStorage.getItem("forcePasswordChange") === "1") setActiveSection("password");
+  }, []);
   const [showPw, setShowPw]                         = useState({ current: false, new: false, confirm: false });
   const [loading, setLoading]                       = useState(false);
   const [pageLoading, setPageLoading]               = useState(true);
@@ -782,7 +814,7 @@ const Settings = ({ scope = "account" } = {}) => {
 const handleRequestCode = async (e) => {
   e.preventDefault();
 
-  if (!formData.currentPassword) {
+  if (pwPolicy.requireCurrent !== false && !formData.currentPassword) {
     setErrMsg("Enter your current password.");
     return;
   }
@@ -804,24 +836,27 @@ const handleRequestCode = async (e) => {
     const safeEmail = userEmail.trim();
     const safeEmployeeNumber = String(employeeNumber).trim();
 
-    const vr = await fetch(`${API_BASE_URL}/verify-current-password`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${tok()}`
-      },
-      body: JSON.stringify({
-        email: safeEmail,
-        employeeNumber: safeEmployeeNumber,
-        currentPassword: formData.currentPassword
-      })
-    });
+    // Skipped when an admin turned off "Ask for current password": the emailed code still proves identity
+    if (pwPolicy.requireCurrent !== false) {
+      const vr = await fetch(`${API_BASE_URL}/verify-current-password`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tok()}`
+        },
+        body: JSON.stringify({
+          email: safeEmail,
+          employeeNumber: safeEmployeeNumber,
+          currentPassword: formData.currentPassword
+        })
+      });
 
-    const vd = await vr.json();
+      const vd = await vr.json();
 
-    if (!vr.ok) {
-      setErrMsg(vd.error || "Incorrect password.");
-      return;
+      if (!vr.ok) {
+        setErrMsg(vd.error || "Incorrect password.");
+        return;
+      }
     }
 
     const r = await fetch(`${API_BASE_URL}/send-password-change-code`, {
@@ -868,7 +903,7 @@ const handleRequestCode = async (e) => {
   const handleResetPassword = async (e) => {
     e.preventDefault();
     if (formData.newPassword !== formData.confirmPassword) { setErrMsg("Passwords do not match."); return; }
-    if (formData.newPassword.length < 6) { setErrMsg("Password must be at least 6 characters."); return; }
+    if (!pwAllOk) { setErrMsg("Your new password does not meet all the rules yet."); return; }
     if (!passwordConfirmed) { setErrMsg("Tick the confirmation checkbox."); return; }
     if (!userEmail || !userEmail.trim()) { setErrMsg("No email found in your session. Please log in again."); return; }
     if (!employeeNumber || !String(employeeNumber).trim()) { setErrMsg("No employee number found in your session. Please log in again."); return; }
@@ -1303,13 +1338,19 @@ const handleRequestCode = async (e) => {
 
   /* ── Derived page data ── */
   const pw = formData.newPassword;
+  const PW_COMMON = ["password", "payroll", "admin", "123456", "qwerty", "letmein", "welcome", "hris", "iloveyou", "abc123", "111111"];
   const pwRules = [
-    { ok: pw.length >= 10, t: "10+ characters" },
-    { ok: /[a-z]/.test(pw) && /[A-Z]/.test(pw), t: "Upper & lower case" },
-    { ok: /\d/.test(pw), t: "A number" },
-    { ok: /[^A-Za-z0-9]/.test(pw), t: "A symbol" },
-  ];
-  const pwScore = pwRules.filter(r => r.ok).length;
+    { ok: pw.length >= pwPolicy.minLength, t: `${pwPolicy.minLength}+ characters` },
+    pwPolicy.upperLower && { ok: /[a-z]/.test(pw) && /[A-Z]/.test(pw), t: "Upper & lower case" },
+    pwPolicy.requireNumber && { ok: /\d/.test(pw), t: "A number" },
+    pwPolicy.requireSymbol && { ok: /[^A-Za-z0-9]/.test(pw), t: "A symbol" },
+    pwPolicy.blockCommon && { ok: pw.length > 0 && !PW_COMMON.some(c => pw.toLowerCase().includes(c)), t: "Not a common password" },
+    // Needs the saved history, so the server checks it when the password is submitted
+    pwPolicy.preventReuse > 0 && { ok: null, t: `Not one of your last ${pwPolicy.preventReuse}` },
+  ].filter(Boolean);
+  const pwChecked = pwRules.filter(r => r.ok !== null);
+  const pwAllOk = pwChecked.every(r => r.ok);
+  const pwScore = pwChecked.length ? Math.round((pwChecked.filter(r => r.ok).length / pwChecked.length) * 4) : 0;
   const pwColor = ["#e8dede", "#c62828", "#d97706", "#65a30d", "#16a34a"][pwScore];
 
   const mfaTag = <Tag label={enableMFA ? "Enabled" : "Disabled"} color={enableMFA ? "#16a34a" : "#6b7280"} />;
@@ -1391,12 +1432,14 @@ const handleRequestCode = async (e) => {
     switch (currentStep) {
       case 0: return (
         <Box component="form" onSubmit={handleRequestCode}>
-          <InfoBox>{userEmail ? <>Enter your current password to verify identity. A one-time code will be sent to <strong style={{ color: TXT }}>{userEmail}</strong>.</> : <>No email linked. Configure one under <strong style={{ color: TXT }}>Email Settings</strong> first.</>}</InfoBox>
+          <InfoBox>{userEmail ? <>{pwPolicy.requireCurrent !== false ? "Enter your current password to verify identity. " : "To verify it's you, "}A one-time code will be sent to <strong style={{ color: TXT }}>{userEmail}</strong>.</> : <>No email linked. Configure one under <strong style={{ color: TXT }}>Email Settings</strong> first.</>}</InfoBox>
+          {pwPolicy.requireCurrent !== false && (
           <Box sx={{ mb: 2.5 }}>
             <FL req>Current Password</FL>
             <FieldInput fullWidth size="small" type={showPw.current ? "text" : "password"} name="currentPassword" value={formData.currentPassword} onChange={handleChanges}
               InputProps={{ endAdornment: <InputAdornment position="end"><IconButton size="small" onClick={() => setShowPw(p => ({ ...p, current: !p.current }))} sx={{ color: MUTED }}>{showPw.current ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}</IconButton></InputAdornment> }} />
           </Box>
+          )}
           <Btn type="submit" disabled={loading || !userEmail} startIcon={<MarkEmailReadOutlined />}>{loading ? "Sending…" : "Send Verification Code"}</Btn>
         </Box>
       );
@@ -1416,7 +1459,7 @@ const handleRequestCode = async (e) => {
       );
       case 2: return (
         <Box component="form" onSubmit={handleResetPassword}>
-          <InfoBox>Set a new password of at least 6 characters.</InfoBox>
+          <InfoBox>Set a new password that meets every rule below. Each rule gets a check as you type.</InfoBox>
           {[{ k: "new", name: "newPassword", lbl: "New Password" }, { k: "confirm", name: "confirmPassword", lbl: "Confirm New Password" }].map(({ k, name, lbl }) => (
             <Box key={k} sx={{ mb: 2.5 }}>
               <FL req>{lbl}</FL>
@@ -1430,7 +1473,7 @@ const handleRequestCode = async (e) => {
                   <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 14px", mt: 1 }}>
                     {pwRules.map(r => (
                       <Box key={r.t} sx={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "0.75rem", color: r.ok ? "#16a34a" : MUTED }}>
-                        {r.ok ? <CheckCircle sx={{ fontSize: 13 }} /> : <RadioButtonUnchecked sx={{ fontSize: 13 }} />}{r.t}
+                        {r.ok ? <CheckCircle sx={{ fontSize: 13 }} /> : <RadioButtonUnchecked sx={{ fontSize: 13 }} />}{r.t}{r.ok === null ? " (checked when you save)" : ""}
                       </Box>
                     ))}
                   </Box>
@@ -1444,7 +1487,7 @@ const handleRequestCode = async (e) => {
           </Box>
           <Box sx={{ display: "flex", gap: 1.5 }}>
             <Btn outline onClick={() => setCurrentStep(1)} startIcon={<ArrowBack />}>Back</Btn>
-            <Btn type="submit" disabled={!passwordConfirmed || loading} startIcon={<LockResetOutlined />}>{loading ? "Updating…" : "Update Password"}</Btn>
+            <Btn type="submit" disabled={!passwordConfirmed || loading || !pwAllOk} startIcon={<LockResetOutlined />}>{loading ? "Updating…" : "Update Password"}</Btn>
           </Box>
         </Box>
       );
@@ -1572,7 +1615,7 @@ const handleRequestCode = async (e) => {
                 <SectionCard sx={{ p: "22px" }}>
                   <Box sx={{ color: alpha(T.accent, 0.55) }}><CardLabel>A strong password</CardLabel></Box>
                   <TipList items={[
-                    "Use 10 or more characters.",
+                    `Use ${pwPolicy.minLength} or more characters.`,
                     "Mix upper and lower case, numbers and symbols.",
                     "Avoid names, birthdays or your employee number.",
                     "Don't reuse a password from another site.",

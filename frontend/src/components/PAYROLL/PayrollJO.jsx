@@ -1,4 +1,5 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
+import { requireConfidential } from '../../utils/confidentialGate';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
@@ -799,11 +800,12 @@ const PayrollJO = () => {
     }
   };
 
-  const handleExportToExcel = () => {
+  const handleExportToExcel = async () => {
     if (!filteredData || filteredData.length === 0) {
       alert('No data to export.');
       return;
     }
+    if (!(await requireConfidential('exportPayroll', 'export Job Order payroll data'))) return;
     const excelData = filteredData.map((row, index) => ({
       'No.': index + 1,
       'Employee #': row.employeeNumber || '',

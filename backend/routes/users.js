@@ -6,6 +6,7 @@ const { authenticateToken, logAudit, requireAdmin, requireSuperAdmin, requireSel
 const transporter = require('../config/email');
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { auditDiff, fetchAuditRowWhere } = require('../utils/auditChanges');
+const credentials = require('../utils/credentials');
 
 // Helper function to validate email
 const validateEmail = (email, isRestricted) => {
@@ -122,264 +123,6 @@ router.put('/email-domain-restriction', authenticateToken, requireSuperAdmin, as
   }
 });
 
-// --- NEW: Send Registration Emails Setting ---
-
-// PUT: Update send registration emails setting (DEBUG VERSION)
-router.put('/send-registration-emails', authenticateToken, requireAdmin, async (req, res) => {
-  const { value } = req.body;
-
-  console.log('--- DEBUG: Received Request ---');
-  console.log('Value:', value, 'Type:', typeof value);
-
-  if (typeof value !== 'boolean') {
-    return res.status(400).json({ error: 'Value must be a boolean' });
-  }
-
-  try {
-    const checkQuery = `SELECT * FROM system_settings WHERE setting_key = 'send_registration_emails'`;
-
-    db.query(checkQuery, (err, results) => {
-      if (err) {
-        console.error('DEBUG: Check Query Failed:', err);
-        return res.status(500).json({
-          error: 'Failed to check email send setting',
-          details: err.message,
-        });
-      }
-
-      console.log('DEBUG: Existing Records Found:', results.length);
-
-      const query =
-        results.length > 0
-          ? `UPDATE system_settings SET setting_value = ? WHERE setting_key = 'send_registration_emails'`
-          : `INSERT INTO system_settings (setting_key, setting_value) VALUES ('send_registration_emails', ?)`;
-
-      const params = [value.toString()];
-
-      console.log('DEBUG: Executing Query:', query);
-      console.log('DEBUG: Params:', params);
-
-      db.query(query, params, (updateErr) => {
-        if (updateErr) {
-          console.error('!!! DEBUG: Update/Insert Query FAILED !!!');
-          console.error('SQL Error:', updateErr.message);
-          console.error('SQL Code:', updateErr.code);
-
-          // Send the actual error back to the frontend
-          return res.status(500).json({
-            error: 'Failed to update email send setting',
-            details: updateErr.message,
-            code: updateErr.code,
-          });
-        }
-
-        console.log('DEBUG: Query Successful');
-        res.status(200).json({
-          message: value
-            ? 'Registration emails enabled'
-            : 'Registration emails disabled',
-          setting_value: value,
-        });
-      });
-    });
-  } catch (err) {
-    console.error('!!! DEBUG: Server Exception !!!');
-    console.error(err);
-    res.status(500).json({ error: 'Server error', details: err.message });
-  }
-});
-
-// POST: Broadcast Login Info ONLY to users with Default Password (Last Name)
-router.post('/broadcast-login-info', authenticateToken, requireSuperAdmin, async (req, res) => {
-  try {
-    // Fetch all users. We need their password hash and last name to compare.
-    const query = `
-      SELECT 
-        u.employeeNumber,
-        u.email,
-        u.password,
-        u.username,
-        u.role,
-        p.firstName,
-        p.middleName,
-        p.lastName
-      FROM users u
-      LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
-      WHERE u.email IS NOT NULL 
-      AND u.email != '' 
-      AND u.role != 'superadmin'
-    `;
-
-    db.query(query, async (err, users) => {
-      if (err) {
-        console.error('Error fetching users for broadcast:', err);
-        return res.status(500).json({ error: 'Failed to fetch users' });
-      }
-
-      if (users.length === 0) {
-        return res.status(404).json({ message: 'No users found to email' });
-      }
-
-      let successCount = 0;
-      let failCount = 0;
-      let skippedCount = 0; // Users who changed their password
-      const errors = [];
-
-      // Process users
-      const promises = users.map(async (user) => {
-        const firstName = user.firstName || '';
-        const lastName = user.lastName || '';
-        const fullName = [firstName, user.middleName, lastName]
-          .filter(Boolean)
-          .join(' ');
-
-        // 1. Generate the DEFAULT password based on your business logic
-        // Last Name, Uppercase, No Spaces
-        const defaultPassword = lastName
-          .trim()
-          .toUpperCase()
-          .replace(/\s+/g, '');
-
-        // 2. Check if the user's CURRENT password matches the DEFAULT password
-        // If yes, they haven't changed it yet.
-        let isDefaultPasswordUser = false;
-
-        try {
-          if (defaultPassword) {
-            isDefaultPasswordUser = await bcrypt.compare(
-              defaultPassword,
-              user.password,
-            );
-          }
-        } catch (bcryptErr) {
-          console.error(`Bcrypt error for ${user.employeeNumber}:`, bcryptErr);
-        }
-
-        // 3. Filter: ONLY email if they still have the default password
-        if (isDefaultPasswordUser) {
-          try {
-            await transporter.sendMail({
-              from: `"HRIS System" <${process.env.GMAIL_USER}>`,
-              to: user.email,
-              subject: 'Your Account Information (Default Password)',
-              html: `
-                <!DOCTYPE html>
-                <html lang="en">
-                <head>
-                  <meta charset="UTF-8">
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <title>Account Information</title>
-                  <style>
-                    body { font-family: Arial, sans-serif; line-height: 1.6; background-color: #f4f4f4; margin: 0; padding: 20px; }
-                    .container { max-width: 600px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
-                    .header { background: #6d2323; color: #fff; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; margin: -30px -30px 20px -30px; }
-                    .details { background: #f9f9f9; padding: 15px; border-left: 4px solid #6d2323; margin: 20px 0; }
-                    .label { font-weight: bold; color: #6d2323; }
-                    .password-box { background: #fff8e1; border: 2px solid #ffc107; padding: 10px; margin-top: 5px; font-weight: bold; font-family: monospace; font-size: 1.1em; color: #856404; }
-                  </style>
-                </head>
-                <body>
-                  <div class="container">
-                    <div class="header">
-                      <h2 style="margin:0;">Your Login Credentials</h2>
-                    </div>
-                    <p>Hello <strong>${fullName}</strong>,</p>
-                    <p>Here are your login details for the HRIS System.</p>
-                    
-                    <div class="details">
-                      <p><span class="label">Employee Number:</span> ${user.employeeNumber}</p>
-                      <p><span class="label">Email:</span> ${user.email}</p>
-                      <p><span class="label">Temporary Password:</span></p>
-                      <div class="password-box">${defaultPassword}</div>
-                    </div>
-                    
-                    <p><strong>Important Action Required:</strong></p>
-                    <p>You are currently using the default password. For your account security, please log in immediately and <strong>change your password</strong> in the settings page.</p>
-                    
-                    <p style="text-align: center; margin-top: 30px;">
-                      <a href="${process.env.FRONTEND_URL || 'http://localhost:5137'}" style="background: #6d2323; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Login Now</a>
-                    </p>
-                  </div>
-                </body>
-                </html>
-              `,
-            });
-            successCount++;
-          } catch (emailErr) {
-            console.error(`Failed to send to ${user.email}:`, emailErr);
-            failCount++;
-            errors.push(user.email);
-          }
-        } else {
-          // User has changed their password, skip them
-          skippedCount++;
-        }
-      });
-
-      await Promise.all(promises);
-
-      res.status(200).json({
-        message: 'Broadcast completed',
-        total_users_checked: users.length,
-        sent_to_default_users: successCount,
-        skipped_password_changed: skippedCount,
-        failed: failCount,
-        errors: errors,
-      });
-    });
-  } catch (error) {
-    console.error('Error during broadcast:', error);
-    res.status(500).json({ error: 'Server error during broadcast' });
-  }
-});
-
-// PUT: Update send registration emails setting
-router.put('/send-registration-emails', authenticateToken, requireAdmin, async (req, res) => {
-  const { value } = req.body;
-
-  if (typeof value !== 'boolean') {
-    return res.status(400).json({ error: 'Value must be a boolean' });
-  }
-
-  try {
-    const checkQuery = `SELECT * FROM system_settings WHERE setting_key = 'send_registration_emails'`;
-
-    db.query(checkQuery, (err, results) => {
-      if (err) {
-        console.error('Error checking email send setting:', err);
-        return res
-          .status(500)
-          .json({ error: 'Failed to update email send setting' });
-      }
-
-      const query =
-        results.length > 0
-          ? `UPDATE system_settings SET setting_value = ? WHERE setting_key = 'send_registration_emails'`
-          : `INSERT INTO system_settings (setting_key, setting_value) VALUES ('send-registration-emails', ?)`;
-
-      db.query(query, [value.toString()], (updateErr) => {
-        if (updateErr) {
-          console.error('Error updating email send setting:', updateErr);
-          return res
-            .status(500)
-            .json({ error: 'Failed to update email send setting' });
-        }
-
-        res.status(200).json({
-          message: value
-            ? 'Registration emails enabled'
-            : 'Registration emails disabled',
-          setting_value: value,
-        });
-      });
-    });
-  } catch (err) {
-    console.error('Error updating email send setting:', err);
-    res.status(500).json({ error: 'Failed to update email send setting' });
-  }
-});
-
-// --- END NEW SETTING ---
 
 /**
  * Saves the department chosen at registration as the employee's single
@@ -444,12 +187,25 @@ router.post('/register', async (req, res) => {
   const nameExtension = normalizeExtension(body.nameExtension);
   const {
     email,
-    password,
+    password: passwordInput,
     employeeNumber,
     employmentCategory,
     customCategory, // ✅ added
     department,
   } = body;
+
+  // The password is generated by the form; the surname is no longer an accepted default.
+  // If none is sent, one is generated here and waits to be emailed from Admin Security.
+  const passwordGiven = typeof passwordInput === 'string' && passwordInput.length > 0;
+  if (passwordGiven) {
+    if (passwordInput.length < 8) {
+      return res.status(400).send({ error: 'Password must be at least 8 characters.' });
+    }
+    if (passwordInput.toUpperCase().replace(/\s+/g, '') === lastName.replace(/\s+/g, '')) {
+      return res.status(400).send({ error: 'The password cannot be the surname. Use the password generator.' });
+    }
+  }
+  const password = passwordGiven ? passwordInput : credentials.generatePassword('mid');
 
   // ✅ Normalize employmentCategory: ''/undefined/null -> NULL, else Number
   const normalizeEmploymentCategory = (value) => {
@@ -690,9 +446,17 @@ router.post('/register', async (req, res) => {
                       },
                     );
 
-                    // ✅ SEND EMAIL WITH CREDENTIALS
-
+                    // The generated password is kept (encrypted) so it can be emailed later from
+                    // Admin Security. It is only emailed right now if the sender switch is on.
+                    let sendNow = false;
                     try {
+                      await credentials.storePending(employeeNumber, password, null, null);
+                      sendNow = !!email && (await credentials.isEnabled());
+                    } catch (pendingErr) {
+                      console.error('Error storing pending credentials:', pendingErr);
+                    }
+
+                    if (sendNow) try {
                       await transporter.sendMail({
                         from: `"HRIS System" <${process.env.GMAIL_USER}>`,
                         to: email,
@@ -766,12 +530,6 @@ router.post('/register', async (req, res) => {
                                     </p>
                                   </div>
 
-                                  <div class="action-section" style="text-align: center; margin: 30px 0 25px;">
-                                    <a href="${process.env.FRONTEND_URL || 'http://localhost:5137'}" class="action-button" style="display: inline-block; background: linear-gradient(135deg, #6d2323 0%, #8a4747 100%); color: #ffffff !important; padding: 14px 40px; text-decoration: none; border-radius: 5px; font-weight: 600; font-size: 15px; box-shadow: 0 4px 12px rgba(109, 35, 35, 0.25);">
-                                      LOGIN NOW
-                                    </a>
-                                  </div>
-
                                   <p class="support-text" style="font-size: 13px; color: #777777; text-align: center; margin-top: 25px; padding-top: 20px; border-top: 1px solid #eeeeee;">
                                     Need help? Contact HR Department during office hours or send a message to earisthrmstesting@gmail.com
                                   </p>
@@ -787,7 +545,10 @@ router.post('/register', async (req, res) => {
                       </html>
                     `,
                       });
+                      await credentials.clearPending(employeeNumber);
+                      await credentials.logSend(employeeNumber, email, 'sent', null, null);
                     } catch (mailErr) {
+                      await credentials.logSend(employeeNumber, email, 'failed', mailErr.message, null);
                       console.error(
                         'Error sending registration email:',
                         mailErr,
@@ -1791,223 +1552,6 @@ router.put('/users/:employeeNumber/branch', authenticateToken, requireSuperAdmin
       });
     });
   });
-});
-
-// POST: Reset password to surname and send email notification
-router.post('/users/reset-password', authenticateToken, requireAdmin, async (req, res) => {
-  const { employeeNumber } = req.body;
-
-  if (!employeeNumber) {
-    return res.status(400).json({ error: 'Employee number is required' });
-  }
-
-  try {
-    // First, get user info and surname
-    const userQuery = `
-      SELECT 
-        u.employeeNumber,
-        u.email,
-        u.username,
-        p.firstName,
-        p.middleName,
-        p.lastName,
-        p.nameExtension,
-        CONCAT_WS(' ', p.firstName, p.middleName, p.lastName, p.nameExtension) as fullName
-      FROM users u
-      LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
-      WHERE u.employeeNumber = ?
-    `;
-
-    db.query(userQuery, [employeeNumber], async (err, results) => {
-      if (err) {
-        console.error('Error fetching user:', err);
-        return res.status(500).json({ error: 'Failed to fetch user' });
-      }
-
-      if (results.length === 0) {
-        return res.status(404).json({ error: 'User not found' });
-      }
-
-      const user = results[0];
-      const surname = user.lastName;
-
-      if (!surname) {
-        return res.status(400).json({
-          error: 'User does not have a surname (lastName) in the system',
-        });
-      }
-
-      if (!user.email) {
-        return res
-          .status(400)
-          .json({ error: 'User does not have an email address' });
-      }
-
-      // Convert surname to ALL CAPS and remove ALL spaces for the password
-      const surnameUpperCase = surname.toUpperCase().replace(/\s+/g, '');
-
-      // Hash the surname (in uppercase with no spaces) as the new password
-      const hashedPassword = await bcrypt.hash(surnameUpperCase, 10);
-
-      // Update password in database
-      const updateQuery =
-        'UPDATE users SET password = ? WHERE employeeNumber = ?';
-      db.query(
-        updateQuery,
-        [hashedPassword, employeeNumber],
-        async (updateErr) => {
-          if (updateErr) {
-            console.error('Error updating password:', updateErr);
-            return res.status(500).json({ error: 'Failed to update password' });
-          }
-
-          // Send email notification
-          try {
-            const mailOptions = {
-              from: `"HRIS System" <${process.env.GMAIL_USER}>`,
-              to: user.email,
-              subject: 'Password Reset Notification - HRIS System',
-              html: `
-              <!DOCTYPE html>
-              <html lang="en">
-              <head>
-                <meta charset="UTF-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>Password Reset Notification</title>
-                <style>
-                  * { margin: 0; padding: 0; box-sizing: border-box; }
-                  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; background-color: #f4f4f4; color: #333333; line-height: 1.6; }
-                  .email-wrapper { width: 100%; background-color: #f4f4f4; padding: 30px 15px; }
-                  .email-container { max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); }
-                  .email-header { background: linear-gradient(135deg, #A31D1D 0%, #8a4747 100%); padding: 30px; text-align: center; }
-                  .email-header h1 { color: #ffffff; font-size: 24px; font-weight: 600; margin: 0; }
-                  .email-body { padding: 35px 30px; }
-                  .greeting { font-size: 15px; color: #333333; margin-bottom: 15px; }
-                  .greeting strong { color: #A31D1D; }
-                  .intro-text { font-size: 14px; color: #555555; margin-bottom: 25px; line-height: 1.7; }
-                  .credentials-box { background: #fafafa; border: 2px solid #f5e6e6; border-radius: 6px; padding: 25px; margin: 25px 0; }
-                  .credential-row { margin-bottom: 15px; padding-bottom: 15px; border-bottom: 1px solid #eeeeee; }
-                  .credential-row:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
-                  .credential-label { font-size: 12px; color: #A31D1D; font-weight: 600; text-transform: uppercase; margin-bottom: 5px; letter-spacing: 0.5px; }
-                  .credential-value { font-size: 15px; color: #2c3e50; font-weight: 500; }
-                  .credential-value.highlight { background: #fff8e1; padding: 10px 15px; border-radius: 4px; font-family: 'Courier New', Courier, monospace; font-size: 16px; letter-spacing: 1px; color: #856404; border: 2px solid #ffc107; display: inline-block; margin-top: 5px; font-weight: 700; }
-                  .credential-value.empnum { font-family: 'Courier New', Courier, monospace; font-size: 16px; color: #A31D1D; font-weight: 700; }
-                  .note-box { background: #fff8e1; border-left: 4px solid #A31D1D; padding: 15px 20px; margin: 25px 0; border-radius: 4px; }
-                  .note-box p { font-size: 13px; color: #555555; margin: 0; line-height: 1.6; }
-                  .note-box strong { color: #A31D1D; }
-                  .action-section { text-align: center; margin: 30px 0 25px; }
-                  .action-button { display: inline-block; background: linear-gradient(135deg, #A31D1D 0%, #8a4747 100%); color: #ffffff !important; padding: 14px 40px; text-decoration: none; border-radius: 5px; font-weight: 600; font-size: 15px; box-shadow: 0 4px 12px rgba(163, 29, 29, 0.25); transition: all 0.3s ease; }
-                  .action-button:hover { background: linear-gradient(135deg, #8a1a1a 0%, #6d2323 100%); transform: translateY(-2px); }
-                  .support-text { font-size: 13px; color: #777777; text-align: center; margin-top: 25px; padding-top: 20px; border-top: 1px solid #eeeeee; }
-                  .email-footer { background: linear-gradient(135deg, #A31D1D 0%, #8a4747 100%); padding: 25px; text-align: center; }
-                  .footer-text { font-size: 12px; color: #f5e6e6; margin: 5px 0; }
-                  @media only screen and (max-width: 600px) { .email-wrapper { padding: 20px 10px; } .email-body { padding: 25px 20px; } .email-header h1 { font-size: 22px; } .credentials-box { padding: 20px; } }
-                </style>
-              </head>
-              <body>
-                <div class="email-wrapper">
-                  <div class="email-container">
-                    <div class="email-header">
-                      <h1>Password Reset Notification</h1>
-                    </div>
-                    <div class="email-body">
-                      <p class="greeting">Hello <strong>${user.fullName || user.username}</strong>,</p>
-                      <p class="intro-text">
-                        Your password has been reset by an administrator. Your account password has been set to your surname (last name) in ALL CAPS with no spaces.
-                      </p>
-                      <div class="credentials-box">
-                        <div class="credential-row">
-                          <div class="credential-label">Employee Number</div>
-                          <div class="credential-value empnum">${user.employeeNumber}</div>
-                        </div>
-                        <div class="credential-row">
-                          <div class="credential-label">New Password</div>
-                          <div class="credential-value highlight">${surnameUpperCase}</div>
-                        </div>
-                      </div>
-                      <div class="note-box">
-                        <p>
-                          <strong>Important:</strong> For security reasons, please change your password after logging in. 
-                          This is a temporary password set to your surname in ALL CAPS with no spaces.
-                        </p>
-                      </div>
-                      <div class="action-section">
-                        <a href="${process.env.FRONTEND_URL || 'http://localhost:5137'}" class="action-button">Login to HRIS</a>
-                      </div>
-                      <p class="support-text">
-                        If you did not request this password reset, please contact your system administrator immediately.
-                      </p>
-                    </div>
-                    <div class="email-footer">
-                      <p class="footer-text">This is an automated message from the HRIS System.</p>
-                      <p class="footer-text">Please do not reply to this email.</p>
-                    </div>
-                  </div>
-                </div>
-              </body>
-              </html>
-            `,
-            };
-
-            await transporter.sendMail(mailOptions);
-
-            // Log audit
-            try {
-              logAudit(
-                req.user,
-                'Reset Password',
-                'users',
-                employeeNumber,
-                employeeNumber,
-                {
-                  operation: 'update',
-                  // Never the password itself — only that it was reset and where it was sent
-                  changes: [
-                    { field: 'password', label: 'Password', old: '••••••', new: '•••••• (reset to surname)' },
-                    { field: 'email', label: 'Notice sent to', old: null, new: user.email || null },
-                  ],
-                },
-              );
-            } catch (e) {
-              console.error('Audit log error:', e);
-            }
-
-            res.status(200).json({
-              message:
-                'Password reset successfully and email notification sent',
-              employeeNumber: user.employeeNumber,
-              email: user.email,
-            });
-          } catch (emailErr) {
-            console.error('Error sending email:', emailErr);
-            // The reset still happened — log it even though the notice was not sent
-            try {
-              logAudit(req.user, 'Reset Password', 'users', employeeNumber, employeeNumber, {
-                operation: 'update',
-                changes: [
-                  { field: 'password', label: 'Password', old: '••••••', new: '•••••• (reset to surname)' },
-                  { field: 'email', label: 'Notice sent to', old: null, new: 'Not sent (email failed)' },
-                ],
-              });
-            } catch (e) {
-              console.error('Audit log error:', e);
-            }
-            // Password was updated but email failed - still return success but with warning
-            res.status(200).json({
-              message:
-                'Password reset successfully but email notification failed',
-              employeeNumber: user.employeeNumber,
-              warning:
-                'Email could not be sent. Please notify the user manually.',
-            });
-          }
-        },
-      );
-    });
-  } catch (err) {
-    console.error('Error during password reset:', err);
-    res.status(500).json({ error: 'Failed to reset password' });
-  }
 });
 
 // PUT: Update employee number

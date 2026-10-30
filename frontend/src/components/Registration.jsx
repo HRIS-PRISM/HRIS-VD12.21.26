@@ -28,6 +28,7 @@ import {
   Chip,
   Checkbox,
   FormControlLabel,
+  IconButton,
   styled,
   alpha,
 } from '@mui/material';
@@ -48,6 +49,9 @@ import {
   OpenInNew,
   CheckCircle,
   PersonAdd,
+  Autorenew,
+  ContentCopy,
+  MailOutline,
 } from '@mui/icons-material';
 import axios from 'axios';
 
@@ -523,6 +527,61 @@ const SETUP_ITEMS = [
   },
 ];
 
+// ─── Password generator ───────────────────────────────────────────────────────
+// Easy to read out and type: no look-alike characters (0/O, 1/l/I), grouped with dashes.
+const PW_LOWER = 'abcdefghjkmnpqrstuvwxyz';
+const PW_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const PW_DIGITS = '23456789';
+const PW_LEVELS = {
+  low: {
+    label: 'Low',
+    hint: '8 characters, lowercase and digits',
+    groups: [4, 4],
+    alphabet: PW_LOWER + PW_DIGITS,
+    mixed: false,
+  },
+  mid: {
+    label: 'Mid',
+    hint: '10 characters, mixed case and digits',
+    groups: [5, 5],
+    alphabet: PW_LOWER + PW_UPPER + PW_DIGITS,
+    mixed: true,
+  },
+  high: {
+    label: 'High',
+    hint: '12 characters, mixed case and digits',
+    groups: [4, 4, 4],
+    alphabet: PW_LOWER + PW_UPPER + PW_DIGITS,
+    mixed: true,
+  },
+};
+
+const randomIndex = (n) => {
+  const buf = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / n) * n;
+  do {
+    window.crypto.getRandomValues(buf);
+  } while (buf[0] >= limit);
+  return buf[0] % n;
+};
+
+const generatePassword = (level) => {
+  const cfg = PW_LEVELS[level] || PW_LEVELS.mid;
+  const length = cfg.groups.reduce((a, b) => a + b, 0);
+  let chars;
+  do {
+    chars = Array.from({ length }, () => cfg.alphabet[randomIndex(cfg.alphabet.length)]).join('');
+  } while (cfg.mixed && !(/[a-z]/.test(chars) && /[A-Z]/.test(chars) && /\d/.test(chars)));
+  let i = 0;
+  return cfg.groups
+    .map((g) => {
+      const part = chars.slice(i, i + g);
+      i += g;
+      return part;
+    })
+    .join('-');
+};
+
 const EMPTY_FORM = {
   firstName: '',
   middleName: '',
@@ -630,6 +689,49 @@ const Registration = () => {
   });
   const [emailDomainRestricted, setEmailDomainRestricted] = useState(false);
   const [departmentCodes, setDepartmentCodes] = useState([]);
+
+  // ── Generated password + credential email sender state ────────────────────
+  const [pwLevel, setPwLevel] = useState('mid');
+  const [pwCopied, setPwCopied] = useState(false);
+  const [credSender, setCredSender] = useState(null); // null = unknown, else { enabled }
+
+  const regeneratePassword = (level = pwLevel) =>
+    setFormData((prev) => ({ ...prev, password: generatePassword(level) }));
+
+  const handlePwLevel = (level) => {
+    setPwLevel(level);
+    regeneratePassword(level);
+  };
+
+  const copyPassword = async () => {
+    try {
+      await navigator.clipboard.writeText(formData.password);
+      setPwCopied(true);
+      setTimeout(() => setPwCopied(false), 1500);
+    } catch {}
+  };
+
+  useEffect(() => {
+    regeneratePassword('mid');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const run = async () => {
+      try {
+        const token =
+          localStorage.getItem('token') || sessionStorage.getItem('token');
+        const res = await fetch(`${API_BASE_URL}/credentials/settings`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setCredSender({ enabled: data.enabled === true });
+        }
+      } catch {}
+    };
+    run();
+  }, []);
 
   // ── Dynamic employment type configs ───────────────────────────────────────
   const [typeConfigs, setTypeConfigs] = useState([]);
@@ -774,8 +876,6 @@ const Registration = () => {
     setFormData((prev) => {
       const next = { ...prev };
       next[name] = value;
-      if (name === 'lastName')
-        next.password = value.toUpperCase().replace(/\s+/g, '');
       return next;
     });
   };
@@ -866,10 +966,12 @@ const Registration = () => {
         setTimeout(() => {
           setIsLoading(false);
           setSuccessMessage(
-            'User registered successfully. Login credentials have been sent to their email address.',
+            credSender?.enabled && email
+              ? 'User registered successfully. Login credentials were emailed to the address you entered.'
+              : 'User registered successfully. No email was sent. Send the login credentials later from Admin Security.',
           );
-          setTimeout(() => setSuccessMessage(''), 5000);
-          setFormData(EMPTY_FORM);
+          setTimeout(() => setSuccessMessage(''), 6000);
+          setFormData({ ...EMPTY_FORM, password: generatePassword(pwLevel) });
           setIsInformationConfirmed(false);
         }, 500);
       } else {
@@ -1100,6 +1202,80 @@ const Registration = () => {
             </GlassCard>
           </Box>
         </Fade>
+
+        {/* ── Credential email sender tip (display only; the switch lives in Admin Security) ── */}
+        {credSender && (
+          <Box
+            sx={{
+              mb: 3,
+              px: 2.5,
+              py: 1.5,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.5,
+              flexWrap: 'wrap',
+              borderRadius: 3,
+              bgcolor: credSender.enabled
+                ? 'rgba(245,158,11,0.08)'
+                : 'rgba(46,125,50,0.06)',
+              border: `1px solid ${
+                credSender.enabled
+                  ? 'rgba(245,158,11,0.35)'
+                  : 'rgba(46,125,50,0.25)'
+              }`,
+            }}
+          >
+            <MailOutline
+              sx={{
+                fontSize: 18,
+                color: credSender.enabled ? '#d97706' : '#2E7D32',
+              }}
+            />
+            <Typography
+              sx={{
+                flex: 1,
+                minWidth: 240,
+                fontSize: '0.8rem',
+                lineHeight: 1.5,
+                color: credSender.enabled ? '#92400e' : '#1a5e20',
+              }}
+            >
+              {credSender.enabled ? (
+                <>
+                  <b>Credential emails are enabled.</b> A new user receives their
+                  login by email as soon as you register them.
+                </>
+              ) : (
+                <>
+                  <b>Credential emails are disabled.</b> You can register safely:
+                  nothing is emailed. Send the logins later from Admin Security.
+                </>
+              )}
+            </Typography>
+            {credSender.enabled && (
+              <Button
+                size="small"
+                onClick={() =>
+                  navigate('/admin-security', {
+                    state: { returnTo: location.pathname },
+                  })
+                }
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  borderRadius: 2,
+                  px: 1.75,
+                  color: '#fff',
+                  bgcolor: T.accent,
+                  '&:hover': { bgcolor: T.accentDark },
+                }}
+              >
+                Disable now
+              </Button>
+            )}
+          </Box>
+        )}
 
         {/* ── Two-column layout ── */}
         <Grid container spacing={3} alignItems="stretch">
@@ -1883,7 +2059,7 @@ const Registration = () => {
                                 mt: 0.15,
                               }}
                             >
-                              From last name
+                              Generated · {PW_LEVELS[pwLevel].label} strength
                             </Typography>
                           </Box>
                         </Box>
@@ -1932,27 +2108,48 @@ const Registration = () => {
                             </Typography>
                           )}
                         </Box>
-                        <Chip
-                          icon={
-                            <CheckCircleOutline
-                              sx={{ fontSize: '13px !important' }}
-                            />
-                          }
-                          label="Auto"
+                        <Select
                           size="small"
+                          value={pwLevel}
+                          onChange={(e) => handlePwLevel(e.target.value)}
                           sx={{
-                            bgcolor: T.accentFaint,
-                            color: T.accent,
-                            fontWeight: 700,
-                            fontSize: '0.68rem',
+                            ...selectInnerSx,
+                            minWidth: 88,
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
                             flexShrink: 0,
-                            height: 24,
-                            border: `1px solid ${T.accentBorder}`,
-                            '& .MuiChip-icon': { color: T.accent },
                           }}
-                        />
+                        >
+                          {Object.entries(PW_LEVELS).map(([key, cfg]) => (
+                            <MenuItem
+                              key={key}
+                              value={key}
+                              sx={{ fontSize: '0.8rem' }}
+                            >
+                              {cfg.label} · {cfg.hint}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                        <Tooltip title="Generate another" arrow>
+                          <IconButton
+                            size="small"
+                            onClick={() => regeneratePassword()}
+                            sx={{ color: T.accent, flexShrink: 0 }}
+                          >
+                            <Autorenew sx={{ fontSize: 18 }} />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title={pwCopied ? 'Copied' : 'Copy password'} arrow>
+                          <IconButton
+                            size="small"
+                            onClick={copyPassword}
+                            sx={{ color: T.accent, flexShrink: 0 }}
+                          >
+                            <ContentCopy sx={{ fontSize: 16 }} />
+                          </IconButton>
+                        </Tooltip>
                         <Tooltip
-                          title="Derived from last name — uppercase, no spaces. The employee can change this after their first login."
+                          title="A random password, easy to type (no look-alike characters). It is not based on the surname. Employees should change it after their first login."
                           placement="top"
                           arrow
                         >

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import API_BASE_URL from "./apiConfig";
 import { RichTextView } from "./components/shared/RichTextEditor";
 import { richTextToPlain } from "./utils/richText";
 import {
@@ -230,6 +231,18 @@ function App() {
   const [selectedItem, setSelectedItem] = useState(null);
   const location = useLocation();
   const navigate = useNavigate();
+
+  // A generated/default password has to be replaced before anything else can be used:
+  // login sets this flag, and it is cleared when the password change signs the user out.
+  const [forceNotice, setForceNotice] = useState(false);
+  useEffect(() => {
+    if (localStorage.getItem("forcePasswordChange") !== "1") return;
+    if (!localStorage.getItem("token")) return;
+    if (location.pathname !== "/settings" && location.pathname !== "/") {
+      navigate("/settings", { replace: true });
+      setForceNotice(true);
+    }
+  }, [location.pathname, navigate]);
   const [open6, setOpen6] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
@@ -610,9 +623,26 @@ function App() {
   const idleWarningOpenRef = useRef(false);
   const logoutDeadlineRef = useRef(null);
 
-  const IDLE_WARNING_TIME = 20 * 60 * 1000;
-  const AUTO_LOGOUT_TIME = 30 * 60 * 1000;
-  const COUNTDOWN_SECONDS = (AUTO_LOGOUT_TIME - IDLE_WARNING_TIME) / 1000;
+  // "Ask again after idle" from Admin Security > Password rules: minutes of inactivity before the
+  // "I'm still here" prompt. Whoever doesn't answer it within COUNTDOWN_SECONDS is signed out.
+  const [idleMinutes, setIdleMinutes] = useState(15);
+  const IDLE_WARNING_TIME = idleMinutes * 60 * 1000;
+  const COUNTDOWN_SECONDS = 10 * 60;
+  const AUTO_LOGOUT_TIME = IDLE_WARNING_TIME + COUNTDOWN_SECONDS * 1000;
+
+  useEffect(() => {
+    if (!localStorage.getItem("token")) return undefined;
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/system-settings/confidential_password_policy`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d?.setting_value) return;
+        const n = parseInt(JSON.parse(d.setting_value).idleMinutes, 10);
+        if (Number.isFinite(n) && n >= 1 && n <= 240) setIdleMinutes(n);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [location.pathname]);
 
   const isAuthenticatedPage = ![
     "/",
@@ -734,7 +764,7 @@ function App() {
       });
       clearTimers();
     };
-  }, [location.pathname]);
+  }, [location.pathname, idleMinutes]);
 
   return (
     <ThemeProvider theme={dynamicTheme}>
@@ -1864,7 +1894,7 @@ function App() {
             />
             <Route
               path="/admin-security"
-              element={superTechPage(AdminSecurity, 'admin-security', 'You do not have permission to access Admin Security.')}
+              element={adminPage(AdminSecurity, 'admin-security', 'You do not have permission to access Admin Security.')}
             />
             <Route
               path="/working-hours"
@@ -2263,6 +2293,16 @@ function App() {
           </Box>
         </Box>
       )}
+      <Snackbar
+        open={forceNotice}
+        autoHideDuration={6000}
+        anchorOrigin={{ vertical: "top", horizontal: "center" }}
+        onClose={(e, r) => { if (r !== "clickaway") setForceNotice(false); }}
+      >
+        <Alert severity="warning" variant="filled" onClose={() => setForceNotice(false)}>
+          Change your password first. You can use the rest of the system once it is updated.
+        </Alert>
+      </Snackbar>
       <Snackbar open={mailCopied} autoHideDuration={4000} onClose={(e, r) => { if (r !== "clickaway") setMailCopied(false); }}>
         <Alert severity="info" variant="filled" onClose={() => setMailCopied(false)}>Admin email copied. Paste it in the To field.</Alert>
       </Snackbar>
