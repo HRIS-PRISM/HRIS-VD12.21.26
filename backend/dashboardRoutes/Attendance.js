@@ -2239,7 +2239,8 @@
               personID, startDate, endDate,
               daily_late_undertime, computation_module_type, halfDayDates, half_day_review
             ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [pid, sd, ed, json, modType, halfDates, reviewJson],
+            // halfDayDates is NOT NULL in overall_attendance_record
+            [pid, sd, ed, json, modType, halfDates ?? '', reviewJson],
             (err, result) => {
               if (err) reject(err);
               else resolve(result);
@@ -2536,7 +2537,7 @@
             halfDayShortfallTime ?? null,
             lateTotalTime ?? null,
             absentDates ?? null,
-            halfDayDates ?? null,
+            halfDayDates ?? '',
             dailyJson,
             computation_module_type ?? null,
             reviewJson,

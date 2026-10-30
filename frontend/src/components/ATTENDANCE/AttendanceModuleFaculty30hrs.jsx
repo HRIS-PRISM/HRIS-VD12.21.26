@@ -105,7 +105,10 @@ import API_BASE_URL from '../../apiConfig';
     hasHrHalfDayConfirmation,
     getRowHalfDayUiStatus,
     countSuggestedHalfDays,
+    isHalfDayCandidateRow,
+    createManualFlagEntry,
   } from '../../utils/halfDayReview';
+  import HalfDayFlagCheckbox from './HalfDayFlagCheckbox';
   import HalfDayReviewDialog from './HalfDayReviewDialog';
   import HalfDayReviewActions from './HalfDayReviewActions';
   import AttendanceDateTile from './AttendanceDateTile';
@@ -2243,6 +2246,29 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
       setHalfDayReviewDialog({ row, mode });
     }, []);
 
+    /** Tick / untick "Half day?" on a row that only might be a half day. */
+    const toggleHalfDayFlag = useCallback(
+      (row, checked) => {
+        const d = normalizeReviewDate(row?.date);
+        if (!d) return;
+        setHalfDayReviewByDate((prev) => {
+          const next = { ...prev };
+          if (checked) next[d] = createManualFlagEntry(row, MODULE_TYPES.FACULTY_30HRS);
+          else delete next[d];
+          void persistHalfDayReviewDailyLate({
+            personID: employeeNumber,
+            startDate,
+            endDate,
+            moduleType: MODULE_TYPES.FACULTY_30HRS,
+            attendanceData,
+            reviewByDate: next,
+          });
+          return next;
+        });
+      },
+      [employeeNumber, startDate, endDate, attendanceData],
+    );
+
     /** Approve / Deny from the Unresolved Half Days modal — opens the same review dialog as the table row. */
     const reviewUnresolvedHalfDay = useCallback((date, mode) => {
       const row = attendanceData.find((r) => r.date === date);
@@ -2997,8 +3023,14 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
                                           {rowIsAbsent && (
                                             <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
                                           )}
+                                          {!rowIsAbsent && isHalfDayCandidateRow(row, halfDayReviewByDate, MODULE_TYPES.FACULTY_30HRS, { suspensionByDate, holidayByDate, leaveByDate, employeeBranch }) && (
+                                            <HalfDayFlagCheckbox T={T} checked={false} onChange={(c) => toggleHalfDayFlag(row, c)} />
+                                          )}
                                           {!rowIsAbsent && halfUi === 'suggested' && (
                                             <>
+                                              {halfDayReviewByDate[String(row.date).slice(0, 10)]?.manualFlag && (
+                                                <HalfDayFlagCheckbox T={T} checked onChange={(c) => toggleHalfDayFlag(row, c)} />
+                                              )}
                                               <Chip size="small" label="Half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
                                               <HalfDayReviewActions
                                                 T={T}

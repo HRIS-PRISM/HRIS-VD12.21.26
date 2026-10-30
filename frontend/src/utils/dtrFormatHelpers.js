@@ -32,6 +32,7 @@ export const DTR_INDICATOR_OPTIONS = [
   { key: 'holiday', label: 'Holiday', color: '#ed6c02', bg: 'rgba(237,108,2,0.25)' },
   { key: 'leave', label: 'On leave', color: '#2e7d32', bg: 'rgba(46,125,50,0.2)' },
   { key: 'suspension', label: 'Suspension', color: '#d32f2f', bg: 'rgba(211,47,47,0.2)' },
+  { key: 'fillSched', label: 'Fill Sched / Attachments', color: '#1565c0', bg: 'rgba(21,101,192,0.15)' },
 ];
 
 export const defaultDtrIndicatorVisibility = () =>

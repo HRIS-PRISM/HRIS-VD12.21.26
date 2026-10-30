@@ -4310,6 +4310,7 @@ const DailyTimeRecordFaculty = ({
         employeeBranch,
       )}
       // On-screen only: print / PDF build their pages through buildDtrPrintPages, which never sets this.
+      screenNotes
       pendingLeaves={
         String(employeeNumber ?? personID) === String(personID)
           ? pendingLeaves
@@ -4338,6 +4339,7 @@ const DailyTimeRecordFaculty = ({
               approvedLeaves,
               null,
             )}
+            screenNotes
           />
         </DtrFitPreview>
       </div>
