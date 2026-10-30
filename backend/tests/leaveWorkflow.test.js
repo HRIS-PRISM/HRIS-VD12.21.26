@@ -20,6 +20,18 @@ test('isolated leave workflow: manager → HR review → President gate, grouped
  await assert.rejects(wf.form('E','staff',1),/after final approval/);await q('UPDATE leave_request SET status=2,hr_approval_rate=1,deduction_charge_to=\'VL\',deduction_applied_hours=8 WHERE id=1');await assert.rejects(wf.form('E','staff',1),/all dates/);
  await q('UPDATE leave_request SET status=2,hr_approval_rate=1,deduction_charge_to=\'VL\',deduction_applied_hours=8 WHERE id=2');const conn=await pool.promise().getConnection();try{await conn.beginTransaction();await wf.event(conn,1,'president_approved','P','EARIST President');await wf.event(conn,2,'president_approved','P','EARIST President');await conn.commit();}finally{conn.release();}
  const form=await wf.form('E','staff',1);assert.deepEqual(form.dates,['2026-11-02','2026-11-03']);assert.equal(form.manager.actor_name,'Test Manager');assert.equal(form.hr.actor_name,'Test Reviewer');assert.equal(form.president.actor_name,'Test President');assert.equal(form.historical,false);await assert.rejects(wf.form('X','staff',1),e=>e.status===403);assert.equal((await wf.forms('X','staff')).length,0);assert.equal((await wf.form('E','staff',3)).historical,true);
+ await q("INSERT INTO leave_request(id,employeeNumber,leave_code,leave_date,status) VALUES(4,'E','VL','2026-11-04',0)");
+ const fallbackConn=await pool.promise().getConnection();try{
+ await fallbackConn.beginTransaction();const pending=(await fallbackConn.query('SELECT * FROM leave_request WHERE id=4 FOR UPDATE'))[0][0];
+ await assert.rejects(wf.authorizeHrFallback(fallbackConn,'X',pending,payload,'Manager is unavailable'),e=>e.status===403);
+ await assert.rejects(wf.authorizeHrFallback(fallbackConn,'HR',{...pending,employeeNumber:'HR'},payload,'Manager is unavailable'),/own leave/);
+ await assert.rejects(wf.authorizeHrFallback(fallbackConn,'HR',{...pending,status:1},payload,'Manager is unavailable'),/only available/);
+ await assert.rejects(wf.authorizeHrFallback(fallbackConn,'HR',pending,payload,''),/reason/);
+ assert.deepEqual(await wf.authorizeHrFallback(fallbackConn,'HR',pending,payload,'Manager is away without app access'),payload);
+ await fallbackConn.query('UPDATE leave_request SET status=2 WHERE id=4');await fallbackConn.commit();
+ }catch(e){await fallbackConn.rollback();throw e;}finally{fallbackConn.release();}
+ const fallbackForm=await wf.form('E','staff',4);assert.equal(fallbackForm.president,null);assert.equal(fallbackForm.manager,null);assert.equal(fallbackForm.finalApprover.actor,'HR');assert.equal(fallbackForm.hrFallback.reason,'Manager is away without app access');assert.equal(fallbackForm.historical,false);
+ assert.equal((await q('SELECT hours FROM credit_sentinel'))[0].hours,80);
  await q('UPDATE leave_workflow_president SET enabled=0');assert.equal((await wf.context('P')).isPresident,false);
  }finally{if(pool)await pool.promise().end();await admin.promise().query(`DROP DATABASE IF EXISTS \`${name}\``);await admin.promise().end();}
 });

@@ -840,9 +840,9 @@ const Leave = ({data=null,printOnly=false}) => {
       }),
     )}
   >
-    {data?.president?.actor_name || '_________________________________'}
+    {(data?.finalApprover || data?.president)?.actor_name || '_________________________________'}
     <br />
-    {data?.president && <><small>President • Approved electronically {recordedDate(data.president)}</small><br/></>}
+    {(data?.finalApprover || data?.president) && <><small>{data?.hrFallback ? 'HR final approver • Manager unavailable' : 'President'} • Approved electronically {recordedDate(data.finalApprover || data.president)}</small><br/></>}
     (Authorized Official)
   </td>
 </tr>

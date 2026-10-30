@@ -7,3 +7,5 @@ CREATE TABLE IF NOT EXISTS leave_workflow_event(
  id BIGINT AUTO_INCREMENT PRIMARY KEY,request_id INT NOT NULL,stage VARCHAR(32) NOT NULL,actor VARCHAR(64) NOT NULL,actor_name VARCHAR(255) NOT NULL,actor_title VARCHAR(100) NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  KEY idx_leave_workflow_request(request_id,id)
 ) ENGINE=InnoDB;
+
+ALTER TABLE leave_workflow_event ADD COLUMN IF NOT EXISTS reason VARCHAR(1000) NULL;
