@@ -11,7 +11,6 @@ import {
   computeMissingBreakMinuteSec,
 } from '../../utils/attendanceDurationHhMm';
 import { personnelScopeFromEmployment } from '../../utils/earningsEmpCatRules';
-import { findLeadingReasonPreset } from '../../utils/attendanceReasonPresets';
 import {
   HALF_DAY_STATUS,
   MODULE_TYPES,
@@ -637,38 +636,6 @@ export default function DTRTemplate({
   const DTR_PRINT_TAG_MAX = 12;
   const DTR_SCREEN_TAG_MAX = 60;
 
-  const REASON_FILLER_WORDS = new Set([
-    'a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with',
-    'was', 'were', 'is', 'are', 'be', 'by', 'from', 'due', 'because', 'forgot',
-    'did', 'not', 'no', 'his', 'her', 'their', 'employee', 'please', 'per',
-    'as', 'it', 'that', 'this', 'has', 'had', 'have', 'also', 'upon', 'after',
-  ]);
-
-  /**
-   * Print-size version of a typed reason: the whole reason when it fits,
-   * otherwise its most meaningful word (longest non-filler word that fits,
-   * uppercased). Falls back to a plain trim when no single word fits.
-   */
-  const pickReasonKeyword = (reason, maxLen) => {
-    if (reason.length <= maxLen) return reason;
-    // A picked preset (with extra detail typed after it) prints as the preset.
-    const preset = findLeadingReasonPreset(reason);
-    if (preset && preset.length <= maxLen) return preset;
-    const words = reason
-      .split(/[\s,;:()/]+/)
-      .map((w) => w.replace(/^[^\w]+|[^\w-]+$/g, ''))
-      .filter(Boolean);
-    const meaningful = words.filter(
-      (w) => !REASON_FILLER_WORDS.has(w.toLowerCase()) && !/^\d+$/.test(w),
-    );
-    const fitting = meaningful.filter((w) => w.length <= maxLen);
-    if (fitting.length) {
-      return fitting.reduce((best, w) => (w.length > best.length ? w : best)).toUpperCase();
-    }
-    const first = meaningful[0] || words[0] || reason;
-    return `${first.slice(0, maxLen - 1)}…`.toUpperCase();
-  };
-
   /**
    * Small tags under the day number for everything the main indicator hides:
    * other calendar marks, an HR-reviewed half day, and the Fill Sched reason
@@ -712,15 +679,13 @@ export default function DTRTemplate({
         tags.push({ key: 'fillSched', text: fit(fill), title: fill, color: '#1565c0' });
       } else {
         // Times typed in by hand and saved with a reason (no Fill Sched).
-        // Screen shows the reason as typed; print shows the reason when it
-        // fits, otherwise its most meaningful word. Full text stays in the
-        // hover title.
+        // Screen only — never printed. Full text stays in the hover title.
         const reason = String(record?.remarks ?? '').replace(/\s+/g, ' ').trim();
         const isSystemRemark = /^(Returned data from the device|Returned to default|Updated in Attendance State|Corrected in Attendance State)/i.test(reason);
-        if (reason && !isSystemRemark) {
+        if (screenNotes && reason && !isSystemRemark) {
           tags.push({
             key: 'manualEdit',
-            text: screenNotes ? fit(reason) : pickReasonKeyword(reason, DTR_PRINT_TAG_MAX),
+            text: fit(reason),
             title: reason,
             color: '#1565c0',
           });
