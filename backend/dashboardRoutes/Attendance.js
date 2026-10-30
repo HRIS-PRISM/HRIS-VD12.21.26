@@ -2858,7 +2858,7 @@
       // (which reads Late) can never disagree with the saved total. Module re-saves are untouched.
       if (remark) {
         const toSec = (v) => {
-          const m = String(v ?? '').trim().match(/^(d{1,3}):(d{2})(?::(d{2}))?$/);
+          const m = String(v ?? '').trim().match(/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/);
           return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) : 0;
         };
         const total = toSec(lateTotalTime) + toSec(absentTime) + toSec(halfDayShortfallTime);

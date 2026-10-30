@@ -2275,15 +2275,19 @@ const AttendanceModuleFacultyDesignated = ({
       return;
     }
     let cancelled = false;
-    fetchEmployeeBranch({
-      apiBaseUrl: API_BASE_URL,
-      getAuthHeaders,
-      employeeNumber: key,
-    }).then((branch) => {
-      if (!cancelled) setEmployeeBranch(branch);
-    });
+    // Debounce so typing in the field doesn't fire a /users lookup per keystroke.
+    const timer = setTimeout(() => {
+      fetchEmployeeBranch({
+        apiBaseUrl: API_BASE_URL,
+        getAuthHeaders,
+        employeeNumber: key,
+      }).then((branch) => {
+        if (!cancelled) setEmployeeBranch(branch);
+      });
+    }, 400);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [employeeNumber]);
 
