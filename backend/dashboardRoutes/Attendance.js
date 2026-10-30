@@ -570,12 +570,26 @@
     const { personId, startDate, endDate } = req.query;
     const sql = `
       SELECT DISTINCT attendancerecord.*, users.employeeNumber, users.username,
-      users.employmentCategory, officialtime.*
+      users.employmentCategory, officialtime.*,
+      (
+        SELECT COUNT(*)
+        FROM officialtime ot3
+        WHERE ot3.employeeID = attendancerecord.personID
+          AND ot3.day = attendancerecord.Day
+          AND attendancerecord.date BETWEEN ot3.startDate AND ot3.endDate
+      ) AS officialTimeOverlapCount
       FROM attendancerecord
       JOIN users ON attendancerecord.personID = users.employeeNumber
       JOIN officialtime ON attendancerecord.Day = officialtime.day
         AND attendancerecord.personID = officialtime.employeeID
         AND attendancerecord.date BETWEEN officialtime.startDate AND officialtime.endDate
+        AND officialtime.id = (
+          SELECT MAX(ot2.id)
+          FROM officialtime ot2
+          WHERE ot2.employeeID = attendancerecord.personID
+            AND ot2.day = attendancerecord.Day
+            AND attendancerecord.date BETWEEN ot2.startDate AND ot2.endDate
+        )
       WHERE attendancerecord.personID = ?
       AND attendancerecord.date BETWEEN ? AND ?
     `;

@@ -83,6 +83,7 @@ import {
 import AccessDenied from '../AccessDenied';
 import LoadingOverlay from '../LoadingOverlay';
 import { computeAbsentDays } from './attendanceMetrics';
+import { getOfficialTimeOverlapWarning } from './officialTimeOverlap';
 import {
   buildDailyLateUndertimeRows,
   persistDailyLateUndertimeFromModule,
@@ -1398,6 +1399,7 @@ const AttendanceModuleNonTeachingStaff = ({
   const [loading, setLoading]               = useState(false);
   const [saving, setSaving]                 = useState(false);
   const [error, setError]                   = useState('');
+  const [officialTimeWarning, setOfficialTimeWarning] = useState('');
   const [pageLoading, setPageLoading]       = useState(true);
   const [activeTab, setActiveTab]           = useState('regular');
   const [showScrollTop, setShowScrollTop]   = useState(false);
@@ -1815,6 +1817,7 @@ const AttendanceModuleNonTeachingStaff = ({
 ]);
 
 const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];   // ← moved up
+setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
 
 if (deviceRows.length === 0 && rawRows.length === 0) {                        // ← added `&& rawRows.length === 0`
   setAttendanceData([]); setSuspensionByDate({}); setLeaveByDate({}); setHolidayByDate({});
@@ -2693,6 +2696,9 @@ setSuspensionByDate(scopedSuspensionByDate);
 
         <Collapse in={!!error}>
           <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{error}</Alert>
+        </Collapse>
+        <Collapse in={!!officialTimeWarning}>
+          <Alert severity="warning" onClose={() => setOfficialTimeWarning('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{officialTimeWarning}</Alert>
         </Collapse>
 
         {/* Two-column body: controls + results on the left, roster on the right.

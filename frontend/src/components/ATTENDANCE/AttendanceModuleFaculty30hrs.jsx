@@ -84,6 +84,7 @@ import API_BASE_URL from '../../apiConfig';
   import AccessDenied from '../AccessDenied';
   import LoadingOverlay from '../LoadingOverlay';
   import { computeAbsentDays } from './attendanceMetrics';
+  import { getOfficialTimeOverlapWarning } from './officialTimeOverlap';
   import {
     buildDailyLateUndertimeRows,
     persistDailyLateUndertimeFromModule,
@@ -1260,6 +1261,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
+    const [officialTimeWarning, setOfficialTimeWarning] = useState('');
     const [success, setSuccess] = useState('');
     const [showNoOfficialTimeModal, setShowNoOfficialTimeModal] = useState(false);
     const [pageLoading, setPageLoading] = useState(true);
@@ -1650,6 +1652,7 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
         // in `attendancerecord` even without matching device punches) still
         // load in this module — matching Non-Teaching's behavior.
         const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];
+        setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
 
         if (deviceRows.length === 0 && rawRows.length === 0) {
           setAttendanceData([]);
@@ -2782,6 +2785,9 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           {/* ── Alerts ── */}
           <Collapse in={!!error}>
             <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{error}</Alert>
+          </Collapse>
+          <Collapse in={!!officialTimeWarning}>
+            <Alert severity="warning" onClose={() => setOfficialTimeWarning('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{officialTimeWarning}</Alert>
           </Collapse>
           <Collapse in={!!success}>
             <Alert severity="success" onClose={() => setSuccess('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{success}</Alert>

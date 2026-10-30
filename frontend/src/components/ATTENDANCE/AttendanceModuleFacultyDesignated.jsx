@@ -75,6 +75,7 @@ import {
 import AccessDenied from '../AccessDenied';
 import LoadingOverlay from '../LoadingOverlay';
 import { computeAbsentDays } from './attendanceMetrics';
+import { getOfficialTimeOverlapWarning } from './officialTimeOverlap';
 import {
   buildDailyLateUndertimeRows,
   persistDailyLateUndertimeFromModule,
@@ -2151,6 +2152,7 @@ const AttendanceModuleFacultyDesignated = ({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [officialTimeWarning, setOfficialTimeWarning] = useState('');
   const [pageLoading, setPageLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('regular');
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -2659,6 +2661,7 @@ const AttendanceModuleFacultyDesignated = ({
       
       
       const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];
+      setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
 
       
       
@@ -4334,6 +4337,15 @@ const AttendanceModuleFacultyDesignated = ({
             sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}
           >
             {error}
+          </Alert>
+        </Collapse>
+        <Collapse in={!!officialTimeWarning}>
+          <Alert
+            severity="warning"
+            onClose={() => setOfficialTimeWarning('')}
+            sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}
+          >
+            {officialTimeWarning}
           </Alert>
         </Collapse>
 
