@@ -110,6 +110,15 @@ import { getUserInfo } from "../../../utils/auth";
 
 const WH = 8;
 
+// Decimal hours -> "7hrs 28mins" (rounded to the nearest minute, same as the payroll split).
+const fmtHM = (h) => {
+  const total = Math.round(Math.abs(Number(h) || 0) * 60);
+  const hh = Math.floor(total / 60);
+  const mm = total % 60;
+  if (!hh && !mm) return "0hrs";
+  return `${hh ? `${hh}hr${hh === 1 ? "" : "s"}` : ""}${hh && mm ? " " : ""}${mm ? `${mm}min${mm === 1 ? "" : "s"}` : ""}`;
+};
+
 const MONTH_ABBR = [
   "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec",
 ];
@@ -1391,7 +1400,7 @@ export function Abstract({
                         <Tooltip title="Covered by pending credits settlement. Not charged to payroll; settled from the employee's next earnings or converted to leave without pay.">
                           <Box sx={{ display: "inline-flex", alignItems: "center", px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: "#fbefd8", border: "1px solid #efd39b" }}>
                             <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#a8680f", fontFamily: T.poppins, whiteSpace: "nowrap" }}>
-                              Pending {toNum(merged.borrowedHours).toFixed(3)} h
+                              Pending {fmtHM(merged.borrowedHours)}
                             </Typography>
                           </Box>
                         </Tooltip>
@@ -1403,7 +1412,7 @@ export function Abstract({
                         {displayDaysFromMerged(merged)}
                       </Typography>
                       <Typography sx={{ fontSize: "0.6rem", fontWeight: 600, color: T.faint, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                        {merged.allVoided ? "voided" : unpaidH > 0 ? `${unpaidH.toFixed(2)} h unpaid` : isDed ? "unpaid" : "covered"}
+                        {merged.allVoided ? "voided" : unpaidH > 0 ? `${fmtHM(unpaidH)} unpaid` : isDed ? "unpaid" : "covered"}
                       </Typography>
                     </Box>
 
@@ -1453,7 +1462,7 @@ export function Abstract({
                               {(m.h / WH).toFixed(3)}<Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 600, color: T.faint, ml: 0.35 }}>days</Box>
                             </Typography>
                             <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-                              {m.h.toFixed(3)} hrs
+                              {fmtHM(m.h)}
                             </Typography>
                           </Box>
                         ))}
@@ -1473,13 +1482,13 @@ export function Abstract({
                                     <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: c.color, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
                                       {(c.h / WH).toFixed(3)}<Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 600, color: T.faint, ml: 0.35 }}>days</Box>
                                     </Typography>
-                                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>{c.h.toFixed(3)} hrs</Typography>
+                                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>{fmtHM(c.h)}</Typography>
                                   </Box>
                                 ))}
                               </Box>
                               {g.unpaid > 0 && (
                                 <Typography sx={{ fontSize: "0.66rem", color: "#b3261e", fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", mt: 0.25 }}>
-                                  {(g.unpaid / WH).toFixed(3)} days · {g.unpaid.toFixed(3)} hrs unpaid
+                                  {(g.unpaid / WH).toFixed(3)} days · {fmtHM(g.unpaid)} unpaid
                                 </Typography>
                               )}
                             </Box>
@@ -1493,7 +1502,7 @@ export function Abstract({
                             {statusCard.text}
                           </Typography>
                           <Typography sx={{ fontSize: "0.68rem", color: unpaidH > 0 ? "#b3261e" : T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-                            {unpaidH > 0 ? `${(unpaidH / WH).toFixed(3)} days · ${unpaidH.toFixed(3)} hrs unpaid` : "No unpaid hours"}
+                            {unpaidH > 0 ? `${(unpaidH / WH).toFixed(3)} days · ${fmtHM(unpaidH)} unpaid` : "No unpaid hours"}
                           </Typography>
                         </Box>
                       </Box>
