@@ -1180,7 +1180,8 @@ const ViewModal = ({
   const [ctoHours,         setCtoHours]         = useState(0);
 
   useEffect(() => {
-    if (request) setLocalStatus(String(request.status));
+    // A request opened from the bulk credit review starts on "HR Approved" so the deduction form shows right away.
+    if (request) setLocalStatus(request.__hrReview ? '2' : String(request.status));
   }, [request]);
 
   // ── FIX: fetch usage transactions alongside assignments so getLeaveTypeStatsActive
@@ -2267,6 +2268,8 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
   });
 
   const [hrFallback, setHrFallback] = useState({ open: false, reason: '' });
+  // Ids still waiting for their HR credit review when several requests were selected (reviewed one at a time).
+  const [hrReviewQueue, setHrReviewQueue] = useState([]);
   const showError    = (title, message, opts = {}) => setErrorModal({ open: true, title, message, iconColor: '#C62828', iconBg: '#FFEBEE', icon: ErrorOutlineIcon, ...opts });
   const closeError   = () => setErrorModal((p) => ({ ...p, open: false }));
   const showConfirm  = (opts) => setConfirmModal({ open: true, title: '', message: '', confirmLabel: 'Confirm', confirmColor: T.accent, confirmHoverColor: T.accentDark, icon: HelpOutlineIcon, iconColor: T.accent, iconBg: T.accentFaint, loading: false, onConfirm: () => {}, ...opts });
@@ -2341,7 +2344,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     } catch { return ''; }
   }, []);
 
-  const isPrivilegedRole = ['admin', 'superadmin', 'technical'].includes(userRole);
+  const isPrivilegedRole = ['admin', 'administrator', 'superadmin', 'technical'].includes(userRole);
 
   useEffect(() => { setPage(0); }, [deferredSearch, statusFilter, leaveTypeFilter, dateRangeFilter, dateFiledFilter]);
   useEffect(() => { const init = async () => { await fetchAll(); setPageLoading(false); }; init(); }, []); // eslint-disable-line
@@ -2668,26 +2671,73 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           decision_context: decisionContext,
         }, getAuthHeaders());
         setSuccessAction('credit review submitted'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-        fetchAll(); onChanged?.(); setViewRequest(null); closeHrApproveModal();
+        fetchAll(); onChanged?.(); closeHrApproveModal();
+        // Selected several: move on to the next request in the queue.
+        const [nextId, ...rest] = hrReviewQueue;
+        const nextRow = nextId !== undefined ? leaveRequests.find((r) => r.id === nextId) : null;
+        if (nextRow) { setHrReviewQueue(rest); setViewRequest({ ...nextRow, __hrReview: true }); }
+        else { setHrReviewQueue([]); setViewRequest(null); setSelectedRequests([]); setSelectMode(false); }
       }
     } catch (e) {
-      showError('HR Credit Review Failed', e.response?.data?.error || e.response?.data?.message || e.message);
+      const msg = e.response?.data?.error || e.response?.data?.message || e.message;
+      // Bulk review can't pick a balance per row, so point HR to the single-request form where "Change balance" exists.
+      const hint = hrApproveModal.mode === 'bulk' && /salary deduction/i.test(String(msg))
+        ? ' Open each of these requests on its own and use "Change balance" to charge a leave type that has credits, or deny the request.'
+        : '';
+      showError('HR Credit Review Failed', msg + hint);
     } finally { setHrApproveModal((p) => ({ ...p, loading: false })); }
+  };
+
+  // Applies the manager override to each selected request (one call per request, same as the single override).
+  const submitBulkManagerOverride = async (ids, reason) => {
+    const why = String(reason).trim();
+    if (why.length < 10 || why.length > 1000) { showError('Reason required', 'Enter 10–1000 characters explaining manager unavailability.'); return; }
+    setBulkLoading(true);
+    const failed = [];
+    for (const id of ids) {
+      try { await axios.post(`${API_BASE_URL}/leaveRoute/workflow/${id}/manager-override`, { reason: why }, getAuthHeaders()); }
+      catch (e) { failed.push(`#${id} (${e.response?.data?.error || e.message})`); }
+    }
+    setBulkLoading(false);
+    setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.();
+    if (failed.length) showError('Manager Override Incomplete', `${ids.length - failed.length} of ${ids.length} request(s) overridden. Failed: ${failed.join('; ')}`);
+    else { setSuccessAction('manager step overridden. Now submit the HR credit review'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2500); }
   };
 
   const handleBulkStatusUpdate = (newStatus) => {
     if (selectedRequests.length === 0) { showError('No Selection', 'Please select at least one leave request.', { icon: WarningIcon, iconColor: '#F57C00', iconBg: '#FFF3E0' }); return; }
+    // Bulk pre-approval is the manager's step; HR can only stand in for it via the manager override (reason required).
+    if (String(newStatus) === '1') {
+      const rows = selectedRequests.map((id) => leaveRequests.find((r) => r.id === id));
+      if (rows.some((r) => !r)) { showError('Bulk Override', 'Could not load selected requests.'); return; }
+      const notPending = rows.filter((r) => String(r.status) !== '0');
+      if (notPending.length > 0) {
+        showError('Manager Override Unavailable', `${notPending.length} of ${rows.length} selected request(s) are no longer awaiting the manager. Select only requests awaiting the manager.`, { icon: WarningIcon, iconColor: '#F57C00', iconBg: '#FFF3E0' });
+        return;
+      }
+      setHrFallback({ open: true, reason: '', bulkIds: rows.map((r) => r.id) });
+      return;
+    }
     if (String(newStatus) === '2') {
-      const firstId = selectedRequests[0];
-      const row     = leaveRequests.find((r) => r.id === firstId);
-      if (!row) { showError('Bulk Approve', 'Could not load selected requests.'); return; }
-      setHrApproveModal((p) => ({ ...p, open: true, mode: 'bulk', loadingContext: true, pendingRequest: null, pendingBulkIds: [...selectedRequests] }));
-      (async () => {
-        try {
-          const patch = await loadHrApproveModalData(row.employeeNumber, row.leave_code, row.leave_date);
-          setHrApproveModal((p) => ({ ...p, ...patch }));
-        } catch (e) { showError('Context Failed', e.response?.data?.error || e.message); closeHrApproveModal(); }
-      })();
+      const selectedRows = selectedRequests.map((id) => leaveRequests.find((r) => r.id === id));
+      if (selectedRows.some((r) => !r)) { showError('Bulk Approve', 'Could not load selected requests.'); return; }
+      // The HR credit review only applies once the manager has pre-approved (status 1).
+      const notReady = selectedRows.filter((r) => String(r.status) !== '1');
+      if (notReady.length > 0) {
+        const awaitingManager = notReady.filter((r) => String(r.status) === '0').length;
+        showError(
+          'Not Ready for HR Credit Review',
+          `${notReady.length} of ${selectedRows.length} selected request(s) are not manager pre-approved` +
+          `${awaitingManager ? ` (${awaitingManager} still awaiting the manager)` : ''}. ` +
+          'Select only requests with manager pre-approval, or use the manager override on each pending request first.',
+          { icon: WarningIcon, iconColor: '#F57C00', iconBg: '#FFF3E0' },
+        );
+        return;
+      }
+      // Each request can be charged to a different balance and may need an override, so they are reviewed one
+      // at a time in the normal deduction form (shows the balance to be charged, "Change balance" and the reason).
+      setHrReviewQueue(selectedRows.slice(1).map((r) => r.id));
+      setViewRequest({ ...selectedRows[0], __hrReview: true });
       return;
     }
     const label = statusOptions.find((o) => o.value === String(newStatus))?.label || 'Unknown';
@@ -3048,7 +3098,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
         <ConfirmModal open={confirmModal.open} onClose={closeConfirm} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} confirmLabel={confirmModal.confirmLabel} confirmColor={confirmModal.confirmColor} confirmHoverColor={confirmModal.confirmHoverColor} icon={confirmModal.icon} iconColor={confirmModal.iconColor} iconBg={confirmModal.iconBg} loading={confirmModal.loading} />
 
         <ViewModal
-          open={!!viewRequest} onClose={() => setViewRequest(null)}
+          open={!!viewRequest} onClose={() => { setViewRequest(null); setHrReviewQueue([]); }}
           request={viewRequest} employeeNames={employeeNames} leaveTypes={leaveTypes}
           onStatusUpdate={handleStatusUpdate} statusUpdating={statusUpdating}
           hrApproveModal={hrApproveModal} setHrApproveModal={setHrApproveModal}
@@ -3635,8 +3685,12 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
             </Box>
             <ModalFooter>
               <ModalGhostBtn onClick={() => setHrFallback((p) => ({ ...p, open: false }))}>Cancel</ModalGhostBtn>
-              <ModalPrimaryBtn disabled={hrFallback.reason.trim().length < 10 || hrApproveModal.loading}
-                onClick={() => { const r = hrFallback.reason.trim(); setHrFallback({ open: false, reason: '' }); confirmHrApprove(true, r); }}
+              <ModalPrimaryBtn disabled={hrFallback.reason.trim().length < 10 || hrApproveModal.loading || bulkLoading}
+                onClick={() => {
+                  const r = hrFallback.reason.trim(); const bulkIds = hrFallback.bulkIds;
+                  setHrFallback({ open: false, reason: '' });
+                  if (bulkIds?.length) submitBulkManagerOverride(bulkIds, r); else confirmHrApprove(true, r);
+                }}
                 icon={<CheckCircle sx={{ fontSize: 15 }} />}>
                 Override manager step
               </ModalPrimaryBtn>

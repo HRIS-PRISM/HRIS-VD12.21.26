@@ -97,7 +97,7 @@ const UnitSwitch = ({ unit, onChange, disabled }) => (
  * Reports its choice through onChange: null (salary) or
  *   { code, hours, hoursPerDay, days }   — hours the employee borrows (rest goes to salary).
  */
-export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false }) => {
+export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false, hoursPerDay: hoursPerDayProp }) => {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [mode, setMode] = useState("salary");
   const [code, setCode] = useState("");
@@ -116,7 +116,8 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
     };
   }, [employeeNumber, year, month]);
 
-  const hoursPerDay = toNum(state.data?.hours_per_day) > 0 ? toNum(state.data.hours_per_day) : 8;
+  // the caller's day length wins so the hours shown match the days it passes in
+  const hoursPerDay = toNum(hoursPerDayProp) > 0 ? toNum(hoursPerDayProp) : toNum(state.data?.hours_per_day) > 0 ? toNum(state.data.hours_per_day) : 8;
   const totalHours = r3(toNum(totalDays) * hoursPerDay);
   const summary = useMemo(() => state.data?.summary || [], [state.data]);
   const options = useMemo(

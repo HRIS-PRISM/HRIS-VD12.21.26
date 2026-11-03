@@ -2219,6 +2219,7 @@ const CTODeductionReceipt = ({
             year={parseInt(year,10)}
             month={parseInt(month,10)}
             totalDays={salaryDaysInDialog}
+            hoursPerDay={8}
             disabled={deducting}
             onChange={setBorrowChoice}
           />
@@ -2338,6 +2339,7 @@ const CTODeductionReceipt = ({
       year={parseInt(year,10)}
       month={parseInt(month,10)}
       totalDays={salaryModalRestDays}
+      hoursPerDay={8}
       stacked
       disabled={salaryOnlySubmitting}
       onChange={setBorrowChoice}
