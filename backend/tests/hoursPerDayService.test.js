@@ -7,6 +7,11 @@ const {
   pickScheduleHours,
   hoursToDays,
   daysToHours,
+  usesScheduleHours,
+  balanceTypeFor,
+  normBalanceType,
+  describeDayBasis,
+  FIXED_DAY_HOURS,
 } = require("../services/hoursPerDayService");
 
 const row = (over = {}) => ({
@@ -105,4 +110,32 @@ test("Test D/E: 1h30m45s converts both ways without rounding up", () => {
   assert.equal(hoursToDays(hours, 6), 0.2521);
   assert.equal(daysToHours(1, 10), 10);
   assert.equal(hoursToDays(8, 0), 1); // invalid day length falls back to 8
+});
+
+test("Fixed-day grants (Wellness etc.) ignore the schedule; VL/SL/FL/CTO/SC follow it", () => {
+  for (const c of ["VL", "sl", "FL", "CTO", "SC", "", null]) assert.equal(usesScheduleHours(c), true, String(c));
+  for (const c of ["WL", "Wellness", "BL", "SPL", "ML"]) assert.equal(usesScheduleHours(c), false, c);
+  assert.equal(FIXED_DAY_HOURS, 8);
+  // 1 Wellness day on a 6 h schedule: 8 ledger h, so 40 h -> 32 h = 4 of 5 days
+  assert.equal(hoursToDays(40 - FIXED_DAY_HOURS, FIXED_DAY_HOURS), 4);
+});
+
+test("describeDayBasis explains which day length was applied (audit wording)", () => {
+  assert.equal(
+    describeDayBasis("WL", { fixedDay: true, scheduleHoursPerDay: 6, hoursPerDay: 8 }),
+    "Day-based balance (WL): 1 day = 8 ledger hours; the 6-hour official-time day was not applied",
+  );
+  assert.equal(describeDayBasis("VL", { fixedDay: false, rateSource: "schedule", hoursPerDay: 6 }), "Hour-based balance (VL): official time, 6-hour day");
+});
+
+test("Leave Table balance type overrides the defaults; CTO/SC are always hour-based", () => {
+  const map = new Map([["WL", "hour"], ["VL", "day"], ["CTO", "day"]]);
+  assert.equal(balanceTypeFor("WL", map), "hour"); // HR switched Wellness to hour-based
+  assert.equal(balanceTypeFor("vl", map), "day"); // HR made VL day-based
+  assert.equal(balanceTypeFor("CTO", map), "hour"); // time ledgers are not configurable
+  assert.equal(balanceTypeFor("BL", map), "day"); // not in the table: default
+  assert.equal(balanceTypeFor("SL", null), "hour"); // no table yet: default list
+  assert.equal(normBalanceType(" Day "), "day");
+  assert.equal(normBalanceType("schedule"), "hour"); // earlier draft value
+  assert.equal(normBalanceType("weekly"), null);
 });

@@ -4732,7 +4732,7 @@ const EarningsManagement = () => {
               display: isWorkspace ? "grid" : "none",
               gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1fr) 390px" },
               gap: { xs: 0, lg: 3 },
-              minHeight: 480,
+              minHeight: { xs: 480, lg: 640 },
               alignItems: "stretch",
               overflow: "visible",
               bgcolor: "transparent",
@@ -5008,7 +5008,10 @@ const EarningsManagement = () => {
             </Box>
 
             {/* ── Right: Records | Logs | Monthly | Policy ── */}
-            <Box sx={{ boxSizing: "border-box", minHeight: 0, px: 0, pr: 0, py: 0, height: { xs: 760, lg: "auto" }, display: "flex", flexDirection: "column" }}>
+            {/* The panel does not size the row: it fills the height the left column sets, so its bottom lines up
+                with "Continue to Earnings" and follows it as the deduction steps open and close. Records and logs scroll inside. */}
+            <Box sx={{ boxSizing: "border-box", minHeight: 0, px: 0, pr: 0, py: 0, height: { xs: 760, lg: "auto" }, position: "relative" }}>
+              <Box sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, position: { xs: "static", lg: "absolute" }, inset: { lg: 0 } }}>
               <SidePanelTabs
                 footer={selectedEmployee ? addToAbstractBar : null}
                 employeeNumber={selectedEmployee?.employeeNumber}
@@ -5059,6 +5062,7 @@ const EarningsManagement = () => {
                 }
                 policy={<CategoryRulesPanel category={selectedEmployee ? cscCategory : null} empCatLabel={selectedEmployee ? empCat?.label : ""} />}
               />
+              </Box>
             </Box>
           </Box>
 

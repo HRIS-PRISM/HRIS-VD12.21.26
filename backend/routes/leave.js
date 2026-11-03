@@ -51,7 +51,7 @@ const {
   loadLeavePeriodHistoryAsync,
 } = require("../utils/leaveAssignmentBalanceUtils");
 const { isApprovedHalfDayInReviewJson } = require("../utils/halfDayReviewUtils");
-const { resolveHoursPerDay } = require("../services/hoursPerDayService");
+const { resolveHoursPerDay, resolveLeaveDayHours, describeDayBasis, usesScheduleHours, FIXED_DAY_HOURS, loadBalanceTypeMap, invalidateBalanceTypeCache, normBalanceType, balanceTypeFor } = require("../services/hoursPerDayService");
 const { leaveCreditName } = require("../utils/leaveCreditNames");
 const leaveRules = require("../services/leaveRequestRules");
 const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
@@ -459,7 +459,9 @@ const buildDeductionSuggestion = async ({
       ? "VL"
       : leave_code || "VL";
 
-  const { hoursPerDay } = await resolveHoursPerDay(employeeNumber, leave_date);
+  // Fixed-day grants (Wellness etc.) are 8 ledger hours a day; VL/SL/FL follow the official time.
+  const dayInfo = await resolveLeaveDayHours(employeeNumber, leave_date, suggestedLeaveCode);
+  const hoursPerDay = dayInfo.hoursPerDay;
 
   const requestedRate = parseFloat(requested_rate_decimal);
   const defaultRate = isHalfDayAbsence ? 0.5 : 1;
@@ -503,6 +505,10 @@ const buildDeductionSuggestion = async ({
     recommended_rate_decimal: Number(recommendedRate.toFixed(3)),
     recommended_hours: recommendedHours,
     hours_per_day: Number(hoursPerDay.toFixed(4)),
+    day_basis: dayInfo.fixedDay ? "fixed_day" : dayInfo.rateSource,
+    balance_type: dayInfo.fixedDay ? "day" : "hour",
+    day_basis_note: describeDayBasis(suggestedLeaveCode, dayInfo),
+    schedule_hours_per_day: dayInfo.fixedDay ? Number(Number(dayInfo.scheduleHoursPerDay).toFixed(4)) : null,
     available_hours: Number((availableHours || 0).toFixed(4)),
     has_sufficient_balance: hasSufficientBalance,
     recommendation_reason: fallbackNote
@@ -1222,7 +1228,7 @@ const auditLeaveBalanceAdjustment = async ({
   try {
     let hoursPerDay = null;
     try {
-      ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber, leaveDate));
+      ({ hoursPerDay } = await resolveLeaveDayHours(employeeNumber, leaveDate, leave_code));
     } catch {
       hoursPerDay = null;
     }
@@ -1320,10 +1326,12 @@ router.get("/employees", requireAdmin, (req, res) => {
 // leave type when filing and see it in their leave table). Adding / editing /
 // deleting leave types below stays admin-only.
 router.get("/leave_table", (req, res) => {
-  db.query("SELECT * FROM leave_table ORDER BY leave_code", (err, results) => {
+  db.query("SELECT * FROM leave_table ORDER BY leave_code", async (err, results) => {
     if (err)
       return res.status(500).json({ error: "Failed to fetch leave types" });
-    res.json(results);
+    // balance_type is always present for the UI; balance_type_column tells it whether changes can be saved yet
+    const { map, hasColumn } = await loadBalanceTypeMap();
+    res.json(results.map((r) => ({ ...r, balance_type: balanceTypeFor(r.leave_code, map), balance_type_column: hasColumn })));
   });
 });
 
@@ -1335,16 +1343,23 @@ const normalizeLeaveTableHours = (leave_hours) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-router.post("/leave_table", requireAdmin, (req, res) => {
+router.post("/leave_table", requireAdmin, async (req, res) => {
   const { leave_code, leave_description, leave_hours, gender_restriction } = req.body;
   const hoursVal = normalizeLeaveTableHours(leave_hours);
   const genderVal =
     gender_restriction && String(gender_restriction).trim()
       ? String(gender_restriction).trim()
       : null;
+  const { hasColumn: hasBalanceType } = await loadBalanceTypeMap();
+  // New leave types default to a fixed-day grant unless HR picks the official-time basis
+  const balanceTypeVal = normBalanceType(req.body.balance_type) || balanceTypeFor(leave_code);
   db.query(
-    "INSERT INTO leave_table (leave_code, leave_description, leave_hours, gender_restriction) VALUES (?, ?, ?, ?)",
-    [leave_code, leave_description, hoursVal, genderVal],
+    hasBalanceType
+      ? "INSERT INTO leave_table (leave_code, leave_description, leave_hours, gender_restriction, balance_type) VALUES (?, ?, ?, ?, ?)"
+      : "INSERT INTO leave_table (leave_code, leave_description, leave_hours, gender_restriction) VALUES (?, ?, ?, ?)",
+    hasBalanceType
+      ? [leave_code, leave_description, hoursVal, genderVal, balanceTypeVal]
+      : [leave_code, leave_description, hoursVal, genderVal],
     (err, result) => {
       if (err) {
         console.error("[leave_table] INSERT error:", err.code, err.sqlMessage || err.message);
@@ -1377,13 +1392,15 @@ router.post("/leave_table", requireAdmin, (req, res) => {
         }
         return res.status(500).json({ error: "Failed to create leave type" });
       }
+      invalidateBalanceTypeCache();
       logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Insert', 'leave_table', result.insertId, null,
-        auditDiff('create', null, { leave_code, leave_description, leave_hours: hoursVal, gender_restriction: genderVal }));
+        auditDiff('create', null, { leave_code, leave_description, leave_hours: hoursVal, gender_restriction: genderVal, ...(hasBalanceType ? { balance_type: balanceTypeVal } : {}) }));
       res.json({
         id: result.insertId,
         leave_code,
         leave_description,
         leave_hours: hoursVal,
+        balance_type: balanceTypeVal,
       });
     },
   );
@@ -1398,9 +1415,22 @@ router.put("/leave_table/:id", requireAdmin, async (req, res) => {
     gender_restriction && String(gender_restriction).trim()
       ? String(gender_restriction).trim()
       : null;
+  const { hasColumn: hasBalanceType, map: balanceTypeMap } = await loadBalanceTypeMap();
+  const oldBalanceType = balanceTypeFor(before?.leave_code ?? leave_code, balanceTypeMap);
+  const requestedBalanceType = normBalanceType(req.body.balance_type);
+  const balanceTypeVal = requestedBalanceType || oldBalanceType;
+  if (!hasBalanceType && balanceTypeVal !== oldBalanceType) {
+    return res.status(409).json({
+      error: "The balance type setting needs a database update first. Run backend/migrations/add_leave_table_balance_type.sql",
+    });
+  }
   db.query(
-    "UPDATE leave_table SET leave_code = ?, leave_description = ?, leave_hours = ?, gender_restriction = ? WHERE id = ?",
-    [leave_code, leave_description, hoursVal, genderVal, id],
+    hasBalanceType
+      ? "UPDATE leave_table SET leave_code = ?, leave_description = ?, leave_hours = ?, gender_restriction = ?, balance_type = ? WHERE id = ?"
+      : "UPDATE leave_table SET leave_code = ?, leave_description = ?, leave_hours = ?, gender_restriction = ? WHERE id = ?",
+    hasBalanceType
+      ? [leave_code, leave_description, hoursVal, genderVal, balanceTypeVal, id]
+      : [leave_code, leave_description, hoursVal, genderVal, id],
     (err) => {
       if (err) {
         console.error("[leave_table] UPDATE error:", err.code, err.sqlMessage || err.message);
@@ -1424,9 +1454,17 @@ router.put("/leave_table/:id", requireAdmin, async (req, res) => {
         }
         return res.status(500).json({ error: "Failed to update leave type" });
       }
-      logAudit({ employeeNumber: getActorEmployeeNumber(req) }, "Update", "leave_table", id, null,
-        auditDiff("update", before, { leave_code, leave_description, leave_hours: hoursVal, gender_restriction: genderVal }));
-      res.json({ id, leave_code, leave_description, leave_hours: hoursVal });
+      invalidateBalanceTypeCache();
+      const balanceTypeLabel = (v) => (v === "day" ? "Day-based balance" : "Hour-based balance");
+      logAudit({ employeeNumber: getActorEmployeeNumber(req) }, "Update", "leave_table", id, null, {
+        ...auditDiff("update", before, { leave_code, leave_description, leave_hours: hoursVal, gender_restriction: genderVal, ...(hasBalanceType ? { balance_type: balanceTypeVal } : {}) }),
+        ...(balanceTypeVal !== oldBalanceType
+          ? {
+              description: `Changed balance type of ${leave_code} from ${balanceTypeLabel(oldBalanceType)} to ${balanceTypeLabel(balanceTypeVal)}. Applies to future approvals only; deductions already approved keep their stored hours.`,
+            }
+          : {}),
+      });
+      res.json({ id, leave_code, leave_description, leave_hours: hoursVal, balance_type: balanceTypeVal });
     },
   );
 });
@@ -1438,6 +1476,7 @@ router.delete("/leave_table/:id", requireAdmin, async (req, res) => {
       logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete Failed', 'leave_table', req.params.id, null);
       return res.status(500).json({ error: "Failed to delete leave type" });
     }
+    invalidateBalanceTypeCache();
     logAudit({ employeeNumber: getActorEmployeeNumber(req) }, 'Delete', 'leave_table', req.params.id, null,
       auditDiff('delete', before, null));
     res.json({ message: "Leave type deleted successfully" });
@@ -1489,7 +1528,11 @@ router.get("/leave_assignment/employee/:employeeNumber", requireSelfOrAdmin('emp
       la.approve_date AS approved_date, la.carried_forward_hours, la.allocated_hours, la.period_year, la.period_semester,
       COALESCE(la.commuted, 0) AS commuted, la.voided_at,
       lc.commuted_hours, lc.commuted_days, lc.commutation_id,
-      lt.leave_description
+      lt.leave_description,
+      (SELECT MAX(le.period_year * 100 + le.period_month) FROM leave_earnings le
+        WHERE le.employee_number = la.employeeNumber AND TRIM(le.leave_code) = TRIM(la.leave_code)
+          AND le.period_year = la.period_year AND le.period_month IS NOT NULL
+          AND le.earn_status = 'approved' AND COALESCE(le.voided, 0) = 0) AS last_earned_period
     FROM leave_assignment la
     LEFT JOIN (
       SELECT leave_assignment_id,
@@ -2405,7 +2448,7 @@ const voidPeriodHandler = async (req, res) => {
       // Reason typed in the Void dialog (Abstract); plain text, capped
       const voidReason = String(req.body?.reason || "").trim().slice(0, 500) || null;
       // "30.464 hrs (3.808 days)" — 8 hrs = 1 day (CSC)
-      const { hoursPerDay: voidDayLen } = await resolveHoursPerDay(emp);
+      const { hoursPerDay: voidDayLen } = await resolveLeaveDayHours(emp, null, leaveCode);
       const hd = (h) => `${toNum(h).toFixed(3)} hrs (${(toNum(h) / voidDayLen).toFixed(3)} days)`;
       const creditLbl = `${leaveDesc} (${leaveCode})`;
       const description =
@@ -2660,7 +2703,7 @@ router.post("/leave_assignment/void-line", requireAdmin, async (req, res) => {
         getEmployeeFullName(actorEmpNum),
         queryAsync("SELECT leave_description FROM leave_table WHERE leave_code = ? LIMIT 1", [leaveCode])
           .then((r) => (r[0] && r[0].leave_description) || leaveCode).catch(() => leaveCode),
-        resolveHoursPerDay(emp),
+        resolveLeaveDayHours(emp, null, leaveCode),
       ]);
       const actorDisplay = formatUserDisplayName(actorEmpNum, actorName);
       const empDisplay = formatUserDisplayName(emp, empName);
@@ -2760,7 +2803,18 @@ router.get("/leave_request", requireAdmin, (req, res) => {
   db.query(query, (err, results) => {
     if (err)
       return res.status(500).json({ error: "Failed to fetch leave requests" });
-    res.json(results);
+    // A saved HR credit review leaves the request at "supervisor approved" until the President decides, so flag it here.
+    db.query(
+      "SELECT request_id, reviewer_name, DATE_FORMAT(reviewed_at, '%Y-%m-%d %H:%i:%s') AS reviewed_at FROM leave_workflow_review",
+      (rErr, reviews) => {
+        if (rErr) return res.json(results);
+        const byId = new Map((reviews || []).map((r) => [Number(r.request_id), r]));
+        res.json(results.map((r) => {
+          const rv = byId.get(Number(r.id));
+          return rv ? { ...r, hr_review_saved: 1, hr_reviewer_name: rv.reviewer_name, hr_reviewed_at: rv.reviewed_at } : r;
+        }));
+      },
+    );
   });
 });
 
@@ -3241,14 +3295,18 @@ router.post("/leave_request/hr-deduction-context", requireAdmin, (req, res) => {
   }
   (async () => {
     try {
-      const [{ hoursPerDay, rateSource }, employmentTypeName, profile] = await Promise.all([
-        resolveHoursPerDay(employeeNumber),
+      const [dayInfo, employmentTypeName, profile] = await Promise.all([
+        resolveLeaveDayHours(employeeNumber, req.body?.leave_date || null, leave_code),
         fetchEmploymentTypeName(employeeNumber),
         leaveRules.fetchEmployeeProfile(employeeNumber),
       ]);
+      const { hoursPerDay, rateSource } = dayInfo;
       res.json({
         hoursPerDay,
         rateSource,
+        balance_type: dayInfo.fixedDay ? "day" : "hour",
+        day_basis_note: describeDayBasis(leave_code, dayInfo),
+        schedule_hours_per_day: dayInfo.fixedDay ? dayInfo.scheduleHoursPerDay : null,
         employmentTypeName,
         cscCategory: profile.categoryCode,
         allowed_charge_codes: leaveRules.allowedChargeCodes(leave_code, profile.categoryCode),
@@ -3444,7 +3502,9 @@ const transitionLeaveRequest = async ({
     if(newStatus===2){
       if(req.leavePresidentDecision?.requestId!==requestId && req.leaveHrFallback?.requestId!==requestId)throw new LeaveRuleError(403,'PRESIDENT_REQUIRED','Use the authorized final approval workflow.');
       const reviewed=req.leaveHrFallback?.requestId===requestId
-        ? await leaveWorkflow.authorizeHrFallback(conn,actorEmployeeNumber,request,deductionInput,req.leaveHrFallback.reason)
+        ? (req.leaveHrFallback.mode==='president_signed_on_paper'
+          ? await leaveWorkflow.authorizeHrRecordedFinal(conn,actorEmployeeNumber,request,deductionInput,req.leaveHrFallback.reason)
+          : await leaveWorkflow.authorizeHrFallback(conn,actorEmployeeNumber,request,deductionInput,req.leaveHrFallback.reason))
         : await leaveWorkflow.authorizeFinal(conn,actorEmployeeNumber,request,req.leavePresidentDecision.version);
       ({deduction_hours,rate_decimal,charge_to,decision_context}=reviewed);
     }
@@ -3507,7 +3567,9 @@ const transitionLeaveRequest = async ({
       if (!chargeSwitched) {
         leaveRules.assertChargeAllowed(leave_code, chargeCode, profile.categoryCode);
       }
-      const { hoursPerDay } = await resolveHoursPerDay(employeeNumber, leave_date);
+      // Day length follows the balance being charged: 8 h for fixed-day grants, official time for VL/SL/FL.
+      const dayInfo = await resolveLeaveDayHours(employeeNumber, leave_date, chargeCode);
+      const hoursPerDay = dayInfo.hoursPerDay;
       const { delta, storedRate } = resolveDeductionHours({ deduction_hours, rate_decimal, hoursPerDay });
       const availableBefore = await getRemainingForChargeCode(employeeNumber, chargeCode);
 
@@ -3609,6 +3671,7 @@ const transitionLeaveRequest = async ({
         availableBefore,
         availableAfter,
         systemRecommendation,
+        dayInfo,
       };
     } else if (oldStatus === 2) {
       const chargeCode = String(request.deduction_charge_to || "").trim() || leave_code;
@@ -3786,7 +3849,8 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
     const empDisplay = formatUserDisplayName(employeeNumber, empName);
 
     if (result.kind === "deduct") {
-      const { chargeCode, delta, storedRate, availableBefore, availableAfter, systemRecommendation } = result;
+      const { chargeCode, delta, storedRate, availableBefore, availableAfter, systemRecommendation, dayInfo } = result;
+      const dayBasisNote = describeDayBasis(chargeCode, dayInfo);
       try {
         await syncApprovedLeaveToAttendanceRecord(employeeNumber, leave_date);
       } catch (syncErr) {
@@ -3816,6 +3880,11 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         finalApplied: {
           applied_rate_decimal: storedRate,
           applied_hours: delta,
+          applied_days: storedRate,
+          hours_per_day: dayInfo?.hoursPerDay ?? null,
+          day_basis: dayInfo?.fixedDay ? "fixed_day" : dayInfo?.rateSource ?? null,
+          day_basis_note: dayBasisNote,
+          schedule_hours_per_day: dayInfo?.fixedDay ? dayInfo.scheduleHoursPerDay : null,
           charge_to: chargeCode,
           request_leave_code: leave_code,
           available_hours_before: availableBefore,
@@ -3826,7 +3895,7 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       const chargeDesc = await getLeaveDescription(chargeCode);
       const auditSource = String(decision_context?.audit_source || "").trim().slice(0, 80);
       const viaSuffix = auditSource ? ` via ${auditSource}` : "";
-      const txMsg = `${actorDisplay} deducted ${delta} hrs from ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (${mode === "bulk" ? "HR bulk approval" : "HR approval"}${viaSuffix}).${formatBalanceUpdatedSuffix(availableBefore, availableAfter, delta)}`;
+      const txMsg = `${actorDisplay} deducted ${delta} hrs (${storedRate} day${Number(storedRate) === 1 ? "" : "s"}) from ${chargeDesc} (${chargeCode}) balance for ${empDisplay} (${mode === "bulk" ? "HR bulk approval" : "HR approval"}${viaSuffix}). Day basis: ${dayBasisNote}.${formatBalanceUpdatedSuffix(availableBefore, availableAfter, delta)}`;
       await insertTransactionLog(employeeNumber, txMsg, actorEmployeeNumber, {
         ...(auditSource ? { audit_source: auditSource } : {}),
         audit_action: mode === "bulk" ? "HR leave bulk approval deduction" : "HR leave approval deduction",
@@ -3835,6 +3904,10 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
         request_leave_code: leave_code,
         charge_to: chargeCode,
         deducted_hours: delta,
+        deducted_days: storedRate,
+        hours_per_day: dayInfo?.hoursPerDay ?? null,
+        day_basis: dayInfo?.fixedDay ? "fixed_day" : dayInfo?.rateSource ?? null,
+        day_basis_note: dayBasisNote,
         available_hours_before: availableBefore,
         available_hours_after: availableAfter,
       });
@@ -3913,9 +3986,17 @@ const runLeaveTransitionSideEffects = async ({ result, actorEmployeeNumber, mode
       // Hours and days, the days on the same hours-per-day as the leave ledger
       let hoursPerDay = null;
       try {
-        ({ hoursPerDay } = await resolveHoursPerDay(employeeNumber, result.leave_date));
+        ({ hoursPerDay } = await resolveLeaveDayHours(employeeNumber, result.leave_date, result.chargeCode));
       } catch {
         hoursPerDay = null;
+      }
+      if (result.kind === "deduct" && result.dayInfo) {
+        transitionChanges.push({
+          field: "day_basis",
+          label: "Day length used",
+          old: null,
+          new: describeDayBasis(result.chargeCode, result.dayInfo),
+        });
       }
       transitionChanges.push({
         field: "balance",
@@ -4168,6 +4249,7 @@ const restoreAttendanceLeaveFill = async ({ employeeNumber, leave_date, requestI
  * the same functions the approval uses (balances are the server's, not the browser's).
  */
 const buildAttendanceFillContext = async (employeeNumber, date) => {
+  const { map: balanceTypeMap } = await loadBalanceTypeMap();
   const [profile, leaveRows, { hoursPerDay, rateSource }, employmentTypeName, employeeName] = await Promise.all([
     leaveRules.fetchEmployeeProfile(employeeNumber),
     leaveFillQuery("SELECT leave_code, leave_description, gender_restriction FROM leave_table ORDER BY leave_code").catch(() =>
@@ -4235,6 +4317,7 @@ const buildAttendanceFillContext = async (employeeNumber, date) => {
     leaveTypes: types.map((t) => ({
       code: t.code,
       description: t.description,
+      day_hours: usesScheduleHours(t.code, balanceTypeMap) ? Number((Number(hoursPerDay) || 8).toFixed(4)) : FIXED_DAY_HOURS,
       remaining_hours: balanceHours[t.code] ?? 0,
       allowed_charge_codes: chargeCodesByType[t.code],
     })),
@@ -4355,7 +4438,7 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
       throw new LeaveRuleError(500, "FILL_WRITE_FAILED", "Could not update the attendance record. The deduction was undone.");
     }
 
-    const { hoursPerDay: fillDayLen } = await resolveHoursPerDay(emp, date);
+    const { hoursPerDay: fillDayLen } = await resolveLeaveDayHours(emp, date, result.chargeCode || code);
     writeLeaveFillAdjustmentLog(actorEmployeeNumber, {
       personID: emp,
       date,
@@ -4719,6 +4802,12 @@ router.post("/leave_request", async (req, res) => {
 // per row). HR bulk approve (status 2) requires hr_approval_rate and/or deduction_hours_each.
 // Any row failure is reported with its reason; successful rows stay committed.
 // ============================================================
+// The HR credit review is where the President's paper signature is recorded: submitting it approves the request and applies the deduction.
+const HR_RECORDED_FINAL = {
+  mode: 'president_signed_on_paper',
+  reason: "The President's final approval was signed on paper; HR recorded it by submitting the credit review.",
+};
+
 router.put("/leave_request/bulk-update", requireAdmin, async (req, res) => {
   const { ids, status, hr_approval_rate, deduction_hours_each, charge_to, decision_context } = req.body || {};
   const actorEmployeeNumber = getActorEmployeeNumber(req);
@@ -4747,7 +4836,7 @@ router.put("/leave_request/bulk-update", requireAdmin, async (req, res) => {
       continue;
     }
     try {
-      if(newStatus===2){await leaveWorkflow.saveReview(actorEmployeeNumber,requestId,{deduction_hours:deduction_hours_each,rate_decimal:hr_approval_rate,charge_to,decision_context});results.push({id:requestId,ok:true,creditReviewSaved:true});continue;}
+      if (newStatus === 2) req.leaveHrFallback = { requestId, ...HR_RECORDED_FINAL };
       const result = await transitionLeaveRequest({
         req,
         requestId,
@@ -4775,7 +4864,7 @@ router.put("/leave_request/bulk-update", requireAdmin, async (req, res) => {
   const failed = results.filter((r) => !r.ok);
   const updated = results.length - failed.length;
   if (!failed.length) {
-    return res.json({ message: newStatus===2?"HR credit reviews saved. Awaiting President final approval.":"Bulk update successful", updated, newStatus: newStatus===2?1:newStatus, creditReviewSaved:newStatus===2 });
+    return res.json({ message: newStatus === 2 ? "HR credit reviews submitted. Leave approved and credits deducted." : "Bulk update successful", updated, newStatus });
   }
   return res.status(409).json({
     error: `${updated} of ${results.length} request(s) updated. Failed: ${failed
@@ -4803,7 +4892,7 @@ router.put("/leave_request/:id", async (req, res) => {
   const actorEmployeeNumber = getActorEmployeeNumber(req);
 
   try {
-    if(newStatus===2 && isAdminRole(req.user?.role))return res.json(await leaveWorkflow.saveReview(actorEmployeeNumber,requestId,{deduction_hours,rate_decimal,charge_to,decision_context}));
+    if (newStatus === 2 && isAdminRole(req.user?.role)) req.leaveHrFallback = { requestId, ...HR_RECORDED_FINAL };
     const result = await transitionLeaveRequest({
       req,
       requestId,
@@ -4822,7 +4911,7 @@ router.put("/leave_request/:id", async (req, res) => {
       leave_code: result.leave_code,
       leave_date: result.leave_date,
       status: newStatus,
-      message: "Status updated successfully",
+      message: newStatus === 2 && isAdminRole(req.user?.role) ? "HR credit review submitted. Leave approved and credits deducted." : "Status updated successfully",
     });
   } catch (e) {
     logAudit(
@@ -5052,6 +5141,18 @@ router.post('/workflow/:id/hr-final-approve',async(req,res)=>{try{
  emitLeaveChange('leaveRequestChanged');emitLeaveChange('leaveAssignmentChanged');
  res.json({id:requestId,status:2,message:'HR final approval recorded; manager unavailable.'});
  }catch(e){sendLeaveError(res,e,'HR final approval could not be completed.');}});
+// HR stands in for an unavailable manager: records the reason and moves the request to HR credit review. No balance change.
+router.post('/workflow/:id/manager-override',async(req,res)=>{try{
+ const requestId=Number(req.params.id);
+ if(!Number.isSafeInteger(requestId)||requestId<1)return res.status(400).json({error:'Invalid request id.'});
+ if(!isAdminRole(req.user?.role))return res.status(403).json({error:'HR approval access required.'});
+ const actorEmployeeNumber=String(req.user.employeeNumber);
+ const reason=String(req.body?.reason||'');
+ const result=await leaveWorkflow.hrManagerOverride(actorEmployeeNumber,requestId,reason);
+ try{logAudit({employeeNumber:actorEmployeeNumber},'Manager override - leave pre-approval','leave_request',requestId,null,{reason:reason.trim(),note:'HR overrode the manager pre-approval; no credits changed.'});}catch(_e){}
+ emitLeaveChange('leaveRequestChanged');
+ res.json({id:requestId,status:1,message:'Manager step overridden by HR. Submit the HR credit review next.'});
+ }catch(e){sendLeaveError(res,e,'Manager override could not be completed.');}});
 router.get('/workflow/context',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.context(String(req.user.employeeNumber)));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave workflow unavailable.'});}});
 router.get('/workflow/president-queue',async(req,res)=>{try{res.set('Cache-Control','no-store');res.json(await leaveWorkflow.queue(String(req.user.employeeNumber)));}catch(e){res.status(e.status||503).json({error:e.status?e.message:'Leave review queue unavailable.'});}});
 router.post('/workflow/:id/final-approve',async(req,res)=>{try{

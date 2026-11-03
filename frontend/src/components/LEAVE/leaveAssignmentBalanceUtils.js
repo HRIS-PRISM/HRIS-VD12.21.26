@@ -470,7 +470,7 @@ export const leavePeriodHistoryKey = (period) =>
  * remaining_hours directly (already net, from the backend ledger).
  */
 export const getLeaveTypeStatsActive = (assignments, usageRows = [], earningsList = []) => {
-  const empty = { remainingHours: 0, totalHours: 0, usedHours: 0, allocatedHours: 0 };
+  const empty = { remainingHours: 0, totalHours: 0, usedHours: 0, allocatedHours: 0, activePeriod: null };
   if (!assignments?.length) return empty;
 
   const sorted = sortPeriodsDesc(latestPeriodsByKey(assignments));
@@ -488,5 +488,5 @@ export const getLeaveTypeStatsActive = (assignments, usageRows = [], earningsLis
   const usedHours      = toNum(active.used_hours);
   const allocatedHours = toNum(active.allocated_hours);
 
-  return { remainingHours, totalHours, usedHours, allocatedHours };
+  return { remainingHours, totalHours, usedHours, allocatedHours, activePeriod: active };
 };

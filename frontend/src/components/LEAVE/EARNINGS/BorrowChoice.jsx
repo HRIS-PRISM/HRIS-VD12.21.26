@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Box, Typography, MenuItem, TextField, CircularProgress } from "@mui/material";
+import { ErrorOutline } from "@mui/icons-material";
 import { BORROW_LABEL, fetchBorrowSummary, r3, toNum } from "./borrowApi";
 import { D } from "./DeductionDialogKit";
 
@@ -35,12 +36,12 @@ const Seg = ({ on, onClick, disabled, children, desc }) => (
       alignItems: "center",
       gap: 1.25,
       px: 1.5,
-      py: 1.25,
+      py: 0.8,
       cursor: disabled ? "not-allowed" : "pointer",
       fontFamily: D.font,
       borderRadius: "12px",
       border: `1.5px solid ${on ? D.brand : D.line}`,
-      bgcolor: on ? `${D.brand}0f` : "#fff",
+      bgcolor: on ? "#fbeff0" : "#fff",
       opacity: disabled ? 0.55 : 1,
       transition: "border-color .15s, background-color .15s",
       "&:hover": disabled || on ? {} : { borderColor: D.brand2 },
@@ -184,16 +185,12 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
       )}
 
       {mode === "salary" && options.length > 0 && (
-        <Box sx={{ border: `1px solid ${D.line}`, bgcolor: D.soft, borderRadius: "12px", p: 1.5, minHeight: PANEL_MIN_H, display: "flex", flexDirection: "column", gap: 1.25 }}>
-          <Typography sx={{ fontSize: stacked ? "0.66rem" : "0.78rem", fontWeight: 600, color: D.mute, fontFamily: D.font, ...(stacked ? { letterSpacing: "0.08em", textTransform: "uppercase" } : {}) }}>Salary Deduction</Typography>
-          <Box sx={{ display: "flex", flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 1 : 2 }}>
-            <Typography sx={{ fontSize: stacked ? "2.1rem" : "1.5rem", fontWeight: 800, color: D.bad, fontFamily: D.font, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, whiteSpace: "nowrap" }}>
-              {r3(toNum(totalDays)).toFixed(3)} <Box component="span" sx={{ fontSize: "0.85rem", fontWeight: 500, color: D.mute }}>days</Box>
-            </Typography>
-            <Typography sx={{ fontSize: "0.78rem", color: D.ink, fontFamily: D.font, lineHeight: 1.5 }}>
-              will be deducted from the employee&apos;s salary for this period once you confirm.
-            </Typography>
-          </Box>
+        <Box sx={{ border: `1px solid ${D.line}`, bgcolor: "#fff", borderRadius: "12px", px: 1.5, py: 1.25, display: "flex", alignItems: "center", gap: 1 }}>
+          <ErrorOutline sx={{ fontSize: 18, color: D.bad, flex: "none" }} />
+          <Typography sx={{ fontSize: "0.86rem", color: D.ink, fontFamily: D.font, lineHeight: 1.5 }}>
+            <b style={{ color: D.bad }}>{`${Math.floor(Math.round(totalHours * 60) / 60)} hrs ${Math.round(totalHours * 60) % 60} mins`}</b>
+            <span style={{ color: D.mute }}> ({r3(toNum(totalDays)).toFixed(3)} d)</span> will be deducted from salary.
+          </Typography>
         </Box>
       )}
 

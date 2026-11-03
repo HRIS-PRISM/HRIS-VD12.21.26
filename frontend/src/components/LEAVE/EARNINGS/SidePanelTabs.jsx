@@ -175,7 +175,7 @@ export const SidePanelTabs = ({ footer, records, recordsCount, monthly, policy, 
     <Box
       component="aside"
       aria-label="Records and logs"
-      sx={{ flex: 1, minHeight: 560, border: "1px solid #EAD9DA", borderRadius: "16px", bgcolor: "#fff", boxShadow: "0 1px 3px rgba(60,20,20,0.05)", display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}
+      sx={{ flex: 1, minHeight: 0, border: "1px solid #EAD9DA", borderRadius: "16px", bgcolor: "#fff", boxShadow: "0 1px 3px rgba(60,20,20,0.05)", display: "flex", flexDirection: "column", minHeight: 0, height: "100%", overflow: "hidden" }}
     >
       <Box role="tablist" sx={{ display: "flex", borderBottom: `1px solid ${T.line}`, bgcolor: "#fff", flexShrink: 0 }}>
         {tabs.map((t) => {

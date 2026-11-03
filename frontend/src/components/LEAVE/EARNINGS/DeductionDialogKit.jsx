@@ -267,7 +267,7 @@ export const NoteToggle = ({ value, onChange, disabled }) => {
   );
 };
 
-export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I've checked the balances above and confirm this deduction.", hint = "Recorded in the audit trail under your name." }) => (
+export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I have reviewed the leave balances and deduction details above, and I confirm this deduction.", hint = "" }) => (
   <>
     {warning && (
       <Box sx={{ bgcolor: D.badBg, borderRadius: "12px", px: 1.75, py: 1.5, fontSize: "0.78rem", fontFamily: D.font, color: D.ink, lineHeight: 1.5 }}>{warning}</Box>
@@ -282,8 +282,9 @@ export const ConfirmBlock = ({ warning, checked, onChange, disabled, label = "I'
   </>
 );
 
-export const DialogFooter = ({ onCancel, onConfirm, busy, disabled, confirmLabel = "Confirm deduction" }) => (
-  <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1.25, px: "22px", py: 2, bgcolor: D.soft }}>
+export const DialogFooter = ({ onCancel, onConfirm, busy, disabled, confirmLabel = "Confirm deduction", leading = null }) => (
+  <Box sx={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 1.25, px: "22px", py: 2, bgcolor: D.soft, flexWrap: "wrap" }}>
+    {leading && <Box sx={{ mr: "auto", minWidth: 0 }}>{leading}</Box>}
     <Box component="button" type="button" onClick={onCancel} disabled={busy} sx={{ ...btnSx, bgcolor: "#fff", color: D.ink, border: `1.5px solid ${D.line}` }}>
       Cancel
     </Box>

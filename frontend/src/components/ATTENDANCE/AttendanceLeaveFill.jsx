@@ -422,7 +422,7 @@ const LeaveTypeMenu = ({ anchorEl, record, onClose, onPick }) => {
       )}
       {!loading && ctx && !ctx.noLeaveBenefits &&
         types.map((t) => {
-          const charge = bestChargeFor(t, ctx, ctx.hoursPerDay);
+          const charge = bestChargeFor(t, ctx, Number(t.day_hours) || ctx.hoursPerDay);
           const anyBalance = t.allowed_charge_codes.some((c) => (ctx.balances?.[c]?.remaining_hours || 0) > 0);
           const own = ctx.balances?.[t.code]?.remaining_hours ?? t.remaining_hours;
           return (
@@ -453,7 +453,8 @@ const LeaveTypeMenu = ({ anchorEl, record, onClose, onPick }) => {
 
 // ─── Confirm & deduct dialog ───────────────────────────────────────────────
 const FillLeaveDialog = ({ open, record, leaveType, ctx, onClose, onDone }) => {
-  const hoursPerDay = Number(ctx?.hoursPerDay) || 8;
+  // Fixed-day grants (Wellness etc.) are 8 h a day; VL/SL/FL follow the official time (server decides per type).
+  const hoursPerDay = Number(leaveType?.day_hours) || Number(ctx?.hoursPerDay) || 8;
   const [chargeTo, setChargeTo] = useState('');
   const [hoursInput, setHoursInput] = useState('');
   const [overrideReason, setOverrideReason] = useState('');

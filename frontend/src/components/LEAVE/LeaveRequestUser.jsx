@@ -128,6 +128,30 @@ const getBalanceStyle = (code, desc) => {
 
 const TX_LOGS_PER_PAGE = 5;
 
+const MONTH_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// "As of" month for one leave type: the later of its active period's own month and the
+// latest approved earning credited to it, e.g. "March 2026". A year-only period with no
+// credited month shows just the year.
+// `current` is true when that month is this calendar month (green); otherwise it is behind (orange).
+const balanceAsOfLabel = (period) => {
+  if (!period) return { label: "", current: false };
+  const year = parseInt(period.period_year, 10);
+  const m = parseInt(String(period.period_semester ?? period.period_month ?? "").replace(/\D/g, ""), 10);
+  const own = Number.isFinite(year) && m >= 1 && m <= 12 ? year * 100 + m : 0;
+  const earned = Number(period.last_earned_period) || 0;
+  const best = Math.max(own, earned);
+  if (!best) return { label: Number.isFinite(year) ? String(year) : "", current: false };
+  const now = new Date();
+  return {
+    label: `${MONTH_LONG[(best % 100) - 1]} ${Math.floor(best / 100)}`,
+    current: best >= now.getFullYear() * 100 + now.getMonth() + 1,
+  };
+};
+
+const AS_OF_GREEN = "#2E7D32";
+const AS_OF_ORANGE = "#EF6C00";
+
 const toNum = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -886,6 +910,7 @@ const LeaveRequestUser = () => {
       return {
         code,
         description: desc,
+        ...(() => { const a = balanceAsOfLabel(stats.activePeriod); return { asOf: a.label, asOfCurrent: a.current }; })(),
         totalHours: stats.remainingHours,
         allocatedHours: stats.allocatedHours,
         totalDays: (stats.remainingHours / 8).toFixed(3),
@@ -1407,7 +1432,7 @@ const LeaveRequestUser = () => {
         <Modal open={ledgerModalOpen} onClose={() => setLedgerModalOpen(false)} sx={{ display: "flex", alignItems: "center", justifyContent: "center", p: 2, zIndex: 1400 }}>
           <Fade in={ledgerModalOpen}>
             <Box sx={{ ...modalPaperSx, maxWidth: 620 }}>
-              <ModalHeader icon={LedgerIcon} title="Leave Ledger" onClose={() => setLedgerModalOpen(false)} />
+              <ModalHeader icon={LedgerIcon} title="Leave Ledger" subtitle="Balances are still being finalized" onClose={() => setLedgerModalOpen(false)} />
               <Box sx={{ p: 2.5, display: "grid", gridTemplateColumns: "1fr 1fr", rowGap: 2.5, columnGap: 2, maxHeight: "60vh", overflowY: "auto" }}>
                 {groupedBalances.map((b) => {
                   const { icon: Icon, color, bg } = getBalanceStyle(b.code, b.description);
@@ -1428,6 +1453,11 @@ const LeaveRequestUser = () => {
                         <Typography sx={{ fontSize: "0.68rem", color: T.faint }}>
                           days remaining
                         </Typography>
+                        {b.asOf && (
+                          <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: b.asOfCurrent ? AS_OF_GREEN : AS_OF_ORANGE }}>
+                            as of {b.asOf}
+                          </Typography>
+                        )}
                       </Box>
                     </Box>
                   );
@@ -1503,7 +1533,17 @@ const LeaveRequestUser = () => {
                           <Typography sx={{ fontSize: "0.8rem", fontWeight: 700, color: T.text, lineHeight: 1.3 }} noWrap>{balance.description}</Typography>
                           <Box component="span" sx={{ display: "inline-block", mt: 0.25, px: 0.75, py: 0.1, borderRadius: 1, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, fontSize: "0.62rem", fontWeight: 800, color: T.accent }}>{balance.code}</Box>
                         </Box>
-                        <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, color: T.text, lineHeight: 1 }}>{remaining.toFixed(2)}</Typography>
+                        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flexShrink: 0 }}>
+                          <Typography sx={{ fontSize: "1.25rem", fontWeight: 700, color: T.text, lineHeight: 1 }}>{remaining.toFixed(2)}</Typography>
+                          {balance.asOf && (
+                            <Box component="span" sx={{ mt: 0.5, px: 0.9, py: 0.15, borderRadius: 999, fontSize: "0.66rem", fontWeight: 700, whiteSpace: "nowrap",
+                              color: balance.asOfCurrent ? AS_OF_GREEN : AS_OF_ORANGE,
+                              bgcolor: alpha(balance.asOfCurrent ? AS_OF_GREEN : AS_OF_ORANGE, 0.1),
+                              border: `1px solid ${alpha(balance.asOfCurrent ? AS_OF_GREEN : AS_OF_ORANGE, 0.4)}` }}>
+                              as of {balance.asOf}
+                            </Box>
+                          )}
+                        </Box>
                       </Box>
                     );
                   })
@@ -1511,7 +1551,7 @@ const LeaveRequestUser = () => {
                 <Box sx={{ flexGrow: 1 }} />
                 <Box sx={{ m: 2, px: 1.75, py: 1.25, borderRadius: "12px", bgcolor: LR.panelBg, border: `1px solid ${LR.cardLine}`, borderLeft: `3px solid ${T.accent}` }}>
                   <Typography sx={{ fontSize: "0.72rem", color: T.muted, lineHeight: 1.55 }}>
-                    Balances shown are for reference. HR decides the final deduction once your request is approved.
+                    Your balances are being carefully migrated and finalized, and the figures shown may be refined as each record is confirmed. Thank you for your patience. Balances are for reference; HR decides the final deduction once your request is approved.
                   </Typography>
                 </Box>
               </Box>

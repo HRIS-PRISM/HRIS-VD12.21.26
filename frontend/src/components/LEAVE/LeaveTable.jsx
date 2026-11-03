@@ -161,6 +161,21 @@ const GenderPill = ({ restriction }) => {
   );
 };
 
+// ─── Balance type pill ─────────────────────────────────────────────────────────
+// hour = hour-based balance: a day is the employee's official-time day (VL/SL/FL).
+// day  = day-based balance: 1 day filed is 1 day deducted (8 ledger hours), e.g. Wellness.
+const BALANCE_TYPE_OPTIONS = [
+  { value: "hour", label: "Hour-based", hint: "A day is the employee's official-time day (a 6 h schedule uses 6 h per day filed). For VL, SL, FL." },
+  { value: "day", label: "Day-based", hint: "1 day filed is always 1 day deducted, whatever the schedule. For fixed grants like Wellness." },
+];
+const BalanceTypePill = ({ value }) => {
+  const day = value === "day";
+  return (
+    <Chip size="small" label={day ? "Day-based" : "Hour-based"}
+      sx={{ height: 20, fontSize: "0.7rem", fontWeight: 600, borderRadius: "4px", bgcolor: day ? "#E8F5E9" : "#E3F2FD", color: day ? "#2e7d32" : "#1565C0", border: `1px solid ${day ? "#C8E6C9" : "#BBDEFB"}` }} />
+  );
+};
+
 // ─── Stat cell ─────────────────────────────────────────────────────────────────
 const StatCell = ({ label, value, sub, color = T.accent }) => (
   <Box sx={{ flex: 1, textAlign: "center", py: 2, px: 1, borderRadius: 2, bgcolor: alpha(color, 0.05), border: `1px solid ${alpha(color, 0.12)}` }}>
@@ -174,7 +189,7 @@ const StatCell = ({ label, value, sub, color = T.accent }) => (
 const LeaveTable = () => {
   const { hasAccess, loading: accessLoading } = usePageAccess("leave-table");
   const [leaveTypes, setLeaveTypes] = useState([]);
-  const [newLeaveType, setNewLeaveType] = useState({ leave_description: "", leave_code: "", leave_hours: "", gender_restriction: "" });
+  const [newLeaveType, setNewLeaveType] = useState({ leave_description: "", leave_code: "", leave_hours: "", gender_restriction: "", balance_type: "day" });
   const [editLeaveType, setEditLeaveType] = useState(null);
   const [originalLeaveType, setOriginalLeaveType] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -208,7 +223,7 @@ const LeaveTable = () => {
     try {
       const payload = Object.fromEntries(Object.entries(newLeaveType).filter(([, v]) => v !== ""));
       await axios.post(`${API_BASE_URL}/leaveRoute/leave_table`, payload);
-      setNewLeaveType({ leave_description: "", leave_code: "", leave_hours: "", gender_restriction: "" });
+      setNewLeaveType({ leave_description: "", leave_code: "", leave_hours: "", gender_restriction: "", balance_type: "day" });
       fetchLeaveTypes();
       setTimeout(() => { setLoading(false); setSuccessAction("adding"); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000); }, 300);
     } catch (e) {
@@ -332,6 +347,15 @@ const LeaveTable = () => {
                 </FormControl>
                 <Typography sx={{ fontSize: "0.68rem", color: T.faint, mt: 0.4 }}>Paternity / Maternity</Typography>
               </Grid>
+              <Grid item xs={12} sm={6} md={4}>
+                <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: T.accent, mb: 0.75 }}>Balance Type</Typography>
+                <FormControl fullWidth size="small">
+                  <Select value={newLeaveType.balance_type} onChange={(e) => setNewLeaveType({ ...newLeaveType, balance_type: e.target.value })} sx={selectSx}>
+                    {BALANCE_TYPE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+                  </Select>
+                </FormControl>
+                <Typography sx={{ fontSize: "0.68rem", color: T.faint, mt: 0.4 }}>{BALANCE_TYPE_OPTIONS.find((o) => o.value === newLeaveType.balance_type)?.hint}</Typography>
+              </Grid>
               <Grid item xs={12} sm={6} md={2.5}>
                 <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: "transparent", mb: 0.75, userSelect: "none" }}>.</Typography>
                 <AccentButton onClick={handleAdd} variant="contained" fullWidth startIcon={<AddIcon sx={{ fontSize: "16px !important" }} />} disabled={!canAdd}
@@ -358,8 +382,8 @@ const LeaveTable = () => {
           </Box>
 
           {/* Column header bar — sticky */}
-          <Box sx={{ px: 3.5, py: 1.1, display: "grid", gridTemplateColumns: "110px 1fr 100px 160px 80px 80px 90px", gap: 1, alignItems: "center", bgcolor: alpha(T.accent, 0.04), borderBottom: `1px solid ${T.divider}`, flexShrink: 0 }}>
-            {["Leave Code", "Leave Name", "Default", "Gender", "Days", "Hours", "Action"].map((col) => (
+          <Box sx={{ px: 3.5, py: 1.1, display: "grid", gridTemplateColumns: "110px 1fr 100px 130px 120px 70px 70px 90px", gap: 1, alignItems: "center", bgcolor: alpha(T.accent, 0.04), borderBottom: `1px solid ${T.divider}`, flexShrink: 0 }}>
+            {["Leave Code", "Leave Name", "Default", "Gender", "Balance Type", "Days", "Hours", "Action"].map((col) => (
               <Typography key={col} sx={{ fontSize: "0.65rem", fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: "0.07em" }}>{col}</Typography>
             ))}
           </Box>
@@ -382,7 +406,7 @@ const LeaveTable = () => {
               const days = ((lt.leave_hours || 0) / 8).toFixed(1);
               const hours = lt.leave_hours || 0;
               return (
-                <Box key={lt.id} onClick={() => openModal(lt)} sx={{ px: 3.5, py: 1.4, display: "grid", gridTemplateColumns: "110px 1fr 100px 160px 80px 80px 90px", gap: 1, alignItems: "center", bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd, borderBottom: `1px solid ${T.divider}`, cursor: "pointer", transition: "background 0.13s ease", "&:hover": { bgcolor: T.rowHover }, "&:last-child": { borderBottom: "none" } }}>
+                <Box key={lt.id} onClick={() => openModal(lt)} sx={{ px: 3.5, py: 1.4, display: "grid", gridTemplateColumns: "110px 1fr 100px 130px 120px 70px 70px 90px", gap: 1, alignItems: "center", bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd, borderBottom: `1px solid ${T.divider}`, cursor: "pointer", transition: "background 0.13s ease", "&:hover": { bgcolor: T.rowHover }, "&:last-child": { borderBottom: "none" } }}>
                   {/* Code badge */}
                   <Box sx={{ display: "inline-flex", alignItems: "center", justifyContent: "center", px: 1.25, py: 0.4, borderRadius: 1.5, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, width: "fit-content" }}>
                     <Typography sx={{ fontSize: "0.72rem", fontWeight: 800, color: T.accent, letterSpacing: "0.05em" }}>{lt.leave_code}</Typography>
@@ -405,6 +429,8 @@ const LeaveTable = () => {
                   </Box>
                   {/* Gender */}
                   <Box><GenderPill restriction={lt.gender_restriction} /></Box>
+                  {/* Balance type */}
+                  <Box><BalanceTypePill value={lt.balance_type} /></Box>
                   {/* Days */}
                   <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: hours > 0 ? T.text : T.faint }}>{hours > 0 ? `${days}d` : "—"}</Typography>
                   {/* Hours */}
@@ -482,6 +508,19 @@ const LeaveTable = () => {
                             <MenuItem value="Female"><Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}><FemaleIcon sx={{ fontSize: 14, color: "#C2185B" }} />Female only</Box></MenuItem>
                           </Select>
                         </FormControl>
+                      </Grid>
+                      <Grid item xs={12}>
+                        <Typography sx={{ fontSize: "0.75rem", fontWeight: 600, color: T.accent, mb: 0.75 }}>Balance Type</Typography>
+                        <FormControl fullWidth size="small" disabled={!isEditing || editLeaveType.balance_type_column === false}>
+                          <Select value={editLeaveType.balance_type || "day"} onChange={(e) => setEditLeaveType({ ...editLeaveType, balance_type: e.target.value })} sx={selectSx}>
+                            {BALANCE_TYPE_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+                          </Select>
+                        </FormControl>
+                        <Typography sx={{ fontSize: "0.68rem", color: T.faint, mt: 0.4 }}>
+                          {editLeaveType.balance_type_column === false
+                            ? "Not saved yet: the database needs backend/migrations/add_leave_table_balance_type.sql. Until then the built-in defaults apply."
+                            : `${BALANCE_TYPE_OPTIONS.find((o) => o.value === (editLeaveType.balance_type || "day"))?.hint} Applies to future approvals only; deductions already approved keep their hours.`}
+                        </Typography>
                       </Grid>
                     </Grid>
                   </Box>
