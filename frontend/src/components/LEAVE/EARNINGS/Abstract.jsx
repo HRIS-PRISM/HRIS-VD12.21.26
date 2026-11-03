@@ -61,19 +61,6 @@ import { aggregateAttendanceResultsForAbstract, isAttendanceRowVoided } from "./
 import AbstractVoidDialog from "./AbstractVoidDialog";
 
 /** Leave codes (not SC/CTO/salary) charged by an employee row's active entries — what Void can roll back. */
-/** Void rolls back a whole year: locked when any month of that year is in Payroll Processing. */
-const employeeYearInPayroll = (payrollKeys, employeeNumber, year) => {
-  const emp = String(employeeNumber ?? "").trim();
-  const y = parseInt(year, 10);
-  if (!emp || !Number.isFinite(y) || !payrollKeys?.size) return false;
-  const variants = [...new Set([emp, emp.replace(/^0+/, "") || emp])];
-  for (let m = 1; m <= 12; m++) {
-    const mm = String(m).padStart(2, "0");
-    const key = `${y}-${mm}-01|${y}-${mm}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
-    if (variants.some((v) => payrollKeys.has(`${v}|${key}`))) return true;
-  }
-  return false;
-};
 
 const NOT_LEAVE_CODES = ["SC", "CTO", "NONE", "SALARY", "SALARY_DEDUCTION", "ABSENCE", "ABSENT", "TARDINESS", "HALF_DAY", "UNPAID", "—"];
 const voidableLeaveCodes = (sourceRows) =>
@@ -1301,8 +1288,8 @@ export function Abstract({
                 ? "Manually staged row — nothing to void."
                 : !hasCreditVoid && voidSalaryIds.length === 0
                   ? "No active leave, SC, CTO or salary deductions to void."
-                  : hasCreditVoid && (payrollDone || employeeYearInPayroll(payrollExistingPeriodKeys, merged.employeeNumber, merged.periodYear))
-                    ? "A month of this year is already in Payroll Processing, so it cannot be voided. Remove it there first."
+                  : hasCreditVoid && payrollDone
+                    ? "This month is already in Payroll Processing, so it cannot be voided. Remove it there first."
                     : !hasCreditVoid && payrollDone
                       ? "This month is already in Payroll Processing, so the salary deduction cannot be voided. Remove it there first."
                       : "";

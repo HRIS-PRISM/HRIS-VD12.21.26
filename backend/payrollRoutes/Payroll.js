@@ -12,7 +12,9 @@ const { resolveHoursPerDay } = require('../services/hoursPerDayService');
 /** Decimal hours (unpaid / salary-charged time) → HH, MM, SS strings for payroll_processing. */
 function decimalHoursToClockParts(totalHours) {
   const t = Math.max(0, Number(totalHours) || 0);
-  const totalSeconds = Math.round(t * 3600);
+  // Whole minutes: abs arrives rounded to 3 decimals (0.933d × 8 = 7.464h), which would otherwise
+  // land at 7:27:50 and show as 7h 27m instead of 7h 28m.
+  const totalSeconds = Math.round(t * 60) * 60;
   const hNum = Math.floor(totalSeconds / 3600);
   const mNum = Math.floor((totalSeconds % 3600) / 60);
   const sNum = totalSeconds % 60;
