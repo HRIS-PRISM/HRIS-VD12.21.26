@@ -633,6 +633,7 @@ const CTODeductionReceipt = ({
   const [splitSides, setSplitSides] = useState({ absence: false, tardiness: false });
   // Hours HR wants taken from the picked credit when the split is chosen on purpose (balance is enough); the rest goes to salary
   const [splitHrs, setSplitHrs] = useState({ absence: "", tardiness: "" });
+  const [splitMins, setSplitMins] = useState({ absence: "", tardiness: "" }); // minutes added on top of splitHrs
   const [splitOpen, setSplitOpen] = useState(false); // the "Split with salary" panel stays closed until HR asks for it
   const [deductionOptionsLoading, setDeductionOptionsLoading] = useState(false);
   const [assignmentMap, setAssignmentMap] = useState({});
@@ -1016,8 +1017,11 @@ const CTODeductionReceipt = ({
   // Posting order is absences first, then tardiness (handleDeduct). When both hit the same pool,
   // tardiness is charged against what is left after the absence, not the opening balance.
   // Chosen split on a side the balance can fully cover: only the hours HR typed come off the credit, the rest goes to salary
-  const splitHrsToDays=(v,max)=>Number(Math.min(max,Math.max(0,(parseFloat(v)||0)/8)).toFixed(6));
-  const absVolDays=splitSides.absence&&deductSource==="normal"&&willApplyAbsence&&remainingAbsenceForSalaryApply>1e-5?splitHrsToDays(splitHrs.absence,remainingAbsence):null;
+  // hours + minutes typed by HR -> days, snapped to whole minutes so the recorded amount is exact (480 min = 1 day)
+  const splitHrsToDays=(v,max,mins)=>Number(Math.min(max,Math.max(0,Math.round(((parseFloat(v)||0)*60)+(parseFloat(mins)||0))/480)).toFixed(6));
+  // "15h 32m" for audit remarks (the old toFixed(2) hours showed 15.53h)
+  const hmText=(days)=>{const m=Math.round(days*480);return `${Math.floor(m/60)}h ${m%60}m`;};
+  const absVolDays=splitSides.absence&&deductSource==="normal"&&willApplyAbsence&&remainingAbsenceForSalaryApply>1e-5?splitHrsToDays(splitHrs.absence,remainingAbsence,splitMins.absence):null;
   const absenceChargedToTardinessPool=willApplyAbsence&&!tardinessIsSkipped&&String(absenceSource||"").toUpperCase()===String(tardinessSource||"").toUpperCase()?(absVolDays!=null?absVolDays:remainingAbsence):0;
   const tardinessNeedOnPool=remainingTardiness+absenceChargedToTardinessPool;
   const willApplyTardiness=!tardinessIsSkipped&&tardinessSource!=="SALARY_DEDUCTION"&&remainingTardiness>0&&remainingTardinessForSalaryApply>1e-5&&canApplyAttendanceDeductionToCreditSource(tardinessSource,tardinessNeedOnPool,deductionCreditCtxTardiness);
@@ -1098,7 +1102,7 @@ const CTODeductionReceipt = ({
   const tardNeedEff=remainingTardiness+(sameChargePool?absCreditDaysOnPool:0);
   const tardAvailDays=Math.max(0,toNum(getDeductionSourceBalanceDays(tardinessSource,deductionCreditCtxTardiness))-(sameChargePool?absCreditDaysOnPool:0));
   const tardBlockedNow=deductSource==="normal"&&remainingTardiness>1e-5&&remainingTardinessForSalaryApply>1e-5&&String(tardinessSource||"").toUpperCase()!=="SALARY_DEDUCTION"&&!tardinessIsSkipped&&!canApplyAttendanceDeductionToCreditSource(tardinessSource,tardNeedEff,deductionCreditCtxTardiness);
-  const tardVolDays=splitSides.tardiness&&deductSource==="normal"&&willApplyTardiness&&remainingTardinessForSalaryApply>1e-5?splitHrsToDays(splitHrs.tardiness,remainingTardiness):null;
+  const tardVolDays=splitSides.tardiness&&deductSource==="normal"&&willApplyTardiness&&remainingTardinessForSalaryApply>1e-5?splitHrsToDays(splitHrs.tardiness,remainingTardiness,splitMins.tardiness):null;
   const tardSplitOn=splitSides.tardiness&&(tardBlockedNow||tardVolDays!=null);
   const tardSplitCovered=tardSplitOn?(tardBlockedNow?Number(Math.min(remainingTardiness,tardAvailDays).toFixed(6)):tardVolDays):0;
   // Chosen on purpose (balance was enough): the leftover is salary only — borrowing needs the balance used up
@@ -1154,17 +1158,18 @@ const CTODeductionReceipt = ({
   useEffect(()=>{ if(showScWarningButtons)setPolicySelection("sc"); else setPolicySelection(null); },[showScWarningButtons]);
 
   // ── Handlers ────────────────────────────────────────────────────────────────
-  const openConfirm=(source)=>{ setDeductSource(source); setDeductError(""); setRemark(""); setConfirmDeductionAcknowledged(false); setBorrowChoice(null); setSplitSides({ absence: false, tardiness: false }); setSplitHrs({ absence: "", tardiness: "" }); setSplitOpen(false); setConfirmOpen(true); };
+  const openConfirm=(source)=>{ setDeductSource(source); setDeductError(""); setRemark(""); setConfirmDeductionAcknowledged(false); setBorrowChoice(null); setSplitSides({ absence: false, tardiness: false }); setSplitHrs({ absence: "", tardiness: "" }); setSplitMins({ absence: "", tardiness: "" }); setSplitOpen(false); setConfirmOpen(true); };
   const closeConfirm=()=>{ setConfirmOpen(false); setDeductSource(null); setDeductError(""); setRemark(""); setConfirmDeductionAcknowledged(false); };
 
   // Charge part of a side to a credit (SC, CTO or a leave type) and approve the entry
   const postCreditDeduction=async(code,days,label,leaveEntryType,headers)=>{
     const py=parseInt(year,10),pm=parseInt(month,10);
-    const remarks=`${label}: ${days.toFixed(3)}d for ${monthName(month)} ${year}`;
+    const remarks=`${label}: ${days.toFixed(3)}d (${hmText(days)}) for ${monthName(month)} ${year}`;
+    const hrsOut=Number((days*8).toFixed(4)); // exact to the minute, no float noise in the ledger
     const approve=async(kind,id)=>{ const nid=Number(id); if(!Number.isFinite(nid)||nid<=0)return; await axios.patch(`${API_BASE_URL}/api/earnings/${kind}/${nid}/approve`,{},{headers}); };
-    if(code==="SC"){const{data}=await axios.post(`${API_BASE_URL}/api/earnings/sc`,{employeeNumber:employee.employeeNumber,sc_type:"non_commutative",earned_hours:-(days*8),total_ot_hours:0,period_year:py,period_month:pm,entry_type:"DEDUCTION",remarks},{headers});await approve("sc",data?.id);}
-    else if(code==="CTO"){const{data}=await axios.post(`${API_BASE_URL}/api/earnings/cto`,{employeeNumber:employee.employeeNumber,ot_hours:0,earned_hours:-(days*8),period_year:py,period_month:pm,entry_type:"DEDUCTION",remarks},{headers});await approve("cto",data?.id);}
-    else{const{data}=await axios.post(`${API_BASE_URL}/api/earnings/leave`,{employeeNumber:employee.employeeNumber,leave_code:code,earned_hours:-(days*8),period_year:py,period_month:pm,entry_type:leaveEntryType,remarks},{headers});await approve("leave",data?.id);}
+    if(code==="SC"){const{data}=await axios.post(`${API_BASE_URL}/api/earnings/sc`,{employeeNumber:employee.employeeNumber,sc_type:"non_commutative",earned_hours:-hrsOut,total_ot_hours:0,period_year:py,period_month:pm,entry_type:"DEDUCTION",remarks},{headers});await approve("sc",data?.id);}
+    else if(code==="CTO"){const{data}=await axios.post(`${API_BASE_URL}/api/earnings/cto`,{employeeNumber:employee.employeeNumber,ot_hours:0,earned_hours:-hrsOut,period_year:py,period_month:pm,entry_type:"DEDUCTION",remarks},{headers});await approve("cto",data?.id);}
+    else{const{data}=await axios.post(`${API_BASE_URL}/api/earnings/leave`,{employeeNumber:employee.employeeNumber,leave_code:code,earned_hours:-hrsOut,period_year:py,period_month:pm,entry_type:leaveEntryType,remarks},{headers});await approve("leave",data?.id);}
   };
 
   const handleDeduct=async()=>{
@@ -1192,7 +1197,7 @@ const CTODeductionReceipt = ({
         if(deductSource==="normal"&&remainingTardiness>1e-5&&remainingTardinessForSalaryApply>1e-5&&tardCodePre!=="SALARY_DEDUCTION"&&!tardinessIsSkipped&&!tardSplitOn&&!canApplyAttendanceDeductionToCreditSource(tardinessSource,tardNeedEff,deductionCreditCtxTardiness)){setDeductError(absenceChargedToTardinessPool>0?`Not enough ${humanizeDeductionCharge(tardinessSource)} for tardiness after the absence is charged first. Charge tardiness to another source or to salary.`:`Tardiness charged to ${humanizeDeductionCharge(tardinessSource)} has no usable balance.`);setDeducting(false);return;}
         // 1 · credits: absences first, then tardiness
         if(absSplitOn&&absSplitCovered>1e-5){
-          await postCredit(absCode,absSplitCovered,`Absence offset (part; split: ${(absSplitCovered*8).toFixed(2)}h from ${humanizeDeductionCharge(absCode)}, ${(absSplitUncovered*8).toFixed(2)}h to ${borrowChoice?"pending settlement":"salary"})`,"DEDUCTION");
+          await postCredit(absCode,absSplitCovered,`Absence offset (part; split: ${hmText(absSplitCovered)} from ${humanizeDeductionCharge(absCode)}, ${hmText(absSplitUncovered)} to${borrowChoice?"pending settlement":"salary"})`,"DEDUCTION");
         }else if(willApplyAbsence&&absCode==="SC"){
           const{data}=await axios.post(`${API_BASE_URL}/api/earnings/sc`,{employeeNumber:employee.employeeNumber,sc_type:"non_commutative",earned_hours:-(remainingAbsence*8),total_ot_hours:0,period_year:parseInt(year,10),period_month:parseInt(month,10),entry_type:"DEDUCTION",remarks:`Absence offset from SC: ${remainingAbsence.toFixed(3)}d for ${monthName(month)} ${year}`},{headers});
           await approveIfId("sc",data?.id);
@@ -1205,7 +1210,7 @@ const CTODeductionReceipt = ({
         }
         const tardCode=tardCodePre;
         if(tardSplitOn&&tardSplitCovered>1e-5){
-          await postCredit(tardCode,tardSplitCovered,`Tardiness deduction (part; split: ${(tardSplitCovered*8).toFixed(2)}h from ${humanizeDeductionCharge(tardCode)}, ${(tardSplitUncovered*8).toFixed(2)}h to ${borrowChoice?"pending settlement":"salary"})`,"TARDINESS_DEDUCTION");
+          await postCredit(tardCode,tardSplitCovered,`Tardiness deduction (part; split: ${hmText(tardSplitCovered)} from ${humanizeDeductionCharge(tardCode)}, ${hmText(tardSplitUncovered)} to${borrowChoice?"pending settlement":"salary"})`,"TARDINESS_DEDUCTION");
         }else if(willApplyTardiness&&tardCode==="CTO"){
           const{data}=await axios.post(`${API_BASE_URL}/api/earnings/cto`,{employeeNumber:employee.employeeNumber,ot_hours:0,earned_hours:-(remainingTardiness*8),period_year:parseInt(year,10),period_month:parseInt(month,10),entry_type:"DEDUCTION",remarks:`Tardiness deduction: ${remainingTardiness.toFixed(3)}d for ${monthName(month)} ${year}`},{headers});
           await approveIfId("cto",data?.id);
@@ -1238,10 +1243,10 @@ const CTODeductionReceipt = ({
           borrowedDeductMsg=`${hrs.toFixed(3)} h of ${borrowChoice.code} set as pending settlement. `;
         }
         if(salaryAbsToPost>1e-5){
-          if(absSalaryN>1e-5)await axios.post(`${API_BASE_URL}/api/leave-salary-shortfall`,{employeeNumber:employee.employeeNumber,periodYear:parseInt(year,10),periodMonth:parseInt(month,10),shortfallDays:absSalaryN,leaveCode:"ABSENCE",entryType:"ATTENDANCE_SALARY_DEDUCTION",remarks:`Attendance absence charged to salary: ${absSalaryN.toFixed(3)}d (${(absSalaryN*8).toFixed(2)}h) for ${monthName(month)} ${year}${absSplitOn?` — split: ${(absSplitCovered*8).toFixed(2)}h deducted from ${humanizeDeductionCharge(absCode)}, rest to salary`:""}`},{headers});
+          if(absSalaryN>1e-5)await axios.post(`${API_BASE_URL}/api/leave-salary-shortfall`,{employeeNumber:employee.employeeNumber,periodYear:parseInt(year,10),periodMonth:parseInt(month,10),shortfallDays:absSalaryN,leaveCode:"ABSENCE",entryType:"ATTENDANCE_SALARY_DEDUCTION",remarks:`Attendance absence charged to salary: ${absSalaryN.toFixed(3)}d (${hmText(absSalaryN)}) for ${monthName(month)} ${year}${absSplitOn?` — split: ${hmText(absSplitCovered)} deducted from ${humanizeDeductionCharge(absCode)}, rest to salary`:""}`},{headers});
         }
         if(salaryTardToPost>1e-5){
-          if(tardSalaryN>1e-5)await axios.post(`${API_BASE_URL}/api/leave-salary-shortfall`,{employeeNumber:employee.employeeNumber,periodYear:parseInt(year,10),periodMonth:parseInt(month,10),shortfallDays:tardSalaryN,leaveCode:"TARDINESS",entryType:"TARDINESS_SALARY_DEDUCTION",remarks:`Attendance tardiness charged to salary: ${tardSalaryN.toFixed(3)}d (${(tardSalaryN*8).toFixed(2)}h) for ${monthName(month)} ${year}${tardSplitOn?` — split: ${(tardSplitCovered*8).toFixed(2)}h deducted from ${humanizeDeductionCharge(tardCode)}, rest to salary`:""}`},{headers});
+          if(tardSalaryN>1e-5)await axios.post(`${API_BASE_URL}/api/leave-salary-shortfall`,{employeeNumber:employee.employeeNumber,periodYear:parseInt(year,10),periodMonth:parseInt(month,10),shortfallDays:tardSalaryN,leaveCode:"TARDINESS",entryType:"TARDINESS_SALARY_DEDUCTION",remarks:`Attendance tardiness charged to salary: ${tardSalaryN.toFixed(3)}d (${hmText(tardSalaryN)}) for ${monthName(month)} ${year}${tardSplitOn?` — split: ${hmText(tardSplitCovered)} deducted from ${humanizeDeductionCharge(tardCode)}, rest to salary`:""}`},{headers});
         }
       }
       setDeductSuccess(borrowedDeductMsg?`${borrowedDeductMsg}Deduction submitted successfully.`:"Deduction submitted successfully.");
@@ -2138,15 +2143,19 @@ const CTODeductionReceipt = ({
       {side:"tardiness",label:"Tardiness",code:tardinessSource,eligible:willApplyTardiness&&!tardBlockedNow&&remainingTardinessForSalaryApply>1e-5,need:remainingTardiness,covered:tardSplitOn?tardSplitCovered:remainingTardiness,uncovered:tardSplitOn?tardSplitUncovered:0},
     ].filter((s)=>s.eligible);
     if(!rows.length)return null;
-    const onHrs=(s,v)=>{
+    const applySplit=(s,h,m)=>{
       const full=Number((s.need*8).toFixed(2));
-      const partial=v!==""&&(parseFloat(v)||0)<full-1e-6;
-      setSplitHrs((x)=>({...x,[s.side]:v}));
+      const total=(parseFloat(h)||0)+(parseFloat(m)||0)/60;
+      const partial=(h!==""||m!=="")&&total<full-1e-6;
+      setSplitHrs((x)=>({...x,[s.side]:h}));
+      setSplitMins((x)=>({...x,[s.side]:m}));
       setSplitSides((x)=>({...x,[s.side]:partial}));
       if(partial)setBorrowChoice(null);
       setDeductError("");
     };
-    const reset=()=>{setSplitSides({absence:false,tardiness:false});setSplitHrs({absence:"",tardiness:""});};
+    const onHrs=(s,v)=>applySplit(s,v,splitMins[s.side]);
+    const onMins=(s,v)=>applySplit(s,splitHrs[s.side],v===""?"":String(Math.min(59,parseInt(v,10)||0)));
+    const reset=()=>{setSplitSides({absence:false,tardiness:false});setSplitHrs({absence:"",tardiness:""});setSplitMins({absence:"",tardiness:""});};
     return(
       <Box sx={{ mx:"22px",mb:"16px",p:1.75,border:"1px solid "+D.line,borderRadius:"16px",bgcolor:D.soft }}>
         <Box sx={{ display:"flex",alignItems:"center",justifyContent:"space-between",gap:1.5 }}>
@@ -2172,10 +2181,15 @@ const CTODeductionReceipt = ({
               </Box>
               <Box sx={{ display:"flex",alignItems:"center",gap:1 }}>
                 <TextField size="small" type="text" value={splitHrs[s.side]} placeholder="0" disabled={deducting}
-                  onChange={(e)=>onHrs(s,e.target.value.replace(/[^0-9.]/g,"").replace(/^(\d*\.\d*)\./,"$1"))}
-                  inputProps={{ inputMode:"decimal","aria-label":`Hours of ${s.label.toLowerCase()} from ${src}` }}
-                  sx={{ width:100 }} />
-                <Typography sx={{ fontSize:"0.78rem",color:D.mute,fontFamily:D.font }}>hrs to deduct from {src}</Typography>
+                  onChange={(e)=>onHrs(s,e.target.value.replace(/[^0-9]/g,""))}
+                  inputProps={{ inputMode:"numeric","aria-label":`Hours of ${s.label.toLowerCase()} from ${src}` }}
+                  sx={{ width:80 }} />
+                <Typography sx={{ fontSize:"0.78rem",color:D.mute,fontFamily:D.font }}>hrs</Typography>
+                <TextField size="small" type="text" value={splitMins[s.side]} placeholder="0" disabled={deducting}
+                  onChange={(e)=>onMins(s,e.target.value.replace(/[^0-9]/g,""))}
+                  inputProps={{ inputMode:"numeric","aria-label":`Minutes of ${s.label.toLowerCase()} from ${src}` }}
+                  sx={{ width:70 }} />
+                <Typography sx={{ fontSize:"0.78rem",color:D.mute,fontFamily:D.font }}>mins from {src}</Typography>
               </Box>
               <Box sx={{ display:"flex",gap:1,mt:1.25 }}>
                 <Box sx={{ flex:1,textAlign:"center",py:0.75,borderRadius:"10px",bgcolor:D.badBg }}>
