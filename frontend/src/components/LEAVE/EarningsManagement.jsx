@@ -90,6 +90,7 @@ import EarningsApprovalDialog from "./EARNINGS/EarningsApprovalDialog";
 import { SalaryShortfallRegistry } from "./EARNINGS/SalaryShortfallRegistry";
 import { UndeductedBorrowed } from "./EARNINGS/UndeductedBorrowed";
 import { Abstract } from "./EARNINGS/Abstract";
+import { fetchOverallAttendanceRow } from "./EARNINGS/SalaryShortfallRegistry";
 import { useEarningsRealtimeRefresh } from "./EARNINGS/useEarningsRealtimeRefresh";
 import { useRef } from "react";
 import { logModuleEmployeeSearch } from "../../utils/moduleEmployeeSearchAudit";
@@ -115,7 +116,6 @@ import {
   parseOfficialTimeToSeconds,
 } from "../../utils/officialAttendanceFromDailyRows";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
-import { fetchOverallAttendanceRow } from "./EARNINGS/SalaryShortfallRegistry";
 import { aggregateAttendanceResultsForAbstract } from "./EARNINGS/aggregateAttendanceResultsForAbstract";
 import { StepRow, StepProgress, StepPill } from "./EARNINGS/EarningsStepper";
 import { LeaveCreditsPanel } from "./EARNINGS/LeaveCreditsPanel";
@@ -3022,15 +3022,6 @@ const EarningsManagement = () => {
       });
       return;
     }
-    if (!approvedEarningsInfo.hasApproved) {
-      setManualAbstractSnackbar({
-        open: true,
-        severity: "warning",
-        message:
-          "This employee needs at least one approved Leave/SC/CTO earning for this period before they can be staged in Abstract.",
-      });
-      return;
-    }
     const emp = String(selectedEmployee.employeeNumber).trim();
     const placeholderKey = `manual-${emp}-${y}-${m}`;
     const existingKeys = new Set(manualAbstractRows.map((r) => r.key));
@@ -3071,7 +3062,8 @@ const EarningsManagement = () => {
           return;
         }
       } else {
-        // No attendance_result rows on file — stage a "no deduction" placeholder instead.
+        // No late/absence on file — stage a "no deduction" row so the employee is still
+        // visible in the Abstract and can be processed to payroll.
         if (existingKeys.has(placeholderKey)) {
           setManualAbstractSnackbar({
             open: true,
@@ -3151,7 +3143,6 @@ const EarningsManagement = () => {
     periodMonth,
     manualAbstractRows,
     getManualAbstractMonthBounds,
-    approvedEarningsInfo.hasApproved,
   ]);
 
   const openVlHalfModalForDate = useCallback(
@@ -3997,22 +3988,14 @@ const EarningsManagement = () => {
         <Typography
           sx={{
             fontSize: "0.76rem",
-            color: approvedEarningsInfo.checking
-              ? T.faint
-              : approvedEarningsInfo.hasApproved
-                ? T.muted
-                : "#7a4a00",
+            color: T.muted,
             fontFamily: T.poppins,
             lineHeight: 1.3,
           }}
         >
           {inAbstract
             ? `Already in the Abstract for ${monthName(periodMonth)} ${periodYear}${persistedInAbstract && !stagedInAbstract ? " (from this month's attendance records)" : ""}.`
-            : approvedEarningsInfo.checking
-              ? "Checking earnings approval status…"
-              : approvedEarningsInfo.hasApproved
-                ? "Stage this employee/period in the Abstract — required even if they have deductions."
-                : "Needs at least one approved Leave/SC/CTO earning before this can be staged."}
+            : "Stage this employee/period in the Abstract — no earning, late or absence needed."}
         </Typography>
       </Box>
       <Tooltip
@@ -4021,11 +4004,7 @@ const EarningsManagement = () => {
             ? ""
             : inAbstract
               ? "This employee/period is already listed in the Abstract tab."
-              : approvedEarningsInfo.checking
-              ? "Checking approval status…"
-              : !approvedEarningsInfo.hasApproved
-                ? "Approve at least one Leave/SC/CTO earning for this employee/period first — Add to Abstract stays locked until then."
-                : ""
+              : ""
         }
       >
         <span style={{ display: "block" }}>
@@ -4035,7 +4014,6 @@ const EarningsManagement = () => {
             fullWidth
             startIcon={
               addingManualAbstract ||
-              approvedEarningsInfo.checking ||
               checkingAbstract ? (
                 <CircularProgress
                   size={11}
@@ -4052,9 +4030,7 @@ const EarningsManagement = () => {
               inAbstract ||
               checkingAbstract ||
               addingManualAbstract ||
-              !selectedEmployee?.employeeNumber ||
-              approvedEarningsInfo.checking ||
-              !approvedEarningsInfo.hasApproved
+              !selectedEmployee?.employeeNumber
             }
             sx={{
               fontSize: "0.85rem",

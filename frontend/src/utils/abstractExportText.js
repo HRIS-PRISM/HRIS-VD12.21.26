@@ -78,7 +78,7 @@ const durationLabel = (hoursValue) => {
  * Late time shown is only the part deducted from salary.
  * Returns [] when there are no absent/tardiness rows (caller falls back to the remarks).
  */
-export const buildAbstractDateLines = (sources) => {
+export const buildAbstractDateLines = (sources, realAbsentDays = null) => {
   const months = new Map();
   (sources || []).forEach((row) => {
     const state = String(row?.source_state || '').toLowerCase();
@@ -115,6 +115,16 @@ export const buildAbstractDateLines = (sources) => {
   return [...months.values()]
     .sort((a, b) => a.year - b.year || a.month - b.month)
     .map((entry) => {
+      // An absence deduction is saved per month (anchored on the last day), not per day, so its
+      // result_date is not a real absent date. Use the dates from the DTR summary instead.
+      let undatedAbsence = false;
+      if (typeof realAbsentDays === 'function' && entry.absent.length) {
+        const real = realAbsentDays(entry.year, entry.month);
+        if (Array.isArray(real)) {
+          if (real.length) entry.absent = real;
+          else { entry.absent = []; undatedAbsence = true; }
+        }
+      }
       // Same wording HR uses: covered by leave credits → "incurred- offset";
       // charged to salary → the dates / the late time that is deducted.
       const parts = [];
@@ -122,6 +132,7 @@ export const buildAbstractDateLines = (sources) => {
       if (entry.absent.length) dated.push(`${dayRanges(entry.absent)} Absent`);
       if (entry.half.length) dated.push(`${dayRanges(entry.half)} Half day`);
       const offsets = [];
+      if (undatedAbsence) offsets.push('absences incurred');
       if (entry.absentOffset) offsets.push('absences incurred- offset');
       if (entry.halfOffset) offsets.push('half day incurred- offset');
       if (entry.lateCovered > 1e-6 && entry.lateUnpaid < 1e-6) offsets.push('late incurred- offset');

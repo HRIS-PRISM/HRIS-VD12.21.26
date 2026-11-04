@@ -959,11 +959,50 @@ export function Abstract({
         if (!match) return "";
         return `${Number(match[2])}/${Number(match[3])}/${match[1]}`;
       };
+      // Real absent dates come from the saved DTR summary (overall_attendance_record.absentDates).
+      const dtrAbsentDays = new Map(); // employeeNumber → Map("year-month" → [day, ...])
+      await Promise.all(
+        [...new Set(picked.map((row) => {
+          const p = getRowPeriodYearMonth(row);
+          return `${p.y || Number(year)}-${p.m || Number(month)}`;
+        }))].map(async (key) => {
+          const [y, m] = key.split("-").map(Number);
+          if (!y || !m) return;
+          const pad = (n) => String(n).padStart(2, "0");
+          try {
+            const res = await axios.get(
+              `${API_BASE_URL}/attendance/api/overall_attendance_record/bulk`,
+              {
+                ...payrollAuthHeaders(),
+                params: { startDate: `${y}-${pad(m)}-01`, endDate: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}` },
+              },
+            );
+            (Array.isArray(res.data?.data) ? res.data.data : []).forEach((rec) => {
+              const emp = String(rec.personID ?? rec.employeeNumber ?? "").trim();
+              if (!emp) return;
+              if (!dtrAbsentDays.has(emp)) dtrAbsentDays.set(emp, new Map());
+              const perMonth = dtrAbsentDays.get(emp);
+              const days = perMonth.get(`${y}-${m}`) || [];
+              (String(rec.absentDates || "").match(/\d{4}-\d{2}-\d{2}/g) || []).forEach((iso) => {
+                const [yy, mm, dd] = iso.split("-").map(Number);
+                if (yy === y && mm === m && !days.includes(dd)) days.push(dd);
+              });
+              perMonth.set(`${y}-${m}`, days.sort((a, b) => a - b));
+            });
+          } catch {
+            /* no DTR dates available: fall back to the saved entries */
+          }
+        }),
+      );
       // Wording for the "Inclusive dates of ABS / UND / Leave w/o pay" column: one line per employee.
       const inclusiveDates = (row, WH = 8) => {
         const sources = Array.isArray(row.abstractSourceRows) ? row.abstractSourceRows : [];
         // Specific dates, one line per month; the Excel puts each line on its own row.
-        const dateLines = buildAbstractDateLines(sources);
+        const realDays = dtrAbsentDays.get(String(row.employeeNumber).trim());
+        const dateLines = buildAbstractDateLines(
+          sources,
+          realDays ? (y, m) => realDays.get(`${y}-${m}`) : null,
+        );
         if (dateLines.length) return dateLines.join("\n");
         const remarks = [...new Set(
           sources
