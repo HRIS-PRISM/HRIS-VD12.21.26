@@ -607,7 +607,7 @@ const CTODeductionReceipt = ({
   employee, attendanceData, year, month, onDeductSuccess, refreshKey, empCat,
   onDeductHalfDayVLRequested, halfDayDeductDate, halfDayPendingDates,
   deductedVlHalfDates = [], leaveByDate = {}, filedLeaveByDate = {},
-  metricsTardinessHrs, metricsAbsentDays,
+  metricsTardinessHrs, metricsAbsentDays, metricsAbsentHrs,
   cscCategory = null, onStatusChange = null,
 }) => {
   const [absenceDeductionOptions, setAbsenceDeductionOptions] = useState([]);
@@ -905,8 +905,15 @@ const CTODeductionReceipt = ({
       missingDays:Math.max(0,-gap),
     };
   },[savedAbsentDays,canTrustOfficialMetrics,officialRows,officialCalendarMaps,filedLeaveByDate,absentDaysOfficial]);
+  // Saved absent HOURS (scheduled hours of the absent days, e.g. 3h) are the truth; a flat
+  // "days x 8" overcharges when the absent day's schedule is shorter than 8h.
+  const savedAbsentHrs = metricsAbsentHrs != null && Number.isFinite(Number(metricsAbsentHrs)) && savedAbsentDays > 0
+    ? Math.max(0, Number(metricsAbsentHrs))
+    : null;
   const absentDays = savedAbsentDays != null
-    ? Math.max(0, savedAbsentDays - absenceReconcile.skipDays)
+    ? (savedAbsentHrs != null
+        ? Number(((savedAbsentHrs / 8) * Math.max(0, savedAbsentDays - absenceReconcile.skipDays) / savedAbsentDays).toFixed(3))
+        : Math.max(0, savedAbsentDays - absenceReconcile.skipDays))
     : absentDaysDerived;
   const tardHrsFromSummary=attendanceData?.summary?parseHHMM(attendanceData.summary.overallRenderedOfficialTimeTardiness):0;
   const tardHrsAdjustedSummary=Math.max(0,tardHrsFromSummary-absentDays*8);
@@ -2365,7 +2372,7 @@ const CTODeductionReceipt = ({
 const DeductionReceiptSwitcher = ({
   employee, attendanceData, year, month, onDeductSuccess, refreshKey, empCat,
   onDeductHalfDayVLRequested, halfDayDeductDate, halfDayPendingDates,
-  deductedVlHalfDates, leaveByDate, filedLeaveByDate, metricsTardinessHrs, metricsAbsentDays,
+  deductedVlHalfDates, leaveByDate, filedLeaveByDate, metricsTardinessHrs, metricsAbsentDays, metricsAbsentHrs,
   cscCategory, onStatusChange,
 }) => {
   if (!employee || !attendanceData?.summary) return null;
@@ -2380,6 +2387,7 @@ const DeductionReceiptSwitcher = ({
       filedLeaveByDate={filedLeaveByDate}
       metricsTardinessHrs={metricsTardinessHrs}
       metricsAbsentDays={metricsAbsentDays}
+      metricsAbsentHrs={metricsAbsentHrs}
       cscCategory={cscCategory}
       onStatusChange={onStatusChange}
     />

@@ -1590,6 +1590,7 @@ const AttendanceSummary = ({
                 filedLeaveByDate={filedLeaveByDate}
                 metricsTardinessHrs={tardHrs}
                 metricsAbsentDays={absentDays}
+                metricsAbsentHrs={raw?.absentTime != null && String(raw.absentTime).trim() !== "" ? totalAbsentHrs : null}
                 cscCategory={cscCategory}
                 onStatusChange={onDeductStatusChange}
               />
