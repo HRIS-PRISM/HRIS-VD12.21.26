@@ -960,7 +960,7 @@ export function Abstract({
         return `${Number(match[2])}/${Number(match[3])}/${match[1]}`;
       };
       // Wording for the "Inclusive dates of ABS / UND / Leave w/o pay" column: one line per employee.
-      const inclusiveDates = (row) => {
+      const inclusiveDates = (row, WH = 8) => {
         const sources = Array.isArray(row.abstractSourceRows) ? row.abstractSourceRows : [];
         // Specific dates, one line per month; the Excel puts each line on its own row.
         const dateLines = buildAbstractDateLines(sources);
@@ -976,7 +976,9 @@ export function Abstract({
         const tip = String(row.abstractRemarksTooltip || row.abstractRemarksShort || "").trim();
         return tip && tip !== "—" ? tip : "";
       };
-      const splitHours = (hours) => {
+      // The abstract always uses the standard 8-hour day; the official schedule only decides
+      // how much is deducted (done in the backend), never how the abstract converts it.
+      const splitHours = (hours, WH = 8) => {
         const minutes = Math.round(toNum(hours) * 60);
         const dayMinutes = WH * 60;
         return {
@@ -1028,6 +1030,8 @@ export function Abstract({
           officialTime: formatOfficialTime(
             officialTimeByMonth.get(`${p.y}-${p.m}`)?.[String(row.employeeNumber).trim()],
           ),
+          // DD/HH/MM = what is deducted from salary, on the 8-hour day. Anything covered by
+          // leave credits is worded "offset" in the dates column instead.
           ...splitHours(row.unpaidHours),
         };
       }));

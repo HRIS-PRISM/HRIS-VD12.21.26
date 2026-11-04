@@ -410,6 +410,18 @@ const daysToHM = (d) => {
   const m = Math.round(Math.abs(toNum(d)) * 8 * 60);
   return `${Math.floor(m / 60)} hrs ${m % 60} mins`;
 };
+/** Approximate "8 days and 1 hr" on the 8-hour protocol day. Empty when under one day. */
+const daysToApprox = (d) => {
+  const hpd = 8;
+  const m = Math.round(Math.abs(toNum(d)) * 8 * 60);
+  const dayMin = hpd * 60;
+  const days = Math.floor(m / dayMin);
+  if (days < 1) return "";
+  const hrs = Math.round((m % dayMin) / 60);
+  const dd = hrs >= hpd ? days + 1 : days;
+  const hh = hrs >= hpd ? 0 : hrs;
+  return `≈ ${dd} day${dd === 1 ? "" : "s"}${hh ? ` and ${hh} hr${hh === 1 ? "" : "s"}` : ""}`;
+};
 const POOL_FULL_NAMES = { VL: "Vacation Leave (VL)", SL: "Sick Leave (SL)", CTO: "Compensatory Time Off (CTO)", SC: "Service Credit (SC)" };
 const poolFullName = (c) => POOL_FULL_NAMES[String(c || "").toUpperCase()] || String(c || "");
 
@@ -450,7 +462,7 @@ const BalanceFooter = ({ bal, label }) => {
 
 // ─── CollapsibleLedger ────────────────────────────────────────────────────────
 const CollapsibleLedger = ({
-  title, valueLabel, valueSub, valueColor, statusBadge, outline, children, footer, defaultOpen = false,
+  title, valueLabel, valueSub, valueColor, valueApprox, statusBadge, outline, children, footer, defaultOpen = false,
   open: openProp, onToggle,
 }) => {
   const [openState, setOpenState] = useState(defaultOpen);
@@ -494,6 +506,7 @@ const CollapsibleLedger = ({
           </Typography>
           {valueSub && <Typography sx={{ fontSize:"0.7rem", fontWeight:500, color:T.muted, fontFamily:T.poppins, lineHeight:1.3 }}>{valueSub}</Typography>}
         </Box>
+        {valueApprox && <Typography sx={{ flexShrink:0, fontSize:"0.72rem", fontWeight:600, color:valueColor||T.muted, fontFamily:T.poppins, whiteSpace:"nowrap" }}>{valueApprox}</Typography>}
         {statusBadge && <Box sx={{ flexShrink:0 }}>{statusBadge}</Box>}
         <Box sx={{ width:32, height:32, borderRadius:"50%", bgcolor:"#fff", border:"1px solid rgba(0,0,0,0.18)", display:"grid", placeItems:"center", flexShrink:0 }}>
           {open
@@ -1538,6 +1551,7 @@ const CTODeductionReceipt = ({
                   title={absenceOffsetTitle}
                   valueLabel={absenceHeaderValue}
                   valueSub={absenceHeaderSub}
+                  valueApprox={absenceHeaderDays>1e-6?daysToApprox(absenceHeaderDays):""}
                   valueColor={absenceHeaderColor}
                   outline={absenceLedgerOutline}
                   open={offsetsOpen}

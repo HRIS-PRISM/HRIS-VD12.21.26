@@ -73,7 +73,9 @@ const durationLabel = (hoursValue) => {
  *   "1/29-30 Absent"
  *   "2/10,12-13 Absent; late 6hrs 50mins"
  *   "3/1-31/2026 late 10hrs 23mins"
- * "; offset" is added when leave credits covered everything that month.
+ *   "7/1-31/2026 absences incurred- offset; late 9hrs 38mins"  (absences covered by credits, late to salary)
+ *   "7/1-31/2026 late incurred- offset"                         (late covered by credits)
+ * Late time shown is only the part deducted from salary.
  * Returns [] when there are no absent/tardiness rows (caller falls back to the remarks).
  */
 export const buildAbstractDateLines = (sources) => {
@@ -87,28 +89,56 @@ export const buildAbstractDateLines = (sources) => {
     if (!match) return;
     const key = `${match[1]}-${match[2]}`;
     if (!months.has(key)) {
-      months.set(key, { year: Number(match[1]), month: Number(match[2]), absent: [], lateHours: 0, unpaid: 0, covered: 0 });
+      months.set(key, {
+        year: Number(match[1]), month: Number(match[2]),
+        absent: [], absentOffset: false, half: [], halfOffset: false,
+        lateUnpaid: 0, lateCovered: 0,
+      });
     }
     const entry = months.get(key);
-    if (type === 'ABSENT') entry.absent.push(Number(match[3]));
-    else entry.lateHours += num(row.original_hours) || num(row.unpaid_hours) + num(row.leave_hours_used);
-    entry.unpaid += num(row.unpaid_hours);
-    entry.covered += num(row.leave_hours_used);
+    const day = Number(match[3]);
+    const unpaid = num(row.unpaid_hours);
+    const covered = num(row.leave_hours_used);
+    // Half-day announcements are stored as ABSENT rows (HALF_DAY_DDL:*) but are not full absences.
+    const isHalf = String(row?.source_key || '').startsWith('HALF_DAY_DDL:');
+    if (type === 'ABSENT') {
+      const target = isHalf ? 'half' : 'absent';
+      // Charged to salary → list the date. Fully covered by credits → just "offset".
+      if (unpaid > 1e-6 || covered <= 1e-6) entry[target].push(day);
+      else entry[`${target}Offset`] = true;
+    } else {
+      entry.lateUnpaid += unpaid;
+      entry.lateCovered += covered;
+    }
   });
 
   return [...months.values()]
     .sort((a, b) => a.year - b.year || a.month - b.month)
     .map((entry) => {
-      const late = entry.lateHours > 1e-6 ? `late ${durationLabel(entry.lateHours)}` : '';
-      let line;
-      if (entry.absent.length) {
-        line = `${entry.month}/${dayRanges(entry.absent)} Absent${late ? `; ${late}` : ''}`;
+      // Same wording HR uses: covered by leave credits → "incurred- offset";
+      // charged to salary → the dates / the late time that is deducted.
+      const parts = [];
+      const dated = [];
+      if (entry.absent.length) dated.push(`${dayRanges(entry.absent)} Absent`);
+      if (entry.half.length) dated.push(`${dayRanges(entry.half)} Half day`);
+      const offsets = [];
+      if (entry.absentOffset) offsets.push('absences incurred- offset');
+      if (entry.halfOffset) offsets.push('half day incurred- offset');
+      if (entry.lateCovered > 1e-6 && entry.lateUnpaid < 1e-6) offsets.push('late incurred- offset');
+      const lateSalary = entry.lateUnpaid > 1e-6 ? `late ${durationLabel(entry.lateUnpaid)}` : '';
+
+      let prefix;
+      if (dated.length) {
+        prefix = `${entry.month}/${dated.join('; ')}`;
+        parts.push(...offsets);
       } else {
         const last = new Date(entry.year, entry.month, 0).getDate();
-        line = `${entry.month}/1-${last}/${entry.year} ${late}`.trim();
+        prefix = `${entry.month}/1-${last}/${entry.year}`;
+        parts.push(...offsets);
       }
-      if (entry.unpaid < 1e-6 && entry.covered > 1e-6) line += '; offset';
-      return line;
+      if (lateSalary) parts.push(lateSalary);
+      if (dated.length) return [prefix, ...parts].join('; ');
+      return `${prefix} ${parts.join('; ')}`.trim();
     });
 };
 

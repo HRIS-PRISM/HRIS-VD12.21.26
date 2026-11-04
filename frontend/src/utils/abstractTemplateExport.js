@@ -305,6 +305,7 @@ const writeSlot = (xml, sst, slot, nextRow, emp) => {
     next = setCellValue(next, slot.row, 7, 'empty', '', sst);
     for (let row = slot.row + 1; row < nextRow; row += 1) {
       next = setCellValue(next, row, 3, 'empty', '', sst);
+      next = setCellValue(next, row, 4, 'empty', '', sst);
     }
     return next;
   }
@@ -313,12 +314,16 @@ const writeSlot = (xml, sst, slot, nextRow, emp) => {
     .filter((line, i) => line || i === 0);
   next = setCellValue(next, slot.row, 2, 'text', emp.name || '', sst);
   next = setCellValue(next, slot.row, 3, 'text', dateLines[0] || '', sst);
-  next = setCellValue(next, slot.row, 4, 'text', emp.officialTime || '', sst);
+  const timeLines = String(emp.officialTime || '').split(/\n/).filter(Boolean);
+  next = setCellValue(next, slot.row, 4, 'text', timeLines[0] || '', sst);
   next = setCellValue(next, slot.row, 5, 'number', emp.dd ?? 0, sst);
   next = setCellValue(next, slot.row, 6, 'number', emp.hh ?? 0, sst);
   next = setCellValue(next, slot.row, 7, 'number', emp.mm ?? 0, sst);
   for (let extra = 1, row = slot.row + 1; extra < dateLines.length && row < nextRow; extra += 1, row += 1) {
     next = setCellValue(next, row, 3, 'text', dateLines[extra], sst);
+  }
+  for (let extra = 1, row = slot.row + 1; extra < timeLines.length && row < nextRow; extra += 1, row += 1) {
+    next = setCellValue(next, row, 4, 'text', timeLines[extra], sst);
   }
   return next;
 };
@@ -466,12 +471,18 @@ const fillAdminSheet = (sheetXml, sst, employees = [], period = null, preparedBy
         continue;
       }
       let lines = String(emp.dates || '').split(/\n/).filter((line, n) => line || n === 0);
+      // Each official-time group ("Mon 9:00-8:00; Tue-Thu 8:00-7:00") goes on its own line under the first.
+      let timeLines = String(emp.officialTime || '').split(/\s*[;\n]\s*/).filter(Boolean);
+      const needed = Math.max(lines.length, timeLines.length);
       let span = 1;
-      while (i + span - 1 < pageSlots.length - 1 && endRowOf(i + span - 1) - slot.row < lines.length) span += 1;
+      while (i + span - 1 < pageSlots.length - 1 && endRowOf(i + span - 1) - slot.row < needed) span += 1;
       const endRow = endRowOf(i + span - 1);
       const available = endRow - slot.row;
       if (lines.length > available) {
         lines = [...lines.slice(0, available - 1), lines.slice(available - 1).join('; ')];
+      }
+      if (timeLines.length > available) {
+        timeLines = [...timeLines.slice(0, available - 1), timeLines.slice(available - 1).join('; ')];
       }
       seq += 1;
       xml = setCellValue(xml, slot.row, 1, 'number', seq, sst);
@@ -479,7 +490,7 @@ const fillAdminSheet = (sheetXml, sst, employees = [], period = null, preparedBy
         const skipped = pageSlots[i + k];
         xml = setCellValue(xml, skipped.row, 1, 'empty', '', sst);
       }
-      xml = writeSlot(xml, sst, slot, endRow, { ...emp, dates: lines.join('\n') });
+      xml = writeSlot(xml, sst, slot, endRow, { ...emp, dates: lines.join('\n'), officialTime: timeLines.join('\n') });
       i += span;
     }
   });
