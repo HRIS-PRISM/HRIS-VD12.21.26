@@ -92,6 +92,8 @@ const voidableScCtoCodes = (sourceRows) =>
   );
 import usePayrollRealtimeRefresh from "../../../hooks/usePayrollRealtimeRefresh";
 import { downloadAbstractFormExcel } from "../../../utils/abstractTemplateExport";
+import { fetchOfficialTimesBatch } from "../../../utils/fetchOfficialTimesBatch";
+import { buildAbstractDateLines, formatOfficialTime, stripNonAcademic, summarizeAbstractRemarks } from "../../../utils/abstractExportText";
 import { excelExporterName } from "../../../utils/styledExcelExport";
 import { getUserInfo } from "../../../utils/auth";
 
@@ -427,8 +429,14 @@ async function loadExportDirectory() {
   const typeData = ok(typeRes);
   const flat = Array.isArray(typeData?.flat) ? typeData.flat : Array.isArray(typeData) ? typeData : [];
   const categories = flat
-    .filter((t) => t.id != null && Number(t.isActive ?? 1) !== 0)
-    .map((t) => ({ value: String(t.id), label: [t.parentGroup, t.typeName].filter(Boolean).join(" | ") }))
+    // The "<Group> | All" entry is an umbrella over its subs, so only the subs are selectable.
+    .filter((t) => t.id != null && Number(t.isActive ?? 1) !== 0 && !/^all$/i.test(String(t.typeName || "").trim()))
+    .map((t) => ({
+      value: String(t.id),
+      label: [t.parentGroup, t.typeName].filter(Boolean).join(" | "),
+      typeName: String(t.typeName || "").trim(),
+      parentGroup: String(t.parentGroup || "").trim(),
+    }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const catByEmp = {};
   (Array.isArray(ok(catRes)) ? ok(catRes) : []).forEach((c) => {
@@ -468,6 +476,9 @@ export function Abstract({
   const [exportSelection, setExportSelection] = useState("");
   const [exportDirectory, setExportDirectory] = useState({ loaded: false, failed: false, departments: [], deptByEmp: {}, categories: [], catByEmp: {} });
   const [exportScope, setExportScope] = useState("deductions");
+  const [exportCategories, setExportCategories] = useState([]);
+  const [exportDraft, setExportDraft] = useState(null);
+  const [buildingPreview, setBuildingPreview] = useState(false);
 
   // ── Filter state: search by employee # / name, plus optional year & month ──
   // These are independent of the `employee`/`year`/`month` props passed down
@@ -857,18 +868,40 @@ export function Abstract({
     () => exportDirectory.categories.map((c) => ({
       value: c.value,
       label: c.label,
-      header: c.label,
+      // Letter header is the sub-category only ("General Administration"), never the "Regular Non-Teaching" group.
+      header: c.typeName || c.label,
       count: periodAbstractRows.filter((row) => rowInSelection(row, "category", c.value)).length,
     })),
     [exportDirectory, periodAbstractRows, rowInSelection],
   );
   const exportSelectionOptions = exportBy === "category" ? exportCategoryOptions : exportDepartmentOptions;
   const selectedExportOption = exportSelectionOptions.find((o) => o.value === exportSelection) || null;
+  const selectedCategoryOptions = useMemo(
+    () => exportCategoryOptions.filter((o) => exportCategories.includes(o.value)),
+    [exportCategoryOptions, exportCategories],
+  );
+  const hasExportSelection = exportBy === "category" ? exportCategories.length > 0 : Boolean(exportSelection);
 
   const rowsMatchingSelection = useMemo(() => {
+    if (exportBy === "category") {
+      if (!exportCategories.length) return [];
+      return periodAbstractRows.filter((row) => exportCategories.includes(exportDirectory.catByEmp[normEmpNo(row.employeeNumber)]));
+    }
     if (!exportSelection) return [];
     return periodAbstractRows.filter((row) => rowInSelection(row, exportBy, exportSelection));
-  }, [periodAbstractRows, exportBy, exportSelection, rowInSelection]);
+  }, [periodAbstractRows, exportBy, exportSelection, exportCategories, exportDirectory, rowInSelection]);
+
+  /** Letter header for a row: its own sub-category when exporting by category, else the picked department. */
+  const exportSubjectFor = useCallback((row) => {
+    if (exportBy === "category") {
+      const opt = exportCategoryOptions.find((o) => o.value === exportDirectory.catByEmp[normEmpNo(row.employeeNumber)]);
+      return String(opt?.header || "").toUpperCase();
+    }
+    return stripNonAcademic(selectedExportOption?.header).toUpperCase();
+  }, [exportBy, exportCategoryOptions, exportDirectory, selectedExportOption]);
+
+  // Any change to what is being exported invalidates the previewed wording.
+  useEffect(() => { setExportDraft(null); }, [exportBy, exportSelection, exportCategories, exportScope, exportDialogOpen]);
 
   const exportPreviewRows = useMemo(() => {
     const rows = exportScope === "deductions"
@@ -892,18 +925,18 @@ export function Abstract({
     setPreparedTitle(defaultPreparedTitle());
     setExportBy("department");
     setExportSelection("");
+    setExportCategories([]);
     setExportScope("deductions");
     setExportDialogOpen(true);
   }, [periodAbstractRows]);
 
-  const handleExportExcel = useCallback(async () => {
-    const selected = String(selectedExportOption?.header || "").trim();
-    if (!exportSelection || !selected) {
+  const handleBuildPreview = useCallback(async () => {
+    if (!hasExportSelection) {
       setSnackbar({
         open: true,
         severity: "error",
         message: exportBy === "category"
-          ? "Select an employment category first."
+          ? "Tick at least one employment category first."
           : "Select a department first.",
       });
       return;
@@ -919,6 +952,99 @@ export function Abstract({
       });
       return;
     }
+    setBuildingPreview(true);
+    try {
+      const formatSourceDate = (value) => {
+        const match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!match) return "";
+        return `${Number(match[2])}/${Number(match[3])}/${match[1]}`;
+      };
+      // Wording for the "Inclusive dates of ABS / UND / Leave w/o pay" column: one line per employee.
+      const inclusiveDates = (row) => {
+        const sources = Array.isArray(row.abstractSourceRows) ? row.abstractSourceRows : [];
+        // Specific dates, one line per month; the Excel puts each line on its own row.
+        const dateLines = buildAbstractDateLines(sources);
+        if (dateLines.length) return dateLines.join("\n");
+        const remarks = [...new Set(
+          sources
+            .map((source) => String(source.remarks || "").trim())
+            .filter((text) => text && text !== "—"),
+        )];
+        if (remarks.length) return summarizeAbstractRemarks(remarks, WH).join("; ");
+        const dates = [...new Set(sources.map((source) => formatSourceDate(source.result_date)).filter(Boolean))];
+        if (dates.length) return dates.join("; ");
+        const tip = String(row.abstractRemarksTooltip || row.abstractRemarksShort || "").trim();
+        return tip && tip !== "—" ? tip : "";
+      };
+      const splitHours = (hours) => {
+        const minutes = Math.round(toNum(hours) * 60);
+        const dayMinutes = WH * 60;
+        return {
+          dd: Math.floor(minutes / dayMinutes),
+          hh: Math.floor((minutes % dayMinutes) / 60),
+          mm: minutes % 60,
+        };
+      };
+      const periodOf = (row) => {
+        const p = getRowPeriodYearMonth(row);
+        return { y: p.y || Number(year), m: p.m || Number(month) };
+      };
+
+      const officialTimeByMonth = new Map();
+      await Promise.all(
+        [...new Set(picked.map((row) => {
+          const p = periodOf(row);
+          return `${p.y}-${p.m}`;
+        }))].map(async (key) => {
+          const [y, m] = key.split("-").map(Number);
+          if (!y || !m) return;
+          const last = new Date(y, m, 0).getDate();
+          const pad = (n) => String(n).padStart(2, "0");
+          const ids = picked
+            .filter((row) => {
+              const p = periodOf(row);
+              return p.y === y && p.m === m;
+            })
+            .map((row) => row.employeeNumber);
+          officialTimeByMonth.set(
+            key,
+            await fetchOfficialTimesBatch(ids, `${y}-${pad(m)}-01`, `${y}-${pad(m)}-${pad(last)}`, payrollAuthHeaders),
+          );
+        }),
+      );
+
+      setExportDraft(picked.map((row) => {
+        const p = periodOf(row);
+        const subject = exportSubjectFor(row);
+        return {
+          key: row.key,
+          year: p.y,
+          month: p.m,
+          name: row.name || "",
+          employeeNumber: row.employeeNumber,
+          subject,
+          dates: inclusiveDates(row),
+          autoDates: inclusiveDates(row),
+          officialTime: formatOfficialTime(
+            officialTimeByMonth.get(`${p.y}-${p.m}`)?.[String(row.employeeNumber).trim()],
+          ),
+          ...splitHours(row.unpaidHours),
+        };
+      }));
+    } catch (err) {
+      console.error("Abstract preview failed:", err);
+      setSnackbar({ open: true, severity: "error", message: "Failed to build the preview." });
+    } finally {
+      setBuildingPreview(false);
+    }
+  }, [hasExportSelection, exportPreviewRows, exportBy, exportScope, exportSubjectFor, year, month]);
+
+  const updateDraftRow = useCallback((key, patch) => {
+    setExportDraft((prev) => (prev ? prev.map((item) => (item.key === key ? { ...item, ...patch } : item)) : prev));
+  }, []);
+
+  const handleExportExcel = useCallback(async () => {
+    if (!exportDraft?.length) return;
     const preparedBy = {
       name: String(preparedName || "").trim() || defaultPreparedName(),
       title: String(preparedTitle || "").trim() || DEFAULT_PREPARED_TITLE,
@@ -941,66 +1067,33 @@ export function Abstract({
         if (comma < 0) return text.toUpperCase();
         return `${text.slice(0, comma).toUpperCase()},${text.slice(comma + 1)}`;
       };
-      const formatSourceDate = (value) => {
-        const match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (!match) return "";
-        return `${Number(match[2])}/${Number(match[3])}/${match[1]}`;
-      };
-      const inclusiveDates = (row) => {
-        const sources = Array.isArray(row.abstractSourceRows) ? row.abstractSourceRows : [];
-        const remarks = [...new Set(
-          sources
-            .map((source) => String(source.remarks || "").trim())
-            .filter((text) => text && text !== "—"),
-        )];
-        if (remarks.length) return remarks.join("\n");
-        const dates = [...new Set(sources.map((source) => formatSourceDate(source.result_date)).filter(Boolean))];
-        if (dates.length) return dates.join("; ");
-        const tip = String(row.abstractRemarksTooltip || row.abstractRemarksShort || "").trim();
-        return tip && tip !== "—" ? tip : "";
-      };
-      const splitHours = (hours) => {
-        const minutes = Math.round(toNum(hours) * 60);
-        const dayMinutes = WH * 60;
-        return {
-          dd: Math.floor(minutes / dayMinutes),
-          hh: Math.floor((minutes % dayMinutes) / 60),
-          mm: minutes % 60,
-        };
-      };
 
-      // The letter header must be the department or category the user picked,
-      // not the template default (GENERAL ADMINISTRATION).
-      const subject = selected.toUpperCase();
+      // Everything selected goes into this one workbook; each employee carries
+      // their own sub-category as the page header.
       const byMonth = new Map();
-      picked.forEach((row) => {
-        const period = getRowPeriodYearMonth(row);
-        const y = period.y || Number(year);
-        const m = period.m || Number(month);
-        if (!y || !m) return;
-        const key = `${y}-${m}`;
-        if (!byMonth.has(key)) byMonth.set(key, { year: y, month: m, employees: [] });
+      exportDraft.forEach((item) => {
+        const key = `${item.year}-${item.month}`;
+        if (!byMonth.has(key)) byMonth.set(key, { year: item.year, month: item.month, employees: [] });
         byMonth.get(key).employees.push({
-          name: formName(row.name),
-          dates: inclusiveDates(row),
-          officialTime: "",
-          department: subject,
-          subject,
-          ...splitHours(row.unpaidHours),
+          name: formName(item.name),
+          dates: item.dates,
+          officialTime: item.officialTime,
+          department: item.subject,
+          subject: item.subject,
+          dd: item.dd,
+          hh: item.hh,
+          mm: item.mm,
         });
       });
 
       const currentMonths = [...byMonth.values()].sort((a, b) => a.year - b.year || a.month - b.month);
-      if (!currentMonths.length) {
-        setSnackbar({ open: true, severity: "error", message: "These rows have no month to export." });
-        return;
-      }
       const start = currentMonths[0];
       const end = currentMonths[currentMonths.length - 1];
       const fileLabel = start.month === end.month
         ? `${MONTH_ABBR[(end.month || 1) - 1]} ${end.year}`
         : `${MONTH_ABBR[(start.month || 1) - 1]}-${MONTH_ABBR[(end.month || 1) - 1]} ${end.year}`;
-      const safeSubject = subject.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+      const subjects = [...new Set(exportDraft.map((item) => item.subject).filter(Boolean))];
+      const safeSubject = subjects.join(", ").replace(/[\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
       await downloadAbstractFormExcel({
         filename: `Non Teaching ABSTRACT ${fileLabel} - ${safeSubject}.xlsx`,
         months: currentMonths,
@@ -1013,7 +1106,7 @@ export function Abstract({
     } finally {
       setExportingExcel(false);
     }
-  }, [exportPreviewRows, exportBy, exportSelection, selectedExportOption, exportScope, month, year, preparedName, preparedTitle]);
+  }, [exportDraft, preparedName, preparedTitle]);
   // 15 cols: checkbox + audit + 13 data cols
 
   const filterInputSx = {
@@ -1582,7 +1675,7 @@ export function Abstract({
       <Dialog
         open={exportDialogOpen}
         onClose={() => { if (!exportingExcel) setExportDialogOpen(false); }}
-        maxWidth="sm"
+        maxWidth="md"
         fullWidth
         PaperProps={{ sx: { borderRadius: "14px" } }}
       >
@@ -1599,7 +1692,7 @@ export function Abstract({
         </DialogTitle>
         <DialogContent>
           <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins, mb: 1.5, lineHeight: 1.5 }}>
-            {exportPeriodLabel} abstract. Choose one department or one employment category. The letter header uses that name, not a default department.
+            {exportPeriodLabel} abstract. Choose one department, or tick any number of employment categories. Everything goes into one file; each page header is the sub-category (e.g. General Administration), without the Regular / Non-Teaching group.
           </Typography>
           <ToggleButtonGroup
             exclusive
@@ -1610,6 +1703,7 @@ export function Abstract({
               if (!next) return;
               setExportBy(next);
               setExportSelection("");
+              setExportCategories([]);
             }}
             sx={{
               mb: 1.5,
@@ -1632,6 +1726,63 @@ export function Abstract({
             <ToggleButton value="department">Department</ToggleButton>
             <ToggleButton value="category">Employment Category</ToggleButton>
           </ToggleButtonGroup>
+          {exportBy === "category" ? (
+            <Box sx={{ mb: 1.5 }}>
+              <Autocomplete
+                multiple
+                disableCloseOnSelect
+                size="small"
+                options={exportCategoryOptions}
+                value={selectedCategoryOptions}
+                onChange={(_, next) => setExportCategories(next.map((o) => o.value))}
+                isOptionEqualToValue={(o, v) => o.value === v.value}
+                getOptionLabel={(o) => o?.label || ""}
+                loading={!exportDirectory.loaded}
+                disabled={exportingExcel}
+                renderTags={(tags) => (
+                  <Typography sx={{ fontSize: "0.78rem", fontFamily: T.poppins, color: T.text, pl: 0.5 }}>
+                    {tags.length} categor{tags.length === 1 ? "y" : "ies"} selected
+                  </Typography>
+                )}
+                renderOption={(props, o, { selected }) => (
+                  <li {...props} key={o.value}>
+                    <Checkbox size="small" checked={selected} sx={{ p: 0.5, mr: 0.75, color: T.accent, "&.Mui-checked": { color: T.accent } }} />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
+                      <Typography sx={{ fontSize: "0.8rem", fontFamily: T.poppins, color: o.count ? T.text : T.faint, flex: 1, minWidth: 0 }} noWrap>
+                        {o.label}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.66rem", fontFamily: T.poppins, fontWeight: 700, color: o.count ? T.accent : T.faint, whiteSpace: "nowrap" }}>
+                        {o.count ? `${o.count} with records` : "no records"}
+                      </Typography>
+                    </Box>
+                  </li>
+                )}
+                noOptionsText={!exportDirectory.loaded ? "Loading..." : "No employment categories set up"}
+                renderInput={(params) => (
+                  <TextField {...params} label="Employment Categories" placeholder="Tick the categories to include" />
+                )}
+                sx={filterInputSx}
+              />
+              <Box sx={{ display: "flex", gap: 1, mt: 0.5 }}>
+                <Button
+                  size="small"
+                  disabled={exportingExcel}
+                  onClick={() => setExportCategories(exportCategoryOptions.filter((o) => o.count).map((o) => o.value))}
+                  sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", color: T.accent }}
+                >
+                  Select all with records
+                </Button>
+                <Button
+                  size="small"
+                  disabled={exportingExcel || !exportCategories.length}
+                  onClick={() => setExportCategories([])}
+                  sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", color: T.muted }}
+                >
+                  Clear
+                </Button>
+              </Box>
+            </Box>
+          ) : (
           <Autocomplete
             size="small"
             options={exportSelectionOptions}
@@ -1663,6 +1814,7 @@ export function Abstract({
             )}
             sx={{ ...filterInputSx, mb: 1.5 }}
           />
+          )}
           <RadioGroup
             value={exportScope}
             onChange={(e) => setExportScope(e.target.value)}
@@ -1679,7 +1831,7 @@ export function Abstract({
               value="all"
               disabled={exportingExcel}
               control={<Radio size="small" sx={{ color: T.accent, "&.Mui-checked": { color: T.accent } }} />}
-              label={`All employees under this ${exportBy === "category" ? "employment category" : "department"}`}
+              label={`All employees under ${exportBy === "category" ? "the selected categories" : "this department"}`}
               sx={{ "& .MuiFormControlLabel-label": { fontFamily: T.poppins, fontSize: "0.75rem" } }}
             />
           </RadioGroup>
@@ -1692,16 +1844,18 @@ export function Abstract({
             }}
           >
             <Box sx={{ px: 1.5, py: 1, bgcolor: exportPreviewRows.length ? T.accentFaint : "rgba(0,0,0,0.03)" }}>
-              <Typography sx={{ fontSize: "0.75rem", fontWeight: 700, color: exportSelection && exportPreviewRows.length ? T.accent : T.muted, fontFamily: T.poppins }}>
-                {!exportSelection
-                  ? "Select a department or employment category to see who has records."
+              <Typography sx={{ fontSize: "0.75rem", fontWeight: 700, color: hasExportSelection && exportPreviewRows.length ? T.accent : T.muted, fontFamily: T.poppins }}>
+                {!hasExportSelection
+                  ? "Select a department or tick employment categories to see who has records."
                   : exportPreviewRows.length
                     ? `${exportPreviewRows.length} employee${exportPreviewRows.length === 1 ? "" : "s"} with records will be exported.`
                     : "No employees with records match this selection."}
               </Typography>
-              {exportSelection ? (
+              {hasExportSelection ? (
                 <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, mt: 0.35 }}>
-                  Letter header: {String(selectedExportOption?.header || "").toUpperCase()}
+                  Letter header: {exportBy === "category"
+                    ? selectedCategoryOptions.map((o) => o.header.toUpperCase()).join(", ")
+                    : stripNonAcademic(selectedExportOption?.header).toUpperCase()}
                   {rowsMatchingSelection.length !== exportPreviewRows.length
                     ? ` · ${rowsMatchingSelection.length} in this ${exportBy === "category" ? "category" : "department"}, ${exportPreviewRows.length} with deductions`
                     : ""}
@@ -1748,6 +1902,84 @@ export function Abstract({
               </Box>
             )}
           </Box>
+          {exportDraft ? (
+            <Box sx={{ mb: 1.75 }}>
+              <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins, mb: 0.75, lineHeight: 1.5 }}>
+                Preview of the Excel ({exportDraft.length} employee{exportDraft.length === 1 ? "" : "s"}). Click a cell under "Inclusive dates" to edit the wording before downloading.
+              </Typography>
+              <Box sx={{ border: "1px solid #9e9e9e", bgcolor: "#fff", overflow: "auto", maxHeight: 420 }}>
+                {[...new Set(exportDraft.map((item) => item.subject))].map((subject) => {
+                  const list = exportDraft.filter((item) => item.subject === subject);
+                  const cell = { border: "1px solid #000", px: 0.75, py: 0.4, fontFamily: "Arial, sans-serif", fontSize: "0.72rem", color: "#000", verticalAlign: "top" };
+                  const head = { ...cell, fontWeight: 700, textAlign: "center", bgcolor: "#f2f2f2", verticalAlign: "middle" };
+                  return (
+                    <Box key={subject} sx={{ mb: 1.5, "&:last-of-type": { mb: 0 } }}>
+                      <Box sx={{ borderBottom: "1px solid #000", py: 0.5, textAlign: "center", fontFamily: "'Times New Roman', serif", fontWeight: 700, fontSize: "0.85rem", color: "#000", bgcolor: "#fff" }}>
+                        {subject || "-"}
+                      </Box>
+                      <Box component="table" sx={{ width: "100%", minWidth: 640, borderCollapse: "collapse", tableLayout: "fixed" }}>
+                        <colgroup>
+                          <col style={{ width: 34 }} />
+                          <col style={{ width: "24%" }} />
+                          <col />
+                          <col style={{ width: "15%" }} />
+                          <col style={{ width: 34 }} />
+                          <col style={{ width: 34 }} />
+                          <col style={{ width: 34 }} />
+                        </colgroup>
+                        <thead>
+                          <tr>
+                            <Box component="th" sx={head} rowSpan={2}>NO.</Box>
+                            <Box component="th" sx={head} rowSpan={2}>NAMES</Box>
+                            <Box component="th" sx={head} rowSpan={2}>INCLUSIVE DATES OF ABS/ UND/ LEAVE W/O PAY</Box>
+                            <Box component="th" sx={head} rowSpan={2}>OFFICIAL TIME</Box>
+                            <Box component="th" sx={head} colSpan={3}>TOTAL</Box>
+                          </tr>
+                          <tr>
+                            <Box component="th" sx={head}>DD</Box>
+                            <Box component="th" sx={head}>HH</Box>
+                            <Box component="th" sx={head}>MM</Box>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {list.map((item, index) => (
+                            <Box component="tr" key={item.key}>
+                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{index + 1}</Box>
+                              <Box component="td" sx={{ ...cell, fontWeight: 700 }}>{String(item.name || "").toUpperCase()}</Box>
+                              <Box component="td" sx={{ ...cell, p: 0 }}>
+                                <Box
+                                  component="textarea"
+                                  value={item.dates}
+                                  rows={Math.max(2, String(item.dates || "").split("\n").length)}
+                                  disabled={exportingExcel}
+                                  onChange={(e) => updateDraftRow(item.key, { dates: e.target.value })}
+                                  sx={{ width: "100%", boxSizing: "border-box", border: "none", outline: "none", resize: "vertical", bgcolor: "transparent", fontFamily: "Arial, sans-serif", fontSize: "0.72rem", color: "#000", px: 0.75, py: 0.4, display: "block", "&:focus": { bgcolor: "#fffde7" } }}
+                                />
+                                {item.dates !== item.autoDates ? (
+                                  <Box
+                                    component="button"
+                                    type="button"
+                                    onClick={() => updateDraftRow(item.key, { dates: item.autoDates })}
+                                    sx={{ border: "none", bgcolor: "transparent", color: T.accent, fontSize: "0.62rem", fontFamily: T.poppins, cursor: "pointer", px: 0.75, pb: 0.4, textDecoration: "underline" }}
+                                  >
+                                    Reset wording
+                                  </Box>
+                                ) : null}
+                              </Box>
+                              <Box component="td" sx={cell}>{item.officialTime}</Box>
+                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{item.dd || ""}</Box>
+                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{item.hh || ""}</Box>
+                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{item.mm || ""}</Box>
+                            </Box>
+                          ))}
+                        </tbody>
+                      </Box>
+                    </Box>
+                  );
+                })}
+              </Box>
+            </Box>
+          ) : null}
           <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins, mb: 1.75, lineHeight: 1.5 }}>
             This name appears under Prepared by on every letter page. It defaults to the admin who is exporting.
           </Typography>
@@ -1761,7 +1993,7 @@ export function Abstract({
             placeholder="e.g. Maria Angelyca Lumpayao"
             sx={{ ...filterInputSx, mb: 1.5 }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !exportingExcel && exportPreviewRows.length) handleExportExcel();
+              if (e.key === "Enter" && !exportingExcel && exportDraft?.length) handleExportExcel();
             }}
           />
           <TextField
@@ -1784,8 +2016,8 @@ export function Abstract({
           </Button>
           <Button
             variant="contained"
-            onClick={handleExportExcel}
-            disabled={exportingExcel || !String(preparedName || "").trim() || exportPreviewRows.length === 0}
+            onClick={exportDraft ? handleExportExcel : handleBuildPreview}
+            disabled={exportingExcel || buildingPreview || (exportDraft ? !String(preparedName || "").trim() : exportPreviewRows.length === 0)}
             sx={{
               textTransform: "none",
               fontFamily: T.poppins,
@@ -1796,7 +2028,7 @@ export function Abstract({
               "&.Mui-disabled": { bgcolor: alpha(T.accent, 0.35), color: "#fff" },
             }}
           >
-            {exportingExcel ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : "Export Excel"}
+            {exportingExcel || buildingPreview ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : exportDraft ? "Export Excel" : "Preview"}
           </Button>
         </DialogActions>
       </Dialog>

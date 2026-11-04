@@ -448,11 +448,40 @@ const fillAdminSheet = (sheetXml, sst, employees = [], period = null, preparedBy
         ? setCellValue(xml, page.subjectCell.row, page.subjectCell.col, 'text', currentDept, sst)
         : setCellValue(xml, page.subjectCell.row, page.subjectCell.col, 'empty', '', sst);
     }
-    page.slots.forEach((slot) => {
-      const globalIndex = slots.findIndex((item) => item.row === slot.row);
-      const nextRow = slots[globalIndex + 1]?.row || slot.row + 1;
-      xml = writeSlot(xml, sst, slot, nextRow, queue.shift() || null);
-    });
+    // An employee with several date lines uses the rows below their own, taking over
+    // the following slots when the single spare row is not enough.
+    const pageSlots = page.slots;
+    const endRowOf = (index) => {
+      if (index >= pageSlots.length - 1) return pageSlots[index].row + 1;
+      const globalIndex = slots.findIndex((item) => item.row === pageSlots[index].row);
+      return slots[globalIndex + 1]?.row || pageSlots[index].row + 1;
+    };
+    let seq = 0;
+    for (let i = 0; i < pageSlots.length; ) {
+      const emp = queue.shift() || null;
+      const slot = pageSlots[i];
+      if (!emp) {
+        xml = writeSlot(xml, sst, slot, endRowOf(i), null);
+        i += 1;
+        continue;
+      }
+      let lines = String(emp.dates || '').split(/\n/).filter((line, n) => line || n === 0);
+      let span = 1;
+      while (i + span - 1 < pageSlots.length - 1 && endRowOf(i + span - 1) - slot.row < lines.length) span += 1;
+      const endRow = endRowOf(i + span - 1);
+      const available = endRow - slot.row;
+      if (lines.length > available) {
+        lines = [...lines.slice(0, available - 1), lines.slice(available - 1).join('; ')];
+      }
+      seq += 1;
+      xml = setCellValue(xml, slot.row, 1, 'number', seq, sst);
+      for (let k = 1; k < span; k += 1) {
+        const skipped = pageSlots[i + k];
+        xml = setCellValue(xml, skipped.row, 1, 'empty', '', sst);
+      }
+      xml = writeSlot(xml, sst, slot, endRow, { ...emp, dates: lines.join('\n') });
+      i += span;
+    }
   });
   return xml;
 };

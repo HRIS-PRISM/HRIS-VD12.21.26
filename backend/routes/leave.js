@@ -4350,9 +4350,17 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
   const chargeTo = String(req.body?.charge_to || code).trim().toUpperCase();
   const { deduction_hours, rate_decimal } = req.body || {};
   const overrideReason = String(req.body?.override_reason || "").trim();
+  // HR override for a holiday: same rule as filing in Leave Requests (admin roles + a reason).
+  const holidayOverrideReason = String(req.body?.non_working_override_reason || "").trim();
+  const holidayOverride = isAdminRole(req.user?.role) && req.body?.allow_non_working_days === true && !!holidayOverrideReason;
+  // Filling here skips the manager/President steps, so it goes through the HR fallback (reason recorded in the workflow events).
+  const approvalReason = String(req.body?.approval_override_reason || "").trim();
   const actorEmployeeNumber = getActorEmployeeNumber(req);
   if (!emp || !date || !code) {
     return res.status(400).json({ error: "employeeNumber, leave_date and leave_code are required" });
+  }
+  if (approvalReason.length < 10 || approvalReason.length > 1000) {
+    return res.status(400).json({ error: "Enter an override reason of 10 to 1000 characters." });
   }
 
   let requestId = null;
@@ -4363,7 +4371,7 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
       await leaveRules.assertEligibleToFile(emp, { leave_code: code });
     }
     if (!leaveType) throw new LeaveRuleError(400, "UNKNOWN_LEAVE_TYPE", `Leave type "${code}" is not available for this employee.`);
-    if (ctx.holiday) {
+    if (ctx.holiday && !holidayOverride) {
       throw new LeaveRuleError(400, "NON_WORKING_DAY", `${date} is a holiday (${ctx.holiday.reason}). Leave is not counted on holidays.`);
     }
     if (!ctx.officialTime) {
@@ -4387,8 +4395,14 @@ router.post("/leave_request/attendance-fill", requireAdmin, async (req, res) => 
       [emp, code, date],
     );
     requestId = ins.insertId;
+    req.leaveHrFallback = { requestId, reason: approvalReason };
 
-    const decision_context = { charge_to: chargeTo, override_reason: overrideReason || null, source: "attendance_fill" };
+    const decision_context = {
+      charge_to: chargeTo,
+      override_reason: overrideReason || null,
+      source: "attendance_fill",
+      ...(ctx.holiday && holidayOverride ? { holiday_override_reason: holidayOverrideReason } : {}),
+    };
     let result;
     try {
       result = await transitionLeaveRequest({
