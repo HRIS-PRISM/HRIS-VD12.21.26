@@ -268,7 +268,10 @@ router.post("/", authenticateToken, requireAdmin, async (req, res) => {
     emp,
     referenceDate && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate) ? referenceDate : `${y}-${String(m).padStart(2, "0")}-01`,
   );
-  const shortfallHours = shortfallDaysOut * dayLen;
+  // Callers that already computed hours (Deduct screen, 8h-day basis) send them so the stored
+  // hours match what was shown, instead of re-deriving them from the schedule day length.
+  const bodyHours = toNum(req.body.shortfallHours ?? req.body.shortfall_hours);
+  const shortfallHours = bodyHours > 0 ? bodyHours : shortfallDaysOut * dayLen;
   const negativeBalanceDays = -shortfallDaysOut;
 
   try {
