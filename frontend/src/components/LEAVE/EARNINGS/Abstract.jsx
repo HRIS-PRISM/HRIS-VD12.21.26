@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import axios from "axios";
 import API_BASE_URL from "../../../apiConfig";
 import {
@@ -24,15 +24,10 @@ import {
   FormControl,
   InputAdornment,
   Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
   Autocomplete,
-  Radio,
-  RadioGroup,
-  FormControlLabel,
   ToggleButton,
   ToggleButtonGroup,
+  Switch,
   TablePagination,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
@@ -46,6 +41,14 @@ import {
   FilterAltOff as FilterAltOffIcon,
   Download as DownloadIcon,
   Block as BlockIcon,
+  Description as DescriptionIcon,
+  PictureAsPdf as PdfIcon,
+  DesignServices as LayoutIcon,
+  RestartAlt as ResetIcon,
+  TextFields as TextIcon,
+  Image as ImageIcon,
+  Undo as UndoIcon,
+  Redo as RedoIcon,
 } from "@mui/icons-material";
 import {
   payrollAuthHeaders,
@@ -91,7 +94,28 @@ const voidableScCtoCodes = (sourceRows) =>
     ),
   );
 import usePayrollRealtimeRefresh from "../../../hooks/usePayrollRealtimeRefresh";
-import { downloadAbstractFormExcel } from "../../../utils/abstractTemplateExport";
+import {
+  downloadAbstractFormExcel,
+  loadAbstractTemplateStructure,
+  planAbstractLayout,
+  abstractPeriodMeta,
+} from "../../../utils/abstractTemplateExport";
+import AbstractFormPages, {
+  ABSTRACT_BLOCKS,
+  ABSTRACT_PAPER_SIZES,
+  DEFAULT_ABSTRACT_DESIGN,
+  ABSTRACT_FONTS,
+  HEADER_LOGO_DEFAULTS,
+  HEADER_LOGO_LABELS,
+  normalizeAbstractHeader,
+  ABSTRACT_STANDARD_COLUMNS,
+  abstractTableColumns,
+  normalizeAbstractDesign,
+  abstractTemplateTexts,
+  abstractTextReplacements,
+} from "./AbstractFormPages";
+import { jsPDF } from "jspdf";
+import html2canvas from "html2canvas";
 import { fetchOfficialTimesBatch } from "../../../utils/fetchOfficialTimesBatch";
 import { buildAbstractDateLines, formatOfficialTime, stripNonAcademic, summarizeAbstractRemarks } from "../../../utils/abstractExportText";
 import { excelExporterName } from "../../../utils/styledExcelExport";
@@ -326,6 +350,118 @@ function getRowPeriodYearMonth(row) {
 const ABSTRACT_BATCH_KEY = "hris.abstractExcelYearBatch.v1";
 const ABSTRACT_PREPARED_BY_KEY = "hris.abstractPreparedBy.v1";
 const DEFAULT_PREPARED_TITLE = "In-Charge, Attendance Section";
+const ABSTRACT_DESIGN_KEY = "hris.abstractDesign.v1";
+
+/** Any picture (asset URL or uploaded data URL) as PNG bytes, for the Excel. */
+async function pictureToPngBytes(src) {
+  if (!src) return null;
+  const img = await new Promise((resolve) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = src;
+  });
+  if (!img || !img.naturalWidth) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext("2d").drawImage(img, 0, 0);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+}
+
+/** First family of a CSS font stack ("'Times New Roman', Times, serif" → "Times New Roman"). */
+const excelFontName = (stack) => String(stack || "").split(",")[0].replace(/['"]/g, "").trim() || "Times New Roman";
+
+/**
+ * The header as the Excel needs it: each text line with its font / size (pt) / bold / italic /
+ * colour, and each logo with its picture, size and position measured from the header on screen.
+ */
+async function buildExcelHeader(design) {
+  const header = normalizeAbstractHeader(design.header);
+  const box = document.querySelector("[data-abstract-letterhead]");
+  const boxRect = box ? box.getBoundingClientRect() : null;
+  const centreX = boxRect ? boxRect.left + boxRect.width / 2 : 0;
+  const firstLine = box ? box.querySelector('[data-hdr-item^="line:"]') : null;
+  const linesTopPx = firstLine && boxRect ? firstLine.getBoundingClientRect().top - boxRect.top : 0;
+  const pageFont = excelFontName(design.blockStyles?.letterhead?.fontFamily || "'Times New Roman'");
+  const logos = [];
+  for (const key of ["logo1", "logo2"]) {
+    const logo = header.logos[key];
+    if (!logo.show) continue;
+    const bytes = await pictureToPngBytes(logo.src || HEADER_LOGO_DEFAULTS[key]);
+    if (!bytes) continue;
+    const img = box ? box.querySelector(`[data-hdr-item="${key}"] img`) : null;
+    const r = img ? img.getBoundingClientRect() : null;
+    logos.push({
+      bytes,
+      wPx: r ? r.width : logo.size,
+      hPx: r ? r.height : logo.size,
+      dxPx: r ? r.left - centreX : (key === "logo1" ? -300 : 220),
+      dyPx: r && boxRect ? r.top - boxRect.top : 0,
+    });
+  }
+  const lines = header.lines.map((line) => ({
+    text: line.text,
+    font: line.fontFamily ? excelFontName(line.fontFamily) : pageFont,
+    sizePt: (Number(line.fontSize) || 14) * 0.75,
+    bold: Boolean(line.bold),
+    italic: Boolean(line.italic),
+    color: line.color || "",
+  }));
+  return { logos, lines, linesTopPx };
+}
+
+/** Compact on/off switch with a label, for the layout panel. */
+function FormControlLabelLite({ label, checked, onChange }) {
+  return (
+    <Box
+      component="label"
+      sx={{ display: "flex", alignItems: "center", gap: 0.25, cursor: "pointer", flex: 1, minWidth: 0, fontFamily: T.poppins, fontSize: "0.74rem", color: T.text }}
+    >
+      <Switch
+        size="small"
+        checked={Boolean(checked)}
+        onChange={(e) => onChange(e.target.checked)}
+        sx={{ "& .Mui-checked": { color: T.accent }, "& .Mui-checked + .MuiSwitch-track": { bgcolor: T.accent } }}
+      />
+      {label}
+    </Box>
+  );
+}
+
+/** Saved abstract page layout (this browser), on top of the defaults. */
+function readAbstractDesign() {
+  try {
+    return normalizeAbstractDesign(JSON.parse(localStorage.getItem(ABSTRACT_DESIGN_KEY) || "null"));
+  } catch {
+    return normalizeAbstractDesign(null);
+  }
+}
+
+/**
+ * Layout with undo / redo. setDesign(updater, tag): changes with the same tag within a second
+ * (typing in one field, nudging one block) merge into a single undo step.
+ */
+function useDesignHistory() {
+  const [hist, setHist] = useState(() => ({ past: [], present: readAbstractDesign(), future: [], tag: null, at: 0 }));
+  const setDesign = useCallback((updater, tag = null) => {
+    setHist((h) => {
+      const next = typeof updater === "function" ? updater(h.present) : updater;
+      if (!next || next === h.present) return h;
+      const now = Date.now();
+      const merge = Boolean(tag) && h.tag === tag && now - h.at < 1000;
+      return { past: merge ? h.past : [...h.past, h.present].slice(-100), present: next, future: [], tag, at: now };
+    });
+  }, []);
+  const undo = useCallback(() => setHist((h) => (h.past.length
+    ? { past: h.past.slice(0, -1), present: h.past[h.past.length - 1], future: [h.present, ...h.future].slice(0, 100), tag: null, at: 0 }
+    : h)), []);
+  const redo = useCallback(() => setHist((h) => (h.future.length
+    ? { past: [...h.past, h.present].slice(-100), present: h.future[0], future: h.future.slice(1), tag: null, at: 0 }
+    : h)), []);
+  return { design: hist.present, setDesign, undo, redo, canUndo: hist.past.length > 0, canRedo: hist.future.length > 0 };
+}
 
 function defaultPreparedName() {
   try {
@@ -460,6 +596,8 @@ export function Abstract({
   year,
   month,
   manualRows = [],
+  /** Called with true / false when the abstract form opens / closes (the page hides its floating tools). */
+  onFormOpenChange,
 }) {
   const [sentToPayrollKeys, setSentToPayrollKeys] = useState(() => new Set());
   const [selectedPayrollKeys, setSelectedPayrollKeys] = useState(() => new Set());
@@ -475,10 +613,37 @@ export function Abstract({
   const [exportBy, setExportBy] = useState("department");
   const [exportSelection, setExportSelection] = useState("");
   const [exportDirectory, setExportDirectory] = useState({ loaded: false, failed: false, departments: [], deptByEmp: {}, categories: [], catByEmp: {} });
-  const [exportScope, setExportScope] = useState("deductions");
   const [exportCategories, setExportCategories] = useState([]);
-  const [exportDraft, setExportDraft] = useState(null);
-  const [buildingPreview, setBuildingPreview] = useState(false);
+  // Abstract form: wording/official time per row (built for everyone in the selection),
+  // which employees are on the form, hand edits to the dates column, and the note lines.
+  const [exportDetails, setExportDetails] = useState({});
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [exportPicked, setExportPicked] = useState(() => new Set());
+  const [dateEdits, setDateEdits] = useState({});
+  const [exportNotes, setExportNotes] = useState("");
+  /** Typed values of added table columns for this abstract: { "<columnId>|<employeeKey>": text }. */
+  const [extraCells, setExtraCells] = useState({});
+  const [pickSearch, setPickSearch] = useState("");
+  const [templateStructure, setTemplateStructure] = useState(null);
+  const [templateError, setTemplateError] = useState("");
+  // Page layout of the on-screen / PDF abstract (paper, font, letterhead, wording, dragged positions).
+  const { design, setDesign, undo: undoDesign, redo: redoDesign, canUndo, canRedo } = useDesignHistory();
+  const [designMode, setDesignMode] = useState(false);
+  const [selectedBlock, setSelectedBlock] = useState(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const pdfRef = useRef(null);
+  useEffect(() => {
+    onFormOpenChange?.(exportDialogOpen);
+  }, [exportDialogOpen, onFormOpenChange]);
+  useEffect(() => () => onFormOpenChange?.(false), [onFormOpenChange]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(ABSTRACT_DESIGN_KEY, JSON.stringify(design));
+    } catch {
+      // Usually a very large picture: keep working, but say it was not saved.
+      setSnackbar({ open: true, severity: "warning", message: "Layout could not be saved on this computer (pictures may be too large)." });
+    }
+  }, [design]);
 
   // ── Filter state: search by employee # / name, plus optional year & month ──
   // These are independent of the `employee`/`year`/`month` props passed down
@@ -900,17 +1065,37 @@ export function Abstract({
     return stripNonAcademic(selectedExportOption?.header).toUpperCase();
   }, [exportBy, exportCategoryOptions, exportDirectory, selectedExportOption]);
 
-  // Any change to what is being exported invalidates the previewed wording.
-  useEffect(() => { setExportDraft(null); }, [exportBy, exportSelection, exportCategories, exportScope, exportDialogOpen]);
-
-  const exportPreviewRows = useMemo(() => {
-    const rows = exportScope === "deductions"
-      ? rowsMatchingSelection.filter((row) => row.isDeduction)
-      : rowsMatchingSelection;
-    return [...rows].sort((a, b) =>
+  /** Everyone in the picked department / categories, deductions or not — the ones that can go on the form. */
+  const exportCandidates = useMemo(
+    () => [...rowsMatchingSelection].sort((a, b) =>
       String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" }),
-    );
-  }, [rowsMatchingSelection, exportScope]);
+    ),
+    [rowsMatchingSelection],
+  );
+  const selectionKey = useMemo(
+    () => exportCandidates.map((row) => row.key).join("|"),
+    [exportCandidates],
+  );
+
+  // New department / categories: start with only the employees who have deductions ticked.
+  useEffect(() => {
+    setExportPicked(new Set(exportCandidates.filter((row) => row.isDeduction).map((row) => row.key)));
+    setPickSearch("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey]);
+
+  // The template's page layout, loaded once when the form opens.
+  useEffect(() => {
+    if (!exportDialogOpen || templateStructure) return undefined;
+    let alive = true;
+    loadAbstractTemplateStructure()
+      .then((structure) => { if (alive) { setTemplateStructure(structure); setTemplateError(""); } })
+      .catch((err) => {
+        console.error("Abstract template failed to load:", err);
+        if (alive) setTemplateError("The abstract template could not be loaded.");
+      });
+    return () => { alive = false; };
+  }, [exportDialogOpen, templateStructure]);
 
   const openExportDialog = useCallback(() => {
     if (periodAbstractRows.length === 0) {
@@ -926,34 +1111,17 @@ export function Abstract({
     setExportBy("department");
     setExportSelection("");
     setExportCategories([]);
-    setExportScope("deductions");
+    setExportDetails({});
+    setDateEdits({});
+    setExtraCells({});
+    setExportNotes("");
     setExportDialogOpen(true);
   }, [periodAbstractRows]);
 
-  const handleBuildPreview = useCallback(async () => {
-    if (!hasExportSelection) {
-      setSnackbar({
-        open: true,
-        severity: "error",
-        message: exportBy === "category"
-          ? "Tick at least one employment category first."
-          : "Select a department first.",
-      });
-      return;
-    }
-    const picked = exportPreviewRows;
-    if (!picked.length) {
-      setSnackbar({
-        open: true,
-        severity: "error",
-        message: exportScope === "deductions"
-          ? "No employees with deductions match that selection."
-          : "No employees with records match that selection.",
-      });
-      return;
-    }
-    setBuildingPreview(true);
-    try {
+  /** Dates wording, official time and DD/HH/MM for the given abstract rows, keyed by row key. */
+  const buildAbstractDetails = useCallback(async (picked) => {
+    const details = {};
+    {
       const formatSourceDate = (value) => {
         const match = String(value || "").slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})/);
         if (!match) return "";
@@ -1054,17 +1222,14 @@ export function Abstract({
         }),
       );
 
-      setExportDraft(picked.map((row) => {
+      picked.forEach((row) => {
         const p = periodOf(row);
-        const subject = exportSubjectFor(row);
-        return {
+        details[row.key] = {
           key: row.key,
           year: p.y,
           month: p.m,
           name: row.name || "",
           employeeNumber: row.employeeNumber,
-          subject,
-          dates: inclusiveDates(row),
           autoDates: inclusiveDates(row),
           officialTime: formatOfficialTime(
             officialTimeByMonth.get(`${p.y}-${p.m}`)?.[String(row.employeeNumber).trim()],
@@ -1073,18 +1238,102 @@ export function Abstract({
           // leave credits is worded "offset" in the dates column instead.
           ...splitHours(row.unpaidHours),
         };
-      }));
-    } catch (err) {
-      console.error("Abstract preview failed:", err);
-      setSnackbar({ open: true, severity: "error", message: "Failed to build the preview." });
-    } finally {
-      setBuildingPreview(false);
+      });
     }
-  }, [hasExportSelection, exportPreviewRows, exportBy, exportScope, exportSubjectFor, year, month]);
+    return details;
+  }, [year, month]);
 
-  const updateDraftRow = useCallback((key, patch) => {
-    setExportDraft((prev) => (prev ? prev.map((item) => (item.key === key ? { ...item, ...patch } : item)) : prev));
+  // Build the wording for everyone in the selection, so ticking / unticking is instant.
+  useEffect(() => {
+    if (!exportDialogOpen || !exportCandidates.length) return undefined;
+    let alive = true;
+    setLoadingDetails(true);
+    buildAbstractDetails(exportCandidates)
+      .then((details) => { if (alive) setExportDetails((prev) => ({ ...prev, ...details })); })
+      .catch((err) => {
+        console.error("Abstract form failed:", err);
+        if (alive) setSnackbar({ open: true, severity: "error", message: "Failed to build the abstract." });
+      })
+      .finally(() => { if (alive) setLoadingDetails(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportDialogOpen, selectionKey, buildAbstractDetails]);
+
+  /** The employees on the form, in name order, with any hand-edited dates wording. */
+  const exportDraft = useMemo(
+    () => exportCandidates
+      .filter((row) => exportPicked.has(row.key) && exportDetails[row.key])
+      .map((row) => {
+        const detail = exportDetails[row.key];
+        return {
+          ...detail,
+          subject: exportSubjectFor(row),
+          dates: dateEdits[row.key] ?? detail.autoDates,
+        };
+      }),
+    [exportCandidates, exportPicked, exportDetails, exportSubjectFor, dateEdits],
+  );
+
+  /** Same grouping the Excel uses: one sheet per month, each employee under their own page header. */
+  const draftMonths = useMemo(() => {
+    const formName = (name) => {
+      const text = String(name || "").trim();
+      if (!text || text === "—") return "";
+      const comma = text.indexOf(",");
+      if (comma < 0) return text.toUpperCase();
+      return `${text.slice(0, comma).toUpperCase()},${text.slice(comma + 1)}`;
+    };
+    const byMonth = new Map();
+    exportDraft.forEach((item) => {
+      const key = `${item.year}-${item.month}`;
+      if (!byMonth.has(key)) byMonth.set(key, { year: item.year, month: item.month, employees: [] });
+      byMonth.get(key).employees.push({
+        key: item.key,
+        name: formName(item.name),
+        dates: item.dates,
+        officialTime: item.officialTime,
+        department: item.subject,
+        subject: item.subject,
+        dd: item.dd,
+        hh: item.hh,
+        mm: item.mm,
+      });
+    });
+    return [...byMonth.values()].sort((a, b) => a.year - b.year || a.month - b.month);
+  }, [exportDraft]);
+
+  /** Exactly where everyone lands on the template pages (shared with the Excel writer). */
+  const abstractLayout = useMemo(() => {
+    if (!templateStructure) return [];
+    return draftMonths.map((m) => ({
+      ...m,
+      period: abstractPeriodMeta(m.year, m.month),
+      plan: planAbstractLayout(templateStructure, m.employees, design.numbering),
+    }));
+  }, [templateStructure, draftMonths, design.numbering]);
+  const overflowCount = abstractLayout.reduce((n, m) => n + m.plan.overflow.length, 0);
+
+  const togglePicked = useCallback((key) => {
+    setExportPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   }, []);
+
+  /** "Non Teaching ABSTRACT Sep 2026 - GENERAL ADMINISTRATION" (shared by the Excel and PDF names). */
+  const abstractFileBase = useMemo(() => {
+    if (!draftMonths.length) return "Non Teaching ABSTRACT";
+    const start = draftMonths[0];
+    const end = draftMonths[draftMonths.length - 1];
+    const fileLabel = start.month === end.month
+      ? `${MONTH_ABBR[(end.month || 1) - 1]} ${end.year}`
+      : `${MONTH_ABBR[(start.month || 1) - 1]}-${MONTH_ABBR[(end.month || 1) - 1]} ${end.year}`;
+    const subjects = [...new Set(exportDraft.map((item) => item.subject).filter(Boolean))];
+    const safeSubject = subjects.join(", ").replace(/[/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+    return `Non Teaching ABSTRACT ${fileLabel}${safeSubject ? ` - ${safeSubject}` : ""}`;
+  }, [draftMonths, exportDraft]);
 
   const handleExportExcel = useCallback(async () => {
     if (!exportDraft?.length) return;
@@ -1103,53 +1352,751 @@ export function Abstract({
       } catch {
         /* ignore */
       }
-      const formName = (name) => {
-        const text = String(name || "").trim();
-        if (!text || text === "—") return "";
-        const comma = text.indexOf(",");
-        if (comma < 0) return text.toUpperCase();
-        return `${text.slice(0, comma).toUpperCase()},${text.slice(comma + 1)}`;
-      };
-
-      // Everything selected goes into this one workbook; each employee carries
+      // Everything on the form goes into this one workbook; each employee carries
       // their own sub-category as the page header.
-      const byMonth = new Map();
-      exportDraft.forEach((item) => {
-        const key = `${item.year}-${item.month}`;
-        if (!byMonth.has(key)) byMonth.set(key, { year: item.year, month: item.month, employees: [] });
-        byMonth.get(key).employees.push({
-          name: formName(item.name),
-          dates: item.dates,
-          officialTime: item.officialTime,
-          department: item.subject,
-          subject: item.subject,
-          dd: item.dd,
-          hh: item.hh,
-          mm: item.mm,
-        });
-      });
-
-      const currentMonths = [...byMonth.values()].sort((a, b) => a.year - b.year || a.month - b.month);
-      const start = currentMonths[0];
-      const end = currentMonths[currentMonths.length - 1];
-      const fileLabel = start.month === end.month
-        ? `${MONTH_ABBR[(end.month || 1) - 1]} ${end.year}`
-        : `${MONTH_ABBR[(start.month || 1) - 1]}-${MONTH_ABBR[(end.month || 1) - 1]} ${end.year}`;
-      const subjects = [...new Set(exportDraft.map((item) => item.subject).filter(Boolean))];
-      const safeSubject = subjects.join(", ").replace(/[\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+      // Header for the Excel: text lines as real cells, each logo its own picture, placed as on screen.
+      const header = design.showLetterhead ? await buildExcelHeader(design) : null;
       await downloadAbstractFormExcel({
-        filename: `Non Teaching ABSTRACT ${fileLabel} - ${safeSubject}.xlsx`,
-        months: currentMonths,
+        header,
+        filename: `${abstractFileBase}.xlsx`,
+        months: draftMonths,
         preparedBy,
+        notes: exportNotes,
+        // Wording changed in the layout (addressee, paragraph, signatory) goes into the Excel too.
+        texts: templateStructure ? abstractTextReplacements(templateStructure, design) : [],
+        numbering: design.numbering,
+        colWidths: design.colWidths ? abstractTableColumns(design).base : null,
       });
-      setExportDialogOpen(false);
+      setSnackbar({ open: true, severity: "success", message: "Abstract downloaded." });
     } catch (err) {
       console.error("Abstract Excel export failed:", err);
       setSnackbar({ open: true, severity: "error", message: "Failed to generate Excel export." });
     } finally {
       setExportingExcel(false);
     }
-  }, [exportDraft, preparedName, preparedTitle]);
+  }, [exportDraft, draftMonths, exportNotes, preparedName, preparedTitle, abstractFileBase, templateStructure, design]);
+
+  /** PDF: each page is drawn at its real paper size off-screen, then captured one page per PDF page. */
+  const handleExportPdf = useCallback(async () => {
+    if (!exportDraft.length || !templateStructure) return;
+    setExportingPdf(true);
+    try {
+      // Let the off-screen copy render and its letterhead load.
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const root = pdfRef.current;
+      if (!root) throw new Error("PDF view not ready");
+      await Promise.all(
+        [...root.querySelectorAll("img")].map((img) =>
+          img.complete ? null : new Promise((resolve) => { img.onload = resolve; img.onerror = resolve; })),
+      );
+      const paper = ABSTRACT_PAPER_SIZES[design.paper] || ABSTRACT_PAPER_SIZES.legal;
+      const pdf = new jsPDF({ unit: "pt", format: paper.pdf, orientation: "portrait" });
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const pages = [...root.querySelectorAll("[data-abstract-page]")];
+      for (let i = 0; i < pages.length; i += 1) {
+        const canvas = await html2canvas(pages[i], { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+        if (i > 0) pdf.addPage(paper.pdf, "portrait");
+        let w = pageW;
+        let h = (canvas.height * pageW) / canvas.width;
+        if (h > pageH) {
+          // Taller than the paper (long lists, big font): shrink to fit rather than cut it off.
+          h = pageH;
+          w = (canvas.width * pageH) / canvas.height;
+        }
+        pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", (pageW - w) / 2, 0, w, h);
+      }
+      pdf.save(`${abstractFileBase}.pdf`);
+      setSnackbar({ open: true, severity: "success", message: "PDF downloaded." });
+    } catch (err) {
+      console.error("Abstract PDF export failed:", err);
+      setSnackbar({ open: true, severity: "error", message: "Failed to generate the PDF." });
+    } finally {
+      setExportingPdf(false);
+    }
+  }, [exportDraft, templateStructure, design, abstractFileBase]);
+
+  const updateDesign = useCallback(
+    (patch, tag) => setDesign((prev) => ({ ...prev, ...patch }), tag ?? `set:${Object.keys(patch).join(",")}`),
+    [setDesign],
+  );
+  const setDesignText = useCallback((key, value) => {
+    setDesign((prev) => ({ ...prev, texts: { ...(prev.texts || {}), [key]: value } }), `text:${key}`);
+  }, [setDesign]);
+  const moveBlock = useCallback((id, pos, tag) => {
+    setDesign((prev) => ({ ...prev, offsets: { ...(prev.offsets || {}), [id]: pos } }), tag);
+  }, [setDesign]);
+  const patchBlockStyle = useCallback((id, patch, tag) => {
+    setDesign((prev) => ({
+      ...prev,
+      blockStyles: { ...(prev.blockStyles || {}), [id]: { ...(prev.blockStyles?.[id] || {}), ...patch } },
+    }), tag);
+  }, [setDesign]);
+  const patchElement = useCallback((id, patch, tag) => {
+    setDesign((prev) => ({
+      ...prev,
+      elements: (prev.elements || []).map((el) => (el.id === id ? { ...el, ...patch } : el)),
+    }), tag);
+  }, [setDesign]);
+  const selectedElement = selectedBlock && selectedBlock.startsWith("el:")
+    ? (design.elements || []).find((el) => `el:${el.id}` === selectedBlock) || null
+    : null;
+
+  const addElement = useCallback((type, extra = {}) => {
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const el = {
+      id, type, x: 90, y: 140,
+      w: type === "image" ? 160 : 260, h: type === "image" ? 120 : 40,
+      text: type === "text" ? "New text" : "", fontSize: 14, align: "left",
+      ...extra,
+    };
+    setDesign((prev) => ({ ...prev, elements: [...(prev.elements || []), el] }));
+    setSelectedBlock(`el:${id}`);
+  }, [setDesign]);
+
+  const removeSelectedElement = useCallback(() => {
+    if (!selectedBlock || !selectedBlock.startsWith("el:")) return;
+    const id = selectedBlock.slice(3);
+    setDesign((prev) => ({ ...prev, elements: (prev.elements || []).filter((el) => el.id !== id) }));
+    setSelectedBlock(null);
+  }, [selectedBlock, setDesign]);
+
+  /** Arrow keys: move the selected block or element by 1px (10px with Shift). */
+  const nudgeSelected = useCallback((dx, dy) => {
+    if (!selectedBlock) return;
+    setDesign((prev) => {
+      if (selectedBlock.startsWith("hdr:")) {
+        const part = selectedBlock.slice(4);
+        const h = normalizeAbstractHeader(prev.header);
+        const pos = h.offsets?.[part] || { x: 0, y: 0 };
+        return { ...prev, header: { ...h, offsets: { ...h.offsets, [part]: { x: (pos.x || 0) + dx, y: (pos.y || 0) + dy } } } };
+      }
+      if (selectedBlock.startsWith("el:")) {
+        const id = selectedBlock.slice(3);
+        return { ...prev, elements: (prev.elements || []).map((el) => (el.id === id ? { ...el, x: el.x + dx, y: el.y + dy } : el)) };
+      }
+      const pos = prev.offsets?.[selectedBlock] || { x: 0, y: 0 };
+      return { ...prev, offsets: { ...(prev.offsets || {}), [selectedBlock]: { x: (pos.x || 0) + dx, y: (pos.y || 0) + dy } } };
+    }, `nudge:${selectedBlock}`);
+  }, [selectedBlock, setDesign]);
+
+  /** Opens the file picker; the picture is shrunk (max 1000px) so the saved layout stays small. */
+  const pickImage = useCallback((onPicked) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const max = 1000;
+          const ratio = Math.min(1, max / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * ratio));
+          canvas.height = Math.max(1, Math.round(img.height * ratio));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          onPicked(canvas.toDataURL("image/png"), canvas.width / canvas.height);
+        };
+        img.onerror = () => setSnackbar({ open: true, severity: "error", message: "That file is not a picture we can use." });
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    };
+    input.click();
+  }, []);
+
+  // Shortcut keys while the abstract is open:
+  //   Esc – leave the field / deselect / leave layout editing / close
+  //   Ctrl+Z – undo, Ctrl+Y or Ctrl+Shift+Z – redo (layout changes)
+  //   Delete – remove the selected text box or picture, Arrows – nudge (Shift = 10px)
+  useEffect(() => {
+    if (!exportDialogOpen) return undefined;
+    const onKey = (e) => {
+      const t = e.target;
+      const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+      const mod = e.ctrlKey || e.metaKey;
+      const key = String(e.key || "").toLowerCase();
+      if (typing) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          t.blur();
+        }
+        return;
+      }
+      if (mod && key === "z" && !e.shiftKey) { e.preventDefault(); undoDesign(); return; }
+      if (mod && (key === "y" || (key === "z" && e.shiftKey))) { e.preventDefault(); redoDesign(); return; }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (selectedBlock) setSelectedBlock(null);
+        else if (designMode) setDesignMode(false);
+        else if (!exportingExcel && !exportingPdf) setExportDialogOpen(false);
+        return;
+      }
+      if (!designMode || !selectedBlock) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedBlock.startsWith("el:")) {
+        e.preventDefault();
+        removeSelectedElement();
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedBlock.startsWith("hdr:line:")) {
+        e.preventDefault();
+        const lineId = selectedBlock.slice(9);
+        setDesign((prev) => {
+          const h = normalizeAbstractHeader(prev.header);
+          return { ...prev, header: { ...h, lines: h.lines.filter((l) => l.id !== lineId) } };
+        });
+        setSelectedBlock("letterhead");
+        return;
+      }
+      const step = e.shiftKey ? 10 : 1;
+      const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+      if (arrows[e.key]) {
+        e.preventDefault();
+        nudgeSelected(...arrows[e.key]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [exportDialogOpen, designMode, selectedBlock, exportingExcel, exportingPdf, undoDesign, redoDesign, removeSelectedElement, nudgeSelected, setDesign]);
+
+  /** Left panel while "Edit layout" is on. */
+  const renderLayoutPanel = () => {
+    const section = (text) => (
+      <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, color: T.faint, letterSpacing: "0.06em", textTransform: "uppercase", mt: 2.25, mb: 0.75 }}>
+        {text}
+      </Typography>
+    );
+    const smallBtn = { textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem" };
+    const numField = (label, value, onValue, { min, max, step = 1, suffix } = {}) => (
+      <TextField
+        size="small"
+        type="number"
+        label={label}
+        value={value ?? ""}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (e.target.value !== "" && Number.isFinite(v)) onValue(Math.min(max, Math.max(min, v)));
+        }}
+        inputProps={{ min, max, step }}
+        InputProps={suffix ? { endAdornment: <InputAdornment position="end">{suffix}</InputAdornment> } : undefined}
+        sx={{ ...filterInputSx, flex: 1, minWidth: 0 }}
+      />
+    );
+    const num = (label, key, opts) => numField(label, design[key], (v) => updateDesign({ [key]: v }), opts);
+
+    /** Font, size, bold / italic, colour (+ optional scale) for a block or text box. */
+    const styleControls = (style, onPatch, { withScale = false, baseSize = design.fontSize } = {}) => (
+      <>
+        <FormControl size="small" fullWidth sx={{ ...filterInputSx, mb: 1 }}>
+          <Select
+            displayEmpty
+            value={style.fontFamily || ""}
+            onChange={(e) => onPatch({ fontFamily: e.target.value || undefined }, "font")}
+            sx={{ borderRadius: "8px" }}
+            renderValue={(v) => (ABSTRACT_FONTS.find((f) => f.value === v)?.label || "Page font")}
+          >
+            <MenuItem value="" sx={{ fontSize: "0.8rem" }}>Page font</MenuItem>
+            {ABSTRACT_FONTS.map((f) => (
+              <MenuItem key={f.value} value={f.value} sx={{ fontSize: "0.85rem", fontFamily: f.value }}>{f.label}</MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+        <Box sx={{ display: "flex", gap: 1, mb: 1, alignItems: "center" }}>
+          {numField("Size", style.fontSize ?? baseSize, (v) => onPatch({ fontSize: v }, "size"), { min: 6, max: 72, step: 0.5, suffix: "px" })}
+          <ToggleButtonGroup
+            size="small"
+            value={[style.bold && "bold", style.italic && "italic"].filter(Boolean)}
+            onChange={(_, v) => onPatch({ bold: v.includes("bold"), italic: v.includes("italic") }, "bi")}
+            sx={{ "& .MuiToggleButton-root": { px: 1, py: 0.35, fontFamily: "Georgia, serif", fontSize: "0.85rem" } }}
+          >
+            <ToggleButton value="bold" sx={{ fontWeight: 800 }}>B</ToggleButton>
+            <ToggleButton value="italic" sx={{ fontStyle: "italic" }}>I</ToggleButton>
+          </ToggleButtonGroup>
+          <Tooltip title="Text colour">
+            <Box
+              component="input"
+              type="color"
+              value={style.color || "#000000"}
+              onChange={(e) => onPatch({ color: e.target.value }, "color")}
+              sx={{ width: 34, height: 32, p: 0, border: `1px solid ${T.accentBorder}`, borderRadius: "6px", bgcolor: "#fff", cursor: "pointer", flexShrink: 0 }}
+            />
+          </Tooltip>
+        </Box>
+        {withScale && (
+          <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+            {numField("Scale", style.scale ?? 100, (v) => onPatch({ scale: v }, "scale"), { min: 20, max: 300, step: 5, suffix: "%" })}
+            <Button
+              size="small"
+              onClick={() => onPatch({ fontFamily: undefined, fontSize: undefined, bold: false, italic: false, color: undefined, scale: 100 }, "clear")}
+              sx={{ ...smallBtn, color: T.muted, flexShrink: 0 }}
+            >
+              Clear style
+            </Button>
+          </Box>
+        )}
+      </>
+    );
+
+    const templateTexts = abstractTemplateTexts(templateStructure);
+    const textFields = [
+      ["addressee1", "Addressee name"],
+      ["addressee2", "Addressee position"],
+      ["addressee3", "Addressee office"],
+      ["salutation", "Salutation"],
+      ["intro", "Request paragraph, first line"],
+      ["closing", "Request paragraph, last line"],
+      ["closingWord", "Closing"],
+      ["signerName", "Signatory name"],
+      ["signerTitle", "Signatory position"],
+    ];
+    const blockId = selectedBlock && !selectedBlock.startsWith("el:") && !selectedBlock.startsWith("hdr:") ? selectedBlock : null;
+    const blockPos = blockId ? design.offsets?.[blockId] || { x: 0, y: 0 } : null;
+    const numbering = design.numbering || DEFAULT_ABSTRACT_DESIGN.numbering;
+    const tableCols = abstractTableColumns(design);
+    const setNumbering = (patch, tag) => setDesign((prev) => ({ ...prev, numbering: { ...(prev.numbering || {}), ...patch } }), tag);
+
+    // ── Header (logo 1, text lines, logo 2) ──
+    const header = normalizeAbstractHeader(design.header);
+    const setHeader = (fn, tag) => setDesign((prev) => ({ ...prev, header: fn(normalizeAbstractHeader(prev.header)) }), tag);
+    const hdrPart = selectedBlock && selectedBlock.startsWith("hdr:") ? selectedBlock.slice(4) : null;
+    const partPos = hdrPart ? header.offsets?.[hdrPart] || { x: 0, y: 0 } : null;
+    const setPartPos = (pos, tag) => setHeader((h) => ({ ...h, offsets: { ...h.offsets, [hdrPart]: pos } }), tag);
+    const partLabel = (id) => {
+      if (HEADER_LOGO_LABELS[id]) return HEADER_LOGO_LABELS[id];
+      const index = header.lines.findIndex((l) => `line:${l.id}` === id);
+      return index >= 0 ? `Header line ${index + 1}` : "Header";
+    };
+    const addHeaderLine = () => {
+      const id = `l${Date.now().toString(36)}`;
+      setHeader((h) => ({ ...h, lines: [...h.lines, { id, text: "New line", fontFamily: "", fontSize: 14 }] }));
+      setSelectedBlock(`hdr:line:${id}`);
+    };
+    const chip = (id) => (
+      <Button
+        key={id}
+        size="small"
+        variant={selectedBlock === `hdr:${id}` ? "contained" : "outlined"}
+        onClick={() => setSelectedBlock(`hdr:${id}`)}
+        sx={{ ...smallBtn, justifyContent: "flex-start", px: 1, py: 0.25, borderColor: "rgba(21,101,192,0.3)", boxShadow: "none" }}
+      >
+        {partLabel(id)}
+        {id.startsWith("line:") ? (
+          <Box component="span" sx={{ ml: 0.75, opacity: 0.7, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 150 }}>
+            {header.lines.find((l) => `line:${l.id}` === id)?.text}
+          </Box>
+        ) : null}
+      </Button>
+    );
+
+    const renderHeaderOverview = () => (
+      <>
+        <Typography sx={{ fontSize: "0.68rem", color: T.muted, lineHeight: 1.5, mb: 0.75 }}>
+          Click a logo or a line on the page (or below) to change it on its own.
+        </Typography>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, mb: 1 }}>
+          {chip("logo1")}
+          {header.lines.map((l) => chip(`line:${l.id}`))}
+          {chip("logo2")}
+        </Box>
+        <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+          <Button size="small" variant="outlined" startIcon={<TextIcon sx={{ fontSize: 16 }} />} onClick={addHeaderLine}
+            sx={{ ...smallBtn, flex: 1, color: "#1565c0", borderColor: "rgba(21,101,192,0.4)" }}>
+            Add line
+          </Button>
+          {numField("Space beside logos", header.gap, (v) => setHeader((h) => ({ ...h, gap: v }), "hdrgap"), { min: 0, max: 200, suffix: "px" })}
+        </Box>
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          fullWidth
+          value={design.letterheadAlign}
+          onChange={(_, v) => { if (v) updateDesign({ letterheadAlign: v }); }}
+          sx={{ mb: 1, "& .MuiToggleButton-root": { textTransform: "none", fontFamily: T.poppins, fontSize: "0.72rem", py: 0.4 } }}
+        >
+          <ToggleButton value="left">Left</ToggleButton>
+          <ToggleButton value="center">Center</ToggleButton>
+          <ToggleButton value="right">Right</ToggleButton>
+        </ToggleButtonGroup>
+        <Button size="small" onClick={() => setHeader(() => normalizeAbstractHeader(null))} sx={{ ...smallBtn, color: T.muted }}>
+          Reset header
+        </Button>
+      </>
+    );
+
+    const renderHeaderPart = () => {
+      const logo = header.logos[hdrPart];
+      const lineIndex = header.lines.findIndex((l) => `line:${l.id}` === hdrPart);
+      const line = lineIndex >= 0 ? header.lines[lineIndex] : null;
+      const patchLine = (patch, tag) => setHeader((h) => ({ ...h, lines: h.lines.map((l) => (l.id === line.id ? { ...l, ...patch } : l)) }), tag);
+      const moveLine = (dir) => setHeader((h) => {
+        const lines = [...h.lines];
+        const j = lineIndex + dir;
+        if (j < 0 || j >= lines.length) return h;
+        [lines[lineIndex], lines[j]] = [lines[j], lines[lineIndex]];
+        return { ...h, lines };
+      });
+      return (
+        <>
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 0.75 }}>
+            <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: "#1565c0" }}>{partLabel(hdrPart)}</Typography>
+            <Button size="small" onClick={() => setSelectedBlock("letterhead")} sx={{ ...smallBtn, color: T.muted }}>
+              Whole header
+            </Button>
+          </Box>
+          {logo ? (
+            <>
+              <FormControlLabelLite
+                label="Show this logo"
+                checked={logo.show}
+                onChange={(v) => setHeader((h) => ({ ...h, logos: { ...h.logos, [hdrPart]: { ...h.logos[hdrPart], show: v } } }))}
+              />
+              <Box sx={{ display: "flex", gap: 1, my: 1 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<ImageIcon sx={{ fontSize: 16 }} />}
+                  onClick={() => pickImage((src) => setHeader((h) => ({ ...h, logos: { ...h.logos, [hdrPart]: { ...h.logos[hdrPart], src } } })))}
+                  sx={{ ...smallBtn, flex: 1, color: "#1565c0", borderColor: "rgba(21,101,192,0.4)" }}
+                >
+                  Change logo
+                </Button>
+                <Button
+                  size="small"
+                  disabled={!logo.src}
+                  onClick={() => setHeader((h) => ({ ...h, logos: { ...h.logos, [hdrPart]: { ...h.logos[hdrPart], src: "" } } }))}
+                  sx={{ ...smallBtn, color: T.muted }}
+                >
+                  Use default
+                </Button>
+              </Box>
+              <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+                {numField("Size", logo.size, (v) => setHeader((h) => ({ ...h, logos: { ...h.logos, [hdrPart]: { ...h.logos[hdrPart], size: v } } }), `logosize:${hdrPart}`), { min: 16, max: 400, suffix: "px" })}
+              </Box>
+            </>
+          ) : line ? (
+            <>
+              <TextField
+                fullWidth
+                size="small"
+                label="Text"
+                value={line.text}
+                onChange={(e) => patchLine({ text: e.target.value }, `hdrtext:${line.id}`)}
+                sx={{ ...filterInputSx, mb: 1 }}
+              />
+              {styleControls(line, (patch, tag) => patchLine(patch, `hdr${tag}:${line.id}`), { baseSize: line.fontSize || 14 })}
+              <Box sx={{ display: "flex", gap: 0.5, mb: 1 }}>
+                <Button size="small" disabled={lineIndex === 0} onClick={() => moveLine(-1)} sx={{ ...smallBtn, color: T.muted }}>Move up</Button>
+                <Button size="small" disabled={lineIndex === header.lines.length - 1} onClick={() => moveLine(1)} sx={{ ...smallBtn, color: T.muted }}>Move down</Button>
+                <Button
+                  size="small"
+                  color="error"
+                  onClick={() => { setHeader((h) => ({ ...h, lines: h.lines.filter((l) => l.id !== line.id) })); setSelectedBlock("letterhead"); }}
+                  sx={smallBtn}
+                >
+                  Delete line
+                </Button>
+              </Box>
+            </>
+          ) : null}
+          <Box sx={{ display: "flex", gap: 1, mb: 0.5 }}>
+            {numField("Left / right", partPos.x || 0, (v) => setPartPos({ ...partPos, x: Math.round(v) }, `hdrx:${hdrPart}`), { min: -2000, max: 2000, suffix: "px" })}
+            {numField("Up / down", partPos.y || 0, (v) => setPartPos({ ...partPos, y: Math.round(v) }, `hdry:${hdrPart}`), { min: -2000, max: 2000, suffix: "px" })}
+          </Box>
+          <Button size="small" onClick={() => setPartPos({ x: 0, y: 0 })} sx={{ ...smallBtn, color: T.accent }}>
+            Put back in place
+          </Button>
+        </>
+      );
+    };
+
+    return (
+      <>
+        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+          <Typography sx={{ fontSize: "0.85rem", fontWeight: 800, color: T.text, fontFamily: T.poppins }}>Customize look</Typography>
+          <Button
+            size="small"
+            startIcon={<ResetIcon sx={{ fontSize: 15 }} />}
+            onClick={() => { setDesign({ ...DEFAULT_ABSTRACT_DESIGN }); setSelectedBlock(null); }}
+            sx={{ ...smallBtn, color: T.muted }}
+          >
+            Reset to default look
+          </Button>
+        </Box>
+        <Typography sx={{ fontSize: "0.7rem", color: T.muted, lineHeight: 1.5, mt: 0.5 }}>
+          1. Click any part of the page (logo, text, table…) to select it.
+          2. Change it here, or drag it on the page to move it. Drag the small blue square to resize.
+          Your changes are saved automatically on this computer.
+        </Typography>
+        <Box sx={{ mt: 1, p: 1, borderRadius: "8px", bgcolor: "rgba(21,101,192,0.05)", border: "1px solid rgba(21,101,192,0.15)" }}>
+          <Typography component="div" sx={{ fontSize: "0.66rem", color: "#0d47a1", lineHeight: 1.6 }}>
+            <b>Esc</b> deselect / exit · <b>Ctrl+Z</b> undo · <b>Ctrl+Y</b> redo<br />
+            <b>Arrows</b> nudge (Shift = 10px) · <b>Delete</b> remove text box / picture
+          </Typography>
+        </Box>
+
+        {section("Add your own text or picture")}
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<TextIcon sx={{ fontSize: 16 }} />}
+            onClick={() => addElement("text")}
+            sx={{ ...smallBtn, flex: 1, color: "#1565c0", borderColor: "rgba(21,101,192,0.4)" }}
+          >
+            Text box
+          </Button>
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<ImageIcon sx={{ fontSize: 16 }} />}
+            onClick={() => pickImage((src, ratio) => addElement("image", { src, w: 160, h: Math.round(160 / (ratio || 1)) }))}
+            sx={{ ...smallBtn, flex: 1, color: "#1565c0", borderColor: "rgba(21,101,192,0.4)" }}
+          >
+            Picture
+          </Button>
+        </Box>
+
+        {section("Selected item")}
+        {selectedElement ? (
+          <>
+            <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: "#1565c0", mb: 0.75 }}>
+              {selectedElement.type === "image" ? "Picture" : "Text box"}
+            </Typography>
+            {selectedElement.type === "text" ? (
+              <>
+                <TextField
+                  fullWidth
+                  multiline
+                  minRows={2}
+                  size="small"
+                  label="Text"
+                  value={selectedElement.text || ""}
+                  onChange={(e) => patchElement(selectedElement.id, { text: e.target.value }, `eltext:${selectedElement.id}`)}
+                  sx={{ ...filterInputSx, mb: 1 }}
+                />
+                {styleControls(selectedElement, (patch, tag) => patchElement(selectedElement.id, patch, `el${tag}:${selectedElement.id}`), { baseSize: 14 })}
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  fullWidth
+                  value={selectedElement.align || "left"}
+                  onChange={(_, v) => { if (v) patchElement(selectedElement.id, { align: v }); }}
+                  sx={{ mb: 1, "& .MuiToggleButton-root": { textTransform: "none", fontFamily: T.poppins, fontSize: "0.72rem", py: 0.4 } }}
+                >
+                  <ToggleButton value="left">Left</ToggleButton>
+                  <ToggleButton value="center">Center</ToggleButton>
+                  <ToggleButton value="right">Right</ToggleButton>
+                </ToggleButtonGroup>
+              </>
+            ) : (
+              <Button
+                size="small"
+                variant="outlined"
+                fullWidth
+                startIcon={<ImageIcon sx={{ fontSize: 16 }} />}
+                onClick={() => pickImage((src) => patchElement(selectedElement.id, { src }))}
+                sx={{ ...smallBtn, mb: 1, color: "#1565c0", borderColor: "rgba(21,101,192,0.4)" }}
+              >
+                Replace picture
+              </Button>
+            )}
+            <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+              {numField("X", selectedElement.x, (v) => patchElement(selectedElement.id, { x: v }, `elx:${selectedElement.id}`), { min: -2000, max: 4000 })}
+              {numField("Y", selectedElement.y, (v) => patchElement(selectedElement.id, { y: v }, `ely:${selectedElement.id}`), { min: -2000, max: 4000 })}
+            </Box>
+            <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+              {numField("Width", selectedElement.w, (v) => patchElement(selectedElement.id, { w: v }, `elw:${selectedElement.id}`), { min: 10, max: 2000, suffix: "px" })}
+              {numField("Height", selectedElement.h, (v) => patchElement(selectedElement.id, { h: v }, `elh:${selectedElement.id}`), { min: 10, max: 3000, suffix: "px" })}
+            </Box>
+            <Button size="small" color="error" onClick={removeSelectedElement} sx={smallBtn}>
+              Delete {selectedElement.type === "image" ? "picture" : "text box"}
+            </Button>
+          </>
+        ) : hdrPart ? renderHeaderPart() : blockId ? (
+          <>
+            <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: "#1565c0", mb: 0.75 }}>
+              {blockId === "letterhead" ? "Header" : ABSTRACT_BLOCKS[blockId]}
+            </Typography>
+            {blockId === "letterhead" ? renderHeaderOverview() : (
+              styleControls(
+                design.blockStyles?.[blockId] || {},
+                (patch, tag) => patchBlockStyle(blockId, patch, `blk${tag}:${blockId}`),
+                { withScale: true },
+              )
+            )}
+            {blockId === "letterhead" && numField(
+              "Scale",
+              design.blockStyles?.letterhead?.scale ?? 100,
+              (v) => patchBlockStyle("letterhead", { scale: v }, "blkscale:letterhead"),
+              { min: 20, max: 300, step: 5, suffix: "%" },
+            )}
+            <Box sx={{ display: "flex", gap: 1, my: 1 }}>
+              {numField("Left / right", blockPos.x || 0, (v) => moveBlock(blockId, { ...blockPos, x: Math.round(v) }, `posx:${blockId}`), { min: -2000, max: 2000, suffix: "px" })}
+              {numField("Up / down", blockPos.y || 0, (v) => moveBlock(blockId, { ...blockPos, y: Math.round(v) }, `posy:${blockId}`), { min: -3000, max: 3000, suffix: "px" })}
+            </Box>
+            <Button size="small" onClick={() => moveBlock(blockId, { x: 0, y: 0 })} sx={{ ...smallBtn, color: T.accent }}>
+              Put back in place
+            </Button>
+          </>
+        ) : (
+          <Typography sx={{ fontSize: "0.72rem", color: T.muted, lineHeight: 1.5 }}>
+            Nothing selected. Click the letterhead, a block of text, the table, or a text box / picture on the page.
+          </Typography>
+        )}
+        <Button
+          size="small"
+          disabled={!Object.keys(design.offsets || {}).length}
+          onClick={() => updateDesign({ offsets: {} })}
+          sx={{ ...smallBtn, color: T.muted, display: "block" }}
+        >
+          Put every block back in place
+        </Button>
+
+        {section("Paper and spacing")}
+        <FormControl size="small" fullWidth sx={{ ...filterInputSx, mb: 1 }}>
+          <Select value={design.paper} onChange={(e) => updateDesign({ paper: e.target.value })} sx={{ borderRadius: "8px" }}>
+            {Object.entries(ABSTRACT_PAPER_SIZES).map(([key, p]) => (
+              <MenuItem key={key} value={key} sx={{ fontSize: "0.8rem" }}>{p.label}</MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+        <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+          {num("Margin", "marginMm", { min: 0, max: 40, suffix: "mm" })}
+          {num("Font size", "fontSize", { min: 8, max: 24, step: 0.5, suffix: "px" })}
+        </Box>
+        <Box sx={{ display: "flex", gap: 1, mb: 0.5 }}>
+          {num("Row height", "rowHeight", { min: 12, max: 40, suffix: "px" })}
+        </Box>
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <FormControlLabelLite label="Letterhead" checked={design.showLetterhead} onChange={(v) => updateDesign({ showLetterhead: v })} />
+          <FormControlLabelLite label="Page footer" checked={design.showFooter} onChange={(v) => updateDesign({ showFooter: v })} />
+        </Box>
+
+        {section("Table columns")}
+        <Typography sx={{ fontSize: "0.68rem", color: T.muted, lineHeight: 1.5, mb: 1 }}>
+          Drag the edge of a column heading on the page to resize it, or type the widths here.
+        </Typography>
+        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, mb: 1 }}>
+          {ABSTRACT_STANDARD_COLUMNS.map((label, i) => numField(
+            label,
+            Math.round(tableCols.base[i] * 10) / 10,
+            (v) => setDesign((prev) => {
+              const base = [...abstractTableColumns(prev).base];
+              base[i] = v;
+              return { ...prev, colWidths: base };
+            }, `colw:${i}`),
+            { min: 1.5, max: 120, step: 0.5 },
+          ))}
+        </Box>
+        {(design.extraColumns || []).map((col) => (
+          <Box key={col.id} sx={{ display: "flex", gap: 1, mb: 1, alignItems: "center" }}>
+            <TextField
+              size="small"
+              label="Added column"
+              value={col.label || ""}
+              onChange={(e) => setDesign((prev) => ({
+                ...prev,
+                extraColumns: (prev.extraColumns || []).map((c) => (c.id === col.id ? { ...c, label: e.target.value } : c)),
+              }), `collabel:${col.id}`)}
+              sx={{ ...filterInputSx, flex: 2, minWidth: 0 }}
+            />
+            {numField("Width", col.width ?? 12, (v) => setDesign((prev) => ({
+              ...prev,
+              extraColumns: (prev.extraColumns || []).map((c) => (c.id === col.id ? { ...c, width: v } : c)),
+            }), `colwx:${col.id}`), { min: 1.5, max: 120, step: 0.5 })}
+            <Tooltip title="Remove column">
+              <IconButton
+                size="small"
+                onClick={() => setDesign((prev) => ({ ...prev, extraColumns: (prev.extraColumns || []).filter((c) => c.id !== col.id) }))}
+                sx={{ color: "#b3261e" }}
+              >
+                <BlockIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        ))}
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setDesign((prev) => ({
+              ...prev,
+              extraColumns: [...(prev.extraColumns || []), { id: Date.now().toString(36), label: "REMARKS", width: 14 }],
+            }))}
+            sx={{ ...smallBtn, flex: 1, color: "#1565c0", borderColor: "rgba(21,101,192,0.4)" }}
+          >
+            Add column
+          </Button>
+          <Button
+            size="small"
+            disabled={!design.colWidths}
+            onClick={() => updateDesign({ colWidths: null })}
+            sx={{ ...smallBtn, color: T.muted }}
+          >
+            Reset widths
+          </Button>
+        </Box>
+        <Typography sx={{ fontSize: "0.65rem", color: T.faint, lineHeight: 1.5, mt: 0.5 }}>
+          Click a cell of an added column on the page to type in it. Widths also go into the Excel; added columns are on the screen and PDF.
+        </Typography>
+
+        {section("Row numbers and empty rows")}
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          fullWidth
+          value={numbering.mode}
+          onChange={(_, v) => { if (v) setNumbering({ mode: v }); }}
+          sx={{ mb: 1, "& .MuiToggleButton-root": { textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", py: 0.4 } }}
+        >
+          <ToggleButton value="continuous">Continue across pages</ToggleButton>
+          <ToggleButton value="perPage">Restart each page</ToggleButton>
+        </ToggleButtonGroup>
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          {numField("Start at", numbering.start ?? 1, (v) => setNumbering({ start: Math.round(v) }, "numstart"), { min: 0, max: 9999 })}
+          <FormControlLabelLite label="Number empty rows" checked={numbering.numberBlanks !== false} onChange={(v) => setNumbering({ numberBlanks: v })} />
+        </Box>
+        <Box sx={{ display: "flex", gap: 1, alignItems: "center", mt: 1 }}>
+          <FormControlLabelLite
+            label="All template rows"
+            checked={numbering.blankRows == null}
+            onChange={(v) => setNumbering({ blankRows: v ? null : 0 })}
+          />
+          {numbering.blankRows != null && numField(
+            "Empty rows after names",
+            numbering.blankRows,
+            (v) => setNumbering({ blankRows: Math.round(v) }, "blankrows"),
+            { min: 0, max: 40 },
+          )}
+        </Box>
+        <Typography sx={{ fontSize: "0.65rem", color: T.faint, lineHeight: 1.5, mt: 0.5 }}>
+          Numbering and empty rows also apply to the Excel (extra rows are hidden there). A new department always starts again from the first number.
+        </Typography>
+
+        {section("Letter wording")}
+        {textFields.map(([key, label]) => (
+          <TextField
+            key={key}
+            fullWidth
+            size="small"
+            label={label}
+            value={design.texts?.[key] ?? ""}
+            placeholder={templateTexts[key]}
+            InputLabelProps={{ shrink: true }}
+            onChange={(e) => setDesignText(key, e.target.value)}
+            sx={{ ...filterInputSx, mb: 1 }}
+          />
+        ))}
+        <Typography sx={{ fontSize: "0.65rem", color: T.faint, lineHeight: 1.5 }}>
+          Blank keeps the template wording (in grey). Wording also goes into the Excel; fonts, pictures, text boxes and
+          positions are for the screen and PDF.
+        </Typography>
+      </>
+    );
+  };
   // 15 cols: checkbox + audit + 13 data cols
 
   const filterInputSx = {
@@ -1283,12 +2230,12 @@ export function Abstract({
             </span>
           </Tooltip>
 
-          <Tooltip title={periodAbstractRows.length === 0 ? "No employees in this period to export" : "Export this month by department or employment category"}>
+          <Tooltip title={periodAbstractRows.length === 0 ? "No employees in this period" : "View the abstract form for this month, choose who is on it, and export it to Excel"}>
             <span>
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={exportingExcel ? <CircularProgress size={11} sx={{ color: T.accent }} /> : <DownloadIcon sx={{ fontSize: 15 }} />}
+                startIcon={exportingExcel ? <CircularProgress size={11} sx={{ color: T.accent }} /> : <DescriptionIcon sx={{ fontSize: 15 }} />}
                 onClick={openExportDialog}
                 disabled={exportingExcel || periodAbstractRows.length === 0}
                 sx={{
@@ -1297,7 +2244,7 @@ export function Abstract({
                   "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent },
                 }}
               >
-                Excel
+                Preview & download
               </Button>
             </span>
           </Tooltip>
@@ -1714,366 +2661,459 @@ export function Abstract({
         </Box>
       )}
 
-      {/* ── Export filters + prepared by ── */}
+      {/* ── Abstract form: pick who is on it, see the exact letter, export ── */}
       <Dialog
         open={exportDialogOpen}
+        disableEscapeKeyDown
         onClose={() => { if (!exportingExcel) setExportDialogOpen(false); }}
-        maxWidth="md"
-        fullWidth
-        PaperProps={{ sx: { borderRadius: "14px" } }}
+        fullScreen
       >
-        <DialogTitle
-          sx={{
-            fontFamily: T.poppins,
-            fontWeight: 700,
-            fontSize: "0.95rem",
-            color: T.accent,
-            pb: 0.5,
-          }}
-        >
-          Export Abstract
-        </DialogTitle>
-        <DialogContent>
-          <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins, mb: 1.5, lineHeight: 1.5 }}>
-            {exportPeriodLabel} abstract. Choose one department, or tick any number of employment categories. Everything goes into one file; each page header is the sub-category (e.g. General Administration), without the Regular / Non-Teaching group.
-          </Typography>
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={exportBy}
-            disabled={exportingExcel}
-            onChange={(_, next) => {
-              if (!next) return;
-              setExportBy(next);
-              setExportSelection("");
-              setExportCategories([]);
-            }}
-            sx={{
-              mb: 1.5,
-              "& .MuiToggleButton-root": {
-                textTransform: "none",
-                fontFamily: T.poppins,
-                fontSize: "0.75rem",
-                fontWeight: 700,
-                px: 1.5,
-                color: T.muted,
-                borderColor: T.accentBorder,
-                "&.Mui-selected": {
-                  color: "#fff",
-                  bgcolor: T.accent,
-                  "&:hover": { bgcolor: T.accentDark },
-                },
-              },
-            }}
-          >
-            <ToggleButton value="department">Department</ToggleButton>
-            <ToggleButton value="category">Employment Category</ToggleButton>
-          </ToggleButtonGroup>
-          {exportBy === "category" ? (
-            <Box sx={{ mb: 1.5 }}>
-              <Autocomplete
-                multiple
-                disableCloseOnSelect
-                size="small"
-                options={exportCategoryOptions}
-                value={selectedCategoryOptions}
-                onChange={(_, next) => setExportCategories(next.map((o) => o.value))}
-                isOptionEqualToValue={(o, v) => o.value === v.value}
-                getOptionLabel={(o) => o?.label || ""}
-                loading={!exportDirectory.loaded}
-                disabled={exportingExcel}
-                renderTags={(tags) => (
-                  <Typography sx={{ fontSize: "0.78rem", fontFamily: T.poppins, color: T.text, pl: 0.5 }}>
-                    {tags.length} categor{tags.length === 1 ? "y" : "ies"} selected
-                  </Typography>
-                )}
-                renderOption={(props, o, { selected }) => (
-                  <li {...props} key={o.value}>
-                    <Checkbox size="small" checked={selected} sx={{ p: 0.5, mr: 0.75, color: T.accent, "&.Mui-checked": { color: T.accent } }} />
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
-                      <Typography sx={{ fontSize: "0.8rem", fontFamily: T.poppins, color: o.count ? T.text : T.faint, flex: 1, minWidth: 0 }} noWrap>
-                        {o.label}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.66rem", fontFamily: T.poppins, fontWeight: 700, color: o.count ? T.accent : T.faint, whiteSpace: "nowrap" }}>
-                        {o.count ? `${o.count} with records` : "no records"}
-                      </Typography>
-                    </Box>
-                  </li>
-                )}
-                noOptionsText={!exportDirectory.loaded ? "Loading..." : "No employment categories set up"}
-                renderInput={(params) => (
-                  <TextField {...params} label="Employment Categories" placeholder="Tick the categories to include" />
-                )}
-                sx={filterInputSx}
-              />
-              <Box sx={{ display: "flex", gap: 1, mt: 0.5 }}>
-                <Button
-                  size="small"
-                  disabled={exportingExcel}
-                  onClick={() => setExportCategories(exportCategoryOptions.filter((o) => o.count).map((o) => o.value))}
-                  sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", color: T.accent }}
-                >
-                  Select all with records
-                </Button>
-                <Button
-                  size="small"
-                  disabled={exportingExcel || !exportCategories.length}
-                  onClick={() => setExportCategories([])}
-                  sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", color: T.muted }}
-                >
-                  Clear
-                </Button>
-              </Box>
-            </Box>
-          ) : (
-          <Autocomplete
-            size="small"
-            options={exportSelectionOptions}
-            value={selectedExportOption}
-            onChange={(_, next) => setExportSelection(next?.value || "")}
-            isOptionEqualToValue={(o, v) => o.value === v.value}
-            getOptionLabel={(o) => o?.label || ""}
-            loading={!exportDirectory.loaded}
-            disabled={exportingExcel}
-            renderOption={(props, o) => (
-              <li {...props} key={o.value}>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
-                  <Typography sx={{ fontSize: "0.8rem", fontFamily: T.poppins, color: o.count ? T.text : T.faint, flex: 1, minWidth: 0 }} noWrap>
-                    {o.label}
-                  </Typography>
-                  <Typography sx={{ fontSize: "0.66rem", fontFamily: T.poppins, fontWeight: 700, color: o.count ? T.accent : T.faint, whiteSpace: "nowrap" }}>
-                    {o.count ? `${o.count} with records` : "no records"}
-                  </Typography>
-                </Box>
-              </li>
-            )}
-            noOptionsText={!exportDirectory.loaded ? "Loading…" : exportBy === "category" ? "No employment categories set up" : "No departments in the Department Table"}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label={exportBy === "category" ? "Employment Category" : "Department"}
-                placeholder={exportBy === "category" ? "Select an employment category" : "Select a department"}
-              />
-            )}
-            sx={{ ...filterInputSx, mb: 1.5 }}
-          />
-          )}
-          <RadioGroup
-            value={exportScope}
-            onChange={(e) => setExportScope(e.target.value)}
-            sx={{ mb: 1.25 }}
-          >
-            <FormControlLabel
-              value="deductions"
-              disabled={exportingExcel}
-              control={<Radio size="small" sx={{ color: T.accent, "&.Mui-checked": { color: T.accent } }} />}
-              label="Only employees with deductions"
-              sx={{ "& .MuiFormControlLabel-label": { fontFamily: T.poppins, fontSize: "0.75rem" } }}
-            />
-            <FormControlLabel
-              value="all"
-              disabled={exportingExcel}
-              control={<Radio size="small" sx={{ color: T.accent, "&.Mui-checked": { color: T.accent } }} />}
-              label={`All employees under ${exportBy === "category" ? "the selected categories" : "this department"}`}
-              sx={{ "& .MuiFormControlLabel-label": { fontFamily: T.poppins, fontSize: "0.75rem" } }}
-            />
-          </RadioGroup>
+        <Box sx={{ display: "flex", flexDirection: "column", height: "100%", fontFamily: T.poppins }}>
+          {/* Top bar */}
           <Box
             sx={{
-              mb: 1.75,
-              border: `1px solid ${T.accentBorder}`,
-              borderRadius: "10px",
-              overflow: "hidden",
+              px: 2.5, py: 1.25, display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap",
+              borderBottom: `1px solid ${T.divider}`, bgcolor: "#fff",
             }}
           >
-            <Box sx={{ px: 1.5, py: 1, bgcolor: exportPreviewRows.length ? T.accentFaint : "rgba(0,0,0,0.03)" }}>
-              <Typography sx={{ fontSize: "0.75rem", fontWeight: 700, color: hasExportSelection && exportPreviewRows.length ? T.accent : T.muted, fontFamily: T.poppins }}>
-                {!hasExportSelection
-                  ? "Select a department or tick employment categories to see who has records."
-                  : exportPreviewRows.length
-                    ? `${exportPreviewRows.length} employee${exportPreviewRows.length === 1 ? "" : "s"} with records will be exported.`
-                    : "No employees with records match this selection."}
-              </Typography>
-              {hasExportSelection ? (
-                <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, mt: 0.35 }}>
-                  Letter header: {exportBy === "category"
-                    ? selectedCategoryOptions.map((o) => o.header.toUpperCase()).join(", ")
-                    : stripNonAcademic(selectedExportOption?.header).toUpperCase()}
-                  {rowsMatchingSelection.length !== exportPreviewRows.length
-                    ? ` · ${rowsMatchingSelection.length} in this ${exportBy === "category" ? "category" : "department"}, ${exportPreviewRows.length} with deductions`
-                    : ""}
-                </Typography>
-              ) : null}
+            <Box sx={{ width: 34, height: 34, borderRadius: "9px", bgcolor: T.accent, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              <DescriptionIcon sx={{ fontSize: 19 }} />
             </Box>
-            {exportPreviewRows.length > 0 && (
-              <Box sx={{ maxHeight: 180, overflow: "auto" }}>
-                {exportPreviewRows.map((row) => (
-                  <Box
-                    key={row.key}
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 1,
-                      px: 1.5,
-                      py: 0.7,
-                      borderTop: `1px solid ${T.divider}`,
-                    }}
-                  >
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, lineHeight: 1.3 }} noWrap>
-                        {row.name || "—"}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.65rem", color: T.faint, fontFamily: T.poppins }}>
-                        #{row.employeeNumber}
-                      </Typography>
-                    </Box>
-                    <Chip
-                      size="small"
-                      label={row.isDeduction ? "Deduction" : "No deduction"}
-                      sx={{
-                        height: 20,
-                        fontSize: "0.62rem",
-                        fontFamily: T.poppins,
-                        fontWeight: 700,
-                        bgcolor: row.isDeduction ? T.salaryChipBg : T.coveredChipBg,
-                        color: row.isDeduction ? T.salaryChipColor : T.coveredChipColor,
-                        border: `1px solid ${row.isDeduction ? T.salaryChipBorder : T.coveredChipBorder}`,
-                      }}
-                    />
-                  </Box>
-                ))}
+            <Box sx={{ flex: 1, minWidth: 200 }}>
+              <Typography sx={{ fontSize: "0.98rem", fontWeight: 800, color: T.text, fontFamily: T.poppins, lineHeight: 1.2 }}>
+                Abstract preview — {exportPeriodLabel}
+              </Typography>
+              <Typography sx={{ fontSize: "0.7rem", color: T.faint, fontFamily: T.poppins }}>
+                {exportDraft.length
+                  ? (designMode
+                    ? "Customizing: click any part of the page to change it, or drag it to move it. Click \"Done\" when finished."
+                    : `${exportDraft.length} employee${exportDraft.length === 1 ? "" : "s"} listed · this is exactly how the printed abstract will look. Click a date to change its wording.`)
+                  : "Start on the left: choose a department, then tick who should appear."}
+              </Typography>
+            </Box>
+            <Button
+              onClick={() => setExportDialogOpen(false)}
+              disabled={exportingExcel || exportingPdf}
+              sx={{ textTransform: "none", color: T.muted, fontFamily: T.poppins }}
+            >
+              Close preview
+            </Button>
+            {designMode && (
+              <Box sx={{ display: "flex", gap: 0.5 }}>
+                <Tooltip title="Undo the last design change (Ctrl+Z)">
+                  <span>
+                    <Button size="small" startIcon={<UndoIcon sx={{ fontSize: 17 }} />} onClick={undoDesign} disabled={!canUndo}
+                      sx={{ textTransform: "none", fontFamily: T.poppins, color: T.muted }}>
+                      Undo
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Redo the change you undid (Ctrl+Y)">
+                  <span>
+                    <Button size="small" startIcon={<RedoIcon sx={{ fontSize: 17 }} />} onClick={redoDesign} disabled={!canRedo}
+                      sx={{ textTransform: "none", fontFamily: T.poppins, color: T.muted }}>
+                      Redo
+                    </Button>
+                  </span>
+                </Tooltip>
               </Box>
             )}
+            <Tooltip title={designMode ? "Finish customizing and go back to the employee list" : "Change the look: logos, fonts, sizes, spacing, columns and row numbers"}>
+              <span>
+            <Button
+              variant={designMode ? "contained" : "outlined"}
+              startIcon={<LayoutIcon sx={{ fontSize: 16 }} />}
+              onClick={() => { setDesignMode((on) => !on); setSelectedBlock(null); }}
+              disabled={exportingExcel || exportingPdf}
+              sx={{
+                textTransform: "none", fontFamily: T.poppins, fontWeight: 700, borderRadius: "8px", boxShadow: "none",
+                ...(designMode
+                  ? { bgcolor: "#1565c0", color: "#fff", "&:hover": { bgcolor: "#0d47a1", boxShadow: "none" } }
+                  : { color: "#1565c0", borderColor: "rgba(21,101,192,0.4)", "&:hover": { borderColor: "#1565c0", bgcolor: "rgba(21,101,192,0.05)" } }),
+              }}
+            >
+              {designMode ? "Done customizing" : "Customize look"}
+            </Button>
+              </span>
+            </Tooltip>
+            <Tooltip title="Save this abstract as a PDF file, ready to print">
+              <span>
+            <Button
+              variant="outlined"
+              startIcon={exportingPdf ? <CircularProgress size={13} sx={{ color: T.accent }} /> : <PdfIcon sx={{ fontSize: 16 }} />}
+              onClick={handleExportPdf}
+              disabled={exportingExcel || exportingPdf || loadingDetails || !exportDraft.length || !templateStructure}
+              sx={{
+                textTransform: "none", fontFamily: T.poppins, fontWeight: 700, borderRadius: "8px",
+                color: T.accent, borderColor: alpha(T.accent, 0.35), "&:hover": { bgcolor: T.accentFaint, borderColor: T.accent },
+              }}
+            >
+              Download PDF
+            </Button>
+              </span>
+            </Tooltip>
+            <Tooltip title={!String(preparedName || "").trim() ? "Type the \"Prepared by\" name first (left panel, step 3)" : "Save this abstract as an Excel file"}>
+              <span>
+            <Button
+              variant="contained"
+              startIcon={exportingExcel ? <CircularProgress size={13} sx={{ color: "#fff" }} /> : <DownloadIcon sx={{ fontSize: 16 }} />}
+              onClick={handleExportExcel}
+              disabled={exportingExcel || exportingPdf || loadingDetails || !exportDraft.length || !String(preparedName || "").trim()}
+              sx={{
+                textTransform: "none", fontFamily: T.poppins, fontWeight: 700, bgcolor: T.accent, boxShadow: "none", borderRadius: "8px",
+                "&:hover": { bgcolor: T.accentDark, boxShadow: "none" },
+                "&.Mui-disabled": { bgcolor: alpha(T.accent, 0.35), color: "#fff" },
+              }}
+            >
+              Download Excel
+            </Button>
+              </span>
+            </Tooltip>
           </Box>
-          {exportDraft ? (
-            <Box sx={{ mb: 1.75 }}>
-              <Typography sx={{ fontSize: "0.72rem", color: T.muted, fontFamily: T.poppins, mb: 0.75, lineHeight: 1.5 }}>
-                Preview of the Excel ({exportDraft.length} employee{exportDraft.length === 1 ? "" : "s"}). Click a cell under "Inclusive dates" to edit the wording before downloading.
+
+          <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: { xs: "column", md: "row" } }}>
+            {/* Left: who is on the form */}
+            <Box
+              sx={{
+                width: { xs: "100%", md: 360 }, flexShrink: 0, overflowY: "auto", p: 2,
+                borderRight: { md: `1px solid ${T.divider}` }, borderBottom: { xs: `1px solid ${T.divider}`, md: "none" },
+                bgcolor: "#fff", maxHeight: { xs: "45%", md: "none" },
+              }}
+            >
+              {designMode ? renderLayoutPanel() : (
+              <>
+              <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, color: T.faint, letterSpacing: "0.06em", textTransform: "uppercase", mb: 0.75 }}>
+                Step 1 · Choose a department or category
               </Typography>
-              <Box sx={{ border: "1px solid #9e9e9e", bgcolor: "#fff", overflow: "auto", maxHeight: 420 }}>
-                {[...new Set(exportDraft.map((item) => item.subject))].map((subject) => {
-                  const list = exportDraft.filter((item) => item.subject === subject);
-                  const cell = { border: "1px solid #000", px: 0.75, py: 0.4, fontFamily: "Arial, sans-serif", fontSize: "0.72rem", color: "#000", verticalAlign: "top" };
-                  const head = { ...cell, fontWeight: 700, textAlign: "center", bgcolor: "#f2f2f2", verticalAlign: "middle" };
-                  return (
-                    <Box key={subject} sx={{ mb: 1.5, "&:last-of-type": { mb: 0 } }}>
-                      <Box sx={{ borderBottom: "1px solid #000", py: 0.5, textAlign: "center", fontFamily: "'Times New Roman', serif", fontWeight: 700, fontSize: "0.85rem", color: "#000", bgcolor: "#fff" }}>
-                        {subject || "-"}
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={exportBy}
+                disabled={exportingExcel}
+                onChange={(_, next) => {
+                  if (!next) return;
+                  setExportBy(next);
+                  setExportSelection("");
+                  setExportCategories([]);
+                }}
+                sx={{
+                  mb: 1.25,
+                  "& .MuiToggleButton-root": {
+                    textTransform: "none", fontFamily: T.poppins, fontSize: "0.72rem", fontWeight: 700, px: 1.25,
+                    color: T.muted, borderColor: T.accentBorder,
+                    "&.Mui-selected": { color: "#fff", bgcolor: T.accent, "&:hover": { bgcolor: T.accentDark } },
+                  },
+                }}
+              >
+                <ToggleButton value="department">Department</ToggleButton>
+                <ToggleButton value="category">Employment Category</ToggleButton>
+              </ToggleButtonGroup>
+              {exportBy === "category" ? (
+                <Box sx={{ mb: 1.5 }}>
+                  <Autocomplete
+                    multiple
+                    disableCloseOnSelect
+                    size="small"
+                    options={exportCategoryOptions}
+                    value={selectedCategoryOptions}
+                    onChange={(_, next) => setExportCategories(next.map((o) => o.value))}
+                    isOptionEqualToValue={(o, v) => o.value === v.value}
+                    getOptionLabel={(o) => o?.label || ""}
+                    loading={!exportDirectory.loaded}
+                    disabled={exportingExcel}
+                    renderTags={(tags) => (
+                      <Typography sx={{ fontSize: "0.78rem", fontFamily: T.poppins, color: T.text, pl: 0.5 }}>
+                        {tags.length} categor{tags.length === 1 ? "y" : "ies"} selected
+                      </Typography>
+                    )}
+                    renderOption={(props, o, { selected }) => (
+                      <li {...props} key={o.value}>
+                        <Checkbox size="small" checked={selected} sx={{ p: 0.5, mr: 0.75, color: T.accent, "&.Mui-checked": { color: T.accent } }} />
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
+                          <Typography sx={{ fontSize: "0.8rem", fontFamily: T.poppins, color: o.count ? T.text : T.faint, flex: 1, minWidth: 0 }} noWrap>
+                            {o.label}
+                          </Typography>
+                          <Typography sx={{ fontSize: "0.66rem", fontFamily: T.poppins, fontWeight: 700, color: o.count ? T.accent : T.faint, whiteSpace: "nowrap" }}>
+                            {o.count ? `${o.count} in abstract` : "none"}
+                          </Typography>
+                        </Box>
+                      </li>
+                    )}
+                    noOptionsText={!exportDirectory.loaded ? "Loading..." : "No employment categories set up"}
+                    renderInput={(params) => (
+                      <TextField {...params} label="Employment Categories" placeholder="Tick the categories to include" />
+                    )}
+                    sx={filterInputSx}
+                  />
+                  <Box sx={{ display: "flex", gap: 1, mt: 0.5 }}>
+                    <Button
+                      size="small"
+                      disabled={exportingExcel}
+                      onClick={() => setExportCategories(exportCategoryOptions.filter((o) => o.count).map((o) => o.value))}
+                      sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", color: T.accent }}
+                    >
+                      Select all with records
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={exportingExcel || !exportCategories.length}
+                      onClick={() => setExportCategories([])}
+                      sx={{ textTransform: "none", fontFamily: T.poppins, fontSize: "0.7rem", color: T.muted }}
+                    >
+                      Clear
+                    </Button>
+                  </Box>
+                </Box>
+              ) : (
+                <Autocomplete
+                  size="small"
+                  options={exportSelectionOptions}
+                  value={selectedExportOption}
+                  onChange={(_, next) => setExportSelection(next?.value || "")}
+                  isOptionEqualToValue={(o, v) => o.value === v.value}
+                  getOptionLabel={(o) => o?.label || ""}
+                  loading={!exportDirectory.loaded}
+                  disabled={exportingExcel}
+                  renderOption={(props, o) => (
+                    <li {...props} key={o.value}>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
+                        <Typography sx={{ fontSize: "0.8rem", fontFamily: T.poppins, color: o.count ? T.text : T.faint, flex: 1, minWidth: 0 }} noWrap>
+                          {o.label}
+                        </Typography>
+                        <Typography sx={{ fontSize: "0.66rem", fontFamily: T.poppins, fontWeight: 700, color: o.count ? T.accent : T.faint, whiteSpace: "nowrap" }}>
+                          {o.count ? `${o.count} in abstract` : "none"}
+                        </Typography>
                       </Box>
-                      <Box component="table" sx={{ width: "100%", minWidth: 640, borderCollapse: "collapse", tableLayout: "fixed" }}>
-                        <colgroup>
-                          <col style={{ width: 34 }} />
-                          <col style={{ width: "24%" }} />
-                          <col />
-                          <col style={{ width: "15%" }} />
-                          <col style={{ width: 34 }} />
-                          <col style={{ width: 34 }} />
-                          <col style={{ width: 34 }} />
-                        </colgroup>
-                        <thead>
-                          <tr>
-                            <Box component="th" sx={head} rowSpan={2}>NO.</Box>
-                            <Box component="th" sx={head} rowSpan={2}>NAMES</Box>
-                            <Box component="th" sx={head} rowSpan={2}>INCLUSIVE DATES OF ABS/ UND/ LEAVE W/O PAY</Box>
-                            <Box component="th" sx={head} rowSpan={2}>OFFICIAL TIME</Box>
-                            <Box component="th" sx={head} colSpan={3}>TOTAL</Box>
-                          </tr>
-                          <tr>
-                            <Box component="th" sx={head}>DD</Box>
-                            <Box component="th" sx={head}>HH</Box>
-                            <Box component="th" sx={head}>MM</Box>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {list.map((item, index) => (
-                            <Box component="tr" key={item.key}>
-                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{index + 1}</Box>
-                              <Box component="td" sx={{ ...cell, fontWeight: 700 }}>{String(item.name || "").toUpperCase()}</Box>
-                              <Box component="td" sx={{ ...cell, p: 0 }}>
-                                <Box
-                                  component="textarea"
-                                  value={item.dates}
-                                  rows={Math.max(2, String(item.dates || "").split("\n").length)}
-                                  disabled={exportingExcel}
-                                  onChange={(e) => updateDraftRow(item.key, { dates: e.target.value })}
-                                  sx={{ width: "100%", boxSizing: "border-box", border: "none", outline: "none", resize: "vertical", bgcolor: "transparent", fontFamily: "Arial, sans-serif", fontSize: "0.72rem", color: "#000", px: 0.75, py: 0.4, display: "block", "&:focus": { bgcolor: "#fffde7" } }}
-                                />
-                                {item.dates !== item.autoDates ? (
-                                  <Box
-                                    component="button"
-                                    type="button"
-                                    onClick={() => updateDraftRow(item.key, { dates: item.autoDates })}
-                                    sx={{ border: "none", bgcolor: "transparent", color: T.accent, fontSize: "0.62rem", fontFamily: T.poppins, cursor: "pointer", px: 0.75, pb: 0.4, textDecoration: "underline" }}
-                                  >
-                                    Reset wording
-                                  </Box>
-                                ) : null}
-                              </Box>
-                              <Box component="td" sx={cell}>{item.officialTime}</Box>
-                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{item.dd || ""}</Box>
-                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{item.hh || ""}</Box>
-                              <Box component="td" sx={{ ...cell, textAlign: "center" }}>{item.mm || ""}</Box>
-                            </Box>
-                          ))}
-                        </tbody>
-                      </Box>
-                    </Box>
-                  );
-                })}
+                    </li>
+                  )}
+                  noOptionsText={!exportDirectory.loaded ? "Loading…" : "No departments in the Department Table"}
+                  renderInput={(params) => (
+                    <TextField {...params} label="Department" placeholder="Select a department" />
+                  )}
+                  sx={{ ...filterInputSx, mb: 1.5 }}
+                />
+              )}
+
+              <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", mt: 0.5, mb: 0.75 }}>
+                <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, color: T.faint, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                  Step 2 · Tick who appears on the abstract
+                </Typography>
+                {exportCandidates.length > 0 && (
+                  <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: T.accent }}>
+                    {exportPicked.size} of {exportCandidates.length} ticked
+                  </Typography>
+                )}
               </Box>
+              {!hasExportSelection ? (
+                <Typography sx={{ fontSize: "0.74rem", color: T.muted, mb: 1.5, lineHeight: 1.5 }}>
+                  Select a department or tick employment categories to list the employees in the abstract.
+                </Typography>
+              ) : exportCandidates.length === 0 ? (
+                <Typography sx={{ fontSize: "0.74rem", color: T.muted, mb: 1.5, lineHeight: 1.5 }}>
+                  No one in this {exportBy === "category" ? "category" : "department"} is in the abstract for {exportPeriodLabel}.
+                </Typography>
+              ) : (
+                <Box sx={{ mb: 1.75 }}>
+                  <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap", mb: 0.75 }}>
+                    {[
+                      { label: "Only with deductions", keys: exportCandidates.filter((r) => r.isDeduction).map((r) => r.key) },
+                      { label: "Tick everyone", keys: exportCandidates.map((r) => r.key) },
+                      { label: "Untick all", keys: [] },
+                    ].map((preset) => (
+                      <Button
+                        key={preset.label}
+                        size="small"
+                        variant="outlined"
+                        disabled={exportingExcel}
+                        onClick={() => setExportPicked(new Set(preset.keys))}
+                        sx={{
+                          textTransform: "none", fontFamily: T.poppins, fontSize: "0.68rem", fontWeight: 700, py: 0.2, px: 1,
+                          borderRadius: "999px", color: T.accent, borderColor: T.accentBorder,
+                          "&:hover": { borderColor: T.accent, bgcolor: T.accentFaint },
+                        }}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </Box>
+                  {exportCandidates.length > 8 && (
+                    <TextField
+                      size="small"
+                      fullWidth
+                      placeholder="Find a name…"
+                      value={pickSearch}
+                      onChange={(e) => setPickSearch(e.target.value)}
+                      sx={{ ...filterInputSx, mb: 0.75 }}
+                      InputProps={{
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <SearchIcon sx={{ fontSize: 15, color: T.faint }} />
+                          </InputAdornment>
+                        ),
+                      }}
+                    />
+                  )}
+                  <Box sx={{ border: `1px solid ${T.accentBorder}`, borderRadius: "10px", overflow: "hidden" }}>
+                    {exportCandidates
+                      .filter((row) => {
+                        const q = pickSearch.trim().toLowerCase();
+                        return !q || String(row.name || "").toLowerCase().includes(q) || String(row.employeeNumber || "").includes(q);
+                      })
+                      .map((row, i) => {
+                        const on = exportPicked.has(row.key);
+                        const edited = dateEdits[row.key] != null && dateEdits[row.key] !== exportDetails[row.key]?.autoDates;
+                        return (
+                          <Box
+                            key={row.key}
+                            onClick={() => { if (!exportingExcel) togglePicked(row.key); }}
+                            sx={{
+                              display: "flex", alignItems: "center", gap: 0.75, pl: 0.5, pr: 1.25, py: 0.4, cursor: "pointer",
+                              borderTop: i ? `1px solid ${T.divider}` : "none",
+                              bgcolor: on ? T.accentFaint : "#fff",
+                              "&:hover": { bgcolor: on ? alpha(T.accent, 0.08) : "rgba(0,0,0,0.02)" },
+                            }}
+                          >
+                            <Checkbox size="small" checked={on} tabIndex={-1} sx={{ p: 0.5, color: T.accent, "&.Mui-checked": { color: T.accent } }} />
+                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                              <Typography sx={{ fontSize: "0.74rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, lineHeight: 1.3 }} noWrap>
+                                {row.name || "—"}
+                              </Typography>
+                              <Typography component="div" sx={{ fontSize: "0.63rem", color: T.faint, fontFamily: T.poppins }}>
+                                #{row.employeeNumber}
+                                {edited ? (
+                                  <>
+                                    {" · wording edited · "}
+                                    <Box
+                                      component="span"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setDateEdits((prev) => { const next = { ...prev }; delete next[row.key]; return next; });
+                                      }}
+                                      sx={{ color: T.accent, textDecoration: "underline", cursor: "pointer" }}
+                                    >
+                                      reset
+                                    </Box>
+                                  </>
+                                ) : null}
+                              </Typography>
+                            </Box>
+                            <Chip
+                              size="small"
+                              label={row.isDeduction ? "Has deduction" : "No deduction"}
+                              sx={{
+                                height: 19, fontSize: "0.6rem", fontFamily: T.poppins, fontWeight: 700,
+                                bgcolor: row.isDeduction ? T.salaryChipBg : T.coveredChipBg,
+                                color: row.isDeduction ? T.salaryChipColor : T.coveredChipColor,
+                                border: `1px solid ${row.isDeduction ? T.salaryChipBorder : T.coveredChipBorder}`,
+                              }}
+                            />
+                          </Box>
+                        );
+                      })}
+                  </Box>
+                </Box>
+              )}
+
+              <Typography sx={{ fontSize: "0.68rem", fontWeight: 800, color: T.faint, letterSpacing: "0.06em", textTransform: "uppercase", mb: 0.75 }}>
+                Step 3 · Note and signature
+              </Typography>
+              <TextField
+                fullWidth
+                size="small"
+                multiline
+                minRows={2}
+                maxRows={4}
+                label="Note (optional)"
+                placeholder={"e.g. September 15 - Biometric system malfunctioned"}
+                value={exportNotes}
+                onChange={(e) => setExportNotes(e.target.value)}
+                helperText="One per line; the form has room for two lines."
+                sx={{ ...filterInputSx, mb: 1.25, "& .MuiFormHelperText-root": { fontFamily: T.poppins, fontSize: "0.62rem", mx: 0.5 } }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Prepared by"
+                value={preparedName}
+                onChange={(e) => setPreparedName(e.target.value)}
+                placeholder="e.g. Maria Angelyca Lumpayao"
+                sx={{ ...filterInputSx, mb: 1.25 }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Position / designation"
+                value={preparedTitle}
+                onChange={(e) => setPreparedTitle(e.target.value)}
+                placeholder={DEFAULT_PREPARED_TITLE}
+                sx={filterInputSx}
+              />
+              </>
+              )}
             </Box>
-          ) : null}
-          <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins, mb: 1.75, lineHeight: 1.5 }}>
-            This name appears under Prepared by on every letter page. It defaults to the admin who is exporting.
-          </Typography>
-          <TextField
-            autoFocus
-            fullWidth
-            size="small"
-            label="Name"
-            value={preparedName}
-            onChange={(e) => setPreparedName(e.target.value)}
-            placeholder="e.g. Maria Angelyca Lumpayao"
-            sx={{ ...filterInputSx, mb: 1.5 }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !exportingExcel && exportDraft?.length) handleExportExcel();
-            }}
-          />
-          <TextField
-            fullWidth
-            size="small"
-            label="Position / designation"
-            value={preparedTitle}
-            onChange={(e) => setPreparedTitle(e.target.value)}
-            placeholder={DEFAULT_PREPARED_TITLE}
-            sx={filterInputSx}
-          />
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button
-            onClick={() => setExportDialogOpen(false)}
-            disabled={exportingExcel}
-            sx={{ textTransform: "none", color: T.muted, fontFamily: T.poppins }}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="contained"
-            onClick={exportDraft ? handleExportExcel : handleBuildPreview}
-            disabled={exportingExcel || buildingPreview || (exportDraft ? !String(preparedName || "").trim() : exportPreviewRows.length === 0)}
-            sx={{
-              textTransform: "none",
-              fontFamily: T.poppins,
-              fontWeight: 700,
-              bgcolor: T.accent,
-              boxShadow: "none",
-              "&:hover": { bgcolor: T.accentDark, boxShadow: "none" },
-              "&.Mui-disabled": { bgcolor: alpha(T.accent, 0.35), color: "#fff" },
-            }}
-          >
-            {exportingExcel || buildingPreview ? <CircularProgress size={14} sx={{ color: "#fff" }} /> : exportDraft ? "Export Excel" : "Preview"}
-          </Button>
-        </DialogActions>
+
+            {/* Right: the abstract itself */}
+            <Box sx={{ flex: 1, minWidth: 0, overflow: "auto", bgcolor: "#e8e6e3", p: { xs: 1.5, md: 3 } }}>
+              {overflowCount > 0 && (
+                <Alert severity="warning" sx={{ mb: 2, fontFamily: T.poppins, fontSize: "0.76rem", borderRadius: "10px" }}>
+                  {overflowCount} employee{overflowCount === 1 ? " does not" : "s do not"} fit on the abstract template pages and will be left out of the Excel. Untick some, or export the departments separately.
+                </Alert>
+              )}
+              {templateError ? (
+                <Alert severity="error" sx={{ fontFamily: T.poppins, fontSize: "0.78rem", borderRadius: "10px" }}>{templateError}</Alert>
+              ) : !templateStructure || (loadingDetails && !exportDraft.length && exportPicked.size > 0) ? (
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, py: 8 }}>
+                  <CircularProgress size={18} sx={{ color: T.accent }} />
+                  <Typography sx={{ fontSize: "0.8rem", color: T.muted, fontFamily: T.poppins }}>Building the abstract…</Typography>
+                </Box>
+              ) : !exportDraft.length ? (
+                <Box sx={{ textAlign: "center", py: 8, px: 2 }}>
+                  <DescriptionIcon sx={{ fontSize: 40, color: alpha(T.accent, 0.35) }} />
+                  <Typography sx={{ fontSize: "0.85rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, mt: 1 }}>
+                    Nothing on the abstract yet
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.75rem", color: T.muted, fontFamily: T.poppins, mt: 0.5 }}>
+                    {hasExportSelection
+                      ? "Tick employees on the left — those with deductions and anyone else you want listed."
+                      : "Choose a department or employment categories on the left."}
+                  </Typography>
+                </Box>
+              ) : (
+                <AbstractFormPages
+                  structure={templateStructure}
+                  layout={abstractLayout}
+                  preparedBy={{ name: preparedName, title: preparedTitle }}
+                  notes={exportNotes}
+                  rawDates={Object.fromEntries(exportDraft.map((item) => [item.key, item.dates]))}
+                  editable={!exportingExcel}
+                  onEditDates={(key, value) => setDateEdits((prev) => ({ ...prev, [key]: value }))}
+                  extraValues={extraCells}
+                  onEditExtra={(colId, key, value) => setExtraCells((prev) => ({ ...prev, [`${colId}|${key}`]: value }))}
+                  design={design}
+                  designMode={designMode}
+                  selected={selectedBlock}
+                  onSelect={setSelectedBlock}
+                  onDesignChange={setDesign}
+                />
+              )}
+            </Box>
+          </Box>
+        </Box>
+        {/* Off-screen copy at the exact paper size, only while the PDF is being made. */}
+        {exportingPdf && templateStructure && (
+          <Box ref={pdfRef} aria-hidden sx={{ position: "fixed", left: -100000, top: 0, pointerEvents: "none" }}>
+            <AbstractFormPages
+              fixedWidth
+              structure={templateStructure}
+              layout={abstractLayout}
+              design={design}
+              preparedBy={{ name: preparedName, title: preparedTitle }}
+              notes={exportNotes}
+              editable={false}
+              extraValues={extraCells}
+            />
+          </Box>
+        )}
       </Dialog>
 
       {/* ── Snackbar ── */}

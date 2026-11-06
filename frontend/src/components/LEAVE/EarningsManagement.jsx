@@ -2643,6 +2643,8 @@ async function loadEarningsReferenceData(token) {
 
 // ─── Main Component ────────────────────────────────────────────────────────────
 const EarningsManagement = () => {
+  // While the Abstract form is open, the floating tools (conversion calculator, Summary Status tab) are hidden.
+  const [abstractFormOpen, setAbstractFormOpen] = useState(false);
   const { socket, connected } = useSocket();
   const navigate = useNavigate();
   const location = useLocation();
@@ -5060,6 +5062,7 @@ const EarningsManagement = () => {
                     year={periodYear}
                     month={periodMonth}
                     manualRows={manualAbstractRows}
+                    onFormOpenChange={setAbstractFormOpen}
                   />
                 ) : (
                   <SalaryShortfallRegistry
@@ -5144,6 +5147,7 @@ const EarningsManagement = () => {
       </Portal>
 
       {/* Floating buttons stack — bottom right */}
+      {!abstractFormOpen && (
       <Box
         sx={{
           position: "fixed",
@@ -5159,8 +5163,10 @@ const EarningsManagement = () => {
         {/* Conversion widget trigger */}
         <FloatingConversionWidget />
       </Box>
+      )}
 
       {/* Right-edge "Summary Status" tab — who has a saved Attendance Summary per month */}
+      {!abstractFormOpen && (
       <SummaryStatusDrawer
         employees={employees}
         nameLookup={approverNameLookup}
@@ -5171,6 +5177,7 @@ const EarningsManagement = () => {
         selectedEmployeeNumber={selectedEmployee?.employeeNumber}
         onSelectEmployee={handleSummaryStatusSelect}
       />
+      )}
     </Box>
   );
 };
