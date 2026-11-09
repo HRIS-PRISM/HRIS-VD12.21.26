@@ -35,6 +35,20 @@ const employmentBlob = (categoryOrMeta) => {
 };
 
 /**
+ * Hours in one work day for the DTR deduction total: Academic - 30 Hours = 6, everyone else = 8.
+ * Same rule as deductionDayHoursForClassification in backend/services/hoursPerDayService.js.
+ */
+export function deductionDayHoursForEmployment(meta) {
+  const group = norm(meta?.parentGroup);
+  if (group === 'academic - 30 hours') return 6;
+  if (group === 'academic - 40 hours' || group === 'non-academic') return 8;
+  // Older free-text classifications.
+  const text = employmentBlob(meta);
+  if (/non[-\s]*(academic|teaching)/.test(text)) return 8;
+  return /\b30\b/.test(text) ? 6 : 8;
+}
+
+/**
  * Employment classification → attendance formula.
  * Current labels: Non-Academic, Academic - 30 Hours / Academic | 30 Hours,
  * Academic - 40 Hours / Academic | 40 Hours.

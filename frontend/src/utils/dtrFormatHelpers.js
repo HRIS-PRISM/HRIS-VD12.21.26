@@ -108,34 +108,36 @@ export const persistDtrBreakDeductionIncluded = (included) => {
 };
 
 /* ── Deduction total: hours per day ─────────────────────────────────────────
- * Work-day length used to turn the TOTAL LATE & U-TIME into days. Display
- * only, persisted per browser like the deductions toggle.
+ * Work-day length used to turn the TOTAL LATE & U-TIME into days. It follows
+ * the Employment Category; only manual corrections are stored, per employee and
+ * per browser. New key: values under the old global key were not per employee.
  */
-export const DTR_DEDUCTION_DAY_HOURS_STORAGE_KEY = 'hris-dtr-deduction-day-hours';
+export const DTR_DAY_HOURS_OVERRIDES_STORAGE_KEY = 'hris-dtr-day-hours-overrides';
 
-export const DTR_DEDUCTION_DAY_HOURS_OPTIONS = [6, 8, 10];
+export const DTR_DEDUCTION_DAY_HOURS_OPTIONS = [6, 8];
 
-export const defaultDtrDeductionDayHours = () => 8;
-
-export const loadDtrDeductionDayHours = () => {
+/** { employeeNumber: hours } for employees whose category-based hours were corrected. */
+export const loadDtrDayHoursOverrides = () => {
   try {
     const parsed = JSON.parse(
-      localStorage.getItem(DTR_DEDUCTION_DAY_HOURS_STORAGE_KEY),
+      localStorage.getItem(DTR_DAY_HOURS_OVERRIDES_STORAGE_KEY),
     );
-    return DTR_DEDUCTION_DAY_HOURS_OPTIONS.includes(parsed)
-      ? parsed
-      : defaultDtrDeductionDayHours();
+    return Object.fromEntries(
+      Object.entries(parsed || {}).filter(([, hours]) =>
+        DTR_DEDUCTION_DAY_HOURS_OPTIONS.includes(hours),
+      ),
+    );
   } catch {
     /* ignore private mode / bad JSON */
-    return defaultDtrDeductionDayHours();
+    return {};
   }
 };
 
-export const persistDtrDeductionDayHours = (hours) => {
+export const persistDtrDayHoursOverrides = (overrides) => {
   try {
     localStorage.setItem(
-      DTR_DEDUCTION_DAY_HOURS_STORAGE_KEY,
-      JSON.stringify(hours),
+      DTR_DAY_HOURS_OVERRIDES_STORAGE_KEY,
+      JSON.stringify(overrides),
     );
   } catch {
     /* ignore private mode / quota */

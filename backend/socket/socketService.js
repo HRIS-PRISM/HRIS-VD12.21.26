@@ -321,6 +321,20 @@ function notifyAttendanceChanged(action, data = {}) {
 }
 
 /**
+ * An employee's employment category, or a type's classification, changed.
+ * Empty personIDs means many employees may be affected: reload the whole list.
+ *
+ * @param {Array<string|number>} [personIDs]
+ */
+function notifyEmploymentCategoryChanged(personIDs = []) {
+  broadcastToRoles(
+    ['staff', 'administrator', 'superadmin', 'technical'],
+    'employmentCategoryChanged',
+    { personIDs: personIDs.map(String) },
+  );
+}
+
+/**
  * Payroll realtime notifier (universal)
  * Called by payroll-related routes after DB changes.
  *
@@ -505,6 +519,7 @@ module.exports = {
   notifyGraduateChanged,
   notifyLearningChanged,
   notifyAttendanceChanged,
+  notifyEmploymentCategoryChanged,
   notifyPayrollChanged,
   notifyEarningsChanged,
   notifyAnnouncementChanged,

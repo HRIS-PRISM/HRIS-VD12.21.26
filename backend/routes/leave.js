@@ -51,7 +51,7 @@ const {
   loadLeavePeriodHistoryAsync,
 } = require("../utils/leaveAssignmentBalanceUtils");
 const { isApprovedHalfDayInReviewJson } = require("../utils/halfDayReviewUtils");
-const { resolveHoursPerDay, resolveLeaveDayHours, describeDayBasis, usesScheduleHours, FIXED_DAY_HOURS, loadBalanceTypeMap, invalidateBalanceTypeCache, normBalanceType, balanceTypeFor } = require("../services/hoursPerDayService");
+const { resolveDeductionDayHours, resolveHoursPerDay, resolveLeaveDayHours, describeDayBasis, usesScheduleHours, FIXED_DAY_HOURS, loadBalanceTypeMap, invalidateBalanceTypeCache, normBalanceType, balanceTypeFor } = require("../services/hoursPerDayService");
 const { leaveCreditName } = require("../utils/leaveCreditNames");
 const leaveRules = require("../services/leaveRequestRules");
 const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
@@ -630,7 +630,7 @@ const insertLeaveSalaryShortfallForHalfDaySalary = async ({
   shortfallHours,
   decisionLogId,
 }) => {
-  const { hoursPerDay: dayLen } = await resolveHoursPerDay(employeeNumber, String(leaveDateOnly || "").slice(0, 10));
+  const { hoursPerDay: dayLen } = await resolveDeductionDayHours(employeeNumber);
   return new Promise((resolve) => {
     const s = String(leaveDateOnly || "").slice(0, 10);
     const parts = s.split("-");
@@ -639,7 +639,9 @@ const insertLeaveSalaryShortfallForHalfDaySalary = async ({
     if (!Number.isFinite(py) || !Number.isFinite(pm) || pm < 1 || pm > 12) {
       return resolve();
     }
-    const daysFromPolicy = Math.abs(Number(shortfallDaysDecimal));
+    const hoursGiven = Number(shortfallHours);
+    // Hours missed come from official time; they become days with the deduction ruler.
+    const daysFromPolicy = Number.isFinite(hoursGiven) && hoursGiven > 0 ? hoursGiven / dayLen : Math.abs(Number(shortfallDaysDecimal));
     const hrsIn = Number(shortfallHours);
     const posDays =
       daysFromPolicy > 0

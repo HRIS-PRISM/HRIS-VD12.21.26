@@ -2108,11 +2108,13 @@ const EARN_POOLS = [
 ];
 
 const inferAttendanceModuleType = (empCat) => {
+  // The hours live in the classification (parentGroup, e.g. "Academic - 30 Hours"), not the category name.
   const s = String(
-    empCat?.typeName || empCat?.category || empCat?.empCat || "",
+    `${empCat?.parentGroup || ""} ${empCat?.typeName || empCat?.category || empCat?.empCat || ""}`,
   ).toLowerCase();
+  if (/non[-\s]*(academic|teaching)/.test(s)) return MODULE_TYPES.NON_TEACHING;
   if (/\b30\b|30\s*hr|30\s*hour/.test(s)) return MODULE_TYPES.FACULTY_30HRS;
-  if (s.includes("faculty") || s.includes("designated")) {
+  if (s.includes("academic") || s.includes("faculty") || s.includes("designated")) {
     return MODULE_TYPES.DESIGNATED_40HRS;
   }
   return MODULE_TYPES.NON_TEACHING;
@@ -2130,7 +2132,8 @@ const inferAttendanceModuleType = (empCat) => {
  *   creditSnapshots – from assignment-balances + SC + CTO APIs (remaining_hours / totalRemaining)
  *   creditsLoading – while true, balance chips are indeterminate and confirm stays disabled
  *   suggestedRateDecimal {string|number} – suggested half-day rate decimal (relative to `hoursPerDay`)
- *   hoursPerDay {number}               – normalized clock-hours per day for this policy row
+ *   hoursPerDay {number}               – official-time hours per day for this date (hours missed)
+ *   deductionDayHours {number}         – ruler for turning hours into days: 6 for Academic - 30 Hours, otherwise 8
  *   deductionOptions {Array<{value:string,label:string}>} – from GET /api/deductions/options
  *   chargeTo {string} – selected deduction source code (e.g. VL, CTO, SALARY_DEDUCTION)
  *   onChargeToChange {(code: string) => void} – refetch policy suggestion when source changes
@@ -2146,6 +2149,7 @@ const DeductHalfDayVLModal = ({
   creditsLoading = false,
   suggestedRateDecimal,
   hoursPerDay = 8,
+  deductionDayHours = 8,
   deductionOptions = [],
   chargeTo = "VL",
   onChargeToChange,
@@ -2156,7 +2160,7 @@ const DeductHalfDayVLModal = ({
   const [error, setError] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [confirmDeduction, setConfirmDeduction] = useState(false);
-  const BASE_HOURS_PER_DAY = 8;
+  const BASE_HOURS_PER_DAY = deductionDayHours > 0 ? deductionDayHours : 8;
   const effectiveHoursPerDay =
     Number.isFinite(hoursPerDay) && hoursPerDay > 0
       ? hoursPerDay
@@ -2236,9 +2240,10 @@ const DeductHalfDayVLModal = ({
       assignmentMap: creditSnapshots?.assignmentMap ?? {},
       scRemainingHours: creditSnapshots?.scRemainingHours ?? 0,
       ctoRemainingHours: creditSnapshots?.ctoRemainingHours ?? 0,
+      dayHours: BASE_HOURS_PER_DAY,
       salaryFallbackDays: null,
     }),
-    [creditSnapshots],
+    [creditSnapshots, BASE_HOURS_PER_DAY],
   );
 
   const chargeU = String(chargeTo || "").toUpperCase();
@@ -2264,11 +2269,10 @@ const DeductHalfDayVLModal = ({
 
   const applySystemDeductionAmount = () => {
     const hrs = toNum(attendanceContext?.suggestedDeductionHours);
-    const days = toNum(attendanceContext?.suggestedDeductionDays);
     if (hrs > 0) {
       setDeductHoursRaw(String(Number(hrs.toFixed(3))));
       setDeductDaysRaw(
-        String(Number((days > 0 ? days : hrs / BASE_HOURS_PER_DAY).toFixed(3))),
+        String(Number((hrs / BASE_HOURS_PER_DAY).toFixed(3))),
       );
       return;
     }
@@ -2289,7 +2293,7 @@ const DeductHalfDayVLModal = ({
     setError("");
     setNoteOpen(false);
     setConfirmDeduction(false);
-  }, [open, suggestedRateDecimal, effectiveHoursPerDay, attendanceContext]);
+  }, [open, suggestedRateDecimal, effectiveHoursPerDay, attendanceContext, BASE_HOURS_PER_DAY]);
 
   const sched = attendanceContext?.officialSchedule;
   const showOfficialSchedule =
@@ -3273,6 +3277,7 @@ const EarningsManagement = () => {
               assignmentMap: snapshots?.assignmentMap ?? {},
               scRemainingHours: snapshots?.scRemainingHours ?? 0,
               ctoRemainingHours: snapshots?.ctoRemainingHours ?? 0,
+              dayHours: toNum(snapshots?.deductionDayHours) || 8,
               salaryFallbackDays: null,
             }),
         );
@@ -3907,6 +3912,7 @@ const EarningsManagement = () => {
       assignmentMap: vlHalfCreditSnapshots?.assignmentMap ?? {},
       scRemainingHours: vlHalfCreditSnapshots?.scRemainingHours ?? 0,
       ctoRemainingHours: vlHalfCreditSnapshots?.ctoRemainingHours ?? 0,
+      dayHours: toNum(vlHalfCreditSnapshots?.deductionDayHours) || 8,
       salaryFallbackDays: null,
     }),
   );
@@ -5111,6 +5117,7 @@ const EarningsManagement = () => {
         }
         date={vlHalfSelectedDate}
         creditSnapshots={vlHalfCreditSnapshots}
+        deductionDayHours={toNum(vlHalfCreditSnapshots?.deductionDayHours) || 8}
         creditsLoading={vlHalfModalLoading}
         suggestedRateDecimal={vlHalfRateDecimal}
         hoursPerDay={hoursPerDay}

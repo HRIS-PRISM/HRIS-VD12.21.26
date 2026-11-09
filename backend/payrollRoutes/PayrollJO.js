@@ -4,6 +4,19 @@ const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = require('../middleware/auth');
 const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+const { getPayrollStage, stageLockMessage } = require('../utils/payrollStage');
+const { getRemittanceLock, lockMessage } = require('../utils/remittanceLock');
+
+/** 409 body when a JO payroll row is no longer Pending, or null when it may change. */
+const joStageRefusal = async (row, verb) => {
+  if (!row) return null;
+  const stage = await getPayrollStage(row.employeeNumber, row.startDate, row.endDate);
+  if (stage.processed || Number(row.status) === 1) {
+    const message = stageLockMessage(stage, verb, row.startDate);
+    return { message, error: message };
+  }
+  return null;
+};
 
 // =========================
 // CRUD ROUTES
@@ -421,6 +434,18 @@ router.post('/payroll-jo', authenticateToken, requireAdmin, async (req, res) => 
 router.put('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const before = await fetchAuditRow('payroll_processing', id);
+  try {
+    // The row as it is, and the period it would move to
+    const refusal =
+      (await joStageRefusal(before, 'edit this payroll')) ||
+      (req.body?.employeeNumber && req.body?.startDate && req.body?.endDate
+        ? await joStageRefusal({ ...req.body, status: 0 }, 'move this payroll to that period')
+        : null);
+    if (refusal) return res.status(409).json(refusal);
+  } catch (e) {
+    console.error('Error checking payroll stage:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
   const {
     employeeNumber,
     name,
@@ -490,6 +515,13 @@ router.put('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) 
 router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const before = await fetchAuditRow('payroll_processing', id);
+  try {
+    const refusal = await joStageRefusal(before, 'delete this payroll');
+    if (refusal) return res.status(409).json(refusal);
+  } catch (e) {
+    console.error('Error checking payroll stage:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
   const sql = `DELETE FROM payroll_processing WHERE id = ?`;
 
   db.query(sql, [id], (err, result) => {
@@ -509,7 +541,7 @@ router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, re
 });
 
 // UPDATE SSS and PAGIBIG contributions in remittance_table
-router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (req, res) => {
+router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { employeeNumber, sssContribution, pagibigContribution } = req.body;
 
@@ -517,8 +549,19 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
     return res.status(400).json({ message: 'Employee number is required' });
   }
 
-  // First, check if remittance record exists for this employee
-  const checkSql = `SELECT id, sss, pagibig FROM remittance_table WHERE employeeNumber = ?`;
+  // Same lock as the Remittances page: no changes while a processed payroll is open
+  try {
+    const lock = await getRemittanceLock(employeeNumber);
+    if (lock) {
+      return res.status(423).json({ message: lockMessage(lock), lockedUntil: lock.endDate });
+    }
+  } catch (e) {
+    console.error('Error checking remittance lock:', e);
+    return res.status(500).json({ message: 'Error checking payroll status' });
+  }
+
+  // The latest remittance row is the one payroll reads
+  const checkSql = `SELECT id, sss, pagibig FROM remittance_table WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1`;
   
   db.query(checkSql, [employeeNumber], (err, result) => {
     if (err) {
@@ -555,11 +598,11 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, (re
       const updateSql = `
         UPDATE remittance_table
         SET sss = ?, pagibig = ?
-        WHERE employeeNumber = ?
+        WHERE id = ?
       `;
       db.query(
         updateSql,
-        [sssContribution || 0, pagibigContribution || 0, employeeNumber],
+        [sssContribution || 0, pagibigContribution || 0, result[0].id],
         (updateErr, updateResult) => {
           if (updateErr) {
             console.error('Error updating remittance record:', updateErr);
@@ -690,124 +733,119 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
     return res.status(400).json({ error: 'No payroll data provided' });
   }
 
-  // Insert into payroll_processed with only the columns needed for Job Order payroll
-  // Note: payroll_processed has many columns, but we only populate the ones we need
-  const insertQuery = `
-    INSERT INTO payroll_processed (
-      employeeNumber, department, startDate, endDate, name, position,
-      grossSalary, h, m, s, netSalary, sss, rh, abs, pagibigFundCont, PhilHealthContribution
-    ) VALUES ?
-  `;
+  const employeeNumbers = payrollData
+    .map((entry) => entry?.employeeNumber)
+    .join(', ');
 
-  // Map array of records for bulk insert
-  const values = payrollData.map((row) => [
-    row.employeeNumber || null,
-    row.department || null,
-    row.startDate || null,
-    row.endDate || null,
-    row.name || '',
-    row.position || '',
-    row.grossAmount || row.grossSalary || 0, // Support both field names
-    row.h || 0,
-    row.m || 0,
-    row.s || 0,
-    row.netSalary || 0,
-    row.sssContribution || row.sss || 0, // Support both field names
-    row.rh || 0,
-    row.abs || 0,
-    row.pagibigContribution || 0,
-    row.philhealthContribution || 0,
-  ]);
+  let connection;
+  try {
+    connection = await db.promise().getConnection();
+    await connection.beginTransaction();
 
-  db.query(insertQuery, [values], (err, result) => {
-    if (err) {
-      console.error('Error exporting payroll to payroll_processed table:', err);
-      console.error('Error details:', {
-        code: err.code,
-        sqlMessage: err.sqlMessage,
-        sqlState: err.sqlState,
-        errno: err.errno,
-      });
-      const employeeNumbers = payrollData
-        .map((entry) => entry.employeeNumber)
-        .join(', ');
-      logAudit(
-        req.user,
-        'create_failed',
-        'payroll_processed',
-        null,
-        employeeNumbers
+    // Every row must still be Pending, appear once and not be processed /
+    // released yet. FOR UPDATE makes a double-click or second tab wait, then fail.
+    const problems = [];
+    const seenKeys = new Set();
+    for (const row of payrollData) {
+      const emp = String(row?.employeeNumber ?? '').trim();
+      const key = `${emp}|${String(row?.startDate ?? '').slice(0, 10)}|${String(row?.endDate ?? '').slice(0, 10)}`;
+      const who = String(row?.name || '').trim() || `#${emp}`;
+      if (!emp || !row?.startDate || !row?.endDate) {
+        problems.push(`${who}: missing employee number or period`);
+        continue;
+      }
+      if (seenKeys.has(key)) {
+        problems.push(`${who}: listed more than once`);
+        continue;
+      }
+      seenKeys.add(key);
+      const [pending] = await connection.query(
+        `SELECT id FROM payroll_processing
+          WHERE employeeNumber = ? AND startDate = ? AND endDate = ?
+          FOR UPDATE`,
+        [row.employeeNumber, row.startDate, row.endDate],
       );
-      return res.status(500).json({ 
-        error: 'Database error during export',
-        details: err.sqlMessage || err.message,
-        code: err.code
+      if (pending.length === 0) {
+        problems.push(`${who}: not in Job Order Payroll`);
+        continue;
+      }
+      const stage = await getPayrollStage(row.employeeNumber, row.startDate, row.endDate, connection);
+      if (stage.released) problems.push(`${who}: already released`);
+      else if (stage.processed) problems.push(`${who}: already processed`);
+    }
+    if (problems.length > 0) {
+      await connection.rollback();
+      return res.status(409).json({
+        error: `Nothing was processed. ${problems.join('; ')}.`,
+        problems,
       });
     }
 
-    // Log successful insertion
-    const employeeNumbers = payrollData
-      .map((entry) => entry.employeeNumber)
-      .join(', ');
-    logAudit(
-      req.user,
-      'create',
-      'payroll_processed',
-      result.insertId,
-      employeeNumbers,
-      {
-        operation: 'create',
-        changes: payrollData.map((row) => ({
-          field: String(row.employeeNumber || ''),
-          label: `${row.name || 'Employee'} (#${row.employeeNumber || '—'}) · ${row.startDate || ''} – ${row.endDate || ''}`,
-          old: null,
-          new: `Gross ${row.grossAmount || row.grossSalary || 0} · Net ${row.netSalary || 0}`,
-        })),
-      },
-    );
+    // Insert into payroll_processed with only the columns needed for Job Order payroll
+    const insertQuery = `
+      INSERT INTO payroll_processed (
+        employeeNumber, department, startDate, endDate, name, position,
+        grossSalary, h, m, s, netSalary, sss, rh, abs, pagibigFundCont, PhilHealthContribution
+      ) VALUES ?
+    `;
+    const values = payrollData.map((row) => [
+      row.employeeNumber || null,
+      row.department || null,
+      row.startDate || null,
+      row.endDate || null,
+      row.name || '',
+      row.position || '',
+      row.grossAmount || row.grossSalary || 0, // Support both field names
+      row.h || 0,
+      row.m || 0,
+      row.s || 0,
+      row.netSalary || 0,
+      row.sssContribution || row.sss || 0, // Support both field names
+      row.rh || 0,
+      row.abs || 0,
+      row.pagibigContribution || 0,
+      row.philhealthContribution || 0,
+    ]);
+    const [insertResult] = await connection.query(insertQuery, [values]);
 
-    // Update status in payroll_processing to 1 (processed)
-    // Build WHERE clause to match specific records by employeeNumber, startDate, and endDate
+    // Mark the same rows Processed in payroll_processing
     const updateConditions = payrollData
       .map(() => '(employeeNumber = ? AND startDate = ? AND endDate = ?)')
       .join(' OR ');
-
     const updateValues = payrollData.flatMap((row) => [
       row.employeeNumber,
       row.startDate,
       row.endDate,
     ]);
+    const [updateResult] = await connection.query(
+      `UPDATE payroll_processing SET status = 1 WHERE ${updateConditions}`,
+      updateValues,
+    );
 
-    const updateQuery = `
-      UPDATE payroll_processing
-      SET status = 1
-      WHERE ${updateConditions}
-    `;
+    await connection.commit();
 
-    db.query(updateQuery, updateValues, (updateErr, updateResult) => {
-      if (updateErr) {
-        console.error(
-          'Error updating status in payroll_processing:',
-          updateErr
-        );
-        logAudit(
-          req.user,
-          'status_update_failed',
-          'payroll_processing',
-          result.insertId,
-          employeeNumbers
-        );
-        return res
-          .status(500)
-          .json({ error: 'Payroll inserted, but failed to update status.' });
-      }
-
-      // Log successful status update
+    try {
+      logAudit(
+        req.user,
+        'create',
+        'payroll_processed',
+        insertResult.insertId,
+        employeeNumbers,
+        {
+          operation: 'create',
+          changes: payrollData.map((row) => ({
+            field: String(row.employeeNumber || ''),
+            label: `${row.name || 'Employee'} (#${row.employeeNumber || '—'}) · ${row.startDate || ''} – ${row.endDate || ''}`,
+            old: null,
+            new: `Gross ${row.grossAmount || row.grossSalary || 0} · Net ${row.netSalary || 0}`,
+          })),
+        },
+      );
       logAudit(
         req.user,
         'status_update',
         'payroll_processing',
-        result.insertId,
+        insertResult.insertId,
         employeeNumbers,
         {
           operation: 'update',
@@ -821,21 +859,36 @@ router.post('/export-to-finalized', authenticateToken, requireAdmin, async (req,
           ],
         },
       );
+    } catch (e) { console.error('Audit log error:', e); }
 
-      notifyPayrollChanged('finalized', {
-        module: 'payroll-jo',
-        inserted: result.affectedRows,
-        updated: updateResult.affectedRows,
-      });
-
-      res.json({
-        message:
-          'Payroll successfully exported to finalized payroll and status updated!',
-        inserted: result.affectedRows,
-        updated: updateResult.affectedRows,
-      });
+    notifyPayrollChanged('finalized', {
+      module: 'payroll-jo',
+      inserted: insertResult.affectedRows,
+      updated: updateResult.affectedRows,
     });
-  });
+
+    res.json({
+      message:
+        'Payroll successfully exported to finalized payroll and status updated!',
+      inserted: insertResult.affectedRows,
+      updated: updateResult.affectedRows,
+    });
+  } catch (err) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rbErr) { console.error('Rollback error:', rbErr); }
+    }
+    console.error('Error exporting payroll to payroll_processed table:', err);
+    try {
+      logAudit(req.user, 'create_failed', 'payroll_processed', null, employeeNumbers);
+    } catch (e) { console.error('Audit log error:', e); }
+    res.status(500).json({
+      error: 'Database error during export — nothing was processed',
+      details: err.sqlMessage || err.message,
+      code: err.code,
+    });
+  } finally {
+    if (connection) connection.release();
+  }
 });
 
 module.exports = router;

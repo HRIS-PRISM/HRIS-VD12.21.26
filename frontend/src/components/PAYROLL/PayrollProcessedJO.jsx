@@ -336,20 +336,17 @@ const PayrollProcessed = () => {
               return rec && !releasedIdSet.has(getRecordKey(rec));
             });
             if (!deletableIds.length) { setOverlayLoading(false); alert('All selected records are already released.'); return; }
-            const recordsToDelete = deletableIds.map((id) => filteredFinalizedData.find((item) => item.id === id)).filter(Boolean);
+            // The delete itself returns the row to Pending in Payroll Processing.
+            // Don't re-save the processed row through payroll-with-remittance: a JO
+            // row has no deduction fields, so that save would zero the remittance.
             setFinalizedData((prev) => prev.filter((item) => !deletableIds.includes(item.id)));
             setFilteredFinalizedData((prev) => prev.filter((item) => !deletableIds.includes(item.id)));
             await Promise.all(deletableIds.map((id) => axios.delete(`${API_BASE_URL}/PayrollRoute/payroll-processed/${id}`, getAuthHeaders())));
-            await Promise.all(recordsToDelete.map((rec) => rec.employeeNumber && rec.startDate && rec.endDate
-              ? axios.put(`${API_BASE_URL}/PayrollRoute/payroll-with-remittance/${rec.employeeNumber}/${rec.startDate}/${rec.endDate}`, { ...rec, status: 'Unprocessed' }, getAuthHeaders())
-              : Promise.resolve()));
             setSelectedRows([]);
           } else {
             setFinalizedData((prev) => prev.filter((item) => item.id !== selectedRow.id));
             setFilteredFinalizedData((prev) => prev.filter((item) => item.id !== selectedRow.id));
             await axios.delete(`${API_BASE_URL}/PayrollRoute/payroll-processed/${selectedRow.id}`, getAuthHeaders());
-            if (selectedRow.employeeNumber && selectedRow.startDate && selectedRow.endDate)
-              await axios.put(`${API_BASE_URL}/PayrollRoute/payroll-with-remittance/${selectedRow.employeeNumber}/${selectedRow.startDate}/${selectedRow.endDate}`, { ...selectedRow, status: 'Unprocessed' }, getAuthHeaders());
           }
           setTimeout(() => { setOverlayLoading(false); setSuccessAction('delete'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2500); }, 2500);
         } catch (err) {

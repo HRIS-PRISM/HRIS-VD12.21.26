@@ -21,7 +21,7 @@
  */
 
 const db = require("../db");
-const { resolveHoursPerDay } = require("./hoursPerDayService");
+const { resolveHoursPerDay, resolveDeductionDayHours } = require("./hoursPerDayService");
 
 const MONTHLY_CREDIT_DAYS = 1.25;
 const MONTH_BASIS_DAYS = 30;
@@ -122,7 +122,8 @@ const computeLeaveEarningProposal = async ({ employeeNumber, year, month }) => {
   ]);
 
   const warnings = [];
-  const lwopDaysRaw = unpaid.total / hoursPerDay;
+  const { hoursPerDay: lwopDayHours } = await resolveDeductionDayHours(employeeNumber);
+  const lwopDaysRaw = unpaid.total / lwopDayHours;
   const lwopDays = Math.min(MONTH_BASIS_DAYS, Math.max(0, lwopDaysRaw));
   const earnedDays = round3((MONTHLY_CREDIT_DAYS * (MONTH_BASIS_DAYS - lwopDays)) / MONTH_BASIS_DAYS);
   const formula =

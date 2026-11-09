@@ -259,7 +259,70 @@ const describeDayBasis = (code, dayInfo) => {
 const hoursToDays = (hours, hoursPerDay) => r4((Number(hours) || 0) / (Number(hoursPerDay) > 0 ? Number(hoursPerDay) : DEFAULT_HOURS_PER_DAY));
 const daysToHours = (days, hoursPerDay) => r4((Number(days) || 0) * (Number(hoursPerDay) > 0 ? Number(hoursPerDay) : DEFAULT_HOURS_PER_DAY));
 
+/**
+ * Day length for ABSENCE / TARDINESS / salary-deduction math only (filed leave keeps the schedule rules above).
+ * Comes from the employment classification, never from official time: "Academic - 30 Hours" = 6, everyone else = 8.
+ */
+const DEDUCTION_DAY_HOURS_30HR = 6;
+const deductionDayHoursForClassification = (parentGroup, typeName) => {
+  const group = String(parentGroup || "").trim().toLowerCase();
+  if (group === "academic - 30 hours") return DEDUCTION_DAY_HOURS_30HR;
+  if (group === "academic - 40 hours" || group === "non-academic") return DEFAULT_HOURS_PER_DAY;
+  // Older free-text classifications.
+  const text = `${group} ${String(typeName || "").toLowerCase()}`;
+  if (/non[-\s]*(academic|teaching)/.test(text)) return DEFAULT_HOURS_PER_DAY;
+  return /\b30\b/.test(text) ? DEDUCTION_DAY_HOURS_30HR : DEFAULT_HOURS_PER_DAY;
+};
+
+/** Map<employeeNumber, hours>. Employees without a category are absent from the map (treated as 8). Throws on DB error. */
+const fetchDeductionDayHoursMap = async (employeeNumbers) => {
+  const emps = [...new Set((employeeNumbers || []).map((e) => String(e || "").trim()).filter(Boolean))];
+  const map = new Map();
+  if (!emps.length) return map;
+  const rows = await query(
+    `SELECT TRIM(CAST(u.employeeNumber AS CHAR)) AS emp, etc.parentGroup, etc.typeName
+       FROM users u
+       LEFT JOIN employment_category ec
+         ON CAST(ec.employeeNumber AS CHAR) = CAST(u.employeeNumber AS CHAR)
+       LEFT JOIN employment_type_config etc
+         ON etc.id = COALESCE(ec.employmentCategory, u.employmentCategory)
+      WHERE TRIM(CAST(u.employeeNumber AS CHAR)) IN (?)`,
+    [emps],
+  );
+  rows.forEach((r) => map.set(String(r.emp), deductionDayHoursForClassification(r.parentGroup, r.typeName)));
+  return map;
+};
+
+/** @returns {Promise<{ hoursPerDay: number, failed: boolean }>} failed: lookup error, 8 was used. */
+const resolveDeductionDayHours = async (employeeNumber) => {
+  try {
+    const map = await fetchDeductionDayHoursMap([employeeNumber]);
+    return { hoursPerDay: map.get(String(employeeNumber || "").trim()) || DEFAULT_HOURS_PER_DAY, failed: false };
+  } catch (e) {
+    console.error("[deductionDayHours] lookup failed, using 8h:", e.message);
+    return { hoursPerDay: DEFAULT_HOURS_PER_DAY, failed: true };
+  }
+};
+
+/** Adds deduction_day_hours to each row with an employee_number; on lookup error rows are returned unchanged. */
+const withDeductionDayHours = async (rows) => {
+  try {
+    const map = await fetchDeductionDayHoursMap((rows || []).map((r) => r.employee_number));
+    return (rows || []).map((r) => ({
+      ...r,
+      deduction_day_hours: map.get(String(r.employee_number || "").trim()) || DEFAULT_HOURS_PER_DAY,
+    }));
+  } catch (e) {
+    console.error("[deductionDayHours] row lookup failed:", e.message);
+    return rows;
+  }
+};
+
 module.exports = {
+  deductionDayHoursForClassification,
+  fetchDeductionDayHoursMap,
+  resolveDeductionDayHours,
+  withDeductionDayHours,
   DEFAULT_HOURS_PER_DAY,
   MAX_HOURS_PER_DAY,
   resolveHoursPerDay,

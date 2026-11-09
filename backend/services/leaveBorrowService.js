@@ -18,7 +18,7 @@ const { getServiceCreditRunningTotals } = require("./serviceCreditRunningTotals"
 const ctoUtils = require("../utils/ctoBalanceUtils");
 const scUtils = require("../utils/serviceCreditBalanceUtils");
 const leaveRules = require("./leaveRequestRules");
-const { resolveHoursPerDay } = require("./hoursPerDayService");
+const { resolveDeductionDayHours } = require("./hoursPerDayService");
 
 const BORROW_CODES = ["VL", "SL", "SC", "CTO"];
 const KINDS = ["ABSENCE", "TARDINESS"]; // half-days are deliberately not borrowable (user decision 2026-10-16)
@@ -561,7 +561,7 @@ const convertToLwp = async ({ borrowId, hours, reason, year, month, actor }) => 
   const [pre] = await poolQuery(`SELECT employee_number FROM leave_borrow WHERE id = ?`, [borrowId]);
   if (!pre) throw new BorrowError(404, "NOT_FOUND", "Borrow not found");
   await leaveRules.assertNotPayrollLocked(pre.employee_number, [monthStart(y, m)], "convert borrowed credits to leave without pay");
-  const { hoursPerDay } = await resolveHoursPerDay(pre.employee_number, monthStart(y, m));
+  const { hoursPerDay } = await resolveDeductionDayHours(pre.employee_number);
 
   return withTx(async (conn) => {
     const [[b]] = await conn.execute(`SELECT * FROM leave_borrow WHERE id = ? FOR UPDATE`, [borrowId]);

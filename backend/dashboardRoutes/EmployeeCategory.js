@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticateToken, requireAdmin, logAudit } = require('../middleware/auth');
 const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
+const { notifyEmploymentCategoryChanged } = require('../socket/socketService');
 
 /** 'Regular | Teaching' for an employment_type_config id — audit values read as names, not ids. */
 const employmentTypeLabel = (typeId) =>
@@ -18,8 +19,9 @@ const employmentTypeLabel = (typeId) =>
     );
   });
 
-/** Audit an employment category change as Employment Type: old name → new name. */
+/** Runs after every saved category change: tells open pages, then audits it as Employment Type: old name → new name. */
 const logEmploymentCategoryAudit = async (req, action, operation, id, employeeNumber, oldTypeId, newTypeId) => {
+  notifyEmploymentCategoryChanged([employeeNumber]);
   const [oldLabel, newLabel] = await Promise.all([
     employmentTypeLabel(oldTypeId),
     employmentTypeLabel(newTypeId),
@@ -154,6 +156,7 @@ router.put('/employment-type-config/:id', authenticateToken, requireAdmin, async
             sortOrder: sortOrder !== undefined ? sortOrder : 0,
             isActive: isActive !== undefined ? isActive : 1,
           }));
+        notifyEmploymentCategoryChanged();
         res.json({
           message: 'Employment type updated successfully',
           id: parseInt(id),

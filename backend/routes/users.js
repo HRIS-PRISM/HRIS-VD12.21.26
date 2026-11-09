@@ -4,7 +4,7 @@ const db = require('../db');
 const bcrypt = require('bcryptjs');
 const { authenticateToken, logAudit, requireAdmin, requireSuperAdmin, requireSelfOrAdmin, requireRoles } = require('../middleware/auth');
 const transporter = require('../config/email');
-const { notifyPayrollChanged } = require('../socket/socketService');
+const { notifyPayrollChanged, notifyEmploymentCategoryChanged } = require('../socket/socketService');
 const { auditDiff, fetchAuditRowWhere } = require('../utils/auditChanges');
 const credentials = require('../utils/credentials');
 
@@ -399,6 +399,8 @@ router.post('/register', async (req, res) => {
                         error: 'Failed to create employment category record',
                       });
                     }
+
+                    notifyEmploymentCategoryChanged([employeeNumber]);
 
                     // Save the department picked in the form ("Surname, First Middle Ext")
                     try {
@@ -921,6 +923,8 @@ router.post('/excel-register', authenticateToken, requireAdmin, async (req, res)
           }),
       ),
     );
+
+    if (results.length > 0) notifyEmploymentCategoryChanged();
 
     res.json({
       message: 'Bulk registration completed',

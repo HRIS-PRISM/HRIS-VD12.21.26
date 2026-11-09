@@ -132,6 +132,41 @@ const fmtHM = (h) => {
   return `${hh ? `${hh}hr${hh === 1 ? "" : "s"}` : ""}${hh && mm ? " " : ""}${mm ? `${mm}min${mm === 1 ? "" : "s"}` : ""}`;
 };
 
+/** Hours → { dd, hh, mm } on the 8-hour day — the DD / HH / MM columns of the printed abstract. */
+const splitDHM = (h) => {
+  const minutes = Math.round(Math.abs(Number(h) || 0) * 60);
+  return { dd: Math.floor(minutes / (WH * 60)), hh: Math.floor((minutes % (WH * 60)) / 60), mm: minutes % 60 };
+};
+
+/** Hours → "30 hrs 0 mins" (main figure, as on the Deduct screen). */
+const fmtHrsMins = (h) => {
+  const m = Math.round(Math.abs(toNum(h)) * 60);
+  const hrs = Math.floor(m / 60);
+  const mins = m % 60;
+  return `${hrs} hr${hrs === 1 ? "" : "s"} ${mins} min${mins === 1 ? "" : "s"}`;
+};
+/** Hours → "3 days and 6 hrs" on the 8-hour day (exact; minutes shown when there are any). Empty under one day. */
+const fmtDaysWords = (h) => {
+  const { dd, hh, mm } = splitDHM(h);
+  if (dd < 1) return "";
+  const parts = [`${dd} day${dd === 1 ? "" : "s"}`];
+  if (hh) parts.push(`${hh} hr${hh === 1 ? "" : "s"}`);
+  if (mm) parts.push(`${mm} min${mm === 1 ? "" : "s"}`);
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+};
+/** Hours shown as: 30 hrs 0 mins / 3.750 · 3 days and 6 hrs (hours ÷ 8, like the Quick Converter). */
+function HoursTriple({ h, color, bold = false, align = "right", size = "0.78rem" }) {
+  const words = fmtDaysWords(h);
+  return (
+    <Box sx={{ textAlign: align, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }}>
+      <Box sx={{ fontSize: size, fontWeight: bold ? 800 : 700, color }}>{fmtHrsMins(h)}</Box>
+      <Box sx={{ fontSize: "0.66rem", color: T.faint }}>
+        {(toNum(h) / WH).toFixed(3)}{words ? <Box component="span" sx={{ color, opacity: 0.85 }}> · {words}</Box> : null}
+      </Box>
+    </Box>
+  );
+}
+
 const MONTH_ABBR = [
   "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec",
 ];
@@ -195,12 +230,6 @@ function fmtCreatedAt(v) {
   return s.trim() || "—";
 }
 
-function displayDaysFromMerged(row) {
-  const deduct = toNum(row.unpaidHours) > 0;
-  const h = deduct ? toNum(row.unpaidHours) : toNum(row.paidHoursTotal);
-  return `${(h / WH).toFixed(3)}d`;
-}
-
 /** Card summary status (colour + words) for an Abstract employee row. */
 function abstractStatusMeta(row, isManual) {
   if (row.allVoided) return { label: "Voided", color: "#9e9e9e" };
@@ -213,51 +242,7 @@ function abstractStatusMeta(row, isManual) {
   return { label: String(row.resultStatus || "—").replace(/_/g, " "), color: "#6b6b6b" };
 }
 
-/**
- * Per balance (VL, SL, SC, CTO, …) used by a row's active entries: the events' original hours, how
- * many the balance covered, and what was left unpaid. Events no balance touched go under code null
- * ("Not covered"), so the originals add up to the row's total. Covered balances first, largest first.
- */
-function leaveHoursByCode(sourceRows) {
-  const byCode = new Map();
-  for (const r of sourceRows || []) {
-    if (isAttendanceRowVoided(r)) continue;
-    const raw = String(r.leave_used || "").trim().toUpperCase();
-    const isBalance = raw && (raw === "SC" || raw === "CTO" || !NOT_LEAVE_CODES.includes(raw));
-    const code = isBalance || toNum(r.leave_hours_used) > 0 ? raw || null : null;
-    const g = byCode.get(code) || { code, orig: 0, h: 0, unpaid: 0 };
-    g.orig += toNum(r.original_hours);
-    g.h += toNum(r.leave_hours_used);
-    g.unpaid += toNum(r.unpaid_hours);
-    byCode.set(code, g);
-  }
-  return [...byCode.values()].sort(
-    (a, b) => (a.code === null) - (b.code === null) || b.h - a.h || String(a.code).localeCompare(String(b.code)),
-  );
-}
-
 const LEAVE_CARD_NAMES = { VL: "Vacation Leave", SL: "Sick Leave", SC: "Service Credit", CTO: "Compensatory Time Off" };
-
-/**
- * Plain-language line for a source event, built from its data instead of the stored system remark
- * (which carries policy names and reference numbers), e.g. "Absence covered by Service Credit".
- */
-function friendlyEventNote(ar) {
-  const type = String(ar.source_type || "").trim().toUpperCase();
-  const halfDay = type === "HALF_DAY" || /half[- ]?day/i.test(String(ar.remarks || ""));
-  const what = type === "TARDINESS" || type === "UNDERTIME" ? "Late / undertime hours" : halfDay ? "Half-day absence" : "Absence";
-  const code = String(ar.leave_used || "").trim().toUpperCase();
-  const isBalance = code && (code === "SC" || code === "CTO" || !NOT_LEAVE_CODES.includes(code));
-  const balance = LEAVE_CARD_NAMES[code] || code;
-  const covered = toNum(ar.leave_hours_used);
-  const unpaid = toNum(ar.unpaid_hours);
-  const d = (h) => `${(h / WH).toFixed(3)} day${h === WH ? "" : "s"}`;
-  if (isAttendanceRowVoided(ar)) return `${what} — cancelled, not counted`;
-  if (covered > 0 && unpaid > 0) return `${what} — ${d(covered)} covered by ${balance}, ${d(unpaid)} deducted from salary`;
-  if (covered > 0 && isBalance) return `${what} covered by ${balance}`;
-  if (unpaid > 0) return `${what} — not covered by leave, deducted from salary`;
-  return what;
-}
 
 /** ABSENT → Absent, TARDINESS → Tardiness, HALF_DAY → Half day. */
 function prettySourceType(t) {
@@ -265,12 +250,6 @@ function prettySourceType(t) {
   if (!s) return "—";
   const w = s.replace(/_/g, " ").toLowerCase();
   return w.charAt(0).toUpperCase() + w.slice(1);
-}
-
-function displayDaysRawAttendanceRow(r) {
-  const deduct = toNum(r.unpaid_hours) > 0;
-  const h = deduct ? toNum(r.unpaid_hours) : toNum(r.paid_hours);
-  return `${(h / WH).toFixed(3)}d`;
 }
 
 function normalizePayrollDate(d) {
@@ -591,6 +570,69 @@ function rowMatchesExportPeriod(row, year, month) {
   return Number(period.y || y) === y && Number(period.m || m) === m;
 }
 
+/** One Tardiness or Absences box in plain words: how much, where it was deducted, and if leave covered it. */
+function DeductionSummaryBox({ title, totalLabel, noneText, rows }) {
+  const active = rows.filter((r) => !isAttendanceRowVoided(r));
+  const voidedCount = rows.length - active.length;
+  const toMins = (h) => Math.round(Math.max(0, toNum(h)) * 60);
+  const total = active.reduce((sum, r) => sum + toNum(r.original_hours), 0);
+  const salary = active.reduce((sum, r) => sum + toNum(r.unpaid_hours), 0);
+
+  const leaveByName = new Map();
+  active.forEach((r) => {
+    const covered = toNum(r.leave_hours_used);
+    if (covered <= 0) return;
+    const code = String(r.leave_used || "").trim().toUpperCase();
+    const isBalance = code && (code === "SC" || code === "CTO" || !NOT_LEAVE_CODES.includes(code));
+    const base = isBalance ? LEAVE_CARD_NAMES[code] || code : "Leave credits";
+    const name = String(r.source_key || "").startsWith("BORROW:") ? `${base} (pending credits)` : base;
+    leaveByName.set(name, (leaveByName.get(name) || 0) + covered);
+  });
+  const hasLeave = leaveByName.size > 0;
+  const hasSalary = toMins(salary) > 0;
+
+  const outcome = !hasLeave && !hasSalary
+    ? { text: "No deduction", color: T.muted }
+    : !hasSalary
+      ? { text: "Fully covered by leave", color: "#1e6b22" }
+      : hasLeave
+        ? { text: "Partly covered by leave. The rest is deducted from salary.", color: "#9a6700" }
+        : { text: "Not covered by leave. Deducted from salary.", color: T.accent };
+
+  const line = (label, hours, sx) => (
+    <Box key={label} sx={{ display: "flex", justifyContent: "space-between", gap: 2, py: 0.2, ...sx }}>
+      <Box component="span">{label}</Box>
+      <Box component="span" sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmtHrsMins(hours)}</Box>
+    </Box>
+  );
+
+  return (
+    <Box sx={{ px: 1.75, py: 1.1, borderRadius: "8px", border: `1px solid ${T.divider}`, bgcolor: "#fff", fontFamily: T.poppins, fontSize: "0.88rem", lineHeight: 1.5, color: T.text }}>
+      <Box sx={{ fontSize: "1rem", fontWeight: 800, mb: 0.5 }}>{title}</Box>
+      {active.length === 0 ? (
+        <Box sx={{ color: T.muted }}>{noneText}</Box>
+      ) : (
+        <>
+          {line(totalLabel, total, { fontWeight: 700 })}
+          {(hasLeave || hasSalary) && (
+            <Box sx={{ mt: 0.7, pt: 0.7, borderTop: `1px solid ${T.divider}` }}>
+              <Box sx={{ fontWeight: 700 }}>Deducted from:</Box>
+              {[...leaveByName].map(([name, hours]) => line(name, hours))}
+              {hasSalary && line("Salary", salary)}
+            </Box>
+          )}
+          <Box sx={{ mt: 0.7, fontWeight: 700, color: outcome.color }}>{outcome.text}</Box>
+        </>
+      )}
+      {voidedCount > 0 && (
+        <Box sx={{ mt: 0.5, fontSize: "0.8rem", color: T.muted }}>
+          {voidedCount} cancelled {voidedCount === 1 ? "entry is" : "entries are"} not counted.
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 export function Abstract({
   employee,
   year,
@@ -604,6 +646,9 @@ export function Abstract({
   const [submittingPayroll, setSubmittingPayroll] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: "", severity: "success" });
   const [auditExpandedKeys, setAuditExpandedKeys] = useState(() => new Set());
+  // Inclusive dates + official time for the rows on screen (same wording as the exported abstract).
+  const [listDetails, setListDetails] = useState({});
+  const [listDetailsLoading, setListDetailsLoading] = useState(false);
   const [payrollExistingPeriodKeys, setPayrollExistingPeriodKeys] = useState(() => new Set());
   const [refreshingKeys, setRefreshingKeys] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -653,6 +698,8 @@ export function Abstract({
   const [searchQuery, setSearchQuery] = useState("");
   const [filterYear, setFilterYear] = useState("all");
   const [filterMonth, setFilterMonth] = useState("all");
+  const [filterDepartment, setFilterDepartment] = useState("all");
+  const [filterCategory, setFilterCategory] = useState("all");
 
   // ── Fetch persisted attendance_result records from database ──
   const [fetchedRows, setFetchedRows] = useState([]);
@@ -762,12 +809,16 @@ export function Abstract({
   // Combined rows include both manually added (this session) and database-persisted records.
   // The filter bar below (search / year / month) narrows that full set down;
   // leaving all three filters at their defaults shows everything staged so far.
-  const hasActiveFilter = searchQuery.trim() !== "" || filterYear !== "all" || filterMonth !== "all";
+  const hasActiveFilter = searchQuery.trim() !== "" || filterYear !== "all" || filterMonth !== "all"
+    || filterDepartment !== "all" || filterCategory !== "all";
 
   const displayRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q && filterYear === "all" && filterMonth === "all") return allAbstractRows;
+    if (!q && filterYear === "all" && filterMonth === "all" && filterDepartment === "all" && filterCategory === "all") return allAbstractRows;
     return allAbstractRows.filter((r) => {
+      const empKey = normEmpNo(r.employeeNumber);
+      if (filterDepartment !== "all" && !exportDirectory.deptByEmp[empKey]?.has(filterDepartment)) return false;
+      if (filterCategory !== "all" && exportDirectory.catByEmp[empKey] !== filterCategory) return false;
       if (q) {
         const empStr = String(r.employeeNumber ?? "").toLowerCase();
         const nameStr = String(r.name ?? "").toLowerCase();
@@ -780,7 +831,23 @@ export function Abstract({
       }
       return true;
     });
-  }, [allAbstractRows, searchQuery, filterYear, filterMonth]);
+  }, [allAbstractRows, searchQuery, filterYear, filterMonth, filterDepartment, filterCategory, exportDirectory]);
+
+  // Like the year dropdown, only offer departments / categories that have records (plus the current pick).
+  const filterDepartmentOptions = useMemo(() => {
+    const present = new Set();
+    allAbstractRows.forEach((r) => exportDirectory.deptByEmp[normEmpNo(r.employeeNumber)]?.forEach((c) => present.add(c)));
+    return exportDirectory.departments
+      .filter((d) => present.has(d.value) || d.value === filterDepartment)
+      .map((d) => ({ value: d.value, label: d.description ? `${d.code} — ${d.description}` : d.code }));
+  }, [allAbstractRows, exportDirectory, filterDepartment]);
+
+  const filterCategoryOptions = useMemo(() => {
+    const present = new Set(allAbstractRows.map((r) => exportDirectory.catByEmp[normEmpNo(r.employeeNumber)]));
+    return exportDirectory.categories
+      .filter((c) => present.has(c.value) || c.value === filterCategory)
+      .map((c) => ({ value: c.value, label: c.label }));
+  }, [allAbstractRows, exportDirectory, filterCategory]);
 
   // Distinct years present across every staged row, so the year dropdown only
   // ever offers choices that actually exist (plus whatever period the parent
@@ -799,6 +866,8 @@ export function Abstract({
     setSearchQuery("");
     setFilterYear("all");
     setFilterMonth("all");
+    setFilterDepartment("all");
+    setFilterCategory("all");
   }, []);
 
   // Effective period used for payroll-bound lookups: respects an active
@@ -808,10 +877,10 @@ export function Abstract({
 
   // ── Pagination (display only: filters, Select all, payroll send and export use every filtered row) ──
   const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
   useEffect(() => {
     setPage(0);
-  }, [searchQuery, filterYear, filterMonth, year, month, employee?.employeeNumber]);
+  }, [searchQuery, filterYear, filterMonth, filterDepartment, filterCategory, year, month, employee?.employeeNumber]);
   useEffect(() => {
     const last = Math.max(0, Math.ceil(displayRows.length / rowsPerPage) - 1);
     if (page > last) setPage(last);
@@ -1003,9 +1072,9 @@ export function Abstract({
     return `${MONTH_ABBR[m - 1]} ${y}`.trim();
   }, [effectiveMonth, effectiveYear, month, year]);
 
-  // Load departments / categories and their members each time the dialog opens.
+  // Load departments / categories and their members for the list filters, and again each time the dialog opens.
   useEffect(() => {
-    if (!exportDialogOpen) return undefined;
+    if (exportDirectory.loaded && !exportDialogOpen) return undefined;
     let alive = true;
     loadExportDirectory()
       .then((dir) => alive && setExportDirectory(dir))
@@ -1258,6 +1327,25 @@ export function Abstract({
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exportDialogOpen, selectionKey, buildAbstractDetails]);
+
+  // Load dates / official time for the rows on the current page (keyed by row key + its hours,
+  // so a re-deduction refreshes the wording).
+  const pagedDetailsKey = useMemo(
+    () => pagedRows.map((r) => `${r.key}:${toNum(r.unpaidHours)}:${toNum(r.originalHours)}:${r.activeCount ?? ""}`).join("|"),
+    [pagedRows],
+  );
+  useEffect(() => {
+    const need = pagedRows.filter((r) => !r.isManual);
+    if (!need.length) return undefined;
+    let alive = true;
+    setListDetailsLoading(true);
+    buildAbstractDetails(need)
+      .then((details) => { if (alive) setListDetails((prev) => ({ ...prev, ...details })); })
+      .catch((err) => console.error("Abstract list details failed:", err))
+      .finally(() => { if (alive) setListDetailsLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pagedDetailsKey, buildAbstractDetails]);
 
   /** The employees on the form, in name order, with any hand-edited dates wording. */
   const exportDraft = useMemo(
@@ -2203,6 +2291,28 @@ export function Abstract({
               ))}
             </Select>
           </FormControl>
+          <Autocomplete
+            size="small"
+            options={filterDepartmentOptions}
+            value={filterDepartmentOptions.find((o) => o.value === filterDepartment) || null}
+            onChange={(_, o) => setFilterDepartment(o?.value ?? "all")}
+            isOptionEqualToValue={(o, v) => o.value === v.value}
+            disabled={allAbstractRows.length === 0}
+            noOptionsText={!exportDirectory.loaded ? "Loading…" : exportDirectory.failed ? "Could not load departments" : "No departments found"}
+            sx={{ minWidth: 190, flex: "1 1 190px", maxWidth: 280 }}
+            renderInput={(params) => <TextField {...params} placeholder="All departments" sx={filterInputSx} />}
+          />
+          <Autocomplete
+            size="small"
+            options={filterCategoryOptions}
+            value={filterCategoryOptions.find((o) => o.value === filterCategory) || null}
+            onChange={(_, o) => setFilterCategory(o?.value ?? "all")}
+            isOptionEqualToValue={(o, v) => o.value === v.value}
+            disabled={allAbstractRows.length === 0}
+            noOptionsText={!exportDirectory.loaded ? "Loading…" : exportDirectory.failed ? "Could not load categories" : "No categories found"}
+            sx={{ minWidth: 190, flex: "1 1 190px", maxWidth: 280 }}
+            renderInput={(params) => <TextField {...params} placeholder="All employment categories" sx={filterInputSx} />}
+          />
           {hasActiveFilter && (
             <Tooltip title="Reset filters">
               <IconButton
@@ -2301,7 +2411,7 @@ export function Abstract({
       {/* ── Employee cards ── */}
       {displayRows.length > 0 && (
         <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", bgcolor: "#faf8f8" }}>
-          {/* Selection row + legend */}
+          {/* Selection row + how to read the table */}
           <Box sx={{ px: 2.5, py: 1, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5, flexWrap: "wrap", borderBottom: `1px solid ${T.divider}`, bgcolor: "#fff" }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
               <Tooltip title="Select all eligible rows">
@@ -2332,312 +2442,226 @@ export function Abstract({
                 </Button>
               )}
             </Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-              {[
-                { color: T.accent, label: "Salary deduction" },
-                { color: "#2e7d32", label: "Covered by leave" },
-                { color: "#1565c0", label: "Manually added" },
-              ].map(({ color, label }) => (
-                <Box key={label} sx={{ display: "flex", alignItems: "center", gap: 0.55 }}>
-                  <Box sx={{ width: 8, height: 8, borderRadius: "2px", bgcolor: color, flexShrink: 0 }} />
-                  <Typography sx={{ fontSize: "0.66rem", color: T.muted, fontFamily: T.poppins, fontWeight: 600 }}>{label}</Typography>
-                </Box>
-              ))}
-            </Box>
+            <Typography sx={{ fontSize: "0.7rem", color: T.muted, fontFamily: T.poppins }}>
+              <Box component="span" sx={{ fontWeight: 700, color: T.text }}>DD · HH · MM</Box> = time deducted from salary (8-hour day), same as the printed abstract. Click a row to see the original attendance data.
+            </Typography>
           </Box>
 
-          <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1, px: 2.5, py: 1.5 }}>
-            {pagedRows.map((merged) => {
-              const rowKey    = merged.key;
-              const isDed     = merged.isDeduction;
-              const isManual  = !!merged.isManual;
-              const sent      = sentToPayrollKeys.has(rowKey);
-              const payrollDone = isRowAlreadyInPayrollProcessing(merged);
-              const open      = auditExpandedKeys.has(rowKey);
-              const sourceRows = Array.isArray(merged.abstractSourceRows) ? merged.abstractSourceRows : [];
-              const origH   = toNum(merged.originalHours);
-              const leaveH  = toNum(merged.leaveHoursUsed);
-              const unpaidH = toNum(merged.unpaidHours);
-              const status  = abstractStatusMeta(merged, isManual);
-              const edgeColor = merged.allVoided ? "#bdbdbd" : isManual ? "#1565c0" : isDed ? T.accent : "#2e7d32";
-              const bigColor = merged.allVoided ? T.faint : isManual ? "#0d47a1" : isDed ? T.accent : "#1e6b22";
-              const initials = String(merged.name || "?").replace(/[^A-Za-z ,]/g, "").split(/[ ,]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-
-              const voidCodes = voidableLeaveCodes(sourceRows);
-              const voidScCtoCodes = voidableScCtoCodes(sourceRows);
-              const voidSalaryIds = voidableSalaryIds(sourceRows);
-              const hasCreditVoid = voidCodes.length > 0 || voidScCtoCodes.length > 0;
-              const voidReason = isManual
-                ? "Manually staged row — nothing to void."
-                : !hasCreditVoid && voidSalaryIds.length === 0
-                  ? "No active leave, SC, CTO or salary deductions to void."
-                  : hasCreditVoid && payrollDone
-                    ? "This month is already in Payroll Processing, so it cannot be voided. Remove it there first."
-                    : !hasCreditVoid && payrollDone
-                      ? "This month is already in Payroll Processing, so the salary deduction cannot be voided. Remove it there first."
-                      : "";
-
-              // Original (total) · one card per balance used (its original vs covered) · Status
-              const metrics = [{ key: "orig", label: "Original · total", h: origH, color: T.text }];
-              const typeCards = leaveHoursByCode(sourceRows);
-              const statusCard = merged.allVoided
-                ? { text: "Voided", color: "#9e9e9e" }
-                : unpaidH > 0
-                  ? { text: leaveH > 0 ? "Partially unpaid" : "Unpaid", color: "#b3261e" }
-                  : { text: "Fully paid", color: "#1e6b22" };
-              const leaveChips = merged.leaveCode && merged.leaveCode !== "—"
-                ? String(merged.leaveCode).split(",").map((c) => c.trim()).filter(Boolean)
-                : [];
-              const evHead = { fontFamily: T.poppins, fontSize: "0.6rem", fontWeight: 700, color: `${T.faint} !important`, bgcolor: "transparent !important", letterSpacing: "0.07em", textTransform: "uppercase", py: 0.75, borderBottom: `1px solid ${T.divider}` };
-              const evCell = { fontFamily: T.poppins, fontSize: "0.78rem", color: T.text, py: 0.9, borderBottom: `1px solid ${T.divider}` };
-
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", bgcolor: "#fff" }}>
+            {(() => {
+              const head = { fontFamily: T.poppins, fontSize: "0.66rem", fontWeight: 800, color: `${T.text} !important`, bgcolor: "#f4efef !important", letterSpacing: "0.03em", textTransform: "uppercase", py: 1, borderBottom: `1px solid ${T.accentBorder}`, borderRight: `1px solid ${T.divider}`, lineHeight: 1.3, verticalAlign: "bottom" };
+              const cell = { fontFamily: T.poppins, fontSize: "0.8rem", color: T.text, py: 0.75, borderBottom: `1px solid ${T.divider}`, borderRight: `1px solid ${T.divider}`, verticalAlign: "top" };
+              const num = { ...cell, textAlign: "center", fontVariantNumeric: "tabular-nums", fontWeight: 800, fontSize: "1rem" };
+              const COLS = 9;
               return (
-                <Box
-                  key={rowKey}
-                  sx={{
-                    position: "relative", flexShrink: 0, overflow: "hidden",
-                    border: `1px solid ${open ? alpha(edgeColor, 0.35) : T.divider}`, borderRadius: "12px", bgcolor: "#fff",
-                    boxShadow: open ? `0 6px 18px -8px ${alpha(edgeColor, 0.35)}` : "0 1px 2px rgba(0,0,0,0.04)",
-                    opacity: merged.allVoided ? 0.7 : 1, transition: "box-shadow 0.15s ease, border-color 0.15s ease",
-                    "&::before": { content: '""', position: "absolute", left: 0, top: 0, bottom: 0, width: 4, bgcolor: edgeColor },
-                  }}
-                >
-                  {/* Summary */}
-                  <Box
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={open}
-                    onClick={() => toggleAuditExpand(rowKey)}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleAuditExpand(rowKey); } }}
-                    sx={{ display: "flex", alignItems: "center", gap: 1.5, pl: 2.25, pr: 1.5, py: 1.25, cursor: "pointer", "&:hover": { bgcolor: "rgba(0,0,0,0.012)" }, "&:focus-visible": { outline: `2px solid ${T.accent}`, outlineOffset: -2 } }}
-                  >
-                    <Box onClick={(e) => e.stopPropagation()} sx={{ flexShrink: 0, width: 58, display: "flex", justifyContent: "center" }}>
-                      {sent ? (
-                        <Tooltip title="Sent to payroll this session.">
-                          <Chip label="✓ Sent" size="small" sx={{ height: 20, fontSize: "0.6rem", fontWeight: 700, bgcolor: T.sentChipBg, color: T.sentChipColor, border: `1px solid ${T.sentChipBorder}`, fontFamily: T.poppins }} />
-                        </Tooltip>
-                      ) : payrollDone ? (
-                        <Tooltip title="Already in Payroll Processing for this period. Remove it there to re-send.">
-                          <Chip label="In payroll" size="small" sx={{ height: 20, fontSize: "0.6rem", fontWeight: 700, bgcolor: T.payrollDoneBg, color: T.payrollDoneColor, border: `1px solid ${T.payrollDoneBorder}`, fontFamily: T.poppins }} />
-                        </Tooltip>
-                      ) : (
-                        <Checkbox
-                          size="small"
-                          checked={selectedPayrollKeys.has(rowKey)}
-                          onChange={() => togglePayrollSelect(rowKey)}
-                          inputProps={{ "aria-label": `Select ${merged.name || merged.employeeNumber}` }}
-                          sx={{ p: 0.25, color: alpha(T.accent, 0.35), "&.Mui-checked": { color: T.accent } }}
-                        />
-                      )}
-                    </Box>
+                <Table size="small" stickyHeader sx={{ minWidth: 940, tableLayout: "fixed" }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell sx={{ ...head, width: 64 }} />
+                      <TableCell sx={{ ...head, width: 44, textAlign: "center" }}>No.</TableCell>
+                      <TableCell sx={{ ...head, width: "33%" }}>Name</TableCell>
+                      <TableCell sx={{ ...head }}>Inclusive dates of ABS / UND / Leave w/o pay</TableCell>
+                      <TableCell sx={{ ...head, width: "14%" }}>Official time</TableCell>
+                      <TableCell sx={{ ...head, width: 52, textAlign: "center" }}>DD</TableCell>
+                      <TableCell sx={{ ...head, width: 52, textAlign: "center" }}>HH</TableCell>
+                      <TableCell sx={{ ...head, width: 52, textAlign: "center" }}>MM</TableCell>
+                      <TableCell sx={{ ...head, width: 40, borderRight: "none" }} />
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {pagedRows.map((merged, idx) => {
+                      const rowKey = merged.key;
+                      const isManual = !!merged.isManual;
+                      const sent = sentToPayrollKeys.has(rowKey);
+                      const payrollDone = isRowAlreadyInPayrollProcessing(merged);
+                      const open = auditExpandedKeys.has(rowKey);
+                      const sourceRows = Array.isArray(merged.abstractSourceRows) ? merged.abstractSourceRows : [];
+                      const activeRows = sourceRows.filter((r) => !isAttendanceRowVoided(r));
+                      const origH = toNum(merged.originalHours);
+                      const leaveH = toNum(merged.leaveHoursUsed);
+                      const unpaidH = toNum(merged.unpaidHours);
+                      const status = abstractStatusMeta(merged, isManual);
+                      const dhm = splitDHM(merged.allVoided ? 0 : unpaidH);
+                      const detail = listDetails[rowKey];
+                      const dhmColor = merged.allVoided ? T.faint : unpaidH > 0 ? T.accent : T.faint;
 
-                    <Box sx={{ width: 36, height: 36, borderRadius: "50%", flexShrink: 0, bgcolor: alpha(edgeColor, 0.1), color: edgeColor, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.74rem", fontWeight: 800, fontFamily: T.poppins }}>
-                      {initials}
-                    </Box>
+                      const voidCodes = voidableLeaveCodes(sourceRows);
+                      const voidScCtoCodes = voidableScCtoCodes(sourceRows);
+                      const voidSalaryIds = voidableSalaryIds(sourceRows);
+                      const hasCreditVoid = voidCodes.length > 0 || voidScCtoCodes.length > 0;
+                      const voidReason = isManual
+                        ? "Manually staged row — nothing to void."
+                        : !hasCreditVoid && voidSalaryIds.length === 0
+                          ? "No active leave, SC, CTO or salary deductions to void."
+                          : hasCreditVoid && payrollDone
+                            ? "This month is already in Payroll Processing, so it cannot be voided. Remove it there first."
+                            : !hasCreditVoid && payrollDone
+                              ? "This month is already in Payroll Processing, so the salary deduction cannot be voided. Remove it there first."
+                              : "";
 
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
-                        <Typography noWrap sx={{ fontSize: "0.88rem", fontWeight: 700, color: T.text, fontFamily: T.poppins }}>
-                          {merged.name ?? "—"}
-                        </Typography>
-                        {!merged.allVoided && merged.voidedCount > 0 && (
-                          <Tooltip title={`${merged.voidedCount} entr${merged.voidedCount === 1 ? "y was" : "ies were"} voided and ${merged.voidedCount === 1 ? "is" : "are"} not counted.`}>
-                            <Box component="span" sx={{ px: 0.75, borderRadius: "5px", bgcolor: "rgba(0,0,0,0.06)", fontSize: "0.6rem", fontWeight: 700, color: T.muted, fontFamily: T.poppins, flexShrink: 0 }}>
-                              {merged.voidedCount} voided
-                            </Box>
-                          </Tooltip>
-                        )}
-                      </Box>
-                      <Typography noWrap sx={{ fontSize: "0.7rem", color: T.faint, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-                        #{merged.employeeNumber ?? "—"}{merged.period ? ` · ${merged.period}` : ""}{merged.createdAt ? ` · ${fmtCreatedAt(merged.createdAt)}` : ""}
-                      </Typography>
-                    </Box>
+                      const textOrDash = (v) => (v && String(v).trim() ? v : "—");
+                      const datesText = isManual
+                        ? "Manually staged — no attendance records."
+                        : detail ? textOrDash(detail.autoDates) : listDetailsLoading ? "Loading…" : "—";
+                      const timeText = isManual ? "—" : detail ? textOrDash(detail.officialTime) : listDetailsLoading ? "Loading…" : "—";
 
-                    {/* Status pills */}
-                    <Box sx={{ display: { xs: "none", md: "flex" }, alignItems: "center", gap: 0.75, flexShrink: 0 }}>
-                      {leaveChips.map((c) => (
-                        <Box key={c} sx={{ px: 1, py: 0.25, borderRadius: "6px", bgcolor: "rgba(0,0,0,0.05)", fontSize: "0.68rem", fontWeight: 800, color: T.text, fontFamily: T.poppins, letterSpacing: "0.03em" }}>
-                          {c}
-                        </Box>
-                      ))}
-                      <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: alpha(status.color, 0.09), border: `1px solid ${alpha(status.color, 0.25)}` }}>
-                        <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: status.color }} />
-                        <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: status.color, fontFamily: T.poppins, whiteSpace: "nowrap" }}>
-                          {status.label}
-                        </Typography>
-                      </Box>
-                      {toNum(merged.borrowedHours) > 0 && (
-                        <Tooltip title="Covered by pending credits settlement. Not charged to payroll; settled from the employee's next earnings or converted to leave without pay.">
-                          <Box sx={{ display: "inline-flex", alignItems: "center", px: 1.1, py: 0.3, borderRadius: "12px", bgcolor: "#fbefd8", border: "1px solid #efd39b" }}>
-                            <Typography sx={{ fontSize: "0.68rem", fontWeight: 700, color: "#a8680f", fontFamily: T.poppins, whiteSpace: "nowrap" }}>
-                              Pending {fmtHM(merged.borrowedHours)}
-                            </Typography>
-                          </Box>
-                        </Tooltip>
-                      )}
-                    </Box>
-
-                    <Box sx={{ textAlign: "right", minWidth: 78, flexShrink: 0 }}>
-                      <Typography sx={{ fontSize: "1.1rem", fontWeight: 800, color: bigColor, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.15 }}>
-                        {displayDaysFromMerged(merged)}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.6rem", fontWeight: 600, color: T.faint, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                        {merged.allVoided ? "voided" : unpaidH > 0 ? `${fmtHM(unpaidH)} unpaid` : isDed ? "unpaid" : "covered"}
-                      </Typography>
-                    </Box>
-
-                    <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and pending credits settlements for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
-                      <span onClick={(e) => e.stopPropagation()}>
-                        <IconButton
-                          size="small"
-                          disabled={Boolean(voidReason)}
-                          aria-label="Void"
-                          onClick={() =>
-                            setVoidTarget({
-                              employeeNumber: merged.employeeNumber,
-                              name: merged.name,
-                              year: merged.periodYear,
-                              leaveCodes: voidCodes,
-                              scCtoCodes: voidScCtoCodes,
-                              salaryIds: voidSalaryIds,
-                              salaryMonth: merged.periodMonth,
-                            })
-                          }
-                          sx={{ color: "#c62828", "&:hover": { bgcolor: "rgba(198,40,40,0.08)" }, "&.Mui-disabled": { color: "rgba(0,0,0,0.18)" } }}
-                        >
-                          <BlockIcon sx={{ fontSize: 17 }} />
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-
-                    <ExpandMoreIcon sx={{ fontSize: 20, color: T.faint, flexShrink: 0, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.18s ease" }} />
-                  </Box>
-
-                  {/* Details */}
-                  {open && (
-                    <Box sx={{ borderTop: `1px solid ${T.divider}`, bgcolor: "#fcfbfb", pl: { xs: 2.25, md: 9.5 }, pr: 2, pt: 1.5, pb: 1.75 }}>
-                      {/* status on small screens (pills are hidden in the summary there) */}
-                      <Box sx={{ display: { xs: "flex", md: "none" }, gap: 0.75, mb: 1.25, flexWrap: "wrap" }}>
-                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: status.color, fontFamily: T.poppins }}>{status.label}</Typography>
-                        {merged.leaveCode && <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.text, fontFamily: T.poppins }}>· {merged.leaveCode}</Typography>}
-                      </Box>
-
-                      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 1, mb: sourceRows.length ? 1.75 : 0 }}>
-                        {metrics.map((m) => (
-                          <Box key={m.key} sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${m.covered ? T.coveredBorder : T.divider}`, bgcolor: m.covered ? T.coveredBg : "#fff", minWidth: 0 }}>
-                            <Typography noWrap title={m.sub} sx={{ fontSize: "0.6rem", fontWeight: 700, color: m.covered ? T.coveredText : T.faint, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                              {m.label}
-                            </Typography>
-                            <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: m.color, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }}>
-                              {(m.h / WH).toFixed(3)}<Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 600, color: T.faint, ml: 0.35 }}>days</Box>
-                            </Typography>
-                            <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-                              {fmtHM(m.h)}
-                            </Typography>
-                          </Box>
-                        ))}
-                        {typeCards.map((g) => {
-                          const covered = g.code !== null;
-                          const tone = covered ? "#1e6b22" : "#b3261e";
-                          const cols = covered ? [{ label: "Original", h: g.orig, color: T.text }, { label: "Covered", h: g.h, color: tone }] : [{ label: "Original", h: g.orig, color: tone }];
-                          return (
-                            <Box key={g.code ?? "none"} sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${alpha(tone, 0.22)}`, bgcolor: alpha(tone, 0.04), minWidth: 0 }}>
-                              <Typography noWrap sx={{ fontSize: "0.6rem", fontWeight: 700, color: tone, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                                {covered ? `${g.code}${LEAVE_CARD_NAMES[g.code] ? ` · ${LEAVE_CARD_NAMES[g.code]}` : ""}` : "Not covered by leave"}
-                              </Typography>
-                              <Box sx={{ display: "flex", gap: 1.5 }}>
-                                {cols.map((c) => (
-                                  <Box key={c.label} sx={{ minWidth: 0 }}>
-                                    <Typography sx={{ fontSize: "0.58rem", fontWeight: 600, color: T.faint, fontFamily: T.poppins, textTransform: "uppercase", letterSpacing: "0.05em", mt: 0.25 }}>{c.label}</Typography>
-                                    <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: c.color, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}>
-                                      {(c.h / WH).toFixed(3)}<Box component="span" sx={{ fontSize: "0.68rem", fontWeight: 600, color: T.faint, ml: 0.35 }}>days</Box>
-                                    </Typography>
-                                    <Typography sx={{ fontSize: "0.68rem", color: T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>{fmtHM(c.h)}</Typography>
-                                  </Box>
-                                ))}
-                              </Box>
-                              {g.unpaid > 0 && (
-                                <Typography sx={{ fontSize: "0.66rem", color: "#b3261e", fontFamily: T.poppins, fontVariantNumeric: "tabular-nums", mt: 0.25 }}>
-                                  {(g.unpaid / WH).toFixed(3)} days · {fmtHM(g.unpaid)} unpaid
-                                </Typography>
+                      return (
+                        <React.Fragment key={rowKey}>
+                          <TableRow
+                            hover
+                            onClick={() => toggleAuditExpand(rowKey)}
+                            sx={{
+                              cursor: "pointer",
+                              opacity: merged.allVoided ? 0.6 : 1,
+                              bgcolor: open ? "#fbf7f7" : isManual ? T.manualBg : "transparent",
+                              "& > td": open ? { borderBottomColor: "transparent" } : {},
+                            }}
+                          >
+                            <TableCell sx={{ ...cell, textAlign: "center", px: 0.5 }} onClick={(e) => e.stopPropagation()}>
+                              {sent ? (
+                                <Tooltip title="Sent to payroll this session.">
+                                  <Chip label="✓ Sent" size="small" sx={{ height: 20, fontSize: "0.6rem", fontWeight: 700, bgcolor: T.sentChipBg, color: T.sentChipColor, border: `1px solid ${T.sentChipBorder}`, fontFamily: T.poppins }} />
+                                </Tooltip>
+                              ) : payrollDone ? (
+                                <Tooltip title="Already in Payroll Processing for this period. Remove it there to re-send.">
+                                  <Chip label="In payroll" size="small" sx={{ height: 20, fontSize: "0.58rem", fontWeight: 700, bgcolor: T.payrollDoneBg, color: T.payrollDoneColor, border: `1px solid ${T.payrollDoneBorder}`, fontFamily: T.poppins }} />
+                                </Tooltip>
+                              ) : (
+                                <Checkbox
+                                  size="small"
+                                  checked={selectedPayrollKeys.has(rowKey)}
+                                  onChange={() => togglePayrollSelect(rowKey)}
+                                  inputProps={{ "aria-label": `Select ${merged.name || merged.employeeNumber}` }}
+                                  sx={{ p: 0.25, color: alpha(T.accent, 0.35), "&.Mui-checked": { color: T.accent } }}
+                                />
                               )}
-                            </Box>
-                          );
-                        })}
-                        <Box sx={{ px: 1.5, py: 1, borderRadius: "10px", border: `1px solid ${alpha(statusCard.color, 0.28)}`, bgcolor: alpha(statusCard.color, 0.05), minWidth: 0 }}>
-                          <Typography sx={{ fontSize: "0.6rem", fontWeight: 700, color: T.faint, fontFamily: T.poppins, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                            Status
-                          </Typography>
-                          <Typography sx={{ fontSize: "0.95rem", fontWeight: 800, color: statusCard.color, fontFamily: T.poppins, lineHeight: 1.3 }}>
-                            {statusCard.text}
-                          </Typography>
-                          <Typography sx={{ fontSize: "0.68rem", color: unpaidH > 0 ? "#b3261e" : T.muted, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
-                            {unpaidH > 0 ? `${(unpaidH / WH).toFixed(3)} days · ${fmtHM(unpaidH)} unpaid` : "No unpaid hours"}
-                          </Typography>
-                        </Box>
-                      </Box>
+                            </TableCell>
+                            <TableCell sx={{ ...cell, textAlign: "center", color: T.muted, fontVariantNumeric: "tabular-nums" }}>
+                              {page * rowsPerPage + idx + 1}
+                            </TableCell>
+                            <TableCell sx={cell}>
+                              <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 0.75, rowGap: 0.25 }}>
+                                <Typography sx={{ fontSize: "0.94rem", fontWeight: 700, color: T.text, fontFamily: T.poppins, lineHeight: 1.3 }}>
+                                  {merged.name ?? "—"}
+                                </Typography>
+                                <Typography sx={{ fontSize: "0.78rem", color: T.faint, fontFamily: T.poppins, fontVariantNumeric: "tabular-nums" }}>
+                                  #{merged.employeeNumber ?? "—"}{merged.period ? ` · ${merged.period}` : ""}
+                                </Typography>
+                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, px: 0.75, py: 0, borderRadius: "10px", bgcolor: alpha(status.color, 0.09), border: `1px solid ${alpha(status.color, 0.25)}` }}>
+                                  <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: status.color }} />
+                                  <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: status.color, fontFamily: T.poppins, whiteSpace: "nowrap" }}>{status.label}</Typography>
+                                </Box>
+                                {!merged.allVoided && merged.voidedCount > 0 && (
+                                  <Tooltip title={`${merged.voidedCount} entr${merged.voidedCount === 1 ? "y was" : "ies were"} voided and ${merged.voidedCount === 1 ? "is" : "are"} not counted.`}>
+                                    <Box component="span" sx={{ px: 0.75, borderRadius: "5px", bgcolor: "rgba(0,0,0,0.06)", fontSize: "0.7rem", fontWeight: 700, color: T.muted, fontFamily: T.poppins }}>
+                                      {merged.voidedCount} voided
+                                    </Box>
+                                  </Tooltip>
+                                )}
+                                {toNum(merged.borrowedHours) > 0 && (
+                                  <Tooltip title="Covered by pending credits settlement. Not charged to payroll; settled from the employee's next earnings or converted to leave without pay.">
+                                    <Box component="span" sx={{ px: 0.75, borderRadius: "5px", bgcolor: "#fbefd8", border: "1px solid #efd39b", fontSize: "0.7rem", fontWeight: 700, color: "#a8680f", fontFamily: T.poppins }}>
+                                      Pending {fmtHM(merged.borrowedHours)}
+                                    </Box>
+                                  </Tooltip>
+                                )}
+                              </Box>
+                            </TableCell>
+                            <TableCell sx={{ ...cell, whiteSpace: "pre-line", fontSize: "0.86rem", color: detail || isManual ? T.text : T.faint }}>
+                              {datesText}
+                            </TableCell>
+                            <TableCell sx={{ ...cell, whiteSpace: "pre-line", fontSize: "0.86rem", color: detail ? T.text : T.faint }}>
+                              {timeText}
+                            </TableCell>
+                            <TableCell sx={{ ...num, color: dhmColor }}>{dhm.dd}</TableCell>
+                            <TableCell sx={{ ...num, color: dhmColor }}>{dhm.hh}</TableCell>
+                            <TableCell sx={{ ...num, color: dhmColor }}>{dhm.mm}</TableCell>
+                            <TableCell sx={{ ...cell, borderRight: "none", px: 0.5 }}>
+                              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end" }}>
+                                <Tooltip title={open ? "Hide details" : "Show the original data used for this deduction"}>
+                                  <ExpandMoreIcon sx={{ fontSize: 20, color: T.faint, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.18s ease" }} />
+                                </Tooltip>
+                              </Box>
+                            </TableCell>
+                          </TableRow>
 
-                      {sourceRows.length > 0 ? (
-                        <Box sx={{ borderRadius: "10px", border: `1px solid ${T.divider}`, bgcolor: "#fff", overflow: "hidden" }}>
-                          <Typography sx={{ px: 1.5, pt: 1, pb: 0.25, fontSize: "0.64rem", fontWeight: 800, color: T.accent, letterSpacing: "0.07em", textTransform: "uppercase", fontFamily: T.poppins }}>
-                            Source events · {sourceRows.length}
-                          </Typography>
-                          <Table size="small" sx={{ tableLayout: "fixed", "& td:first-of-type, & th:first-of-type": { pl: 1.5 }, "& td:last-of-type, & th:last-of-type": { pr: 1.5 } }}>
-                            <TableHead>
-                              <TableRow>
-                                <TableCell sx={{ ...evHead, width: "26%" }}>Type</TableCell>
-                                <TableCell sx={{ ...evHead, width: "24%" }}>Covered by</TableCell>
-                                <TableCell sx={{ ...evHead, width: "16%" }}>Date</TableCell>
-                                <TableCell sx={{ ...evHead, textAlign: "right" }}>Days</TableCell>
-                              </TableRow>
-                            </TableHead>
-                            <TableBody>
-                              {sourceRows.map((ar, i) => {
-                                const voided = isAttendanceRowVoided(ar);
-                                const note = friendlyEventNote(ar);
-                                const usedCode = String(ar.leave_used || "").trim().toUpperCase();
-                                const usedLabel = !usedCode || usedCode === "—"
-                                  ? "—"
-                                  : usedCode === "SC" || usedCode === "CTO" || !NOT_LEAVE_CODES.includes(usedCode)
-                                    ? LEAVE_CARD_NAMES[usedCode] || usedCode
-                                    : "Salary";
-                                const cellColor = voided ? T.faint : T.text;
-                                return (
-                                  <TableRow key={`${rowKey}-ev-${ar.id ?? i}-${i}`} sx={{ "&:last-child td": { borderBottom: "none" }, "&:hover": { bgcolor: "rgba(0,0,0,0.015)" } }}>
-                                    <TableCell sx={{ ...evCell, color: cellColor, fontWeight: 600 }}>{prettySourceType(ar.source_type)}</TableCell>
-                                    <TableCell sx={{ ...evCell, color: cellColor }}>{usedLabel}</TableCell>
-                                    <TableCell sx={{ ...evCell, color: cellColor, fontVariantNumeric: "tabular-nums" }}>{ar.result_date ? String(ar.result_date).slice(0, 10) : "—"}</TableCell>
-                                    <TableCell sx={{ ...evCell, textAlign: "right", fontVariantNumeric: "tabular-nums", verticalAlign: "top" }}>
-                                      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0.75 }}>
-                                        {voided && (
-                                          <Tooltip title={ar.source_state === "missing" ? "Voided — the deduction this entry came from no longer exists." : "Voided — the deduction or earning this entry came from was voided."}>
-                                            <Box component="span" sx={{ px: 0.75, borderRadius: "5px", bgcolor: "rgba(0,0,0,0.06)", fontSize: "0.6rem", fontWeight: 700, color: T.muted }}>Voided</Box>
-                                          </Tooltip>
-                                        )}
-                                        <Box component="span" sx={{ textDecoration: voided ? "line-through" : "none", color: cellColor, fontWeight: 700 }}>
-                                          {displayDaysRawAttendanceRow(ar).replace(/d$/, "")}
+                          {open && (
+                            <TableRow>
+                              {/* The empty cell keeps the details lined up with the Name column. */}
+                              <TableCell colSpan={2} sx={{ p: 0, bgcolor: "#fbf7f7", borderBottom: `1px solid ${T.accentBorder}` }} />
+                              <TableCell colSpan={COLS - 2} sx={{ px: 2, py: 0, bgcolor: "#fbf7f7", borderBottom: `1px solid ${T.accentBorder}` }}>
+                                <Box sx={{ pt: 0.75, pb: 1.5, maxWidth: 1040 }}>
+                                  {sourceRows.length > 0 ? (
+                                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)" }, gap: 1.5 }}>
+                                      <DeductionSummaryBox
+                                        title="Tardiness"
+                                        totalLabel="Total time late or undertime"
+                                        noneText="No tardiness this month."
+                                        rows={sourceRows.filter((r) => String(r.source_type || "").trim().toUpperCase() === "TARDINESS")}
+                                      />
+                                      <DeductionSummaryBox
+                                        title="Absences"
+                                        totalLabel="Total time absent"
+                                        noneText="No absences this month."
+                                        rows={sourceRows.filter((r) => String(r.source_type || "").trim().toUpperCase() !== "TARDINESS")}
+                                      />
+                                    </Box>
+                                  ) : (
+                                    <Typography sx={{ fontSize: "0.88rem", color: T.muted, fontFamily: T.poppins }}>
+                                      Manually added. There are no attendance records for this row.
+                                    </Typography>
+                                  )}
+                                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", mt: 0.75 }}>
+                                    <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins }}>
+                                      Recorded on {fmtCreatedAt(merged.createdAt)}. One day is 8 hours.
+                                    </Typography>
+                                    {!isManual && (
+                                      <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and pending credits settlements for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
+                                        <span>
+                                          <Button
+                                            size="small"
+                                            variant="outlined"
+                                            disabled={Boolean(voidReason)}
+                                            startIcon={<BlockIcon sx={{ fontSize: 14 }} />}
+                                            onClick={() =>
+                                              setVoidTarget({
+                                                employeeNumber: merged.employeeNumber,
+                                                name: merged.name,
+                                                year: merged.periodYear,
+                                                leaveCodes: voidCodes,
+                                                scCtoCodes: voidScCtoCodes,
+                                                salaryIds: voidSalaryIds,
+                                                salaryMonth: merged.periodMonth,
+                                              })
+                                            }
+                                            sx={{ fontFamily: T.poppins, fontSize: "0.82rem", fontWeight: 700, textTransform: "none", py: 0.3, px: 1.25, color: "#c62828", borderColor: "rgba(198,40,40,0.45)", "&:hover": { borderColor: "#c62828", bgcolor: "rgba(198,40,40,0.06)" } }}
+                                          >
+                                            Void this record
+                                          </Button>
+                                        </span>
+                                      </Tooltip>
+                                    )}
+                                    {!merged.allVoided && unpaidH > 0 && (
+                                      <Box sx={{ ml: "auto", textAlign: "right", fontFamily: T.poppins, color: T.accent, lineHeight: 1.3 }}>
+                                        <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "flex-end", gap: 1 }}>
+                                          <Box sx={{ fontSize: "0.88rem", fontWeight: 700 }}>Total deducted from salary</Box>
+                                          <Box sx={{ fontSize: "1.2rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtHrsMins(unpaidH)}</Box>
                                         </Box>
+                                        {fmtDaysWords(unpaidH) && <Box sx={{ fontSize: "0.82rem", color: T.text }}>Equal to {fmtDaysWords(unpaidH)}</Box>}
                                       </Box>
-                                      <Typography sx={{ fontSize: "0.66rem", color: T.faint, fontFamily: T.poppins, mt: 0.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                        {note}
-                                      </Typography>
-                                    </TableCell>
-                                  </TableRow>
-                                );
-                              })}
-                            </TableBody>
-                          </Table>
-                        </Box>
-                      ) : (
-                        <Typography sx={{ fontSize: "0.74rem", color: T.faint, fontFamily: T.poppins }}>
-                          Manually staged — no attendance source events.
-                        </Typography>
-                      )}
-                    </Box>
-                  )}
-                </Box>
+                                    )}
+                                  </Box>
+                                </Box>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
               );
-            })}
+            })()}
           </Box>
 
           <TablePagination

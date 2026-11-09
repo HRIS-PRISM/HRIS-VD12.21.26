@@ -12,6 +12,7 @@ const {
   normBalanceType,
   describeDayBasis,
   FIXED_DAY_HOURS,
+  deductionDayHoursForClassification: ruler,
 } = require("../services/hoursPerDayService");
 
 const row = (over = {}) => ({
@@ -138,4 +139,20 @@ test("Leave Table balance type overrides the defaults; CTO/SC are always hour-ba
   assert.equal(normBalanceType(" Day "), "day");
   assert.equal(normBalanceType("schedule"), "hour"); // earlier draft value
   assert.equal(normBalanceType("weekly"), null);
+});
+
+test("deduction ruler: Academic 30 hours is 6, every other classification is 8", () => {
+  assert.equal(ruler("Academic - 30 Hours", "Part-Time"), 6);
+  assert.equal(ruler("Academic - 40 Hours", "General Administration"), 8);
+  assert.equal(ruler("Non-Academic", "Casual"), 8);
+  assert.equal(ruler("Academic - 40 Hours", "Batch 30"), 8);
+  assert.equal(ruler("Non-Academic", "Batch 30"), 8);
+  assert.equal(ruler(null, null), 8);
+});
+
+test("deduction ruler: older free-text classifications", () => {
+  assert.equal(ruler("Faculty", "30 hrs"), 6);
+  assert.equal(ruler("Teaching 30", ""), 6);
+  assert.equal(ruler("Faculty", "Designated"), 8);
+  assert.equal(ruler("Non Teaching", "30 days contract"), 8);
 });
