@@ -1613,7 +1613,10 @@ export default function DTRTemplate({
           : buildExtraDayTags(fullDate, dateIndicator, record);
       // The one-word reason (SO / WFH / ATTACHMENT …) is kept apart: it goes in
       // the empty Late / U-time cells, or under the day number when those have data.
-      const reasonTag = allDayTags.find((t) => t.isReason) || null;
+      // Screen preview only — never on the printed / PDF DTR.
+      const reasonTag = screenNotes
+        ? allDayTags.find((t) => t.isReason) || null
+        : null;
       const otherDayTags = allDayTags
         .filter((t) => !t.isReason)
         .slice(0, screenNotes ? 4 : 2);
