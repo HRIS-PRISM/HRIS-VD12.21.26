@@ -5,6 +5,8 @@ const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin, logAudit } = require('../middleware/auth');
 const { auditDiff, diffRows, fetchAuditRow, fetchAuditRowWhere } = require('../utils/auditChanges');
 const { resolveDeductionDayHours } = require('../services/hoursPerDayService');
+const { getWorkingHoursRates } = require('../routes/workingHoursRoutes');
+const { hoursToConverterDecimal } = require('../utils/workingHoursConvert');
 const { getPayrollStage, stageLockMessage } = require('../utils/payrollStage');
 // ─────────────────────────────────────────────
 // UTILITY: time helpers
@@ -1072,7 +1074,7 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
 
       /**
        * abs + h/m/s from attendance_result (earnings path), not overall_attendance tardiness.
-       * - abs: SUM(unpaid_hours) / the employee's deduction day (6 for Academic - 30 Hours, otherwise 8)
+       * - abs: SUM(unpaid_hours) through the Working Hours Conversion tables of the employee's deduction day (6hr for Academic - 30 Hours, otherwise 8hr)
        * - h,m,s: SUM(unpaid_hours) as clock (e.g. 8.5h charged to salary → 08:30:00); 0 if fully covered by leave
        */
       let absDays = 0;
@@ -1090,7 +1092,12 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
         if (arRows.length > 0 && arRows[0]) {
           const uh = Number(arRows[0].unpaid_hours_total);
           unpaidHoursForClock = Number.isFinite(uh) ? uh : 0;
-          absDays = unpaidHoursForClock / payrollDayHours;
+          const whRates = await getWorkingHoursRates();
+          absDays = hoursToConverterDecimal(
+            unpaidHoursForClock,
+            payrollDayHours === 6 ? whRates.hours6 : whRates.hours8,
+            whRates.minutes,
+          );
         }
       } catch (e) {
         if (!String(e.message || "").includes("attendance_result")) {

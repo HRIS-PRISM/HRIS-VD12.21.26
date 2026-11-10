@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require("../db");
 const { authenticateToken } = require("../middleware/auth");
 const { annotateSafely } = require("../services/attendanceSourceState");
+const { withDeductionDayHours } = require("../services/hoursPerDayService");
 
 /**
  * GET /api/attendance-result?year=2026&month=5&employeeNumber=...
@@ -39,8 +40,14 @@ router.get("/", authenticateToken, (req, res) => {
       ON TRIM(CAST(ec.employeeNumber AS CHAR)) = TRIM(CAST(ar.employee_number AS CHAR))
     LEFT JOIN employment_type_config etc
       ON etc.id = ec.employmentCategory
+    /* One department per employee: department_assignment can hold several rows, which would repeat (and double) the hours. */
+    LEFT JOIN (
+      SELECT TRIM(CAST(employeeNumber AS CHAR)) AS emp, MAX(id) AS id
+      FROM department_assignment
+      GROUP BY TRIM(CAST(employeeNumber AS CHAR))
+    ) latest_da ON latest_da.emp = TRIM(CAST(ar.employee_number AS CHAR))
     LEFT JOIN department_assignment da
-      ON TRIM(CAST(da.employeeNumber AS CHAR)) = TRIM(CAST(ar.employee_number AS CHAR))
+      ON da.id = latest_da.id
     WHERE ar.result_date >= ? AND ar.result_date <= ?
   `;
   const params = [start, end];
@@ -58,7 +65,8 @@ router.get("/", authenticateToken, (req, res) => {
       return res.status(500).json({ error: err.message });
     }
     // source_state lets the Abstract show entries whose deduction was voided (and skip them in totals).
-    annotateSafely(rows || []).then((tagged) => res.json({ rows: tagged, period: { year: y, month: m, start, end } }));
+    // deduction_day_hours is the employee's day length from Employment Category (6 or 8).
+    annotateSafely(rows || []).then(withDeductionDayHours).then((tagged) => res.json({ rows: tagged, period: { year: y, month: m, start, end } }));
   });
 });
 

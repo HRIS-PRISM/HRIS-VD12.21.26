@@ -132,10 +132,11 @@ const fmtHM = (h) => {
   return `${hh ? `${hh}hr${hh === 1 ? "" : "s"}` : ""}${hh && mm ? " " : ""}${mm ? `${mm}min${mm === 1 ? "" : "s"}` : ""}`;
 };
 
-/** Hours → { dd, hh, mm } on the 8-hour day — the DD / HH / MM columns of the printed abstract. */
-const splitDHM = (h) => {
+/** Hours → { dd, hh, mm } for a day of `dayHours` hours (6 or 8, from Employment Category; 8 when not given). */
+const splitDHM = (h, dayHours = WH) => {
   const minutes = Math.round(Math.abs(Number(h) || 0) * 60);
-  return { dd: Math.floor(minutes / (WH * 60)), hh: Math.floor((minutes % (WH * 60)) / 60), mm: minutes % 60 };
+  const dayMinutes = (toNum(dayHours) || WH) * 60;
+  return { dd: Math.floor(minutes / dayMinutes), hh: Math.floor((minutes % dayMinutes) / 60), mm: minutes % 60 };
 };
 
 /** Hours → "30 hrs 0 mins" (main figure, as on the Deduct screen). */
@@ -145,9 +146,9 @@ const fmtHrsMins = (h) => {
   const mins = m % 60;
   return `${hrs} hr${hrs === 1 ? "" : "s"} ${mins} min${mins === 1 ? "" : "s"}`;
 };
-/** Hours → "3 days and 6 hrs" on the 8-hour day (exact; minutes shown when there are any). Empty under one day. */
-const fmtDaysWords = (h) => {
-  const { dd, hh, mm } = splitDHM(h);
+/** Hours → "3 days and 6 hrs" for a day of `dayHours` hours (exact; minutes shown when there are any). Empty under one day. */
+const fmtDaysWords = (h, dayHours) => {
+  const { dd, hh, mm } = splitDHM(h, dayHours);
   if (dd < 1) return "";
   const parts = [`${dd} day${dd === 1 ? "" : "s"}`];
   if (hh) parts.push(`${hh} hr${hh === 1 ? "" : "s"}`);
@@ -1252,7 +1253,7 @@ export function Abstract({
         const tip = String(row.abstractRemarksTooltip || row.abstractRemarksShort || "").trim();
         return tip && tip !== "—" ? tip : "";
       };
-      // The abstract always uses the standard 8-hour day; the official schedule only decides
+      // One day follows the employee's Employment Category (6 or 8 hours); the official schedule only decides
       // how much is deducted (done in the backend), never how the abstract converts it.
       const splitHours = (hours, WH = 8) => {
         const minutes = Math.round(toNum(hours) * 60);
@@ -1303,9 +1304,9 @@ export function Abstract({
           officialTime: formatOfficialTime(
             officialTimeByMonth.get(`${p.y}-${p.m}`)?.[String(row.employeeNumber).trim()],
           ),
-          // DD/HH/MM = what is deducted from salary, on the 8-hour day. Anything covered by
+          // DD/HH/MM = what is deducted from salary, on the employee's day length. Anything covered by
           // leave credits is worded "offset" in the dates column instead.
-          ...splitHours(row.unpaidHours),
+          ...splitHours(row.unpaidHours, toNum(row.deductionDayHours) || 8),
         };
       });
     }
@@ -2443,7 +2444,7 @@ export function Abstract({
               )}
             </Box>
             <Typography sx={{ fontSize: "0.7rem", color: T.muted, fontFamily: T.poppins }}>
-              <Box component="span" sx={{ fontWeight: 700, color: T.text }}>DD · HH · MM</Box> = time deducted from salary (8-hour day), same as the printed abstract. Click a row to see the original attendance data.
+              <Box component="span" sx={{ fontWeight: 700, color: T.text }}>DD · HH · MM</Box> = time deducted from salary, using each employee's day length from Employment Category. Click a row to see the original attendance data.
             </Typography>
           </Box>
 
@@ -2481,7 +2482,7 @@ export function Abstract({
                       const leaveH = toNum(merged.leaveHoursUsed);
                       const unpaidH = toNum(merged.unpaidHours);
                       const status = abstractStatusMeta(merged, isManual);
-                      const dhm = splitDHM(merged.allVoided ? 0 : unpaidH);
+                      const dhm = splitDHM(merged.allVoided ? 0 : unpaidH, merged.deductionDayHours);
                       const detail = listDetails[rowKey];
                       const dhmColor = merged.allVoided ? T.faint : unpaidH > 0 ? T.accent : T.faint;
 
@@ -2613,7 +2614,7 @@ export function Abstract({
                                   )}
                                   <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", mt: 0.75 }}>
                                     <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins }}>
-                                      Recorded on {fmtCreatedAt(merged.createdAt)}. One day is 8 hours.
+                                      Recorded on {fmtCreatedAt(merged.createdAt)}. One day is {toNum(merged.deductionDayHours) || WH} hours.
                                     </Typography>
                                     {!isManual && (
                                       <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and pending credits settlements for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
@@ -2647,7 +2648,7 @@ export function Abstract({
                                           <Box sx={{ fontSize: "0.88rem", fontWeight: 700 }}>Total deducted from salary</Box>
                                           <Box sx={{ fontSize: "1.2rem", fontWeight: 800, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtHrsMins(unpaidH)}</Box>
                                         </Box>
-                                        {fmtDaysWords(unpaidH) && <Box sx={{ fontSize: "0.82rem", color: T.text }}>Equal to {fmtDaysWords(unpaidH)}</Box>}
+                                        {fmtDaysWords(unpaidH, merged.deductionDayHours) && <Box sx={{ fontSize: "0.82rem", color: T.text }}>Equal to {fmtDaysWords(unpaidH, merged.deductionDayHours)}</Box>}
                                       </Box>
                                     )}
                                   </Box>
