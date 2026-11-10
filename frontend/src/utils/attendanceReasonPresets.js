@@ -76,6 +76,35 @@ export const findLeadingReasonPreset = (reason) => {
 };
 
 /**
+ * One word for the DTR so HR can tell at a glance what backs a filled/edited
+ * day (e.g. "Special Order 580-2026" → "SO", "Work From Home" → "WFH").
+ * The full reason stays in the hover title.
+ */
+const DTR_REASON_KEYWORDS = [
+  [/\bspecial\s+order\b|\bspec\.?\s*order\b|\bS\.?\s?O\.?\s*(no\.?\s*)?\d/i, 'SO'],
+  [/\btravel\s+order\b|\bT\.?\s?O\.?\s*(no\.?\s*)?\d/i, 'TO'],
+  [/\boff(ice|\.)?\s*order\b|\bO\.?\s?O\.?\s*(no\.?\s*)?\d/i, 'OO'],
+  [/\bmemo(randum)?\b|\bper\s+memo\b/i, 'MEMO'],
+  [/\bwork\s*from\s*home\b|\bwfh\b|\bremote\b/i, 'WFH'],
+  [/\battach(ment|ed)?\b|\bcertificat(e|ion)\b|\bproof\b|\bletter\b/i, 'ATTACHMENT'],
+  [/\b(official\s*(biz|business)|seminar|training|workshop|conference|meeting|ceremony|attended|field\s*work|off-campus|outreach|errand)\b/i, 'OB'],
+  [/\b(leave|cto|vacation|sick|maternity|paternity)\b/i, 'LEAVE'],
+  [/\b(forgot|missed|device|biometric|scan|sync|punch|power|outage|brownout|internet)\b/i, 'CORRECTION'],
+];
+
+export const dtrReasonKeyword = (reason) => {
+  // "CORRECT: Special Order 638-2026" → judge by what follows the prefix.
+  const text = String(reason ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/^\s*(correct(ed|ion)?|updated?|revised?)\s*[:\-–]\s*/i, '')
+    .trim();
+  if (!text) return '';
+  const hit = DTR_REASON_KEYWORDS.find(([re]) => re.test(text));
+  // Anything that doesn't match a category is treated as a supporting attachment.
+  return hit ? hit[1] : 'ATTACHMENT';
+};
+
+/**
  * Chip click: replaces the text when it is empty or just another preset,
  * otherwise puts the preset in front of what the user already typed.
  */

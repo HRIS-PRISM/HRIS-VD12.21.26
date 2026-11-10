@@ -135,6 +135,33 @@ export const normalizeAbstractHeader = (h) => {
   };
 };
 
+/** Note lines as typed (blank lines dropped). Every line is printed on the screen and the PDF. */
+export const abstractNoteLines = (notes) => String(notes || "").split("\n").map((l) => l.trim()).filter(Boolean);
+
+/**
+ * How many name slots (two rows each) fit on one page of the chosen paper, after the letterhead,
+ * letter wording, note and signatures. One slot is kept spare for names or dates that wrap.
+ * Used for the screen and the PDF so the first page is filled instead of stopping at the template's 9.
+ */
+export const abstractSlotsPerPage = (designProp, notes) => {
+  const design = normalizeAbstractDesign(designProp);
+  const paper = ABSTRACT_PAPER_SIZES[design.paper] || ABSTRACT_PAPER_SIZES.legal;
+  const rowH = Number(design.rowHeight) || 20;
+  const margin = Math.round((Number(design.marginMm) || 0) * MM_TO_PX);
+  let letterhead = 0;
+  if (design.showLetterhead) {
+    const header = normalizeAbstractHeader(design.header);
+    const logoH = Math.max(0, ...["logo1", "logo2"].map((k) => (header.logos[k].show ? Number(header.logos[k].size) || 80 : 0)));
+    const textH = header.lines.reduce((sum, line) => sum + (Number(line.fontSize) || 14) * 1.2, 0);
+    letterhead = Math.max(logoH, textH) + 12;
+  }
+  // date 1 + blank 2 + heading 3 + blank 1 + body 5 + table head 2 + "nothing follows" 1 + blank 1
+  // + signatures 7 + footer 1 + note lines.
+  const fixedRows = 23 + (design.showFooter ? 1 : 0) + Math.max(2, abstractNoteLines(notes).length);
+  const room = paper.height - margin * 2 - letterhead - fixedRows * rowH;
+  return Math.max(3, Math.min(40, Math.floor(room / (rowH * 2)) - 1));
+};
+
 /** The editable wording and the template's original for each. */
 export const abstractTemplateTexts = (structure) => {
   const [closingWord, signerName, signerTitle] = structure?.signer || [];
@@ -560,10 +587,11 @@ function ColumnResizer({ index }) {
 }
 
 function SlotBlock({ entry, isLast, rawDates, editable, editingKey, setEditingKey, onEditDates, extra, extraValues, onEditExtra }) {
-  const { rowH, wrap } = useContext(PageCtx);
+  const { rowH } = useContext(PageCtx);
+  // Long names, dates and times wrap onto the next line (also in the PDF) instead of being cut off.
   const cellBase = {
     fontFamily: "inherit", fontSize: "inherit", color: "inherit", padding: "0 3px", verticalAlign: "top",
-    lineHeight: `${rowH}px`, whiteSpace: wrap ? "pre-wrap" : "pre", overflowWrap: "anywhere", overflow: "hidden",
+    lineHeight: `${rowH}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", overflow: "hidden",
   };
   // The last slot on a page keeps its spare row (the row above "nothing follows").
   const rows = Math.max(1, entry.endRow - entry.slot.row) + (isLast ? 1 : 0);
@@ -619,7 +647,7 @@ function SlotBlock({ entry, isLast, rawDates, editable, editingKey, setEditingKe
           </Box>
         )}
       </td>
-      <td style={td({ textAlign: "center", whiteSpace: "pre", overflowWrap: "normal", padding: "0 1px" })}>
+      <td style={td({ textAlign: "center", padding: "0 1px" })}>
         {lines(emp.officialTime).map((line, i) => <div key={i}>{line || " "}</div>)}
       </td>
       <td style={td({ textAlign: "center", fontWeight: 700 })}>{emp.dd ?? 0}</td>
@@ -663,8 +691,7 @@ function AbstractPage({ structure, fixedWidth, period, subject, entries, pageNum
   };
   const mmRight = extra.length ? THIN : MED;
   const rows = entries.filter((entry) => !entry.hidden);
-  const noteLines = String(notes || "").split("\n").map((l) => l.trim()).filter(Boolean);
-  const notesShown = noteLines.length > 2 ? [noteLines[0], noteLines.slice(1).join("; ")] : noteLines;
+  const noteLines = abstractNoteLines(notes);
   const pageLabel = String(structure.pageLabel || "page 1").replace(/\d+\s*$/, String(pageNumber || 1));
   return (
     <Box
@@ -768,10 +795,10 @@ function AbstractPage({ structure, fixedWidth, period, subject, entries, pageNum
 
       <Blank />
       <Movable id="note">
-        {[0, 1].map((i) => (
+        {Array.from({ length: Math.max(2, noteLines.length) }, (_, i) => (
           <Box key={i} sx={{ display: "flex", minHeight: rowH, lineHeight: `${rowH}px` }}>
-            <Box sx={{ width: pct(0, 1), textAlign: "right", pr: 1 }}>{i === 0 ? "note:" : ""}</Box>
-            <Box sx={{ width: pct(2, 6) }}>{notesShown[i] || ""}</Box>
+            <Box sx={{ width: pct(0, 1), flexShrink: 0, textAlign: "right", pr: 1 }}>{i === 0 ? "note:" : ""}</Box>
+            <Box sx={{ width: pct(2, 6), whiteSpace: "normal" }}>{noteLines[i] || ""}</Box>
           </Box>
         ))}
       </Movable>
@@ -788,7 +815,8 @@ function AbstractPage({ structure, fixedWidth, period, subject, entries, pageNum
         <Movable id="footer">
           <Box sx={{ display: "flex", alignItems: "center", lineHeight: `${rowH}px` }}>
             <Box sx={{ pl: pct(0), flex: 1 }}>{pageLabel}</Box>
-            <Box sx={{ fontFamily: "'Brush Script MT', cursive", fontSize: "11px" }}>{structure.code}</Box>
+            {/* The preparer's own mark (typed in step 3), not the one saved in the template. */}
+            <Box sx={{ fontFamily: "'Brush Script MT', cursive", fontSize: "11px" }}>{String(preparedBy?.code || "").trim()}</Box>
           </Box>
         </Movable>
       )}
