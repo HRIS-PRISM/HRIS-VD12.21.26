@@ -254,6 +254,7 @@ router.post('/release-payroll', authenticateToken, requireAdmin, async (req, res
       record.m,
       record.s,
       record.netSalary,
+      record.netAmountDue ?? null,
       record.withholdingTax,
       record.personalLifeRetIns,
       record.totalGsisDeds,
@@ -287,6 +288,10 @@ router.post('/release-payroll', authenticateToken, requireAdmin, async (req, res
       record.rel,
       record.gsl,
       record.gbk,
+      record.gsisOthers ?? 0,
+      record.pagibigCalLoan ?? 0,
+      record.pagibigOthers ?? 0,
+      record.mtslaSalaryLoan ?? 0,
       record.PhilHealthContribution,
       record.department,
       record.rh,
@@ -297,12 +302,14 @@ router.post('/release-payroll', authenticateToken, requireAdmin, async (req, res
     const insertQuery = `
       INSERT INTO payroll_released (
         employeeNumber, startDate, endDate, name, rateNbc584, nbc594, rateNbc594, nbcDiffl597, grossSalary,
-        abs, h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
+        abs, h, m, s, netSalary, netAmountDue, withholdingTax, personalLifeRetIns, totalGsisDeds,
         totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
         pay1stCompute, pay2ndCompute, rtIns, ec, increment, gsisSalaryLoan,
         gsisPolicyLoan, gfal, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
         pagibigFundCont, pagibig2, multiPurpLoan, position, liquidatingCash,
-        landbankSalaryLoan, earistCreditCoop, feu, rel, gsl, gbk, PhilHealthContribution, department, rh, sss, releasedBy
+        landbankSalaryLoan, earistCreditCoop, feu, rel, gsl, gbk,
+        gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan,
+        PhilHealthContribution, department, rh, sss, releasedBy
       ) VALUES ?
     `;
     const [result] = await connection.query(insertQuery, [values]);

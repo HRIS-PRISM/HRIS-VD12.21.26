@@ -472,6 +472,7 @@ function fillAppendix33(run, options = {}) {
     fillDepartment(pkg, dept, employees, layout, map, run.daysInPeriod, shape, undefined, titles);
   }
   writePeriodCells(pkg, run, activeDepts, shape);
+  blankSignOffNumbers(pkg);
 
   // Single-department downloads: only four tabs visible, and other SUMMARY rows
   // show "-" instead of live cross-sheet formulas / #REF!.
@@ -484,6 +485,7 @@ function fillAppendix33(run, options = {}) {
   }
 
   pkg.setFullCalcOnLoad();
+  fitNumberColumns(pkg);
 
   return pkg.toBuffer();
 }
@@ -729,6 +731,7 @@ function fillGenericAllDepartments(run, options, layout, map, pkg, geometry, she
   }
   writePeriodCells(pkg, run, activeDepts, M.TEMPLATE_SHAPE_MULTI);
   expandGenericSummary(pkg, keys, geometry, titles, sheets);
+  blankSignOffNumbers(pkg);
 
   const visible = ['SUMMARY'];
   for (const key of keys) {
@@ -737,6 +740,7 @@ function fillGenericAllDepartments(run, options, layout, map, pkg, geometry, she
   }
   pkg.showOnlySheets(visible);
   pkg.setFullCalcOnLoad();
+  fitNumberColumns(pkg);
   return pkg.toBuffer();
 }
 
@@ -751,8 +755,208 @@ function periodLabels(month, year) {
   };
 }
 
+/**
+ * Blanks one block (WTAX, PAY, DEDS) without losing any calculation:
+ *  - input cells (name, position, amounts the export writes) are emptied;
+ *  - every formula is kept but wrapped as IF(<no name on this row>, "", formula), and
+ *    the serial numbers and fixed per-row numbers (EC 100, Pag-IBIG 200) get the same
+ *    wrap, so an empty row shows nothing and fills itself in once a name is typed;
+ *  - the spare row inside the PAY / DEDS SUM range is emptied, as an export does.
+ * Subtotal and SUMMARY formulas are untouched.
+ */
+const SERIAL_COL = 'B';
+
+function blankEmployeeRows(pkg, names, geometry, map) {
+  const firstRows = { wtax: M.WTAX_FIRST_ROW, pay: M.PAY_FIRST_ROW, deds: M.DEDS_FIRST_ROW };
+  const nameCol = map.wtax.name;
+  const inputs = {
+    wtax: new Set(Object.values(map.wtax).filter((col) => col !== M.WTAX_DAILY_RATE_COL)),
+    pay: new Set(Object.values(map.pay)),
+    deds: new Set(Object.values(map.deds)),
+  };
+  const quotedWtax = `'${names.wtax.replace(/'/g, "''")}'`;
+
+  for (const kind of ['wtax', 'pay', 'deds']) {
+    const sheet = pkg.sheet(names[kind]);
+    const first = firstRows[kind];
+    const rows = kind === 'wtax' ? geometry.capacity : geometry.capacity + 1;
+    for (let i = 0; i < rows; i++) {
+      const row = sheet.row(first + i);
+      if (!row) continue;
+      if (i >= geometry.capacity) {
+        for (const cell of row.cells) cell.clear();
+        continue;
+      }
+      // Column-absolute, row-relative, so the export can still copy rows 1–2 down.
+      const wtaxRow = M.WTAX_FIRST_ROW + i;
+      const empty = kind === 'wtax'
+        ? `$${nameCol}${wtaxRow}=""`
+        : `${quotedWtax}!$${nameCol}${wtaxRow}=""`;
+      for (const cell of row.cells) {
+        const letter = /^([A-Za-z]+)/.exec(cell.ref)[1];
+        if (inputs[kind].has(letter)) { cell.clear(); continue; }
+        // Serial numbers are rebuilt, not wrapped: some blocks in the master have a chain
+        // that points at the wrong rows (=+#REF!+1, =+B12+1).
+        if (letter === SERIAL_COL) {
+          const serial = i === 0 ? '1' : `+${SERIAL_COL}${first + i - 1}+1`;
+          cell.setFormula(`IF(${empty},"",${serial})`);
+          continue;
+        }
+        const formula = cell.formula;
+        if (formula !== null) {
+          if (formula && !formula.startsWith(`IF(${empty},""`)) {
+            cell.setFormula(`IF(${empty},"",${formula})`);
+          }
+          continue;
+        }
+        const literal = /<v>([^<]*)<\/v>/.exec(cell.inner);
+        const isNumber = literal && !/\bt="(s|str|inlineStr|e|b)"/.test(cell.attrs)
+          && literal[1] !== '' && Number.isFinite(Number(literal[1]));
+        if (isNumber) cell.setFormula(`IF(${empty},"",${Number(literal[1])})`);
+        else cell.clear();
+      }
+    }
+  }
+}
+
+// Advance widths of the template's font (Times New Roman), in em. A column's width is
+// counted in digits, and a digit is half an em, so a string's width in columns is
+// its total advance divided by 0.5.
+const GLYPH_EM = { '.': 0.25, ',': 0.25, ' ': 0.25, '(': 0.333, ')': 0.333, '-': 0.333 };
+const DIGIT_EM = 0.5;
+// The accounting format's "_(" and "_)" spacers (about 0.67 column each), the cell margins,
+// and a little room so Excel's own rounding never tips a number into "####".
+const NUMBER_PADDING = 2.5;
+const MAX_FITTED_WIDTH = 40;
+// Amounts only: digits, separators and brackets. Dates and other formatted numbers
+// ("11-Nov-26") are left to the template.
+const AMOUNT_TEXT = /^[\d.,()\-\s]+$/;
+
+function numberWidth(text, sizeRatio) {
+  let em = 0;
+  for (const ch of text) em += /\d/.test(ch) ? DIGIT_EM : GLYPH_EM[ch] ?? 0.6;
+  return (em / DIGIT_EM) * sizeRatio + NUMBER_PADDING;
+}
+
+/**
+ * Widens every column whose numbers would print as "####" in Excel. The workbook is
+ * calculated once to see what each cell will show, then only the columns that are too
+ * narrow grow, by just enough. Columns that already fit keep the template's width, so
+ * the printed layout is unchanged unless an amount needs the room.
+ *
+ * Never fails an export: a problem here only means the columns keep the template widths.
+ */
+function fitNumberColumns(pkg) {
+  try {
+    const { buildAppendix33Preview } = require('./previewAppendix33');
+    const preview = buildAppendix33Preview(pkg.toBuffer(), { pictures: false });
+    const defaultSize = preview.defaultFont?.size || 12;
+
+    for (const sheet of preview.sheets) {
+      // A number in a merged range spreads over several columns, so it says nothing about one.
+      const spanning = new Set(sheet.merges.filter((m) => m.c2 > m.c1).map((m) => `${m.r1},${m.c1}`));
+      const needed = new Map();
+      for (const [row, col, styleIndex, text, kind] of sheet.cells) {
+        const style = sheet.styles[styleIndex] || {};
+        if (kind !== 'n' || typeof text !== 'string') continue;
+        const amount = text.trim();
+        if (style.shrink || !AMOUNT_TEXT.test(amount) || spanning.has(`${row},${col}`)) continue;
+        const width = Math.min(
+          MAX_FITTED_WIDTH,
+          Math.ceil(numberWidth(amount, (style.size || defaultSize) / defaultSize) * 2) / 2,
+        );
+        if (width > (needed.get(col) || 0)) needed.set(col, width);
+      }
+      pkg.sheet(sheet.name).widenColumns(needed);
+    }
+  } catch (err) {
+    console.error('Appendix 33 export: could not fit number columns', err);
+  }
+}
+
+const SIGN_OFF_FIRST_LABEL = /^ORS\/BURS No\.\s*:?\s*$/i;
+const SIGN_OFF_ROWS = 4; // ORS/BURS No., Date, JEV No., Date
+
+function readSharedStrings(pkg) {
+  const xml = pkg.text('xl/sharedStrings.xml') || '';
+  return [...xml.matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map((m) =>
+    [...(m[1] || '').matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map((t) => t[1]).join(''));
+}
+
+function cellText(cell, strings) {
+  if (/\bt="s"/.test(cell.attrs)) {
+    const index = /<v>(\d+)<\/v>/.exec(cell.inner);
+    return index ? strings[Number(index[1])] || '' : '';
+  }
+  const inline = /<t\b[^>]*>([^<]*)<\/t>/.exec(cell.inner);
+  return inline ? inline[1] : '';
+}
+
+/**
+ * Empties the ORS/BURS and JEV numbers and dates at the foot of each PAY sheet. Accounting
+ * assigns them per payroll, so the sample ones in the master must never be printed. The
+ * cells are found by their label, because a template can move them. Tabs that copy these
+ * values from another tab keep the link but show nothing while the source is empty.
+ */
+function blankSignOffNumbers(pkg) {
+  const strings = readSharedStrings(pkg);
+  for (const name of pkg.sheetNames()) {
+    if (!/\bPAY$/.test(name)) continue;
+    const sheet = pkg.sheet(name);
+    const labelRow = sheet.rows.find((row) => row.cells.some((c) => SIGN_OFF_FIRST_LABEL.test(cellText(c, strings))));
+    if (!labelRow) continue;
+    const label = labelRow.cells.find((c) => SIGN_OFF_FIRST_LABEL.test(cellText(c, strings)));
+    for (let i = 0; i < SIGN_OFF_ROWS; i++) {
+      const cell = sheet.row(labelRow.num + i)?.cell(label.col + 1);
+      if (!cell) continue;
+      const formula = cell.formula;
+      if (!formula) cell.clear();
+      else if (!formula.startsWith('IF(')) cell.setFormula(`IF(${formula}="","",${formula})`);
+    }
+  }
+}
+
+/**
+ * The stored template file with every employee row blank but every calculation kept,
+ * so a download is a clean form rather than the sample payroll the workbook shipped
+ * with. Geometry is read from this workbook itself, so it works for inactive templates
+ * too and never touches layout.json.
+ * @param {Buffer} buffer the stored .xlsm
+ * @returns {Buffer}
+ */
+function blankAppendix33(buffer) {
+  // Lazy require avoids a load-time cycle with scripts/inspectAppendix33.
+  const { buildLayout } = require('../../scripts/inspectAppendix33');
+  const pkg = XlsmPackage.load(buffer);
+  const map = getResolved();
+  const { shape, sheets, departments } = buildLayout(pkg, []);
+
+  // Expand shared formulas first, so each row owns its formula text before it is
+  // wrapped. This also drops cached results from the sample data.
+  for (const name of pkg.sheetNames()) pkg.sheet(name).normalizeFormulas();
+
+  if (shape === M.TEMPLATE_SHAPE_GENERIC) {
+    const names = sheets || M.GENERIC_SHEETS;
+    const geometry = departments[M.GENERIC_KEY]
+      || genericGeometry(pkg, { departments: {} }, names);
+    applyDedsLayout(map, pkg, names.deds);
+    blankEmployeeRows(pkg, names, geometry, map);
+  } else {
+    for (const [key, geometry] of Object.entries(departments)) {
+      const names = M.sheetNames(key, M.TEMPLATE_SHAPE_MULTI);
+      applyDedsLayout(map, pkg, names.deds);
+      blankEmployeeRows(pkg, names, geometry, map);
+    }
+  }
+
+  blankSignOffNumbers(pkg);
+  pkg.setFullCalcOnLoad();
+  return pkg.toBuffer();
+}
+
 module.exports = {
   fillAppendix33,
+  blankAppendix33,
   periodLabels,
   Appendix33CapacityError,
   Appendix33MappingError,

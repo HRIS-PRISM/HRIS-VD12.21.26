@@ -41,10 +41,68 @@ router.use(
     '/api/department-assignment',
     '/api/department-assignment-duplicates',
     '/api/department-assignment-status',
+    '/api/budget-headcount-targets',
   ],
   authenticateToken,
   requireAdmin,
 );
+
+// Target headcount per budget (one Appendix 33 tab), set from Department
+// Assignment so HR can see who is missing or extra. budgetKey matches the
+// frontend's budget filter key: "dept:<CODE>" or "cat:<TYPE NAME>".
+db.query(
+  `CREATE TABLE IF NOT EXISTS budget_headcount_target (
+    budgetKey VARCHAR(191) NOT NULL PRIMARY KEY,
+    targetCount INT UNSIGNED NOT NULL,
+    updatedBy VARCHAR(64) NULL,
+    updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Expected employee count per budget department / category'`,
+  (err) => {
+    if (err) console.error('Failed to ensure budget_headcount_target table exists:', err.message);
+  },
+);
+
+router.get('/api/budget-headcount-targets', (req, res) => {
+  db.query('SELECT budgetKey, targetCount FROM budget_headcount_target', (err, rows) => {
+    if (err) {
+      console.error('budget headcount targets:', err);
+      return res.status(500).json({ error: 'Could not load budget targets.' });
+    }
+    const out = {};
+    (rows || []).forEach((r) => { out[r.budgetKey] = Number(r.targetCount); });
+    res.json(out);
+  });
+});
+
+// Body: { budgetKey: "dept:GENAD", targetCount: 45 } — targetCount null/"" clears it.
+router.put('/api/budget-headcount-targets', (req, res) => {
+  const key = String(req.body?.budgetKey || '').trim();
+  if (!/^(dept|cat):.{1,180}$/.test(key)) {
+    return res.status(400).json({ error: 'Invalid budget.' });
+  }
+  const raw = req.body?.targetCount;
+  const done = (err) => {
+    if (err) {
+      console.error('budget headcount target save:', err);
+      return res.status(500).json({ error: 'Could not save the target.' });
+    }
+    notifyPayrollChanged('updated', { module: 'budget-headcount-target', budgetKey: key });
+    res.json({ budgetKey: key, targetCount: raw === null || raw === '' || raw === undefined ? null : Number(raw) });
+  };
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    return db.query('DELETE FROM budget_headcount_target WHERE budgetKey = ?', [key], done);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 100000) {
+    return res.status(400).json({ error: 'Target must be a whole number of 0 or more.' });
+  }
+  db.query(
+    `INSERT INTO budget_headcount_target (budgetKey, targetCount, updatedBy) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE targetCount = VALUES(targetCount), updatedBy = VALUES(updatedBy)`,
+    [key, n, req.user?.employeeNumber || null],
+    done,
+  );
+});
 
 // Payroll budget target: optional override telling the Appendix 33 export which
 // tab an employee's pay is charged to. Two kinds of target are allowed, chosen in

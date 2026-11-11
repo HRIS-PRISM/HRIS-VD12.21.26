@@ -23,6 +23,38 @@ const ALLOWED_FUNCTIONS = {
   Number: Number,
 };
 
+// The results payroll computes, in order. A formula can only rely on results
+// listed before it, and a formula with any other key is never run.
+export const CALCULATION_ORDER = [
+  'grossSalary',
+  'lwopRatePerDay',
+  'abs',
+  'PhilHealthContribution',
+  'personalLifeRetIns',
+  'netSalary',
+  'totalGsisDeds',
+  'totalPagibigDeds',
+  'totalOtherDeds',
+  'totalDeductions',
+  'netAmountDue',
+  'pay1stCompute',
+  'pay2ndCompute',
+  'pay1st',
+  'pay2nd',
+  'rtIns',
+];
+
+const plainNumber = (value) => parseFloat(String(value ?? '').replace(/,/g, '')) || 0;
+
+/** Net Salary less Total Deductions: Net Amount Due when no formula or saved amount exists. */
+const defaultNetAmountDue = (row) => plainNumber(row.netSalary) - plainNumber(row.totalDeductions);
+
+/** A row's Net Amount Due. Records processed before it was saved have no amount of their own. */
+export function netAmountDueOf(row) {
+  const hasAmount = row.netAmountDue !== null && row.netAmountDue !== undefined && row.netAmountDue !== '';
+  return hasAmount ? plainNumber(row.netAmountDue) : defaultNetAmountDue(row);
+}
+
 /**
  * Safely evaluate a formula expression
  * @param {string} formula - The formula expression to evaluate
@@ -127,26 +159,6 @@ export function calculateAllFields(item, formulas) {
     formulaMap[formula.formula_key] = formula;
   });
 
-  // Define calculation order based on dependencies
-  // This ensures formulas are calculated in the correct order
-const calculationOrder = [
-    'grossSalary',
-    'lwopRatePerDay', // <-- comma was missing here
-    'abs',
-    'PhilHealthContribution',
-    'personalLifeRetIns',
-    'netSalary',
-    'totalGsisDeds',
-    'totalPagibigDeds',
-    'totalOtherDeds',
-    'totalDeductions',
-    'pay1stCompute',
-    'pay2ndCompute',
-    'pay1st',
-    'pay2nd',
-    'rtIns',
-  ];  
-
   // Create a result object starting with the original item data
   // Ensure all numeric fields are properly parsed
   const result = {
@@ -179,7 +191,7 @@ const calculationOrder = [
   };
 
   // Calculate each field in order
-  for (const key of calculationOrder) {
+  for (const key of CALCULATION_ORDER) {
     const formula = formulaMap[key];
     if (formula && formula.is_active) {
       try {
@@ -189,6 +201,8 @@ const calculationOrder = [
         // Set to 0 if calculation fails
         result[key] = 0;
       }
+    } else if (key === 'netAmountDue') {
+      result.netAmountDue = defaultNetAmountDue(result);
     }
   }
 

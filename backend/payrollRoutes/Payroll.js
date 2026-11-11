@@ -34,6 +34,7 @@ const SNAPSHOT_DEDUCTION_FIELDS = [
   'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan', 'pagibigFundCont', 'pagibig2',
   'multiPurpLoan', 'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl',
   'gbk', 'liquidatingCash',
+  'gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan',
 ];
 
 const deductionSelectSQL = SNAPSHOT_DEDUCTION_FIELDS.map(
@@ -416,6 +417,10 @@ const PAYROLL_FIELD_LABELS = {
   rel: 'REL',
   gsl: 'GSL',
   gbk: 'GBK',
+  gsisOthers: 'GSIS others',
+  pagibigCalLoan: 'Pag-IBIG calamity loan',
+  pagibigOthers: 'Pag-IBIG others',
+  mtslaSalaryLoan: 'MTSLA salary loan',
   PhilHealthContribution: 'PhilHealth contribution',
 };
 
@@ -571,6 +576,10 @@ router.put(
       rel,
       gsl,
       gbk,
+      gsisOthers,
+      pagibigCalLoan,
+      pagibigOthers,
+      mtslaSalaryLoan,
       PhilHealthContribution,
       department,
     } = req.body;
@@ -688,6 +697,10 @@ router.put(
       rel || 0,
       gsl || 0,
       gbk || 0,
+      gsisOthers || 0,
+      pagibigCalLoan || 0,
+      pagibigOthers || 0,
+      mtslaSalaryLoan || 0,
     ];
 
     let connection;
@@ -733,7 +746,8 @@ router.put(
              cpl = ?, mpl = ?, eal = ?, mplLite = ?, emergencyLoan = ?,
              pagibigFundCont = ?, pagibig2 = ?, multiPurpLoan = ?,
              liquidatingCash = ?, landbankSalaryLoan = ?,
-             earistCreditCoop = ?, feu = ?, rel = ?, gsl = ?, gbk = ?
+             earistCreditCoop = ?, feu = ?, rel = ?, gsl = ?, gbk = ?,
+             gsisOthers = ?, pagibigCalLoan = ?, pagibigOthers = ?, mtslaSalaryLoan = ?
            WHERE id = ?`,
           [...remittanceValues, remittanceId],
         );
@@ -745,8 +759,9 @@ router.put(
              cpl, mpl, eal, mplLite, emergencyLoan,
              pagibigFundCont, pagibig2, multiPurpLoan,
              liquidatingCash, landbankSalaryLoan,
-             earistCreditCoop, feu, rel, gsl, gbk
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             earistCreditCoop, feu, rel, gsl, gbk,
+             gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [employeeNumber, ...remittanceValues],
         );
       }
@@ -807,6 +822,7 @@ router.put(
         'gsisArrears', 'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan',
         'pagibigFundCont', 'pagibig2', 'multiPurpLoan', 'liquidatingCash',
         'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl', 'gbk',
+        'gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan',
       ];
       const remittanceAfter = Object.fromEntries(
         remittanceFields.map((f) => [f, req.body[f] || 0]),
@@ -1381,6 +1397,7 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
       entry.s ?? 0,
       entry.rh ?? 0,
       entry.netSalary,
+      entry.netAmountDue ?? null,
       entry.withholdingTax,
       entry.personalLifeRetIns,
       entry.totalGsisDeds,
@@ -1414,6 +1431,10 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
       entry.rel,
       entry.gsl,
       entry.gbk,
+      entry.gsisOthers ?? 0,
+      entry.pagibigCalLoan ?? 0,
+      entry.pagibigOthers ?? 0,
+      entry.mtslaSalaryLoan ?? 0,
       entry.PhilHealthContribution,
       entry.department,
     ]);
@@ -1423,7 +1444,7 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
         employeeNumber, startDate, endDate, name,
         rateNbc584, nbc594, rateNbc594, nbcDiffl597, grossSalary,
         abs, h, m, s,
-        rh, netSalary, withholdingTax, personalLifeRetIns,
+        rh, netSalary, netAmountDue, withholdingTax, personalLifeRetIns,
         totalGsisDeds, totalPagibigDeds, totalOtherDeds,
         totalDeductions, pay1st, pay2nd,
         pay1stCompute, pay2ndCompute, rtIns, ec, increment,
@@ -1431,7 +1452,9 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
         cpl, mpl, eal, mplLite, emergencyLoan,
         pagibigFundCont, pagibig2, multiPurpLoan,
         position, liquidatingCash, landbankSalaryLoan,
-        earistCreditCoop, feu, rel, gsl, gbk, PhilHealthContribution, department
+        earistCreditCoop, feu, rel, gsl, gbk,
+        gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan,
+        PhilHealthContribution, department
       ) VALUES ?
     `;
 
@@ -1496,6 +1519,8 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
 
 router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  // Why the processed payroll was deleted; kept in the audit log when given.
+  const remarks = String(req.body?.remarks || '').trim().slice(0, 500) || null;
 
   const connection = await db.promise().getConnection();
 
@@ -1554,7 +1579,8 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
         operation: 'delete',
         description:
           `Removed ${who}'s ${payrollPeriodText(startDate)} payroll from Payroll Processed ` +
-          'and returned it to Payroll Processing',
+          `and returned it to Payroll Processing${remarks ? `. Remarks: ${remarks}` : ''}`,
+        remarks,
         period_start: startDate ? String(startDate).slice(0, 10) : null,
         period_end: endDate ? String(endDate).slice(0, 10) : null,
         changes: [PAYROLL_STATUS_CHANGE(STATUS_PROCESSED, STATUS_UNPROCESSED)],

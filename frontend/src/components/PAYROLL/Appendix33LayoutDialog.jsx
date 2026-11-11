@@ -1,6 +1,4 @@
-import { logDownloadAudit } from '../../utils/auditOutput';
 import React, { useEffect, useState } from 'react';
-import axios from 'axios';
 import {
   Box,
   Typography,
@@ -26,7 +24,7 @@ import {
   Download,
   Delete as DeleteIcon,
 } from '@mui/icons-material';
-import API_BASE_URL from '../../apiConfig';
+import { usePayrollConfig } from '../../hooks/usePayrollFormulas';
 import { styled } from '@mui/material/styles';
 import TextField from '@mui/material/TextField';
 import Button from '@mui/material/Button';
@@ -82,7 +80,9 @@ const emptyMaps = () => ({
   employmentTypes: {},
 });
 
-const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBusy, onActiveChange }) => {
+const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChange }) => {
+  const { loadLayout, saveLayout, resetLayout, uploadTemplate, activateTemplate, deleteTemplate, downloadTemplate } =
+    usePayrollConfig();
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(false);
   const [fields, setFields] = useState({ wtax: [], pay: [], deds: [] });
@@ -102,26 +102,26 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
   const load = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API_BASE_URL}/PayrollExportRoute/appendix33-layout`, getAuthHeaders());
-      setFields(res.data.fields || { wtax: [], pay: [], deds: [] });
-      setDefaults({ ...emptyMaps(), ...(res.data.defaults || {}) });
+      const data = await loadLayout();
+      setFields(data.fields || { wtax: [], pay: [], deds: [] });
+      setDefaults({ ...emptyMaps(), ...(data.defaults || {}) });
       setDraft({
-        wtax: { ...(res.data.current?.wtax || {}) },
-        pay: { ...(res.data.current?.pay || {}) },
-        deds: { ...(res.data.current?.deds || {}) },
-        firstRows: { ...(res.data.current?.firstRows || {}) },
-        departments: { ...(res.data.current?.departments || {}) },
-        employmentTypes: { ...(res.data.current?.employmentTypes || {}) },
+        wtax: { ...(data.current?.wtax || {}) },
+        pay: { ...(data.current?.pay || {}) },
+        deds: { ...(data.current?.deds || {}) },
+        firstRows: { ...(data.current?.firstRows || {}) },
+        departments: { ...(data.current?.departments || {}) },
+        employmentTypes: { ...(data.current?.employmentTypes || {}) },
       });
-      setTemplateDepartments(res.data.templateDepartments || []);
-      setDbDepartments(res.data.dbDepartments || []);
-      setEmploymentTypeConfigs(res.data.employmentTypeConfigs || []);
-      setCapacity(res.data.capacity || {});
-      setTotalCapacity(res.data.totalCapacity || 0);
-      setTemplateShape(res.data.templateShape || 'multi');
-      setTemplates(res.data.templates || []);
-      setActiveTemplate(res.data.activeTemplate || null);
-      if (onActiveChange) onActiveChange(res.data.activeTemplate || null);
+      setTemplateDepartments(data.templateDepartments || []);
+      setDbDepartments(data.dbDepartments || []);
+      setEmploymentTypeConfigs(data.employmentTypeConfigs || []);
+      setCapacity(data.capacity || {});
+      setTotalCapacity(data.totalCapacity || 0);
+      setTemplateShape(data.templateShape || 'multi');
+      setTemplates(data.templates || []);
+      setActiveTemplate(data.activeTemplate || null);
+      if (onActiveChange) onActiveChange(data.activeTemplate || null);
     } catch (err) {
       onMessage(err?.response?.data?.error || 'Could not load Appendix 33 layout', 'error');
     } finally {
@@ -156,7 +156,7 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
   const handleSave = async () => {
     onBusy(true);
     try {
-      await axios.put(`${API_BASE_URL}/PayrollExportRoute/appendix33-layout`, draft, getAuthHeaders());
+      await saveLayout(draft);
       onMessage('Appendix 33 positions saved. The next export will use them.', 'success');
       onClose();
     } catch (err) {
@@ -169,7 +169,7 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
   const handleReset = async () => {
     onBusy(true);
     try {
-      await axios.post(`${API_BASE_URL}/PayrollExportRoute/appendix33-layout/reset`, {}, getAuthHeaders());
+      await resetLayout();
       await load();
       onMessage('Positions restored to the default Appendix 33 layout.', 'success');
     } catch (err) {
@@ -194,21 +194,7 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
   const handleDownload = async (id) => {
     onBusy(true);
     try {
-      const urlPath = id
-        ? `${API_BASE_URL}/PayrollExportRoute/appendix33-templates/${id}/download`
-        : `${API_BASE_URL}/PayrollExportRoute/appendix33-template`;
-      const res = await axios.get(urlPath, { ...getAuthHeaders(), responseType: 'blob' });
-      const disposition = res.headers['content-disposition'] || '';
-      const match = /filename="?([^";]+)"?/.exec(disposition);
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = match ? match[1] : 'EARIST_Appendix33.xlsm';
-      logDownloadAudit({ module: 'Payroll', item: 'Appendix 33 Template', format: 'Excel', fileName: link.download });
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      await downloadTemplate(id);
     } catch (err) {
       onMessage(err?.response?.data?.error || 'Could not download the template', 'error');
     } finally {
@@ -221,19 +207,12 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
     event.target.value = '';
     if (!file) return;
     setFileName(file.name);
-    const form = new FormData();
-    form.append('file', file);
-    form.append('name', file.name.replace(/\.xlsm$/i, ''));
-    form.append('activate', activateOnUpload ? 'true' : 'false');
     onBusy(true);
     try {
-      const token = localStorage.getItem('token');
-      const res = await axios.post(`${API_BASE_URL}/PayrollExportRoute/appendix33-template`, form, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      applyLibrary(res.data);
+      const data = await uploadTemplate(file, activateOnUpload);
+      applyLibrary(data);
       await load();
-      onMessage(res.data.message || 'Template uploaded.', 'success');
+      onMessage(data.message || 'Template uploaded.', 'success');
     } catch (err) {
       const data = err?.response?.data;
       onMessage(data?.error || 'Could not upload that template', 'error');
@@ -245,10 +224,10 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
   const handleActivate = async (id) => {
     onBusy(true);
     try {
-      const res = await axios.post(`${API_BASE_URL}/PayrollExportRoute/appendix33-templates/${id}/activate`, {}, getAuthHeaders());
-      applyLibrary(res.data);
+      const data = await activateTemplate(id);
+      applyLibrary(data);
       await load();
-      onMessage(res.data.message || 'Template is now in use.', 'success');
+      onMessage(data.message || 'Template is now in use.', 'success');
     } catch (err) {
       onMessage(err?.response?.data?.error || 'Could not activate that template', 'error');
     } finally {
@@ -260,8 +239,7 @@ const Appendix33LayoutDialog = ({ open, onClose, getAuthHeaders, onMessage, onBu
     if (!window.confirm('Delete this inactive template? This cannot be undone.')) return;
     onBusy(true);
     try {
-      const res = await axios.delete(`${API_BASE_URL}/PayrollExportRoute/appendix33-templates/${id}`, getAuthHeaders());
-      applyLibrary(res.data);
+      applyLibrary(await deleteTemplate(id));
       onMessage('Template deleted.', 'success');
     } catch (err) {
       onMessage(err?.response?.data?.error || 'Could not delete that template', 'error');
