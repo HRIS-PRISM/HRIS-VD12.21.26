@@ -1444,6 +1444,8 @@ const AttendanceModuleNonTeachingStaff = ({
   const [saving, setSaving]                 = useState(false);
   const [error, setError]                   = useState('');
   const [officialTimeWarning, setOfficialTimeWarning] = useState('');
+  // Biometrics-exempt employee with no official time / no records: blank DTR that can still be saved.
+  const [noOfficialTimeExempt, setNoOfficialTimeExempt] = useState(false);
   const [pageLoading, setPageLoading]       = useState(true);
   const [activeTab, setActiveTab]           = useState('regular');
   const [showScrollTop, setShowScrollTop]   = useState(false);
@@ -1862,6 +1864,24 @@ const AttendanceModuleNonTeachingStaff = ({
 
 const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];   // ← moved up
 setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
+setNoOfficialTimeExempt(false);
+
+// Employees flagged "Exempt from biometrics" in Item Table (e.g. the President) have no
+// official time and no punches. Their DTR is legitimately blank, so let it be saved
+// as an all-zero summary instead of blocking on a missing official time.
+if (rawRows.length === 0) {
+  let isExempt = false;
+  try {
+    const exRes = await axios.get(`${API_BASE_URL}/auto-attendance/api/auto-attendance/exempt-employees`, getAuthHeaders());
+    const list = Array.isArray(exRes.data) ? exRes.data : [];
+    isExempt = list.some((e) => String(e.employeeID ?? '').trim() === String(employeeNumber).trim());
+  } catch { /* fall through to the normal "no official time" message */ }
+  if (isExempt) {
+    setAttendanceData([]); setSuspensionByDate({}); setLeaveByDate({}); setHolidayByDate({});
+    setNoOfficialTimeExempt(true);
+    return;
+  }
+}
 
 if (deviceRows.length === 0 && rawRows.length === 0) {                        // ← added `&& rawRows.length === 0`
   setAttendanceData([]); setSuspensionByDate({}); setLeaveByDate({}); setHolidayByDate({});
@@ -2048,7 +2068,17 @@ setSuspensionByDate(scopedSuspensionByDate);
   const addTimes = useCallback((a, b) => addTimeHhMmOnly(a, b), []);
 
   const totals = React.useMemo(() => {
-    if (!attendanceData.length) return {};
+    if (!attendanceData.length) {
+      return noOfficialTimeExempt
+        ? {
+            absentDays: 0, halfDays: 0, absentTime: ZERO_HM, halfDayShortfallTime: ZERO_HM, lateTotalTime: ZERO_HM,
+            overallTardiness: ZERO_HM, overallShortfallTime: ZERO_HM, rowTardinessSum: ZERO_HM,
+            morningRendered: ZERO_HM, morningTardiness: ZERO_HM, afternoonRendered: ZERO_HM, afternoonTardiness: ZERO_HM,
+            totalRendered: ZERO_HM, overallRendered: ZERO_HM, hnRendered: ZERO_HM, hnTardiness: ZERO_HM,
+            scRendered: ZERO_HM, scTardiness: ZERO_HM, otRendered: ZERO_HM, otTardiness: ZERO_HM,
+          }
+        : {};
+    }
     const calendarMaps = { suspensionByDate, holidayByDate, leaveByDate, employeeBranch };
     const ov = tardinessOverrides;
     const rv = halfDayReviewByDate;
@@ -2111,7 +2141,7 @@ setSuspensionByDate(scopedSuspensionByDate);
       otRendered,
       otTardiness,
     };
-  }, [attendanceData, sumTime, addTimes, isFurloughForDate, leaveByDate, holidayByDate, suspensionByDate, employeeBranch, tardinessOverrides, halfDayReviewByDate]);
+  }, [attendanceData, noOfficialTimeExempt, sumTime, addTimes, isFurloughForDate, leaveByDate, holidayByDate, suspensionByDate, employeeBranch, tardinessOverrides, halfDayReviewByDate]);
 
   const isAbsentAttendanceRow = useCallback((row) => {
     const d = String(row?.date ?? '').slice(0, 10);
@@ -2254,6 +2284,21 @@ setSuspensionByDate(scopedSuspensionByDate);
   }, [embedded, onSavedToSummary, employeeNumber, startDate, endDate, navigate]);
 
   const buildOverallRecordPayload = () => {
+    if (noOfficialTimeExempt && !attendanceData.length) {
+      return {
+        personID: employeeNumber, startDate, endDate,
+        totalRenderedTimeMorning: ZERO_HM, totalRenderedTimeMorningTardiness: ZERO_HM,
+        totalRenderedTimeAfternoon: ZERO_HM, totalRenderedTimeAfternoonTardiness: ZERO_HM,
+        totalRenderedHonorarium: ZERO_HM, totalRenderedHonorariumTardiness: ZERO_HM,
+        totalRenderedServiceCredit: ZERO_HM, totalRenderedServiceCreditTardiness: ZERO_HM,
+        totalRenderedOvertime: ZERO_HM, totalRenderedOvertimeTardiness: ZERO_HM,
+        overallRenderedOfficialTime: ZERO_HM, overallRenderedOfficialTimeTardiness: ZERO_HM,
+        absentDays: 0, halfDays: 0, lateTotalTime: ZERO_HM, absentTime: ZERO_HM, halfDayShortfallTime: ZERO_HM,
+        absentDates: '', halfDayDates: '', half_day_review: [],
+        daily_late_undertime: [],
+        computation_module_type: 'NON_TEACHING',
+      };
+    }
     const calendarMaps = { suspensionByDate, holidayByDate, leaveByDate, employeeBranch };
     const approvedSet = getApprovedHalfDayDatesSet(halfDayReviewByDate);
     const dailyRows = buildDailyLateUndertimeRows(
@@ -3229,7 +3274,15 @@ setSuspensionByDate(scopedSuspensionByDate);
           </Fade>
         )}
 
-        <FloatingTotalsBar totals={totals} visible={attendanceData.length > 0} onSave={saveOverallAttendance} saving={saving} startDate={startDate} endDate={endDate} showSaveButton
+        {noOfficialTimeExempt && attendanceData.length === 0 && (
+          <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>
+            <strong>{employeeDisplayName || employeeNumber}</strong> is exempt from biometrics and has no official time,
+            so there are no records for {startDate} → {endDate}. Saving records an all-zero attendance summary
+            (no absences, no late, no undertime) so payroll can proceed. Official time is left unchanged.
+          </Alert>
+        )}
+
+        <FloatingTotalsBar totals={totals} visible={attendanceData.length > 0 || noOfficialTimeExempt} onSave={saveOverallAttendance} saving={saving} startDate={startDate} endDate={endDate} showSaveButton
           leftActions={
             <Tooltip
               title={

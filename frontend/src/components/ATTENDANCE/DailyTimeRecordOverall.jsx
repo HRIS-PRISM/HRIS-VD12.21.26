@@ -1769,6 +1769,27 @@ const DailyTimeRecordFaculty = ({
     );
   }, [officialTimes]);
 
+  // Employees flagged "Exempt from biometrics" in Item Table (e.g. the President) have no
+  // official time. They may still open the computation modules and save a blank summary.
+  const [exemptEmployeeIds, setExemptEmployeeIds] = useState(() => new Set());
+  useEffect(() => {
+    if (!personID) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await axios.get(`${API_BASE_URL}/auto-attendance/api/auto-attendance/exempt-employees`, getAuthHeaders());
+        if (cancelled) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        setExemptEmployeeIds(new Set(list.map((e) => String(e.employeeID ?? '').trim())));
+      } catch {
+        /* keep the normal "no official time" behaviour */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [personID]);
+  const isExemptWithoutOfficialTime =
+    !hasOfficialTimeSchedule && !!personID && exemptEmployeeIds.has(String(personID).trim());
+
   const expectedModuleType = useMemo(() => {
     if (!hasSearchedSingle || !personID) return null;
     return resolveAttendanceModuleFromEmployment(empCatMap[String(personID)]) || null;
@@ -1817,7 +1838,7 @@ const DailyTimeRecordFaculty = ({
   const openComputationDrawer = useCallback(
     (drawerKey, { silent = false } = {}) => {
       if (!drawerKey || !COMPUTATION_DRAWER_KEYS.has(drawerKey)) return;
-      if (!hasOfficialTimeSchedule) {
+      if (!hasOfficialTimeSchedule && !isExemptWithoutOfficialTime) {
         setSnackbar({
           open: true,
           message:
@@ -1846,7 +1867,7 @@ const DailyTimeRecordFaculty = ({
       setActiveComputationDrawer(drawerKey);
       setModuleDrawer(drawerKey);
     },
-    [hasOfficialTimeSchedule, expectedModuleType],
+    [hasOfficialTimeSchedule, isExemptWithoutOfficialTime, expectedModuleType],
   );
 
   /** Category of one employee: null when none is on file, undefined when the lookup failed. */
