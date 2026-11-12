@@ -2732,7 +2732,48 @@ const EarningsManagement = () => {
 
   // ── Add to Abstract — lifted up so it persists across tab switches and can
   // render below the Earnings Records card on the Leave/SC/CTO tabs ─────────
+  // Staged "no deduction" rows live in the database (abstract_manual_entries) so they survive
+  // refreshes and are shared between users. They are loaded per selected period.
   const [manualAbstractRows, setManualAbstractRows] = useState([]);
+  useEffect(() => {
+    const y = parseInt(periodYear, 10);
+    const m = parseInt(periodMonth, 10);
+    if (!Number.isFinite(y) || !Number.isFinite(m)) return undefined;
+    let cancelled = false;
+    axios
+      .get(`${API_BASE_URL}/api/abstract-manual-entries`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        params: { year: y, month: m },
+      })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const fetched = Array.isArray(data?.rows) ? data.rows : [];
+        setManualAbstractRows((prev) => [
+          ...prev.filter((r) => !(r.isManual && r.periodYear === y && r.periodMonth === m)),
+          ...fetched,
+        ]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [periodYear, periodMonth]);
+  const handleRemoveManualAbstract = useCallback(async (row) => {
+    try {
+      await axios.delete(`${API_BASE_URL}/api/abstract-manual-entries`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        params: { employeeNumber: row.employeeNumber, year: row.periodYear, month: row.periodMonth },
+      });
+      setManualAbstractRows((prev) => prev.filter((r) => r.key !== row.key));
+      setManualAbstractSnackbar({ open: true, severity: "success", message: "Removed from Abstract." });
+    } catch (e) {
+      setManualAbstractSnackbar({
+        open: true,
+        severity: "error",
+        message: e.response?.data?.error || e.message || "Failed to remove.",
+      });
+    }
+  }, []);
   /** attendance_result rows on file for the selected employee/month — the Abstract lists these on its own. */
   const [abstractPersisted, setAbstractPersisted] = useState({ key: "", count: 0, loading: false });
   const [addingManualAbstract, setAddingManualAbstract] = useState(false);
@@ -3128,6 +3169,14 @@ const EarningsManagement = () => {
         ];
       }
 
+      // Persist the no-deduction placeholder; real attendance_result rows are already in the DB.
+      for (const r of rowsToAdd.filter((x) => x.isManual)) {
+        await axios.post(
+          `${API_BASE_URL}/api/abstract-manual-entries`,
+          { employeeNumber: emp, year: y, month: m, row: r },
+          { headers },
+        );
+      }
       setManualAbstractRows((prev) => [...prev, ...rowsToAdd]);
       setManualAbstractSnackbar({
         open: true,
@@ -5068,6 +5117,7 @@ const EarningsManagement = () => {
                     year={periodYear}
                     month={periodMonth}
                     manualRows={manualAbstractRows}
+                    onRemoveManual={handleRemoveManualAbstract}
                     onFormOpenChange={setAbstractFormOpen}
                   />
                 ) : (

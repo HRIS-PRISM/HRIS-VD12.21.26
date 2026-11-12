@@ -675,6 +675,8 @@ export function Abstract({
   year,
   month,
   manualRows = [],
+  /** Un-stages a manually added row (deletes it from the database). */
+  onRemoveManual,
   /** Called with true / false when the abstract form opens / closes (the page hides its floating tools). */
   onFormOpenChange,
 }) {
@@ -763,6 +765,7 @@ export function Abstract({
       setFetchedRows([]);
       return;
     }
+    setFetchedFor("");
 
     const fetchAttendanceResultsFromDB = async () => {
       setLoadingFetch(true);
@@ -775,6 +778,7 @@ export function Abstract({
           ...payrollAuthHeaders(),
         });
         setFetchedRows(data.rows || []);
+        setFetchedFor(`${year}|${month}`);
       } catch (err) {
         console.error("Failed to fetch attendance_result rows:", err);
         setFetchedRows([]);
@@ -786,6 +790,33 @@ export function Abstract({
     fetchAttendanceResultsFromDB();
   }, [year, month, reloadKey]);
 
+  // ── Stored Abstract rows (table abstract_deduction) ──
+  // Every row of a period is saved as PENDING with its DD/HH/MM as soon as the Abstract is generated,
+  // and becomes FORWARDED once it is sent to payroll.
+  const [fetchedFor, setFetchedFor] = useState("");
+  const [payrollKeysLoaded, setPayrollKeysLoaded] = useState(false);
+  /** True once the payroll list was fetched successfully (a failed fetch must not look like "nothing in payroll"). */
+  const [payrollKeysOk, setPayrollKeysOk] = useState(false);
+  const [forwardedRecords, setForwardedRecords] = useState([]);
+  const [forwardedKeys, setForwardedKeys] = useState(() => new Set());
+  const manualEntriesUrl = `${API_BASE_URL}/api/abstract-manual-entries`;
+
+  // Rows of the selected period already recorded as forwarded to payroll.
+  const loadForwardedKeys = useCallback(async () => {
+    if (!year || !month) return;
+    try {
+      const { data } = await axios.get(`${manualEntriesUrl}/records`, {
+        params: { status: "forwarded", year, month },
+        ...payrollAuthHeaders(),
+      });
+      setForwardedKeys(new Set((data?.rows || []).map((r) => r.row_key)));
+      setForwardedRecords(data?.rows || []);
+    } catch {
+      /* keep what we have */
+    }
+  }, [manualEntriesUrl, year, month]);
+  useEffect(() => { loadForwardedKeys(); }, [loadForwardedKeys, reloadKey]);
+
   const fetchPayrollExistingPeriodKeys = useCallback(async () => {
     setRefreshingKeys(true);
     try {
@@ -794,10 +825,12 @@ export function Abstract({
         payrollAuthHeaders(),
       );
       setPayrollExistingPeriodKeys(buildPayrollExistingPeriodKeySet(data));
+      setPayrollKeysOk(true);
     } catch {
       setPayrollExistingPeriodKeys(new Set());
     } finally {
       setRefreshingKeys(false);
+      setPayrollKeysLoaded(true);
     }
   }, []);
 
@@ -977,8 +1010,8 @@ export function Abstract({
   const isFilteredEmpty = !isEmpty && displayRows.length === 0;
 
   const isRowAlreadySent = useCallback(
-    (row) => sentToPayrollKeys.has(row.key),
-    [sentToPayrollKeys],
+    (row) => sentToPayrollKeys.has(row.key) || forwardedKeys.has(row.key),
+    [sentToPayrollKeys, forwardedKeys],
   );
   // Works for manual rows too — they carry employeeNumber/periodYear/periodMonth
   // in the same shape getPayrollPeriodBounds() expects, so no special-casing needed.
@@ -986,6 +1019,74 @@ export function Abstract({
     (row) => abstractRowHasPayrollForPeriod(row, effectiveYear, effectiveMonth, payrollExistingPeriodKeys),
     [payrollExistingPeriodKeys, effectiveYear, effectiveMonth],
   );
+
+  /** One Abstract row as stored in abstract_record (DD/HH/MM as shown in the table). */
+  const buildRecordPayload = useCallback((r) => {
+    const { y, m } = getRowPeriodYearMonth(r);
+    const unpaid = r.allVoided ? 0 : toNum(r.unpaidHours);
+    const { dd, hh, mm } = splitDHM(unpaid, r.deductionDayHours);
+    return {
+      key: r.key,
+      employeeNumber: String(r.employeeNumber).trim(),
+      name: r.name,
+      periodYear: y ?? parseInt(effectiveYear, 10),
+      periodMonth: m ?? parseInt(effectiveMonth, 10),
+      dd, hh, mm,
+      unpaidHours: unpaid,
+      deductionDayHours: toNum(r.deductionDayHours) || WH,
+      sourceTypes: r.abstractSourceTypes,
+      remarks: r.abstractRemarksShort,
+      isManual: !!r.isManual,
+      isVoided: !!r.allVoided,
+      rowJson: JSON.stringify(r),
+    };
+  }, [effectiveYear, effectiveMonth]);
+
+  // A forwarded row whose month is no longer in Payroll Processing goes back to pending (the server
+  // ignores rows forwarded in the last few minutes, while payroll may still be catching up).
+  useEffect(() => {
+    if (!payrollKeysOk || forwardedRecords.length === 0) return;
+    const stale = forwardedRecords.filter(
+      (r) => !abstractRowHasPayrollForPeriod(
+        { employeeNumber: r.employee_number, periodYear: r.period_year, periodMonth: r.period_month },
+        r.period_year, r.period_month, payrollExistingPeriodKeys,
+      ),
+    );
+    if (stale.length === 0) return;
+    const keys = stale.map((r) => r.row_key);
+    axios
+      .post(`${manualEntriesUrl}/records/revert`, { keys }, payrollAuthHeaders())
+      .then(({ data }) => { if (data?.reverted > 0) { lastSyncRef.current = ""; loadForwardedKeys(); } })
+      .catch(() => {});
+  }, [payrollKeysOk, forwardedRecords, payrollExistingPeriodKeys, manualEntriesUrl, loadForwardedKeys]);
+
+  // Save the period's not-yet-forwarded rows as "pending" so they are kept even if never sent to payroll.
+  const lastSyncRef = useRef("");
+  useEffect(() => {
+    const y = parseInt(year, 10);
+    const m = parseInt(month, 10);
+    if (!Number.isFinite(y) || !Number.isFinite(m)) return;
+    if (fetchedFor !== `${year}|${month}` || !payrollKeysLoaded) return;
+    const periodRows = allAbstractRows.filter((r) => {
+      const p = getRowPeriodYearMonth(r);
+      return p.y === y && p.m === m;
+    });
+    // Every row on screen for the period (incl. already sent): the server only marks a stored row as
+    // voided when it is missing from this list, never just because it was sent.
+    const presentKeys = periodRows.map((r) => r.key);
+    const pending = periodRows.filter((r) => !isRowAlreadySent(r) && !isRowAlreadyInPayrollProcessing(r));
+    // The full row copy is only stored for forwarded rows, so it is not sent here.
+    const payload = pending.map((r) => ({ ...buildRecordPayload(r), rowJson: undefined }));
+    const sig = JSON.stringify([y, m, presentKeys, payload.map((x) => [x.key, x.dd, x.hh, x.mm, x.unpaidHours, x.isVoided])]);
+    if (sig === lastSyncRef.current) return;
+    lastSyncRef.current = sig;
+    axios
+      .post(`${manualEntriesUrl}/records/sync`, { year: y, month: m, rows: payload, presentKeys }, payrollAuthHeaders())
+      .catch((e) => {
+        lastSyncRef.current = "";
+        console.error("Failed to store pending Abstract rows:", e);
+      });
+  }, [year, month, fetchedFor, payrollKeysLoaded, allAbstractRows, isRowAlreadySent, isRowAlreadyInPayrollProcessing, buildRecordPayload, manualEntriesUrl]);
 
   const togglePayrollSelect = useCallback((rowKey) => {
     setSelectedPayrollKeys((prev) => {
@@ -1130,6 +1231,25 @@ export function Abstract({
         for (const r of picked) n.add(r.key);
         return n;
       });
+      // Save the DD/HH/MM deduction of every forwarded row (only now, once it reached payroll).
+      try {
+        const okEmps = new Set(filteredRecords.map((x) => String(x.personID).trim()));
+        const rowsToSave = picked
+          .filter((r) => okEmps.has(String(r.employeeNumber).trim()))
+          .map(buildRecordPayload);
+        if (rowsToSave.length) {
+          await axios.post(`${manualEntriesUrl}/records/forward`, { rows: rowsToSave }, payrollAuthHeaders());
+          lastSyncRef.current = "";
+          setForwardedKeys((prev) => {
+            const n = new Set(prev);
+            rowsToSave.forEach((r) => n.add(r.key));
+            return n;
+          });
+        }
+      } catch (saveErr) {
+        console.error("Failed to save forwarded abstract rows:", saveErr);
+        setSnackbar({ open: true, severity: "warning", message: "Sent to payroll, but the DD/HH/MM record could not be saved." });
+      }
       setSnackbar({
         open: true,
         severity: "success",
@@ -1141,7 +1261,7 @@ export function Abstract({
     } finally {
       setSubmittingPayroll(false);
     }
-  }, [displayRows, selectedPayrollKeys, isRowAlreadySent, isRowAlreadyInPayrollProcessing, effectiveYear, effectiveMonth]);
+  }, [displayRows, selectedPayrollKeys, isRowAlreadySent, isRowAlreadyInPayrollProcessing, effectiveYear, effectiveMonth, manualEntriesUrl, buildRecordPayload]);
 
   const periodAbstractRows = useMemo(
     () => allAbstractRows.filter((row) => rowMatchesExportPeriod(row, effectiveYear, effectiveMonth)),
@@ -2480,7 +2600,7 @@ export function Abstract({
               Abstract
             </Typography>
             <Typography sx={{ fontSize: "0.72rem", color: T.faint, fontFamily: T.poppins }}>
-              Attendance results for {filterSummary} — review, then send to payroll
+              {`Attendance results for ${filterSummary} — review, then send to payroll`}
             </Typography>
           </Box>
         </Box>
@@ -2614,7 +2734,7 @@ export function Abstract({
             <span>
               <IconButton
                 size="small"
-                onClick={() => { fetchPayrollExistingPeriodKeys(); }}
+                onClick={() => { fetchPayrollExistingPeriodKeys(); loadForwardedKeys(); }}
                 disabled={refreshingKeys}
                 sx={{ border: `1px solid ${T.divider}`, borderRadius: "8px", color: T.muted, "&:hover": { color: T.accent, borderColor: T.accentBorder, bgcolor: T.accentFaint } }}
               >
@@ -2755,7 +2875,7 @@ export function Abstract({
                     {pagedRows.map((merged, idx) => {
                       const rowKey = merged.key;
                       const isManual = !!merged.isManual;
-                      const sent = sentToPayrollKeys.has(rowKey);
+                      const sent = isRowAlreadySent(merged);
                       const payrollDone = isRowAlreadyInPayrollProcessing(merged);
                       const open = auditExpandedKeys.has(rowKey);
                       const sourceRows = Array.isArray(merged.abstractSourceRows) ? merged.abstractSourceRows : [];
@@ -2907,6 +3027,17 @@ export function Abstract({
                                     <Typography sx={{ fontSize: "0.78rem", color: T.muted, fontFamily: T.poppins }}>
                                       Recorded on {fmtCreatedAt(merged.createdAt)}. One day is {toNum(merged.deductionDayHours) || WH} hours.
                                     </Typography>
+                                    {isManual && onRemoveManual && (
+                                      <Button
+                                        size="small"
+                                        variant="outlined"
+                                        color="error"
+                                        startIcon={<BlockIcon sx={{ fontSize: 14 }} />}
+                                        onClick={() => onRemoveManual(merged)}
+                                      >
+                                        Remove from Abstract
+                                      </Button>
+                                    )}
                                     {!isManual && (
                                       <Tooltip title={voidReason || (hasCreditVoid ? "Void — roll back this employee's deductions, earnings, salary deductions and pending credits settlements for the leave, SC or CTO (same as Leave Assignment → Void)." : "Void this salary deduction — it is taken off payroll and the days can be deducted again.")}>
                                         <span>

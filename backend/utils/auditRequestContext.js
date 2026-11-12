@@ -155,6 +155,10 @@ const SKIP_PATH_RE = [
   /^\/(login|send-2fa-code|verify-2fa-code|complete-2fa-login|logout)$/i,
   /\/api\/notifications\/[^/]+\/read(-all)?$/i,
   /attendance-computation-view-state/i,
+  // Abstract deduction auto-save / forward / revert: run in the background whenever the Abstract opens or
+  // payroll changes. Real changes are written to abstract_deduction_audit (who, old → new, why).
+  // Add to Abstract / Remove from Abstract (user clicks) are still captured here.
+  /^\/api\/abstract-manual-entries\/records\/(sync|forward|revert)$/i,
   // Late/undertime save: the route logs each save that changed something (with
   // computation type and totals); the modules re-save on every load otherwise
   /^\/attendance\/api\/overall_attendance_record\/daily-late-undertime$/i,
