@@ -82,6 +82,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PendingIcon from '@mui/icons-material/Pending';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 import EmployeeIssueListDialog from './EmployeeIssueListDialog';
+import CustomTabTools from './CustomTabTools';
 import {
   SHEET_TAB_ORDER_KEY,
   toNum,
@@ -391,7 +392,7 @@ const PayrollProcess = () => {
     }
   };
   // Departments / employment categories enabled for Appendix 33 download.
-  const [downloadScopes, setDownloadScopes] = useState({ departments: [], employmentTypes: [] });
+  const [downloadScopes, setDownloadScopes] = useState({ departments: [], employmentTypes: [], customTabs: [] });
   // Department Assignment rows (budget target per employee), for tab routing and totals.
   const [budgetAssignments, setBudgetAssignments] = useState([]);
 
@@ -549,27 +550,34 @@ const PayrollProcess = () => {
     };
   };
 
-  useEffect(() => {
-    let cancelled = false;
+  // Budget assignments (who is on which tab) and the tabs themselves.
+  const reloadTabData = (isCancelled = () => false) => {
     axios
       .get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders())
       .then((res) => {
-        if (!cancelled) setBudgetAssignments(Array.isArray(res.data) ? res.data : []);
+        if (!isCancelled()) setBudgetAssignments(Array.isArray(res.data) ? res.data : []);
       })
       .catch((err) => console.error('Error fetching department assignments:', err));
-    axios
+    return axios
       .get(`${API_BASE_URL}/PayrollExportRoute/export-appendix33/scopes`, getAuthHeaders())
       .then((res) => {
-        if (cancelled) return;
+        if (isCancelled()) return;
         setDownloadScopes({
           departments: Array.isArray(res.data?.departments) ? res.data.departments : [],
           employmentTypes: Array.isArray(res.data?.employmentTypes) ? res.data.employmentTypes : [],
+          customTabs: Array.isArray(res.data?.customTabs) ? res.data.customTabs : [],
         });
       })
       .catch((err) => console.error('Error fetching Appendix 33 download scopes:', err));
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    reloadTabData(() => cancelled);
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const canSubmit = selectedRows.length > 0;
@@ -1875,6 +1883,7 @@ const PayrollProcess = () => {
   // is enabled. No budget target = left out of the download ('none').
   const budgetMatchKey = (code, type) => {
     const c = String(code || '').trim();
+    if (String(type || '').trim().toLowerCase() === 'custom_tab') return `tab:${c.toUpperCase()}`;
     if (String(type || '').trim().toLowerCase() === 'employment_category') {
       const sep = c.lastIndexOf('|');
       return `cat:${(sep > -1 ? c.slice(sep + 1) : c).trim().toUpperCase()}`;
@@ -1897,7 +1906,11 @@ const PayrollProcess = () => {
   });
   const rowScopeKey = (row) => {
     const a = latestBudgetByEmp.get(String(row.employeeNumber ?? '').trim());
-    if (!a || !String(a.budgetCode || '').trim()) return 'none';
+    // No Budget Department: the export still includes the employee, under their own
+    // department's tab.
+    if (!a || !String(a.budgetCode || '').trim()) {
+      return tabKeyByMatch.get(`dept:${String(row.department || '').trim().toUpperCase()}`) || 'none';
+    }
     const target = tabKeyByMatch.get(budgetMatchKey(a.budgetCode, a.budgetType));
     if (target) return target;
     return tabKeyByMatch.get(`dept:${String(row.department || '').trim().toUpperCase()}`) || 'none';
@@ -1919,6 +1932,14 @@ const PayrollProcess = () => {
       title: `${String(e.typeName).toUpperCase()}${e.parentGroup ? ` (${e.parentGroup})` : ''}`,
       color: catColor(e.typeName),
     })),
+    // Tabs added by name: three sheets "<name>-WTAX / -PAY / -DEDS" in the download.
+    ...(downloadScopes.customTabs || []).map((c, i) => ({
+      key: `tab:${c.name}`,
+      match: `tab:${String(c.name).trim().toUpperCase()}`,
+      label: c.name,
+      title: `${c.name} (custom tab)`,
+      color: XL_TAB_COLORS[(i + 5) % XL_TAB_COLORS.length],
+    })),
   ];
   const tabKeyByMatch = new Map(scopeTabs.map((t) => [t.match, t.key]));
   scopeTabs.forEach((t) => {
@@ -1933,10 +1954,15 @@ const PayrollProcess = () => {
   };
   const activeSheetTab =
     sheetTab === 'SUMMARY' || scopeTabs.some((t) => t.key === sheetTab) ? sheetTab : 'ALL';
-  const scopeRows =
+  // Alphabetical by surname (then first name), matching the "SURNAME, FIRST" shown in the Name column.
+  const scopeRows = (
     activeSheetTab === 'ALL' || activeSheetTab === 'SUMMARY'
-      ? computedRows
-      : computedRows.filter((row) => rowScopeKey(row) === activeSheetTab);
+      ? [...computedRows]
+      : computedRows.filter((row) => rowScopeKey(row) === activeSheetTab)
+  )
+    .map((row) => ({ row, key: formatEmployeeName(row.name) }))
+    .sort((a, b) => a.key.localeCompare(b.key, undefined, { sensitivity: 'base', numeric: true }))
+    .map((x) => x.row);
 
   const sheetSx = {
     border: `1px solid ${XL.stripLine}`,
@@ -2204,6 +2230,19 @@ const PayrollProcess = () => {
             pl: 1,
           }}
         >
+          <CustomTabTools
+            customTabs={downloadScopes.customTabs || []}
+            activeTabKey={activeSheetTab}
+            rows={computedRows}
+            tabLabelOfRow={(row) => scopeTabs.find((t) => t.key === rowScopeKey(row))?.label || ''}
+            accent={T.accent}
+            onChanged={(info = {}) => {
+              reloadTabData().then(() => {
+                if (info.added) setSheetTab(`tab:${info.added}`);
+                if (info.removed && activeSheetTab === `tab:${info.removed}`) setSheetTab('ALL');
+              });
+            }}
+          />
           <Box component="span" sx={{ fontSize: '12px', color: '#64748b', fontFamily: T.font }}>
             Drag tabs to reorder
           </Box>

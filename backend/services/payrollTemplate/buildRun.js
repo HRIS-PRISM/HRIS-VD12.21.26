@@ -8,7 +8,7 @@
 const { normaliseEmployee } = require('./contract');
 const { periodLabels } = require('./fillAppendix33');
 const M = require('./appendix33Map');
-const { getResolved, resolveScopeTemplate } = require('./positionOverrides');
+const { getResolved, resolveScopeTemplate, resolveCustomTabScope } = require('./positionOverrides');
 
 /**
  * Resolves which Appendix 33 block a payroll row belongs to.
@@ -69,10 +69,17 @@ function resolveRowScope(row, maps) {
   // enabled, ignore it and fall back to the real department rather than routing
   // the employee through an unrelated block.
   const budget = row.budgetDepartment == null ? '' : String(row.budgetDepartment).trim();
-  const budgetIsCategory = String(row.budgetType || '').trim().toLowerCase() === 'employment_category';
-  const budgetScope = budgetIsCategory
-    ? resolveEmploymentTypeScope(budget, maps)
-    : resolveDepartmentScope(budget, maps);
+  const budgetKind = String(row.budgetType || '').trim().toLowerCase();
+  const budgetIsCategory = budgetKind === 'employment_category';
+  let budgetScope;
+  if (budgetKind === 'custom_tab') {
+    // A tab added by name in Payroll (e.g. "New-NonTeach"): its own block of sheets.
+    budgetScope = resolveCustomTabScope(budget, maps);
+  } else {
+    budgetScope = budgetIsCategory
+      ? resolveEmploymentTypeScope(budget, maps)
+      : resolveDepartmentScope(budget, maps);
+  }
   if (budgetScope) return budgetScope;
 
   const realCode = row.department == null ? '' : String(row.department).trim();
@@ -161,6 +168,10 @@ function buildRun(rows, period) {
     unmapped: [...unmappedCounts.entries()].map(([department, count]) => ({ department, count })),
     counts,
     blueprints,
+    // custom tab name -> the template key its sheets were generated under
+    customScopes: Object.fromEntries(
+      (maps.customTabs || []).map((name) => [name, resolveCustomTabScope(name, maps)?.key]).filter(([, key]) => key),
+    ),
   };
 }
 

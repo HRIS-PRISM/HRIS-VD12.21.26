@@ -309,6 +309,10 @@ const AuditLogs = () => {
   const [toast, setToast] = useState(null);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
+  // Only the newest rows are fetched first so the page opens fast; "Load older" fetches more
+  const FETCH_CHUNK = 1000;
+  const [fetchLimit, setFetchLimit] = useState(FETCH_CHUNK);
+  const [hasMore, setHasMore] = useState(false);
 
   const [actionFilter, setActionFilter] = useState('');
   const [moduleFilter, setModuleFilter] = useState('');
@@ -478,10 +482,11 @@ const AuditLogs = () => {
       try {
         const response = await axios.get(
           `${API_BASE_URL}/audit-logs`,
-          getAuthHeaders(),
+          { ...getAuthHeaders(), params: { limit: fetchLimit } },
         );
 
         if (response.data && Array.isArray(response.data)) {
+          setHasMore(response.data.length >= fetchLimit);
           setAuditLogs(
             response.data
               .filter(shouldShowAuditLogEntry)
@@ -499,7 +504,7 @@ const AuditLogs = () => {
         setRefreshing(false);
       }
     },
-    [isAuthenticated],
+    [isAuthenticated, fetchLimit],
   );
 
   useEffect(() => {
@@ -1586,6 +1591,33 @@ const AuditLogs = () => {
               </Table>
             )}
           </Box>
+
+          {hasMore && (
+            <Box
+              sx={{
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 1.5,
+                py: 0.75,
+                borderTop: `1px solid ${BD}`,
+                bgcolor: SUBTLE,
+              }}
+            >
+              <Typography sx={{ fontSize: '0.75rem', color: T.muted }}>
+                Showing the latest {auditLogs.length} entries
+              </Typography>
+              <Button
+                size="small"
+                disabled={refreshing || loading}
+                onClick={() => setFetchLimit((n) => n + FETCH_CHUNK * 2)}
+                sx={{ textTransform: 'none', fontWeight: 600, color: T.accent }}
+              >
+                Load older logs
+              </Button>
+            </Box>
+          )}
 
           <TablePagination
             component="div"

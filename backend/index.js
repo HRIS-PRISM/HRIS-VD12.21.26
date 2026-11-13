@@ -78,6 +78,7 @@ const deductionsRoutes = require('./routes/deductions');
 const leaveSalaryShortfallRoutes = require('./routes/leaveSalaryShortfallRoutes');
 const leaveBorrowRoutes = require('./routes/leaveBorrowRoutes');
 const attendanceResultRoutes = require('./routes/attendanceResultRoutes');
+const abstractManualEntriesRoutes = require('./routes/abstractManualEntriesRoutes');
 const supervisorRoutes = require('./routes/supervisor');
 const attendanceComputationViewStateRoutes = require('./routes/attendanceComputationViewState');
 
@@ -811,6 +812,7 @@ app.use('/api/deductions', deductionsRoutes);
 app.use('/api/leave-salary-shortfall', leaveSalaryShortfallRoutes);
 app.use('/api/leave-borrow', leaveBorrowRoutes);
 app.use('/api/attendance-result', attendanceResultRoutes);
+app.use('/api/abstract-manual-entries', abstractManualEntriesRoutes);
 app.use('/api/attendance-computation-view-state', attendanceComputationViewStateRoutes);
 app.use('/', require('./routes/mobileDtr').createMobileDtrRouter({
   ...require('./middleware/auth'),

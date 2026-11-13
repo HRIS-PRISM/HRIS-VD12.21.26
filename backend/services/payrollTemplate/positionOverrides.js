@@ -145,6 +145,96 @@ function normalizeEmpTypeMap(incoming) {
 }
 
 /**
+ * Optional heading shown on a block's sheets (e.g. "New Employees (Teaching)").
+ * Keyed by department code / employment type name. Blank entries are dropped, which
+ * means "use the default title".
+ */
+function normalizeTitleMap(incoming) {
+  const out = {};
+  if (!incoming || typeof incoming !== 'object') return out;
+  for (const [name, title] of Object.entries(incoming)) {
+    const key = String(name).trim();
+    const value = title == null ? '' : String(title).replace(/\s+/g, ' ').trim();
+    if (!key || !value) continue;
+    if (value.length > 120) throw new Error(`Title for "${key}" is too long (max 120 characters)`);
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Custom tabs: extra Appendix 33 blocks HR adds by name (e.g. "New-NonTeach"). Each one
+ * is exported as three sheets "<name>-WTAX", "<name>-PAY", "<name>-DEDS". Employees
+ * land on one through their budget target (budgetType "custom_tab").
+ */
+const CUSTOM_TAB_MAX = 25; // "<name>-WTAX" must fit Excel's 31-character tab limit
+const CUSTOM_TAB_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]*$/;
+
+function normalizeCustomTabs(incoming) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(incoming) ? incoming : []) {
+    const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!name || name.length > CUSTOM_TAB_MAX || !CUSTOM_TAB_RE.test(name)) continue;
+    const key = M.sanitizeDepartmentKey(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Throws a readable Error when `name` cannot become a new custom tab. */
+function assertCustomTabName(name, current) {
+  const text = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) throw new Error('Enter a name for the new tab.');
+  if (text.length > CUSTOM_TAB_MAX) {
+    throw new Error(`The tab name can be at most ${CUSTOM_TAB_MAX} characters (Excel allows 31 for "<name>-WTAX").`);
+  }
+  if (!CUSTOM_TAB_RE.test(text)) {
+    throw new Error('Use letters, numbers, spaces and . _ ( ) - only, starting with a letter or number.');
+  }
+  const key = M.sanitizeDepartmentKey(text);
+  const taken = new Set([
+    ...M.DEPARTMENT_KEYS.map((k) => k.toUpperCase()),
+    ...Object.keys(current.departments || {}).map((k) => M.sanitizeDepartmentKey(k)),
+    ...Object.keys(current.employmentTypes || {}).map((k) => M.sanitizeDepartmentKey(k)),
+    ...(current.customTabs || []).map((n) => M.sanitizeDepartmentKey(n)),
+  ]);
+  if (taken.has(key)) throw new Error(`A tab named "${text}" already exists.`);
+  return text;
+}
+
+function writeStored(patch) {
+  const stored = loadOverrides();
+  fs.writeFileSync(FILE, JSON.stringify({ ...stored, ...patch }, null, 2) + '\n');
+}
+
+function addCustomTab(name) {
+  const current = getResolved();
+  const clean = assertCustomTabName(name, current);
+  writeStored({ customTabs: [...current.customTabs, clean] });
+  return clean;
+}
+
+function removeCustomTab(name) {
+  const current = getResolved();
+  const key = M.sanitizeDepartmentKey(name);
+  const keep = current.customTabs.filter((n) => M.sanitizeDepartmentKey(n) !== key);
+  if (keep.length === current.customTabs.length) throw new Error('That tab does not exist.');
+  writeStored({ customTabs: keep });
+}
+
+/** The sheet block for a custom tab name, or null when no such tab exists. */
+function resolveCustomTabScope(name, maps = getResolved()) {
+  const key = M.sanitizeDepartmentKey(name);
+  if (!key) return null;
+  const tab = (maps.customTabs || []).find((n) => M.sanitizeDepartmentKey(n) === key);
+  if (!tab) return null;
+  return { ...resolveScopeTemplate(AUTO, tab), tabName: tab };
+}
+
+/**
  * Works out which tab set backs an allowed department / employment category.
  *
  * Explicit mappings win, so an admin can still pin "Job Order" onto the JO block.
@@ -195,6 +285,9 @@ function getResolved() {
     firstRows,
     departments: normalizeDeptMap(stored.departments),
     employmentTypes: normalizeEmpTypeMap(stored.employmentTypes),
+    departmentTitles: normalizeTitleMap(stored.departmentTitles),
+    employmentTypeTitles: normalizeTitleMap(stored.employmentTypeTitles),
+    customTabs: normalizeCustomTabs(stored.customTabs),
     owned: ownedFrom({ wtax, pay, deds }),
   };
 }
@@ -211,13 +304,22 @@ function saveOverrides(body) {
     },
     departments: normalizeDeptMap(body?.departments),
     employmentTypes: normalizeEmpTypeMap(body?.employmentTypes),
+    departmentTitles: normalizeTitleMap(body?.departmentTitles),
+    employmentTypeTitles: normalizeTitleMap(body?.employmentTypeTitles),
+    // The layout dialog does not send custom tabs; keep the ones already stored.
+    customTabs: body?.customTabs !== undefined
+      ? normalizeCustomTabs(body.customTabs)
+      : normalizeCustomTabs(loadOverrides().customTabs),
   };
   fs.writeFileSync(FILE, JSON.stringify(resolved, null, 2) + '\n');
   return getResolved();
 }
 
 function resetOverrides() {
+  // Custom tabs are not layout positions; resetting positions must not delete them.
+  const keep = normalizeCustomTabs(loadOverrides().customTabs);
   if (fs.existsSync(FILE)) fs.unlinkSync(FILE);
+  if (keep.length) writeStored({ customTabs: keep });
   return getResolved();
 }
 
@@ -240,6 +342,9 @@ function describeLayout() {
       firstRows: resolved.firstRows,
       departments: resolved.departments,
       employmentTypes: resolved.employmentTypes,
+      departmentTitles: resolved.departmentTitles,
+      employmentTypeTitles: resolved.employmentTypeTitles,
+      customTabs: resolved.customTabs,
     },
     templateDepartments: M.DEPARTMENTS,
   };
@@ -250,6 +355,10 @@ module.exports = {
   FIELD_META,
   AUTO,
   resolveScopeTemplate,
+  resolveCustomTabScope,
+  addCustomTab,
+  removeCustomTab,
+  CUSTOM_TAB_MAX,
   loadOverrides,
   getResolved,
   saveOverrides,

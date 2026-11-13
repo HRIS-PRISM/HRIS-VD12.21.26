@@ -873,42 +873,66 @@ const PayrollReleased = () => {
         </SectionCard>
 
         {/* ── Stats Strip ── */}
-        <Box sx={{ mb: 2, display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 1.5 }}>
-          {statCards.map((stat) => {
-            const Icon = stat.icon;
-            return (
-              <SectionCard key={stat.label}>
-                <Box sx={{ px: 2.5, py: 2, display: 'flex', alignItems: 'center', gap: 1.75 }}>
+        <SectionCard sx={{ mb: 2 }}>
+          <Box
+            sx={{
+              px: 3.5, py: 1.25,
+              borderBottom: `1px solid ${T.divider}`,
+              bgcolor: T.accentFaint,
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1,
+            }}
+          >
+            <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: T.accent, letterSpacing: '0.06em', textTransform: 'uppercase', fontFamily: T.font }}>
+              Payroll Release Summary
+            </Typography>
+            <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontFamily: T.font }}>
+              {filteredReleasedData.length} of {releasedData.length} records
+              {hasActiveFilters ? ' · filtered' : ' · all released'}
+            </Typography>
+          </Box>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2,1fr)', md: 'repeat(5,1fr)' },
+            }}
+          >
+            {(() => {
+              const totalDed = filteredReleasedData.reduce(
+                (s, r) => s + (parseFloat(r.totalDeductions) || 0), 0);
+              const items = [
+                { label: 'Records Released', value: summaryData.totalReleased, color: '#2e7d32', icon: CheckCircleIcon },
+                { label: 'Employees Paid', value: summaryData.totalEmployees, color: T.accent, icon: PeopleIcon },
+                { label: 'Total Gross Pay', value: `₱${fmt(summaryData.totalGrossSalary)}`, color: T.text, icon: TrendingUpIcon },
+                { label: 'Total Deductions', value: `₱${fmt(totalDed)}`, color: '#c62828', icon: TrendingUpIcon },
+                { label: 'Total Net Pay', value: `₱${fmt(summaryData.totalNetSalary)}`, color: '#2e7d32', icon: TrendingUpIcon, strong: true },
+              ];
+              return items.map((s, i) => {
+                const Icon = s.icon;
+                return (
                   <Box
+                    key={s.label}
                     sx={{
-                      width: 38, height: 38, borderRadius: 2,
-                      bgcolor: alpha(stat.color, 0.1),
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                      px: 2.5, py: 2.25, textAlign: 'center',
+                      borderLeft: { md: i === 0 ? 'none' : `1px solid ${T.divider}` },
+                      borderTop: { xs: i > 1 ? `1px solid ${T.divider}` : 'none', md: 'none' },
+                      bgcolor: s.strong ? alpha('#2e7d32', 0.05) : 'transparent',
                     }}
                   >
-                    <Icon sx={{ fontSize: 18, color: stat.color }} />
-                  </Box>
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography
-                      sx={{
-                        fontWeight: 900,
-                        fontSize: typeof stat.value === 'string' ? '1rem' : '1.35rem',
-                        color: T.text, lineHeight: 1, fontFamily: T.font,
-                      }}
-                    >
-                      {stat.value}
-                    </Typography>
-                    <Typography
-                      sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: T.font }}
-                    >
-                      {stat.label}
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mb: 0.75 }}>
+                      <Icon sx={{ fontSize: 14, color: s.color }} />
+                      <Typography sx={{ fontSize: '0.66rem', fontWeight: 700, color: T.muted, letterSpacing: '0.06em', textTransform: 'uppercase', fontFamily: T.font }}>
+                        {s.label}
+                      </Typography>
+                    </Box>
+                    <Typography sx={{ fontWeight: 900, fontSize: typeof s.value === 'string' ? '1.2rem' : '1.5rem', color: s.color, lineHeight: 1.1, fontFamily: T.font, fontVariantNumeric: 'tabular-nums' }}>
+                      {s.value}
                     </Typography>
                   </Box>
-                </Box>
-              </SectionCard>
-            );
-          })}
-        </Box>
+                );
+              });
+            })()}
+          </Box>
+        </SectionCard>
 
         {/* ── Filters ── */}
         <SectionCard sx={{ mb: 2 }}>

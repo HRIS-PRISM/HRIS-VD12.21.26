@@ -1265,6 +1265,8 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [officialTimeWarning, setOfficialTimeWarning] = useState('');
+    // Biometrics-exempt employee with no official time / no records: blank DTR that can still be saved.
+    const [noOfficialTimeExempt, setNoOfficialTimeExempt] = useState(false);
     const [success, setSuccess] = useState('');
     const [showNoOfficialTimeModal, setShowNoOfficialTimeModal] = useState(false);
     const [pageLoading, setPageLoading] = useState(true);
@@ -1656,6 +1658,26 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
         // load in this module — matching Non-Teaching's behavior.
         const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];
         setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
+        setNoOfficialTimeExempt(false);
+
+        // Biometrics-exempt employees (e.g. the President) have no official time and no punches:
+        // their DTR is legitimately blank, so allow saving an all-zero summary.
+        if (rawRows.length === 0) {
+          let isExempt = false;
+          try {
+            const exRes = await axios.get(`${API_BASE_URL}/auto-attendance/api/auto-attendance/exempt-employees`, getAuthHeaders());
+            const list = Array.isArray(exRes.data) ? exRes.data : [];
+            isExempt = list.some((e) => String(e.employeeID ?? '').trim() === String(employeeNumber).trim());
+          } catch { /* fall through to the normal messages */ }
+          if (isExempt) {
+            setAttendanceData([]);
+            setSuspensionByDate({});
+            setLeaveByDate({});
+            setHolidayByDate({});
+            setNoOfficialTimeExempt(true);
+            return;
+          }
+        }
 
         if (deviceRows.length === 0 && rawRows.length === 0) {
           setAttendanceData([]);
@@ -2325,6 +2347,21 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
     }, [embedded, onSavedToSummary, employeeNumber, startDate, endDate, navigate]);
 
     const buildOverallRecordPayload = () => {
+      if (noOfficialTimeExempt && !attendanceData.length) {
+        return {
+          personID: employeeNumber, startDate, endDate,
+          totalRenderedTimeMorning: ZERO_HM, totalRenderedTimeMorningTardiness: ZERO_HM,
+          totalRenderedTimeAfternoon: ZERO_HM, totalRenderedTimeAfternoonTardiness: ZERO_HM,
+          totalRenderedHonorarium: ZERO_HM, totalRenderedHonorariumTardiness: ZERO_HM,
+          totalRenderedServiceCredit: ZERO_HM, totalRenderedServiceCreditTardiness: ZERO_HM,
+          totalRenderedOvertime: ZERO_HM, totalRenderedOvertimeTardiness: ZERO_HM,
+          overallRenderedOfficialTime: ZERO_HM, overallRenderedOfficialTimeTardiness: ZERO_HM,
+          absentDays: 0, halfDays: 0, lateTotalTime: ZERO_HM, absentTime: ZERO_HM, halfDayShortfallTime: ZERO_HM,
+          absentDates: '', halfDayDates: '', half_day_review: [],
+          daily_late_undertime: [],
+          computation_module_type: 'FACULTY_30HRS',
+        };
+      }
       const calendarMaps = { suspensionByDate, holidayByDate, leaveByDate, employeeBranch };
       const approvedSet = getApprovedHalfDayDatesSet(halfDayReviewByDate);
       const dailyRows = buildDailyLateUndertimeRows(
@@ -3172,9 +3209,16 @@ const filterApplicableSuspensionsForFaculty = (suspensionByDate, employeeBranch)
           )}
 
           {/* ── Floating Totals + Save Bar ── */}
+          {noOfficialTimeExempt && attendanceData.length === 0 && (
+            <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>
+              <strong>{employeeDisplayName || employeeNumber}</strong> is exempt from biometrics and has no official time,
+              so there are no records for {startDate} → {endDate}. Saving records an all-zero attendance summary
+              (no absences, no late, no undertime) so payroll can proceed. Official time is left unchanged.
+            </Alert>
+          )}
           <FloatingTotalsBar
-            totals={totals}
-            visible={attendanceData.length > 0}
+            totals={noOfficialTimeExempt && attendanceData.length === 0 ? {} : totals}
+            visible={attendanceData.length > 0 || noOfficialTimeExempt}
             onSave={saveOverallAttendance}
             saving={saving}
             activeTab={activeTab}

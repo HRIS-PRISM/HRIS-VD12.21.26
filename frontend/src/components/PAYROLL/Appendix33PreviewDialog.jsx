@@ -220,7 +220,7 @@ function layoutSheet(sheet, mdw) {
       return { key: i, src: p.src, x: px, y: py, w: pw || p.w, h: ph || p.h, round: p.round };
     });
 
-  return { xs, ws, ys, hs, width, height, fills, texts, borderRuns, pictures };
+  return { xs, ws, ys, hs, width, height, fills, texts, borderRuns, pictures, mergeOf, box, byKey };
 }
 
 const textTransformFor = (rot) => {
@@ -232,17 +232,32 @@ const textTransformFor = (rot) => {
   return { transform: `rotate(${deg}deg)` };
 };
 
-const SheetCanvas = ({ sheet, layout, images, zoom, marks, onCellClick }) => {
+const SheetCanvas = ({ sheet, layout, images, zoom, marks, onCellClick, onCellDoubleClick, editor }) => {
   const z = zoom / 100;
   const { xs, ws, ys, hs, width, height } = layout;
 
-  const handleClick = (e) => {
+  const cellAt = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / z;
     const y = (e.clientY - rect.top) / z;
     const c = xs.findIndex((left, i) => i > 0 && ws[i] > 0 && x >= left && x < left + ws[i]);
     const r = ys.findIndex((top, i) => i > 0 && hs[i] > 0 && y >= top && y < top + hs[i]);
-    if (c > 0 && r > 0) onCellClick({ r, c });
+    return c > 0 && r > 0 ? { r, c } : null;
+  };
+
+  const handleClick = (e) => {
+    const cell = cellAt(e);
+    if (cell) onCellClick(cell);
+  };
+
+  // A double click lands on any cell of a merged block; edit the block's top-left cell.
+  const handleDoubleClick = (e) => {
+    const cell = cellAt(e);
+    if (!cell) return;
+    const merge = layout.mergeOf.get(`${cell.r},${cell.c}`);
+    const target = merge ? { r: merge.r1, c: merge.c1 } : cell;
+    const entry = layout.byKey.get(`${target.r},${target.c}`);
+    onCellDoubleClick({ ...target, text: entry && entry[3] ? entry[3] : '', formula: Boolean(entry && entry[5]) });
   };
 
   const gridPath = useMemo(() => {
@@ -256,7 +271,8 @@ const SheetCanvas = ({ sheet, layout, images, zoom, marks, onCellClick }) => {
   return (
     <Box
       onClick={onCellClick ? handleClick : undefined}
-      sx={{ position: 'relative', width: width * z, height: height * z, cursor: onCellClick ? 'pointer' : undefined }}
+      onDoubleClick={onCellDoubleClick ? handleDoubleClick : undefined}
+      sx={{ position: 'relative', width: width * z, height: height * z, cursor: onCellClick ? 'pointer' : onCellDoubleClick ? 'cell' : undefined }}
     >
       <Box
         sx={{
@@ -386,22 +402,63 @@ const SheetCanvas = ({ sheet, layout, images, zoom, marks, onCellClick }) => {
               boxShadow: `inset 0 0 0 ${m.strong ? 3 : 1.5}px ${m.line}`,
               boxSizing: 'border-box',
               pointerEvents: 'none',
+              display: m.text !== undefined ? 'flex' : undefined,
+              alignItems: 'flex-end',
+              padding: m.text !== undefined ? '0 3px' : undefined,
+              overflow: 'hidden',
+              fontSize: m.text !== undefined ? '10pt' : undefined,
+              whiteSpace: 'pre',
+              color: '#000',
             }}
-          />
+          >
+            {m.text}
+          </div>
         ))}
+        {editor && (() => {
+          const b = layout.box(editor.r, editor.c);
+          return (
+            <input
+              autoFocus
+              value={editor.value}
+              onChange={(e) => editor.onChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') editor.onCommit();
+                else if (e.key === 'Escape') editor.onCancel();
+              }}
+              onBlur={editor.onCommit}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              style={{
+                position: 'absolute',
+                left: b.x,
+                top: b.y,
+                minWidth: b.w,
+                width: Math.max(b.w, 160),
+                height: Math.max(b.h, 22),
+                boxSizing: 'border-box',
+                border: `2px solid ${XL_GREEN}`,
+                outline: 'none',
+                padding: '0 3px',
+                fontSize: '10pt',
+                zIndex: 5,
+                background: '#fff',
+              }}
+            />
+          );
+        })()}
       </Box>
     </Box>
   );
 };
 
-export const SheetView = ({ sheet, images, zoom, mdw, marks, onCellClick }) => {
+export const SheetView = ({ sheet, images, zoom, mdw, marks, onCellClick, onCellDoubleClick, editor }) => {
   const layout = useMemo(() => layoutSheet(sheet, mdw), [sheet, mdw]);
   const z = zoom / 100;
   const scrollRef = useRef(null);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTo({ left: 0, top: 0 });
-  }, [sheet]);
+  }, [sheet.name]); // keep the scroll position when edits redraw the same sheet
 
   const headCell = {
     position: 'absolute',
@@ -473,7 +530,16 @@ export const SheetView = ({ sheet, images, zoom, mdw, marks, onCellClick }) => {
               ) : null,
             )}
           </Box>
-          <SheetCanvas sheet={sheet} layout={layout} images={images} zoom={zoom} marks={marks} onCellClick={onCellClick} />
+          <SheetCanvas
+            sheet={sheet}
+            layout={layout}
+            images={images}
+            zoom={zoom}
+            marks={marks}
+            onCellClick={onCellClick}
+            onCellDoubleClick={onCellDoubleClick}
+            editor={editor}
+          />
         </Box>
       </Box>
     </Box>
@@ -492,19 +558,155 @@ export const SheetView = ({ sheet, images, zoom, mdw, marks, onCellClick }) => {
  *   },
  * }} props
  */
-export default function Appendix33PreviewDialog({ open, onClose, onDownload, data }) {
+export default function Appendix33PreviewDialog({ open, onClose, onDownload, onApplyEdits, data }) {
   const sheets = data?.preview?.sheets || [];
   const images = data?.preview?.images || {};
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(100);
+  // Edits typed in the preview that are not in the workbook yet: `${sheet}|${ref}` -> {sheet, ref, r, c, value}
+  const [pending, setPending] = useState({});
+  // Tab renames not in the workbook yet: current tab name -> new name
+  const [renames, setRenames] = useState({});
+  const [tabEditor, setTabEditor] = useState(null); // { name, value }
+  const [editor, setEditor] = useState(null); // { sheet, r, c, value }
+  const [applying, setApplying] = useState(false);
+  const [editError, setEditError] = useState('');
+  const canEdit = Boolean(onApplyEdits && data?.file && data?.preview);
+  const pendingList = Object.values(pending);
+  const renameList = Object.entries(renames).map(([from, to]) => ({ from, to }));
+  const pendingCount = pendingList.length + renameList.length;
+  const tabLabel = (name) => renames[name] ?? name;
 
+  // A new workbook (new preview, or the same one after edits were applied) starts the
+  // sheet tab where it was; only a different file resets the view.
+  const fileKey = data?.filename;
+  const lastFile = useRef(null);
   useEffect(() => {
     if (!open) return;
-    const i = sheets.findIndex((s) => s.active);
-    setActive(i > -1 ? i : 0);
-    setZoom(100);
+    if (lastFile.current !== fileKey) {
+      const i = sheets.findIndex((s) => s.active);
+      setActive(i > -1 ? i : 0);
+      setZoom(100);
+      setPending({});
+      setRenames({});
+      setTabEditor(null);
+      setEditor(null);
+      setEditError('');
+      lastFile.current = fileKey;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, data]);
+
+  useEffect(() => {
+    if (!open) lastFile.current = null;
+  }, [open]);
+
+  const cellRef = (r, c) => `${colLetter(c)}${r}`;
+
+  const startEdit = ({ r, c, text, formula }) => {
+    if (!canEdit || applying) return;
+    skipCommit.current = false;
+    const ref = cellRef(r, c);
+    const queued = pending[`${sheets[active]?.name}|${ref}`];
+    if (formula && !queued && !window.confirm(
+      `${sheets[active]?.name}!${ref} is calculated by a formula. Replace it with your own value?`,
+    )) return;
+    setEditor({ sheet: sheets[active]?.name, r, c, value: queued ? queued.value : text });
+  };
+
+  const skipCommit = useRef(false);
+
+  const cancelEdit = () => {
+    skipCommit.current = true;
+    setEditor(null);
+  };
+
+  const commitEdit = () => {
+    if (skipCommit.current) { skipCommit.current = false; return; }
+    if (!editor) return;
+    const ref = cellRef(editor.r, editor.c);
+    const shown = (sheets.find((s) => s.name === editor.sheet)?.cells || []).find(
+      (cell) => cell[0] === editor.r && cell[1] === editor.c,
+    );
+    const original = shown && shown[3] ? shown[3] : '';
+    const key = `${editor.sheet}|${ref}`;
+    setPending((prev) => {
+      const next = { ...prev };
+      if (editor.value === original && !prev[key]) return prev; // nothing changed
+      next[key] = { sheet: editor.sheet, ref, r: editor.r, c: editor.c, value: editor.value };
+      return next;
+    });
+    setEditor(null);
+  };
+
+  const discardEdits = () => {
+    setPending({});
+    setRenames({});
+    setTabEditor(null);
+    setEditor(null);
+    setEditError('');
+  };
+
+  const startTabEdit = (name) => {
+    if (!canEdit || applying) return;
+    setEditor(null);
+    setTabEditor({ name, value: tabLabel(name) });
+  };
+
+  const skipTabCommit = useRef(false);
+  const cancelTabEdit = () => {
+    skipTabCommit.current = true;
+    setTabEditor(null);
+  };
+
+  // Tab names follow Excel's rules; the server checks them again when applying.
+  const commitTabEdit = () => {
+    if (skipTabCommit.current) { skipTabCommit.current = false; return; }
+    if (!tabEditor) return;
+    const { name } = tabEditor;
+    const value = tabEditor.value.trim();
+    setTabEditor(null);
+    if (value === name) {
+      setRenames((prev) => { const next = { ...prev }; delete next[name]; return next; });
+      return;
+    }
+    const taken = sheets.some((s) => s.name !== name && tabLabel(s.name).toLowerCase() === value.toLowerCase());
+    if (!value) setEditError('A tab name cannot be blank.');
+    else if (value.length > 31) setEditError('A tab name can be at most 31 characters.');
+    else if (/[:\\/?*[\]&<>"]/.test(value)) setEditError('A tab name cannot contain : \\ / ? * [ ] & < > or quotes.');
+    else if (taken) setEditError(`A tab named "${value}" already exists.`);
+    else {
+      setEditError('');
+      setRenames((prev) => ({ ...prev, [name]: value }));
+    }
+  };
+
+  // Sends the queued edits to the server, which patches the workbook and redraws it.
+  // Resolves to the updated data so Download can use it straight away.
+  const applyEdits = async () => {
+    if (!pendingCount) return data;
+    setApplying(true);
+    setEditError('');
+    try {
+      const updated = await onApplyEdits(
+        pendingList.map(({ sheet, ref, value }) => ({ sheet, ref, value })),
+        renameList,
+      );
+      setPending({});
+      setRenames({});
+      return updated;
+    } catch (err) {
+      setEditError(err?.response?.data?.error || err?.message || 'Could not apply the edits.');
+      return null;
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    const latest = await applyEdits();
+    if (latest) onDownload(latest);
+  };
 
   const mdw = useMemo(
     () => (data?.preview ? maxDigitWidth(data.preview.defaultFont || { font: 'Calibri', size: 11 }) : 7),
@@ -575,8 +777,8 @@ export default function Appendix33PreviewDialog({ open, onClose, onDownload, dat
         <Button
           variant="contained"
           startIcon={<Download />}
-          onClick={onDownload}
-          disabled={!data?.file}
+          onClick={handleDownload}
+          disabled={!data?.file || applying}
           sx={{
             bgcolor: '#fff',
             color: XL_GREEN,
@@ -594,10 +796,33 @@ export default function Appendix33PreviewDialog({ open, onClose, onDownload, dat
         </Tooltip>
       </Box>
 
-      {data?.skippedNoBudget > 0 && (
+      {data?.noBudget > 0 && (
         <Alert severity="warning" sx={{ borderRadius: 0, py: 0.25 }}>
-          {data.skippedNoBudget} employee{data.skippedNoBudget === 1 ? ' is' : 's are'} left out (no Budget
-          Department set).
+          {data.noBudget} employee{data.noBudget === 1 ? ' has' : 's have'} no Budget Department — included
+          under their own department / category.
+        </Alert>
+      )}
+
+      {canEdit && (
+        <Alert
+          severity={editError ? 'error' : pendingCount ? 'info' : 'success'}
+          icon={false}
+          sx={{ borderRadius: 0, py: 0.25, alignItems: 'center' }}
+          action={pendingCount > 0 ? (
+            <Box sx={{ display: 'flex', gap: 1 }}>
+              <Button size="small" onClick={discardEdits} disabled={applying} sx={{ textTransform: 'none' }}>
+                Discard
+              </Button>
+              <Button size="small" variant="contained" onClick={applyEdits} disabled={applying} sx={{ textTransform: 'none', bgcolor: XL_GREEN, '&:hover': { bgcolor: '#1a5c38' } }}>
+                {applying ? 'Applying…' : 'Apply & recalculate'}
+              </Button>
+            </Box>
+          ) : undefined}
+        >
+          {editError
+            || (pendingCount
+              ? `${pendingCount} edit${pendingCount === 1 ? '' : 's'} not applied yet. Download applies them automatically.`
+              : 'Double-click a cell to edit it, or double-click a tab at the bottom to rename it. Totals recalculate when you apply.')}
         </Alert>
       )}
 
@@ -608,7 +833,31 @@ export default function Appendix33PreviewDialog({ open, onClose, onDownload, dat
           </Alert>
         </Box>
       ) : (
-        sheet && <SheetView key={sheet.name} sheet={sheet} images={images} zoom={zoom} mdw={mdw} />
+        sheet && (
+          <SheetView
+            key={sheet.name}
+            sheet={sheet}
+            images={images}
+            zoom={zoom}
+            mdw={mdw}
+            marks={pendingList
+              .filter((p) => p.sheet === sheet.name && !(editor && editor.sheet === p.sheet && editor.r === p.r && editor.c === p.c))
+              .map((p) => ({
+                key: `${p.sheet}|${p.ref}`, c: p.c, r1: p.r, r2: p.r, fill: '#fff8c5', line: '#e0a800', text: p.value,
+              }))}
+            onCellDoubleClick={canEdit ? startEdit : undefined}
+            editor={editor && editor.sheet === sheet.name
+              ? {
+                r: editor.r,
+                c: editor.c,
+                value: editor.value,
+                onChange: (value) => setEditor((prev) => (prev ? { ...prev, value } : prev)),
+                onCommit: commitEdit,
+                onCancel: cancelEdit,
+              }
+              : null}
+          />
+        )
       )}
 
       {/* sheet tabs + zoom, like Excel's status bar */}
@@ -626,16 +875,45 @@ export default function Appendix33PreviewDialog({ open, onClose, onDownload, dat
             {sheets.map((s, i) => {
               const on = i === active;
               return (
+                tabEditor && tabEditor.name === s.name ? (
+                  <Box
+                    key={s.name}
+                    component="input"
+                    autoFocus
+                    value={tabEditor.value}
+                    onChange={(e) => setTabEditor((prev) => (prev ? { ...prev, value: e.target.value } : prev))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitTabEdit();
+                      else if (e.key === 'Escape') cancelTabEdit();
+                    }}
+                    onBlur={commitTabEdit}
+                    onFocus={(e) => e.target.select()}
+                    maxLength={31}
+                    sx={{
+                      alignSelf: 'center',
+                      mx: 0.5,
+                      width: 180,
+                      fontFamily: 'Segoe UI, Calibri, Arial, sans-serif',
+                      fontSize: 13,
+                      px: 1,
+                      py: 0.25,
+                      border: `2px solid ${XL_GREEN}`,
+                      outline: 'none',
+                    }}
+                  />
+                ) : (
                 <Box
                   key={s.name}
                   component="button"
                   type="button"
                   onClick={() => setActive(i)}
+                  onDoubleClick={() => startTabEdit(s.name)}
+                  title={canEdit ? 'Double-click to rename this tab' : undefined}
                   sx={{
                     border: 0,
                     borderRight: `1px solid ${HEADER_LINE}`,
                     borderBottom: s.tabColor ? `3px solid ${s.tabColor}` : '3px solid transparent',
-                    bgcolor: on ? '#fff' : 'transparent',
+                    bgcolor: renames[s.name] ? '#fff8c5' : on ? '#fff' : 'transparent',
                     color: on ? XL_GREEN : '#333',
                     fontWeight: on ? 700 : 400,
                     fontFamily: 'Segoe UI, Calibri, Arial, sans-serif',
@@ -648,8 +926,9 @@ export default function Appendix33PreviewDialog({ open, onClose, onDownload, dat
                     '&:hover': { bgcolor: on ? '#fff' : '#e6e6e6' },
                   }}
                 >
-                  {s.name}
+                  {tabLabel(s.name)}
                 </Box>
+                )
               );
             })}
           </Box>

@@ -115,12 +115,15 @@ router.put('/api/budget-headcount-targets', (req, res) => {
 // Blank is stored as NULL so the export falls back to the real department.
 const BUDGET_TYPE_DEPARTMENT = 'department';
 const BUDGET_TYPE_EMPLOYMENT = 'employment_category';
+// A tab added by name from Payroll (Appendix 33 layout "custom tabs").
+const BUDGET_TYPE_CUSTOM = 'custom_tab';
 
-const normalizeBudgetType = (value) => (
-  String(value || '').trim().toLowerCase() === BUDGET_TYPE_EMPLOYMENT
-    ? BUDGET_TYPE_EMPLOYMENT
-    : BUDGET_TYPE_DEPARTMENT
-);
+const normalizeBudgetType = (value) => {
+  const kind = String(value || '').trim().toLowerCase();
+  if (kind === BUDGET_TYPE_EMPLOYMENT) return BUDGET_TYPE_EMPLOYMENT;
+  if (kind === BUDGET_TYPE_CUSTOM) return BUDGET_TYPE_CUSTOM;
+  return BUDGET_TYPE_DEPARTMENT;
+};
 
 /** Department targets are stored as the upper-cased layout code. */
 const normalizeBudgetCode = (value) => {
@@ -153,6 +156,14 @@ const validateBudgetDepartment = (budgetCode) => {
 const resolveBudgetTarget = (value, budgetType) => new Promise((resolve) => {
   const trimmed = value === undefined || value === null ? '' : String(value).trim();
   if (!trimmed) return resolve({ code: null, error: null });
+
+  if (budgetType === BUDGET_TYPE_CUSTOM) {
+    // Stored with the tab's own spelling, so the export and the UI match it exactly.
+    const tab = (getResolved().customTabs || []).find((n) => n.toUpperCase() === trimmed.toUpperCase());
+    return resolve(tab
+      ? { code: tab, error: null }
+      : { code: trimmed, error: `The custom tab "${trimmed}" does not exist. Add it in Payroll first.` });
+  }
 
   if (budgetType !== BUDGET_TYPE_EMPLOYMENT) {
     const code = normalizeBudgetCode(trimmed);

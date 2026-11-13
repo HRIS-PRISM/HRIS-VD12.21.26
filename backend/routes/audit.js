@@ -64,6 +64,10 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
       });
     }
 
+    // Optional: only the newest N rows (the page loads in chunks so it opens fast)
+    const reqLimit = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(reqLimit) && reqLimit > 0 ? Math.min(reqLimit, 50000) : 0;
+
     const query = `
       SELECT
         al.*,
@@ -76,7 +80,9 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
           NULLIF(TRIM(CONCAT(p2.firstName, ' ', COALESCE(p2.middleName, ''), ' ', p2.lastName)), ''),
           u2.username
         ) AS targetName
-      FROM audit_log al
+      FROM (
+        SELECT * FROM audit_log ORDER BY timestamp DESC${limit ? ' LIMIT ?' : ''}
+      ) al
       LEFT JOIN person_table p1 ON p1.agencyEmployeeNum = al.employeeNumber
       LEFT JOIN person_table p2 ON p2.agencyEmployeeNum = al.targetEmployeeNumber
       LEFT JOIN users u1 ON u1.employeeNumber = al.employeeNumber
@@ -84,7 +90,7 @@ router.get('/audit-logs', authenticateToken, (req, res) => {
       ORDER BY al.timestamp DESC
     `;
 
-    db.query(query, (err, result) => {
+    db.query(query, limit ? [limit] : [], (err, result) => {
       if (err) {
         console.error('Error fetching audit logs:', err);
         return res.status(500).json({ error: 'Failed to fetch audit logs' });

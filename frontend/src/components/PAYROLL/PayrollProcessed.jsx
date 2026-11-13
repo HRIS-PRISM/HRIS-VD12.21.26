@@ -69,6 +69,7 @@ import {
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Appendix33PreviewDialog from './Appendix33PreviewDialog';
 import EmployeeIssueListDialog from './EmployeeIssueListDialog';
+import CustomTabTools from './CustomTabTools';
 import {
   Grid,
   Card,
@@ -268,7 +269,7 @@ const PayrollProcessed = () => {
     }
   };
   // Departments / employment categories enabled for Appendix 33 download (the tabs).
-  const [downloadScopes, setDownloadScopes] = useState({ departments: [], employmentTypes: [] });
+  const [downloadScopes, setDownloadScopes] = useState({ departments: [], employmentTypes: [], customTabs: [] });
   // Department Assignment rows (budget target per employee), for tab routing and totals.
   const [budgetAssignments, setBudgetAssignments] = useState([]);
   const [openViewModal, setOpenViewModal] = useState(false);
@@ -281,7 +282,8 @@ const PayrollProcessed = () => {
   const [exportMonth, setExportMonth] = useState('');
   const [exportYear, setExportYear] = useState('');
   // '' = all | `dept:CODE` | `emp:TYPE_NAME`
-  const [exportInclude, setExportInclude] = useState('');
+  // Ticked blocks, as 'dept:CODE' / 'emp:TYPE' / 'tab:NAME'. Empty = every enabled block.
+  const [exportInclude, setExportInclude] = useState([]);
   const [exportScopes, setExportScopes] = useState({ departments: [], employmentTypes: [] });
   const [skippedListOpen, setSkippedListOpen] = useState(false);
   const [exportAvailability, setExportAvailability] = useState({
@@ -291,21 +293,22 @@ const PayrollProcessed = () => {
     error: '',
   });
 
-  const parseExportInclude = (value) => {
-    if (!value) return { department: '', employmentType: '' };
-    if (value.startsWith('dept:')) return { department: value.slice(5), employmentType: '' };
-    if (value.startsWith('emp:')) return { department: '', employmentType: value.slice(4) };
-    return { department: '', employmentType: '' };
+  const exportItemLabel = (value) => {
+    if (value.startsWith('tab:')) return `${value.slice(4)} (custom tab)`;
+    if (value.startsWith('emp:')) return value.slice(4);
+    const code = value.slice(5);
+    const match = exportScopes.departments.find((d) => d.code === code);
+    return match?.description || code;
   };
 
-  const exportIncludeLabel = (value) => {
-    const { department, employmentType } = parseExportInclude(value);
-    if (employmentType) return employmentType;
-    if (department) {
-      const match = exportScopes.departments.find((d) => d.code === department);
-      return match?.description || department;
-    }
-    return 'All enabled departments & categories';
+  const exportIncludeLabel = (list) => {
+    if (!list || list.length === 0) return 'All enabled departments & categories';
+    if (list.length === 1) return exportItemLabel(list[0]);
+    return `${list.length} tabs selected`;
+  };
+
+  const toggleExportInclude = (value) => {
+    setExportInclude((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]));
   };
 
   // ── Payroll Month Filter State ──────────────────────────────────────────────
@@ -482,27 +485,34 @@ const PayrollProcessed = () => {
   useEffect(() => { fetchFinalizedPayroll(); }, [selectedEmpCat, empCatMap]);
   useEffect(() => { fetchReleasedPayroll(); }, []);
   useEffect(() => { fetchPayrollFormulasData(); }, []);
-  useEffect(() => {
-    let cancelled = false;
+  // Budget assignments (who is on which tab) and the tabs themselves.
+  const reloadTabData = (isCancelled = () => false) => {
     axios
       .get(`${API_BASE_URL}/api/department-assignment`, getAuthHeaders())
       .then((res) => {
-        if (!cancelled) setBudgetAssignments(Array.isArray(res.data) ? res.data : []);
+        if (!isCancelled()) setBudgetAssignments(Array.isArray(res.data) ? res.data : []);
       })
       .catch((err) => console.error('Error fetching department assignments:', err));
-    axios
+    return axios
       .get(`${API_BASE_URL}/PayrollExportRoute/export-appendix33/scopes`, getAuthHeaders())
       .then((res) => {
-        if (cancelled) return;
+        if (isCancelled()) return;
         setDownloadScopes({
           departments: Array.isArray(res.data?.departments) ? res.data.departments : [],
           employmentTypes: Array.isArray(res.data?.employmentTypes) ? res.data.employmentTypes : [],
+          customTabs: Array.isArray(res.data?.customTabs) ? res.data.customTabs : [],
         });
       })
       .catch((err) => console.error('Error fetching Appendix 33 download scopes:', err));
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    reloadTabData(() => cancelled);
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -516,9 +526,7 @@ const PayrollProcessed = () => {
       setExportAvailability((prev) => ({ ...prev, loading: true, error: '' }));
       try {
         const params = { month: Number(exportMonth), year: Number(exportYear) };
-        const { department, employmentType } = parseExportInclude(exportInclude);
-        if (department) params.department = department;
-        if (employmentType) params.employmentType = employmentType;
+        if (exportInclude.length) params.scopes = JSON.stringify(exportInclude);
         const res = await axios.get(
           `${API_BASE_URL}/PayrollExportRoute/export-appendix33/availability`,
           { ...getAuthHeaders(), params },
@@ -529,9 +537,9 @@ const PayrollProcessed = () => {
           loading: false,
           count,
           available: Boolean(res.data?.available) && count > 0,
-          // employees with payroll but no Budget Department — left out of the export
-          skippedNoBudget: Number(res.data?.skippedNoBudget || 0),
-          skippedEmployees: Array.isArray(res.data?.skippedEmployees) ? res.data.skippedEmployees : [],
+          // employees with payroll but no Budget Department — still exported, warning only
+          skippedNoBudget: Number(res.data?.noBudget || 0),
+          skippedEmployees: Array.isArray(res.data?.noBudgetEmployees) ? res.data.noBudgetEmployees : [],
           error: res.data?.error || '',
         });
       } catch (err) {
@@ -976,7 +984,7 @@ const PayrollProcessed = () => {
     const now = new Date();
     setExportMonth(selectedMonth || String(now.getMonth() + 1).padStart(2, '0'));
     setExportYear(selectedYear || String(now.getFullYear()));
-    setExportInclude('');
+    setExportInclude([]);
     setExportAvailability({ loading: true, count: null, available: false, error: '' });
     setOpenExportAppendix33(true);
     try {
@@ -990,7 +998,7 @@ const PayrollProcessed = () => {
       };
       setExportScopes(scopes);
       if (selectedDepartment && scopes.departments.some((d) => d.code === selectedDepartment)) {
-        setExportInclude(`dept:${selectedDepartment}`);
+        setExportInclude([`dept:${selectedDepartment}`]);
       }
     } catch (err) {
       console.error('Error fetching Appendix 33 download scopes:', err);
@@ -1019,9 +1027,7 @@ const PayrollProcessed = () => {
         month: Number(exportMonth),
         year: Number(exportYear),
       };
-      const { department, employmentType } = parseExportInclude(exportInclude);
-      if (department) payload.department = department;
-      if (employmentType) payload.employmentType = employmentType;
+      if (exportInclude.length) payload.scopes = exportInclude;
 
       const response = await axios.post(
         `${API_BASE_URL}/PayrollExportRoute/export-appendix33`,
@@ -1058,9 +1064,29 @@ const PayrollProcessed = () => {
     }
   };
 
+  // Sends the cell edits made in the preview to the server, which patches the
+  // workbook and returns it redrawn. Resolves to the updated preview data.
+  const handleApplyAppendixEdits = async (edits, renames) => {
+    const current = appendixPreview;
+    const res = await axios.post(
+      `${API_BASE_URL}/PayrollExportRoute/export-appendix33/edit`,
+      { file: current.file, edits, renames },
+      getAuthHeaders(),
+    );
+    const updated = {
+      ...current,
+      file: res.data.file,
+      preview: res.data.preview,
+      previewError: res.data.previewError || '',
+    };
+    setAppendixPreview(updated);
+    return updated;
+  };
+
   // Saves the previewed workbook (the bytes the preview was drawn from).
-  const handleDownloadAppendixPreview = () => {
-    const data = appendixPreview;
+  const handleDownloadAppendixPreview = (latest) => {
+    // The dialog passes the workbook after any preview edits were applied.
+    const data = latest && latest.file ? latest : appendixPreview;
     if (!data?.file) return;
     const binary = window.atob(data.file);
     const bytes = new Uint8Array(binary.length);
@@ -1079,9 +1105,9 @@ const PayrollProcessed = () => {
     setAppendixPreview(null);
     setSuccessAction('download');
     setSuccessOpen(true);
-    const skipped = Number(data.skippedNoBudget || 0);
+    const skipped = Number(data.noBudget || 0);
     const skippedNote = skipped > 0
-      ? `${skipped} employee${skipped === 1 ? '' : 's'} left out (no Budget Department set).`
+      ? `${skipped} employee${skipped === 1 ? ' has' : 's have'} no Budget Department; included under their department / category.`
       : '';
     if (data.template || skippedNote) {
       setSnackbarSeverity(skippedNote ? 'warning' : 'success');
@@ -1338,6 +1364,7 @@ const PayrollProcessed = () => {
   // is enabled. No budget target = left out of the download ('none').
   const budgetMatchKey = (code, type) => {
     const c = String(code || '').trim();
+    if (String(type || '').trim().toLowerCase() === 'custom_tab') return `tab:${c.toUpperCase()}`;
     if (String(type || '').trim().toLowerCase() === 'employment_category') {
       const sep = c.lastIndexOf('|');
       return `cat:${(sep > -1 ? c.slice(sep + 1) : c).trim().toUpperCase()}`;
@@ -1360,7 +1387,11 @@ const PayrollProcessed = () => {
   });
   const rowScopeKey = (row) => {
     const a = latestBudgetByEmp.get(String(row.employeeNumber ?? '').trim());
-    if (!a || !String(a.budgetCode || '').trim()) return 'none';
+    // No Budget Department: the export still includes the employee, under their own
+    // department's tab.
+    if (!a || !String(a.budgetCode || '').trim()) {
+      return tabKeyByMatch.get(`dept:${String(row.department || '').trim().toUpperCase()}`) || 'none';
+    }
     const target = tabKeyByMatch.get(budgetMatchKey(a.budgetCode, a.budgetType));
     if (target) return target;
     return tabKeyByMatch.get(`dept:${String(row.department || '').trim().toUpperCase()}`) || 'none';
@@ -1381,6 +1412,14 @@ const PayrollProcessed = () => {
       label: e.typeName,
       title: `${String(e.typeName).toUpperCase()}${e.parentGroup ? ` (${e.parentGroup})` : ''}`,
       color: catColor(e.typeName),
+    })),
+    // Tabs added by name: three sheets "<name>-WTAX / -PAY / -DEDS" in the download.
+    ...(downloadScopes.customTabs || []).map((c, i) => ({
+      key: `tab:${c.name}`,
+      match: `tab:${String(c.name).trim().toUpperCase()}`,
+      label: c.name,
+      title: `${c.name} (custom tab)`,
+      color: XL_TAB_COLORS[(i + 5) % XL_TAB_COLORS.length],
     })),
   ];
   const tabKeyByMatch = new Map(scopeTabs.map((t) => [t.match, t.key]));
@@ -1655,6 +1694,19 @@ const PayrollProcessed = () => {
             pl: 1,
           }}
         >
+          <CustomTabTools
+            customTabs={downloadScopes.customTabs || []}
+            activeTabKey={activeSheetTab}
+            rows={computedRows}
+            tabLabelOfRow={(row) => scopeTabs.find((t) => t.key === rowScopeKey(row))?.label || ''}
+            accent={T.accent}
+            onChanged={(info = {}) => {
+              reloadTabData().then(() => {
+                if (info.added) setSheetTab(`tab:${info.added}`);
+                if (info.removed && activeSheetTab === `tab:${info.removed}`) setSheetTab('ALL');
+              });
+            }}
+          />
           <Box component="span" sx={{ fontSize: '12px', color: '#64748b', fontFamily: T.font }}>
             Drag tabs to reorder
           </Box>
@@ -3215,7 +3267,7 @@ const PayrollProcessed = () => {
         open={skippedListOpen}
         onClose={() => setSkippedListOpen(false)}
         title={`${exportAvailability.skippedEmployees?.length || 0} employee${exportAvailability.skippedEmployees?.length === 1 ? '' : 's'} without a Budget Department`}
-        subtitle={`${monthOptions.find((m) => m.value === exportMonth)?.label || ''} ${exportYear} · ${exportIncludeLabel(exportInclude)} — left out of the payroll download until a Budget Department is set.`}
+        subtitle={`${monthOptions.find((m) => m.value === exportMonth)?.label || ''} ${exportYear} · ${exportIncludeLabel(exportInclude)} — included in the payroll download under their own department / category (warning only).`}
         rows={exportAvailability.skippedEmployees || []}
         columns={[
           { key: 'name', label: 'Name' },
@@ -3261,39 +3313,49 @@ const PayrollProcessed = () => {
                 </Select>
               </FormControl>
             </Box>
-            <FormControl size="small" fullWidth sx={{ mb: 2 }}>
-              <InputLabel sx={{ fontSize: '0.82rem', fontFamily: T.font }}>Include</InputLabel>
-              <Select
-                value={exportInclude}
-                onChange={(e) => setExportInclude(e.target.value)}
-                label="Include"
-                sx={filterSelectSx}
-              >
-                <MenuItem value="" sx={{ fontSize: '0.82rem', fontFamily: T.font }}>All enabled departments & categories</MenuItem>
-                {exportScopes.departments.length > 0 && (
-                  <ListSubheader sx={{ fontFamily: T.font, fontSize: '0.7rem', fontWeight: 700, color: T.accent, lineHeight: '28px' }}>
-                    Departments
-                  </ListSubheader>
-                )}
-                {exportScopes.departments.map((dept) => (
-                  <MenuItem key={`dept-${dept.code}`} value={`dept:${dept.code}`} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>
-                    {dept.description || dept.code}
-                  </MenuItem>
-                ))}
-                {exportScopes.employmentTypes.length > 0 && (
-                  <ListSubheader sx={{ fontFamily: T.font, fontSize: '0.7rem', fontWeight: 700, color: T.accent, lineHeight: '28px' }}>
-                    Employment categories
-                  </ListSubheader>
-                )}
-                {exportScopes.employmentTypes.map((row) => (
-                  <MenuItem key={`emp-${row.typeName}`} value={`emp:${row.typeName}`} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>
-                    {row.typeName}
-                    {row.parentGroup ? ` (${row.parentGroup})` : ''}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            {!exportScopes.departments.length && !exportScopes.employmentTypes.length && (
+            {/* Which blocks go into the workbook: tick as many as needed */}
+            <Box sx={{ mb: 2, border: `1px solid ${T.accentBorder}`, borderRadius: 2, overflow: 'hidden' }}>
+              <Box sx={{ px: 1.5, py: 0.75, bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>Include</Typography>
+                <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontFamily: T.font }}>
+                  {exportInclude.length ? `${exportInclude.length} selected` : 'All'}
+                </Typography>
+              </Box>
+              <Box sx={{ maxHeight: 250, overflowY: 'auto', px: 0.75, py: 0.5 }}>
+                {(() => {
+                  const rowSx = { m: 0, width: '100%', '& .MuiFormControlLabel-label': { fontSize: '0.82rem', fontFamily: T.font } };
+                  const heading = (text) => (
+                    <Typography sx={{ px: 1, pt: 1, pb: 0.25, fontSize: '0.68rem', fontWeight: 700, color: T.accent, fontFamily: T.font, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      {text}
+                    </Typography>
+                  );
+                  const item = (value, label) => (
+                    <FormControlLabel
+                      key={value}
+                      sx={rowSx}
+                      control={<Checkbox size="small" checked={exportInclude.includes(value)} onChange={() => toggleExportInclude(value)} sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent } }} />}
+                      label={label}
+                    />
+                  );
+                  return (
+                    <>
+                      <FormControlLabel
+                        sx={rowSx}
+                        control={<Checkbox size="small" checked={exportInclude.length === 0} onChange={() => setExportInclude([])} sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent } }} />}
+                        label={<b>All enabled departments & categories</b>}
+                      />
+                      {exportScopes.departments.length > 0 && heading('Departments')}
+                      {exportScopes.departments.map((dept) => item(`dept:${dept.code}`, dept.description || dept.code))}
+                      {exportScopes.employmentTypes.length > 0 && heading('Employment categories')}
+                      {exportScopes.employmentTypes.map((row) => item(`emp:${row.typeName}`, `${row.typeName}${row.parentGroup ? ` (${row.parentGroup})` : ''}`))}
+                      {(downloadScopes.customTabs || []).length > 0 && heading('Custom tabs')}
+                      {(downloadScopes.customTabs || []).map((c) => item(`tab:${c.name}`, c.name))}
+                    </>
+                  );
+                })()}
+              </Box>
+            </Box>
+            {!exportScopes.departments.length && !exportScopes.employmentTypes.length && !(downloadScopes.customTabs || []).length && (
               <Alert severity="warning" sx={{ mb: 2, borderRadius: 2, fontFamily: T.font }}>
                 No departments or employment categories are enabled yet. A technical user must map them under Appendix 33 layout first.
               </Alert>
@@ -3334,8 +3396,8 @@ const PayrollProcessed = () => {
             {!exportAvailability.loading && exportAvailability.count > 0 && exportAvailability.skippedNoBudget > 0 && (
               <Alert severity="warning" sx={{ mb: 2.5, mt: -1.5, borderRadius: 2, fontFamily: T.font }}>
                 <Typography sx={{ fontSize: '0.78rem', fontFamily: T.font }}>
-                  {exportAvailability.skippedNoBudget} employee{exportAvailability.skippedNoBudget === 1 ? '' : 's'} will be left out — no Budget Department set yet.
-                  Set it in Department Assignment to include them.
+                  {exportAvailability.skippedNoBudget} employee{exportAvailability.skippedNoBudget === 1 ? ' has' : 's have'} no Budget Department.
+                  They are still included, under their own department / employment category.
                 </Typography>
                 {exportAvailability.skippedEmployees?.length > 0 && (
                   <Button size="small" startIcon={<Visibility sx={{ fontSize: '15px !important' }} />} onClick={() => setSkippedListOpen(true)} sx={{ mt: 0.75, ml: -0.75, textTransform: 'none', fontSize: '0.76rem', fontWeight: 600, color: T.accent, fontFamily: T.font }}>
@@ -3372,6 +3434,7 @@ const PayrollProcessed = () => {
         data={appendixPreview}
         onClose={() => setAppendixPreview(null)}
         onDownload={handleDownloadAppendixPreview}
+        onApplyEdits={handleApplyAppendixEdits}
       />
 
       <LoadingOverlay open={overlayLoading || releaseLoading} message={releaseLoading ? 'Releasing...' : 'Processing...'} />
