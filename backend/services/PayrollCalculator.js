@@ -199,6 +199,7 @@ async function calculatePayroll(item) {
       'totalPagibigDeds',
       'totalOtherDeds',
       'totalDeductions',
+      'netAmountDue',
       'pay1stCompute',
       'pay2ndCompute',
       'pay1st',

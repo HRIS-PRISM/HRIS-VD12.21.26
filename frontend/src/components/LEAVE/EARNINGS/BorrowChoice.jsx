@@ -97,7 +97,7 @@ const UnitSwitch = ({ unit, onChange, disabled }) => (
  * Reports its choice through onChange: null (salary) or
  *   { code, hours, hoursPerDay, days }   — hours the employee borrows (rest goes to salary).
  */
-export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false, hoursPerDay: hoursPerDayProp }) => {
+export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false, hoursPerDay: hoursPerDayProp, heading = null, hideSalaryNote = false }) => {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [mode, setMode] = useState("salary");
   const [code, setCode] = useState("");
@@ -160,9 +160,12 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
   if (state.loading) {
     return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+        {heading}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
         <CircularProgress size={12} sx={{ color: D.brand }} />
         <Typography sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font }}>Checking settlement options…</Typography>
+      </Box>
       </Box>
     );
   }
@@ -174,7 +177,8 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
-      <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", flexDirection: stacked ? "column" : "row", gap: 1 }}>
+        {heading}
+      <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", flexDirection: stacked ? "column" : { xs: "column", sm: "row" }, gap: 1 }}>
         <Seg on={mode === "salary"} disabled={disabled} onClick={() => setMode("salary")} desc="Deducted from Payroll">Salary</Seg>
         <Seg on={mode === "borrow"} disabled={disabled || !options.length} onClick={() => setMode("borrow")} desc="Settled from Next Earnings">Pending Credits Settlement</Seg>
       </Box>
@@ -185,7 +189,7 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
         </Typography>
       )}
 
-      {mode === "salary" && options.length > 0 && (
+      {mode === "salary" && options.length > 0 && !hideSalaryNote && (
         <Box sx={{ border: `1px solid ${D.line}`, bgcolor: "#fff", borderRadius: "12px", px: 1.5, py: 1.25, display: "flex", alignItems: "center", gap: 1 }}>
           <ErrorOutline sx={{ fontSize: 18, color: D.bad, flex: "none" }} />
           <Typography sx={{ fontSize: "0.86rem", color: D.ink, fontFamily: D.font, lineHeight: 1.5 }}>

@@ -18,6 +18,7 @@ import {
   CheckBox as CheckBoxIcon, CheckBoxOutlineBlank as CheckBoxOutlineBlankIcon,
   CheckCircle as CheckCircleIcon, ErrorOutline as ErrorOutlineIcon, HelpOutline as HelpOutlineIcon,
   Check as CheckIcon, Remove as RemoveIcon, Badge as BadgeIcon,
+  FilterList as FilterListIcon, AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 
 import AccessDenied from '../AccessDenied';
@@ -312,18 +313,22 @@ const PanelHeader = ({ icon, title, hint, children, sx = {} }) => (
 );
 
 /** Numbered field label — the form is a real sequence (employee → department → budget). */
-const StepLabel = ({ n, children, required = false, action = null }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, mb: 0.85 }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+const StepLabel = ({ n, children, required = false, optional = false, hint = null, action = null }) => (
+  <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, mb: 1 }}>
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.1, flex: 1, minWidth: 0 }}>
       <Box sx={{
-        width: 20, height: 20, borderRadius: '50%', bgcolor: T.accent, color: '#fff',
-        fontSize: '0.68rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        width: 22, height: 22, borderRadius: '50%', bgcolor: T.accent, color: '#fff', flexShrink: 0, mt: '1px',
+        fontSize: '0.72rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontVariantNumeric: 'tabular-nums',
       }}>{n}</Box>
-      <Typography sx={{ fontSize: '0.68rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.12em', whiteSpace: 'nowrap' }}>
-        {children}{required && <Box component="span" sx={{ color: T.danger, ml: 0.4 }}>*</Box>}
-      </Typography>
-      <Box sx={{ flex: 1, height: '1px', bgcolor: T.divider, minWidth: 16 }} />
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: T.text, lineHeight: 1.35 }}>
+          {children}
+          {required && <Box component="span" sx={{ color: T.danger, ml: 0.4 }}>*</Box>}
+          {optional && <Box component="span" sx={{ color: T.faint, fontWeight: 500, ml: 0.6, fontSize: '0.74rem' }}>(optional)</Box>}
+        </Typography>
+        {hint && <Typography sx={{ fontSize: '0.72rem', color: T.muted, lineHeight: 1.4, mt: 0.15 }}>{hint}</Typography>}
+      </Box>
     </Box>
     {action}
   </Box>
@@ -746,7 +751,7 @@ const BudgetKindToggle = ({ value, onChange, disabled = false }) => {
   const radioSx = { p: 0.5, color: T.accentBorder, '&.Mui-checked': { color: T.accent } };
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 0.75 }}>
-      <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.muted }}>Assign by:</Typography>
+      <Typography sx={{ fontSize: '0.74rem', fontWeight: 600, color: T.muted }}>Charge to:</Typography>
       <RadioGroup
         row
         aria-label="Assign budget by"
@@ -983,6 +988,8 @@ const DepartmentAssignment = () => {
   const recordsScrollRef                    = useRef(null);
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [showBudgetHelp, setShowBudgetHelp] = useState(false);
   // Record filters — employment category (the employee's own), department and
   // budget target. The category labels come from the Employment Category module.
   const [empCatLabels, setEmpCatLabels] = useState({});
@@ -995,6 +1002,10 @@ const DepartmentAssignment = () => {
   const [filterExport, setFilterExport] = useState('');
   // Every employee (assigned or not) with their current department code / budget
   const [statusRows, setStatusRows] = useState([]);
+  // Target headcount per budget key ("dept:GENAD" / "cat:TEMPO") → number
+  const [budgetTargets, setBudgetTargets] = useState({});
+  const [targetDraft, setTargetDraft] = useState('');
+  const [targetSaving, setTargetSaving] = useState(false);
   // Employees view pagination
   const [empPage, setEmpPage] = useState(0);
   const [empPageSize, setEmpPageSize] = useState(25);
@@ -1023,7 +1034,7 @@ const DepartmentAssignment = () => {
   };
   const { hasAccess, loading: accessLoading } = usePageAccess('department-assignment');
 
-  useEffect(() => { fetchAssignments(); fetchDepartmentList(); fetchAppendix33DeptScopes(); fetchEmploymentTypeConfig(); fetchEmploymentCategoryLabels(); }, []);
+  useEffect(() => { fetchAssignments(); fetchDepartmentList(); fetchAppendix33DeptScopes(); fetchEmploymentTypeConfig(); fetchEmploymentCategoryLabels(); fetchBudgetTargets(); }, []);
   useEffect(() => { if (selectMode) fetchEmpList(''); }, [selectMode]); // eslint-disable-line
   // A new search or filter starts the Employees view on its first page
   useEffect(() => { setEmpPage(0); }, [searchTerm, filterEmpCat, filterDept, filterBudget, filterSetup, filterExport, empPageSize]);
@@ -1043,6 +1054,39 @@ const DepartmentAssignment = () => {
       const r = await axios.get(`${API_BASE_URL}/api/department-assignment-status`, getAuthHeaders());
       setStatusRows(Array.isArray(r.data) ? r.data : []);
     } catch { setStatusRows([]); }
+  };
+
+  const fetchBudgetTargets = async () => {
+    try {
+      const r = await axios.get(`${API_BASE_URL}/api/budget-headcount-targets`, getAuthHeaders());
+      setBudgetTargets(r.data && typeof r.data === 'object' ? r.data : {});
+    } catch { /* silent — targets simply don't show */ }
+  };
+
+  const saveBudgetTarget = async (budgetKey, value) => {
+    const v = String(value ?? '').trim();
+    if (v !== '' && !/^\d+$/.test(v)) {
+      showSnackbar('Enter a whole number, or leave it blank to remove the target.', 'error');
+      return;
+    }
+    setTargetSaving(true);
+    try {
+      await axios.put(
+        `${API_BASE_URL}/api/budget-headcount-targets`,
+        { budgetKey, targetCount: v === '' ? null : Number(v) },
+        getAuthHeaders(),
+      );
+      setBudgetTargets((prev) => {
+        const next = { ...prev };
+        if (v === '') delete next[budgetKey]; else next[budgetKey] = Number(v);
+        return next;
+      });
+      showSnackbar(v === '' ? 'Target removed.' : 'Target saved.');
+    } catch (err) {
+      showSnackbar(err.response?.data?.error || 'Could not save the target.', 'error');
+    } finally {
+      setTargetSaving(false);
+    }
   };
 
   const fetchDepartmentList = async () => {
@@ -1133,7 +1177,7 @@ const DepartmentAssignment = () => {
     } catch { setEmpList([]); } finally { setEmpListLoading(false); }
   };
 
-  usePayrollRealtimeRefresh(() => { fetchAssignments(); fetchDepartmentList(); fetchAppendix33DeptScopes(); fetchEmploymentTypeConfig(); fetchEmploymentCategoryLabels(); });
+  usePayrollRealtimeRefresh(() => { fetchAssignments(); fetchDepartmentList(); fetchAppendix33DeptScopes(); fetchEmploymentTypeConfig(); fetchEmploymentCategoryLabels(); fetchBudgetTargets(); });
 
   const appendix33DeptCodeSet = useMemo(
     () => new Set(appendix33DeptScopes.map((d) => String(d.code || '').trim().toUpperCase()).filter(Boolean)),
@@ -1276,6 +1320,23 @@ const DepartmentAssignment = () => {
     // Surname A–Z (the util reads the surname before the comma), then first name
     return sortEmployeesByLastName([...byNum.values()], (e) => e.surnameFirst || e.name);
   }, [statusRows, data]);
+
+  /** Employees assigned to each budget key (newest assignment per employee, no filters). */
+  const budgetAssignedCounts = useMemo(() => {
+    const counts = {};
+    employeeStatusList.forEach((e) => {
+      if (!e.budgetCode) return;
+      const k = budgetFilterKey(e.budgetCode, e.budgetType);
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    return counts;
+  }, [employeeStatusList]);
+
+  // The target box follows the selected budget filter
+  useEffect(() => {
+    const t = budgetTargets[filterBudget];
+    setTargetDraft(t == null ? '' : String(t));
+  }, [filterBudget, budgetTargets]);
 
   const employeeStatusByNum = useMemo(
     () => new Map(employeeStatusList.map((e) => [e.employeeNumber, e])),
@@ -1688,15 +1749,19 @@ const DepartmentAssignment = () => {
                   <DomainIcon sx={{ fontSize: 25 }} />
                 </Avatar>
                 <Box>
-                  <Typography sx={{ fontSize: '1.3rem', fontWeight: 800, color: T.accent, lineHeight: 1.2, mb: 0.4, letterSpacing: '-0.015em' }}>Department Assignment Management</Typography>
-<Button component="a" href="/organization-units" size="small">Sub-departments and designations</Button>
-                  <Typography sx={{ fontSize: '0.82rem', color: T.muted, fontWeight: 500 }}>Administrative Panel • Assign and manage employee department records</Typography>
+                  <Typography sx={{ fontSize: '1.3rem', fontWeight: 800, color: T.accent, lineHeight: 1.2, mb: 0.4, letterSpacing: '-0.015em' }}>Department Assignment</Typography>
+                  <Typography sx={{ fontSize: '0.82rem', color: T.muted, fontWeight: 500 }}>Set each employee's department and the budget their salary is charged to.</Typography>
                 </Box>
               </Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                <Button component="a" href="/organization-units" variant="outlined" size="small"
+                  startIcon={<AccountTreeIcon sx={{ fontSize: '16px !important' }} />}
+                  sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', height: 40, borderRadius: R.control, color: T.accent, borderColor: T.accentBorder, '&:hover': { borderColor: T.accent, bgcolor: T.accentFaint } }}>
+                  Sub-departments &amp; designations
+                </Button>
                 <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, px: 2, py: 0.75, borderRadius: R.control, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
                   <Typography sx={{ fontSize: '1.1rem', color: T.accent, fontWeight: 800, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>{data.length}</Typography>
-                  <Typography sx={{ fontSize: '0.75rem', color: T.muted, fontWeight: 600 }}>{data.length === 1 ? 'assignment' : 'assignments'}</Typography>
+                  <Typography sx={{ fontSize: '0.75rem', color: T.muted, fontWeight: 600 }}>{data.length === 1 ? 'record' : 'records'}</Typography>
                 </Box>
                 <Tooltip title="Refresh Data">
                   <IconButton onClick={() => { fetchAssignments(); fetchDepartmentList(); fetchAppendix33DeptScopes(); fetchEmploymentTypeConfig(); fetchEmploymentCategoryLabels(); }} sx={{ border: `1px solid ${T.accentBorder}`, borderRadius: R.control, color: T.accent, width: 40, height: 40, '&:hover': { bgcolor: T.accentHover }, '&:focus-visible': { boxShadow: T.ring } }}>
@@ -1711,7 +1776,7 @@ const DepartmentAssignment = () => {
             {/* LEFT: Assign Form */}
             <Grid item xs={12} lg={4}>
               <SectionCard sx={{ height: panelHeight, display: 'flex', flexDirection: 'column' }}>
-                <PanelHeader icon={<AddIcon sx={{ fontSize: 17 }} />} title="Assign to Department" hint="Employee, then department, then budget charge" />
+                <PanelHeader icon={<AddIcon sx={{ fontSize: 17 }} />} title="Assign Employee" hint="Fill in the steps below, then click Assign at the bottom" />
 
                 <Box sx={{ px: 3, pt: 2, pb: 1, flexShrink: 0 }}>
                   {/* 1. Employee — chosen first so the department and the budget charge
@@ -1727,8 +1792,9 @@ const DepartmentAssignment = () => {
                         {selectMode ? 'Cancel' : 'Select multiple'}
                       </AccentButton>
                     }
+                    hint={selectMode ? 'Tick every employee you want to assign' : 'Who are you assigning?'}
                   >
-                    Employee
+                    Choose employee
                   </StepLabel>
 
                   {!selectMode && (
@@ -1824,33 +1890,29 @@ const DepartmentAssignment = () => {
 
                 </Box>
 
-                {/* 2 & 3. Where the assignment goes: the department, then the optional
-                    payroll charge — which points at a department or an employment category. */}
-                <Box sx={{ px: 3, pt: 2, pb: 2, flexShrink: 1, minHeight: 0, borderTop: `1px solid ${T.divider}`, mt: 1, overflowY: 'auto', ...scrollbarSx }}>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 2 }}>
-                    <Box sx={{ minWidth: 0 }}>
-                      <StepLabel n={2}>DEPARTMENT</StepLabel>
-                      <DeptCodeAutocomplete value={selectedCode} onChange={setSelectedCode} departmentList={departmentList} placeholder="Select department…" />
-                      {selectedDeptObj?.description && (
-                        <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.6, ml: 0.5 }}>{selectedDeptObj.description}</Typography>
-                      )}
-                    </Box>
-                    <Box sx={{ minWidth: 0 }}>
-                      <StepLabel n={3}>Designated Office</StepLabel>
-                      <DeptCodeAutocomplete
-                        value={assignOfficeCode}
-                        onChange={setAssignOfficeCode}
-                        departmentList={departmentList}
-                        placeholder="Optional…"
-                      />
-                    </Box>
+                {/* 2-4. Where the employee belongs, where they work, and which
+                    Appendix 33 tab their pay is charged to — stacked top to bottom. */}
+                <Box sx={{ px: 3, pt: 2, pb: 2, flexShrink: 1, minHeight: 0, borderTop: `1px solid ${T.divider}`, mt: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2.5, ...scrollbarSx }}>
+                  <Box sx={{ minWidth: 0 }}>
+                    <StepLabel n={2} hint="The department the employee belongs to.">Department</StepLabel>
+                    <DeptCodeAutocomplete value={selectedCode} onChange={setSelectedCode} departmentList={departmentList} placeholder="Select department…" />
+                    {selectedDeptObj?.description && (
+                      <Typography sx={{ fontSize: '0.72rem', color: T.muted, mt: 0.6, ml: 0.5 }}>{selectedDeptObj.description}</Typography>
+                    )}
                   </Box>
-                  <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.75, ml: 0.5, lineHeight: 1.45 }}>
-                    Designated Office is optional — where the employee works. Supervisors of the Department and of the Office can both see the employee.
-                  </Typography>
 
-                  <Box sx={{ mt: 2.25 }}>
-                    <StepLabel n={4}>Budget Department (payroll charge)</StepLabel>
+                  <Box sx={{ minWidth: 0 }}>
+                    <StepLabel n={3} optional hint="Where the employee actually works, if different. Supervisors of both offices can see the employee.">Designated office</StepLabel>
+                    <DeptCodeAutocomplete
+                      value={assignOfficeCode}
+                      onChange={setAssignOfficeCode}
+                      departmentList={departmentList}
+                      placeholder="Same as department (leave blank)"
+                    />
+                  </Box>
+
+                  <Box sx={{ minWidth: 0 }}>
+                    <StepLabel n={4} hint="The Appendix 33 tab this employee's salary is charged to.">Payroll charge (budget)</StepLabel>
                     {/* The charge can point at either axis of the Appendix 33 layout */}
                     <BudgetKindToggle
                       value={assignBudgetType}
@@ -1864,7 +1926,7 @@ const DepartmentAssignment = () => {
                       scopesLoaded={budgetLoadedFor(assignBudgetType)}
                       scopesLoading={budgetLoadingFor(assignBudgetType)}
                       scopesError={budgetErrorFor(assignBudgetType)}
-                      placeholder=""
+                      placeholder={isCategoryTarget(assignBudgetType) ? 'Select employment category…' : 'Select department to charge…'}
                     />
                     {assignBudgetWarning && (
                       <Typography sx={{ fontSize: '0.7rem', color: T.warn, mt: 0.75, ml: 0.5, lineHeight: 1.45 }}>
@@ -1875,35 +1937,27 @@ const DepartmentAssignment = () => {
                       status={assignChargeStatus}
                       target={assignBudgetCode}
                       noun={budgetTargetNoun(assignBudgetType)}
-                     
                     />
 
-                    {/* Instructions for the 2 budget choices offered by the toggle above */}
-                    <Box sx={{ mt: 1.25, p: '12px 14px', borderRadius: R.item, border: `1px solid ${T.divider}`, bgcolor: T.canvas }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.75 }}>
-                        <InfoOutlinedIcon sx={{ fontSize: 15, color: T.accent }} />
-                        <Typography sx={{ fontSize: '0.74rem', fontWeight: 700, color: T.accent }}>
-                          The 2 budget choices
-                        </Typography>
-                      </Box>
-                      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6 }}>
-                        <Typography sx={{ fontSize: '0.7rem', color: T.muted, lineHeight: 1.5 }}>
-                          <Box component="span" sx={{ fontWeight: 700, color: T.text }}>1 · Department</Box> — charges the pay to another office tab (e.g. an employee in CAS charged to CEN).
-                        </Typography>
-                        <Typography sx={{ fontSize: '0.7rem', color: T.muted, lineHeight: 1.5 }}>
-                          <Box component="span" sx={{ fontWeight: 700, color: T.text }}>2 · Employment Category</Box> — charges the pay to a category tab (e.g. Non-Teaching).
-                        </Typography>
-                        <Typography sx={{ fontSize: '0.7rem', color: T.muted, lineHeight: 1.5 }}>
-                          <Box component="span" sx={{ fontWeight: 700, color: T.text }}>Leave blank</Box> — the employee is <b>not included</b> in the Appendix 33 export until a budget is set.
-                        </Typography>
-                        <Typography sx={{ fontSize: '0.7rem', color: T.muted, lineHeight: 1.5 }}>
-                          <Box component="span" sx={{ fontWeight: 700, color: T.text }}>Already assigned?</Box> — a field left blank keeps what the employee already has, so you can set the department and the budget in separate steps. To clear a value, open the employee’s record and use Edit.
-                        </Typography>
-                      </Box>
-                      {/* <Typography sx={{ fontSize: '0.67rem', color: T.faint, mt: 0.85, pt: 0.85, borderTop: `1px solid ${T.hairline}`, lineHeight: 1.5 }}>
-                        Choosing above swaps the list. Departments come from the Appendix 33 layout; employment categories come from the Employment Category set-up (same list as the Employee Category module). Only targets enabled in the Appendix 33 layout change the export, and this field never changes the department the employee is assigned to.
-                      </Typography> */}
+                    {/* Help for the two charge choices — collapsed so the form stays short */}
+                    <Box
+                      role="button" tabIndex={0}
+                      onClick={() => setShowBudgetHelp((v) => !v)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowBudgetHelp((v) => !v); } }}
+                      sx={{ mt: 1.25, display: 'inline-flex', alignItems: 'center', gap: 0.5, cursor: 'pointer', userSelect: 'none', color: T.accent, borderRadius: R.tag, '&:hover': { textDecoration: 'underline' }, '&:focus-visible': { boxShadow: T.ring, outline: 'none' } }}
+                    >
+                      <InfoOutlinedIcon sx={{ fontSize: 15 }} />
+                      <Typography sx={{ fontSize: '0.74rem', fontWeight: 600 }}>Which one should I choose?</Typography>
+                      {showBudgetHelp ? <ExpandLessIcon sx={{ fontSize: 16 }} /> : <ExpandMoreIcon sx={{ fontSize: 16 }} />}
                     </Box>
+                    {showBudgetHelp && (
+                      <Box component="ul" sx={{ mt: 0.75, mb: 0, p: '10px 14px 10px 28px', borderRadius: R.item, border: `1px solid ${T.divider}`, bgcolor: T.canvas, display: 'flex', flexDirection: 'column', gap: 0.6, '& li': { fontSize: '0.72rem', color: T.muted, lineHeight: 1.5 }, '& b': { color: T.text } }}>
+                        <li><b>A department</b> — charge the salary to an office tab (e.g. an employee in CAS charged to CEN).</li>
+                        <li><b>An employment category</b> — charge the salary to a category tab (e.g. Non-Teaching).</li>
+                        <li><b>Left blank</b> — the employee is not included in the Appendix 33 export until a budget is set.</li>
+                        <li><b>Already assigned?</b> Blank fields keep the employee's current values, so you can set the department and budget separately. To clear a value, open the employee's record and click Edit.</li>
+                      </Box>
+                    )}
                   </Box>
                 </Box>
 
@@ -1926,10 +1980,13 @@ const DepartmentAssignment = () => {
             <Grid item xs={12} lg={8}>
               <SectionCard sx={{ height: panelHeight, display: 'flex', flexDirection: 'column' }}>
                 <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.canvas, flexShrink: 0 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap', mb: 1.5 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                       <IconTile size={30}><Reorder sx={{ fontSize: 17 }} /></IconTile>
-                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 700, color: T.text }}>Department Records</Typography>
+                      <Box>
+                        <Typography sx={{ fontSize: '0.9rem', fontWeight: 700, color: T.text, lineHeight: 1.2 }}>Records</Typography>
+                        <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.2 }}>Click any row to view or edit it</Typography>
+                      </Box>
                     </Box>
                     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                       <Box sx={{ px: 1.5, py: 0.45, borderRadius: R.control, bgcolor: '#fff', border: `1px solid ${T.accentBorder}` }}>
@@ -1943,18 +2000,49 @@ const DepartmentAssignment = () => {
                       <ToggleButtonGroup value={viewMode} exclusive onChange={(_, v) => v && setViewMode(v)} size="small"
                         sx={{ p: '3px', bgcolor: T.canvasDeep, borderRadius: 1.25, gap: '3px',
                           '& .MuiToggleButtonGroup-grouped': { border: 0, borderRadius: '7px !important', m: 0 },
-                          '& .MuiToggleButton-root': { px: 1, py: 0.35, color: T.muted, '&:hover': { bgcolor: T.accentHover }, '&.Mui-selected': { bgcolor: '#fff', color: T.accent, boxShadow: T.soft }, '&.Mui-selected:hover': { bgcolor: '#fff' } } }}>
-                        <ToggleButton value="employees" aria-label="Employees view" title="Employees — who already has a department code and budget"><BadgeIcon sx={{ fontSize: 15 }} /></ToggleButton>
-                        <ToggleButton value="grid" aria-label="Grid view" title="Departments — grid"><ViewModuleIcon sx={{ fontSize: 15 }} /></ToggleButton>
-                        <ToggleButton value="list" aria-label="List view" title="Departments — list"><ViewListIcon sx={{ fontSize: 15 }} /></ToggleButton>
+                          '& .MuiToggleButton-root': { px: 1.25, py: 0.4, gap: 0.6, color: T.muted, textTransform: 'none', fontSize: '0.74rem', fontWeight: 600, '&:hover': { bgcolor: T.accentHover }, '&.Mui-selected': { bgcolor: '#fff', color: T.accent, boxShadow: T.soft }, '&.Mui-selected:hover': { bgcolor: '#fff' } } }}>
+                        <ToggleButton value="employees" aria-label="Employees view" title="Every employee and what is still missing"><BadgeIcon sx={{ fontSize: 15 }} />By employee</ToggleButton>
+                        <ToggleButton value="grid" aria-label="Department cards view" title="Departments as cards"><ViewModuleIcon sx={{ fontSize: 15 }} />By department</ToggleButton>
+                        <ToggleButton value="list" aria-label="Department list view" title="Departments as a list"><ViewListIcon sx={{ fontSize: 15 }} />Department list</ToggleButton>
                       </ToggleButtonGroup>
                     </Box>
                   </Box>
+
+                  {/* Search first (most common), filters tucked behind a button */}
+                  <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                    <FieldInput size="small" placeholder="Search by employee name, number, or department code…"
+                      value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} fullWidth
+                      InputProps={{ startAdornment: <SearchIcon sx={{ fontSize: 16, color: T.muted, mr: 0.75 }} /> }} />
+                    {(() => {
+                      const activeCount = [filterEmpCat, filterDept, filterBudget, filterSetup, filterExport].filter(Boolean).length;
+                      const open = showFilters || hasRecordFilters;
+                      return (
+                        <Button
+                          variant={open ? 'contained' : 'outlined'} disableElevation size="small"
+                          onClick={() => setShowFilters((v) => !(v || hasRecordFilters))}
+                          startIcon={<FilterListIcon sx={{ fontSize: '16px !important' }} />}
+                          sx={{ flexShrink: 0, height: 40, px: 1.75, textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', borderRadius: R.control,
+                            color: open ? '#fff' : T.accent, bgcolor: open ? T.accent : '#fff', borderColor: T.accentBorder,
+                            '&:hover': { bgcolor: open ? T.accentDark : T.accentFaint, borderColor: T.accent } }}>
+                          Filters{activeCount ? ` (${activeCount})` : ''}
+                        </Button>
+                      );
+                    })()}
+                    {hasRecordFilters && (
+                      <Button size="small" onClick={() => { clearRecordFilters(); setShowFilters(false); }}
+                        startIcon={<Close sx={{ fontSize: '15px !important' }} />}
+                        sx={{ flexShrink: 0, height: 40, textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', color: T.danger }}>
+                        Clear
+                      </Button>
+                    )}
+                  </Box>
+
                   {/* Record filters: employment category / department / budget target */}
-                  <Box sx={{ display: 'flex', gap: 1, mt: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {(showFilters || hasRecordFilters) && (
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0,1fr))', xl: 'repeat(5, minmax(0,1fr))' }, gap: 1.25, mt: 1.5, p: 1.5, borderRadius: R.item, border: `1px solid ${T.divider}`, bgcolor: '#fff' }}>
                     <FieldInput select size="small" label="Employment category"
                       value={filterEmpCat} onChange={(e) => setFilterEmpCat(e.target.value)}
-                      sx={{ flex: 1, minWidth: 150 }}>
+                      fullWidth>
                       <MenuItem value="">All employment categories</MenuItem>
                       <MenuItem value={NO_FILTER}>Not set</MenuItem>
                       {empCatFilterOptions.map((o) => (
@@ -1971,10 +2059,9 @@ const DepartmentAssignment = () => {
                       onChange={setFilterDept}
                       departments={deptFilterOptions}
                       allLabel="All departments"
-                      fullWidth={false}
-                      sx={{ flex: 1, minWidth: 130 }}
+                      fullWidth
                     />
-                    <FieldInput select size="small" label="Budget department"
+                    <FieldInput select size="small" label="Payroll charge (budget)"
                       value={filterBudget} onChange={(e) => setFilterBudget(e.target.value)}
                       SelectProps={{
                         renderValue: (v) => {
@@ -1983,13 +2070,13 @@ const DepartmentAssignment = () => {
                           return opt ? budgetChipLabel(opt.name, opt.kind) : '';
                         },
                       }}
-                      sx={{ flex: 1.2, minWidth: 170 }}>
-                      <MenuItem value="">All budget targets</MenuItem>
+                      fullWidth>
+                      <MenuItem value="">All budgets</MenuItem>
                       <MenuItem value={NO_FILTER}>No budget (not exported)</MenuItem>
                       {budgetFilterOptions.map((b) => (
                         <MenuItem key={b.key} value={b.key} sx={{ gap: 0.75 }}>
                           <Appendix33Badge status={appendix33StatusOf(b.code, b.kind)} compact />
-                          <Box sx={{ minWidth: 0 }}>
+                          <Box sx={{ minWidth: 0, flex: 1 }}>
                             {budgetChipLabel(b.name, b.kind)}
                             {b.groups.length > 1 && (
                               <Typography component="span" sx={{ display: 'block', fontSize: '0.68rem', color: T.muted, lineHeight: 1.3 }}>
@@ -1997,12 +2084,22 @@ const DepartmentAssignment = () => {
                               </Typography>
                             )}
                           </Box>
+                          {(() => {
+                            const n = budgetAssignedCounts[b.key] || 0;
+                            const t = budgetTargets[b.key];
+                            const color = t == null ? T.muted : n === t ? T.ok : T.warn;
+                            return (
+                              <Typography component="span" sx={{ ml: 1, fontSize: '0.72rem', fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>
+                                {t == null ? n : `${n} / ${t}`}
+                              </Typography>
+                            );
+                          })()}
                         </MenuItem>
                       ))}
                     </FieldInput>
                     <FieldInput select size="small" label="Setup status"
                       value={filterSetup} onChange={(e) => setFilterSetup(e.target.value)}
-                      sx={{ flex: 1.2, minWidth: 170 }}>
+                      fullWidth>
                       <MenuItem value="">All statuses</MenuItem>
                       <MenuItem value={SETUP_COMPLETE}>Done — department &amp; budget set</MenuItem>
                       <MenuItem value={SETUP_INCOMPLETE}>Not done yet (anything missing)</MenuItem>
@@ -2010,30 +2107,68 @@ const DepartmentAssignment = () => {
                       <MenuItem value={SETUP_BUDGET_ONLY}>Budget set, department not set</MenuItem>
                       <MenuItem value={SETUP_NONE}>Nothing set</MenuItem>
                     </FieldInput>
-                    <FieldInput select size="small" label="Appendix 33"
+                    <FieldInput select size="small" label="Appendix 33 export"
                       value={filterExport} onChange={(e) => setFilterExport(e.target.value)}
-                      sx={{ flex: 1, minWidth: 150 }}>
+                      fullWidth>
                       <MenuItem value="">All</MenuItem>
                       <MenuItem value="allowed">Allowed in Appendix 33</MenuItem>
                       <MenuItem value="blocked">Not in Appendix 33</MenuItem>
                       <MenuItem value="nobudget">Not exported (no budget)</MenuItem>
                     </FieldInput>
-                    {hasRecordFilters && (
-                      <Tooltip title="Clear filters">
-                        <IconButton
-                          size="small"
-                          onClick={clearRecordFilters}
-                          sx={{ color: T.danger, border: `1px solid ${T.divider}`, borderRadius: R.control, width: 32, height: 32 }}
-                        >
-                          <Close sx={{ fontSize: 16 }} />
-                        </IconButton>
-                      </Tooltip>
-                    )}
                   </Box>
+                  )}
 
-                  <FieldInput size="small" placeholder="Search by department code, description, or employee name…"
-                    value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} fullWidth
-                    InputProps={{ startAdornment: <SearchIcon sx={{ fontSize: 16, color: T.muted, mr: 0.75 }} /> }} />
+                  {/* Target headcount for the budget picked in the filter above */}
+                  {filterBudget && filterBudget !== NO_FILTER && (() => {
+                    const opt = budgetFilterOptions.find((o) => o.key === filterBudget);
+                    const assigned = budgetAssignedCounts[filterBudget] || 0;
+                    const target = budgetTargets[filterBudget];
+                    const diff = target == null ? null : assigned - target;
+                    const tone = diff == null ? T.muted : diff === 0 ? T.ok : T.warn;
+                    const dirty = targetDraft.trim() !== (target == null ? '' : String(target));
+                    return (
+                      <Box sx={{
+                        display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap',
+                        mt: 1.25, px: 1.5, py: 1, borderRadius: R.control,
+                        bgcolor: '#fff', border: `1px solid ${diff ? T.warnBorder : T.divider}`,
+                      }}>
+                        <PeopleIcon sx={{ fontSize: 18, color: T.accent }} />
+                        <Typography sx={{ fontSize: '0.78rem', color: T.text }}>
+                          <b>{opt ? opt.name : filterBudget.replace(/^(dept|cat):/, '')}</b>
+                          {' · '}{assigned} employee{assigned !== 1 ? 's' : ''} charged here
+                        </Typography>
+                        <FieldInput
+                          size="small"
+                          label="Expected headcount"
+                          value={targetDraft}
+                          onChange={(e) => setTargetDraft(e.target.value.replace(/[^\d]/g, ''))}
+                          onKeyDown={(e) => { if (e.key === 'Enter' && dirty) saveBudgetTarget(filterBudget, targetDraft); }}
+                          inputProps={{ inputMode: 'numeric', 'aria-label': 'Target count for this budget' }}
+                          sx={{ width: 120 }}
+                        />
+                        <Button
+                          size="small"
+                          variant="contained"
+                          disableElevation
+                          disabled={!dirty || targetSaving}
+                          onClick={() => saveBudgetTarget(filterBudget, targetDraft)}
+                          sx={{ textTransform: 'none', bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}
+                        >
+                          {targetSaving ? 'Saving…' : 'Save'}
+                        </Button>
+                        <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: tone }}>
+                          {diff == null
+                            ? 'No target set'
+                            : diff === 0
+                              ? 'Matches the target'
+                              : diff < 0
+                                ? `${-diff} short of the target`
+                                : `${diff} over the target`}
+                        </Typography>
+                      </Box>
+                    );
+                  })()}
+
                 </Box>
 
                 <Box ref={recordsScrollRef} sx={{ flexGrow: 1, overflowY: 'auto', p: 2, bgcolor: '#fff', ...scrollbarSx }}>
@@ -2082,8 +2217,8 @@ const DepartmentAssignment = () => {
                       <Box sx={{ mb: 1.5, p: '10px 14px', borderRadius: R.item, border: `1px solid ${T.divider}`, bgcolor: T.canvas }}>
                         <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', mb: 0.75 }}>
                           <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.text }}>
-                            {setupCounts[SETUP_COMPLETE]} of {setupTotal} employees done
-                            <Box component="span" sx={{ fontWeight: 500, color: T.muted }}> — department code and budget both set</Box>
+                            {setupCounts[SETUP_COMPLETE]} of {setupTotal} employees fully set up
+                            <Box component="span" sx={{ fontWeight: 500, color: T.muted }}> (department + payroll charge). Click a status below to show only those employees.</Box>
                           </Typography>
                           <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: T.ok, fontVariantNumeric: 'tabular-nums' }}>
                             {setupTotal ? Math.round((setupCounts[SETUP_COMPLETE] / setupTotal) * 100) : 0}%
@@ -2096,10 +2231,10 @@ const DepartmentAssignment = () => {
                         </Box>
                         <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
                           {[
-                            [SETUP_COMPLETE, 'Done'],
-                            [SETUP_DEPT_ONLY, 'Budget not set'],
-                            [SETUP_BUDGET_ONLY, 'Department not set'],
-                            [SETUP_NONE, 'Nothing set'],
+                            [SETUP_COMPLETE, 'Complete'],
+                            [SETUP_DEPT_ONLY, 'Missing budget'],
+                            [SETUP_BUDGET_ONLY, 'Missing department'],
+                            [SETUP_NONE, 'Missing both'],
                           ].map(([s, label]) => {
                             const active = filterSetup === s;
                             return (
@@ -2132,7 +2267,7 @@ const DepartmentAssignment = () => {
                       ) : (
                         <>
                           <Box sx={{ px: 2, py: 1, display: 'grid', gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,0.8fr) minmax(0,1.4fr) auto', gap: 1.5, alignItems: 'center', bgcolor: T.canvas, borderRadius: R.control, border: `1px solid ${T.hairline}`, mb: 1 }}>
-                            {['Employee', 'Department', 'Budget', 'Appendix 33'].map((col) => (
+                            {['Employee', 'Department', 'Payroll charge (budget)', 'Appendix 33'].map((col) => (
                               <Typography key={col} sx={{ fontSize: '0.72rem', fontWeight: 700, color: T.muted }}>{col}</Typography>
                             ))}
                           </Box>
@@ -2154,7 +2289,6 @@ const DepartmentAssignment = () => {
                                   '&:focus-visible': { boxShadow: T.ring },
                                 }}>
                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
-                                  <SetupFlags code={e.code} budgetCode={e.budgetCode} compact />
                                   <Box sx={{ minWidth: 0 }}>
                                     <Typography noWrap sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text }}>{e.surnameFirst || e.name || 'Unknown'}</Typography>
                                     <Typography noWrap sx={{ fontSize: '0.68rem', color: T.muted, fontVariantNumeric: 'tabular-nums' }}>#{e.employeeNumber}</Typography>
@@ -2167,7 +2301,11 @@ const DepartmentAssignment = () => {
                                 </Box>
                                 <Box sx={{ minWidth: 0 }}>
                                   {e.budgetCode
-                                    ? <Chip label={budgetChipLabel(e.budgetCode, e.budgetType)} size="small" sx={{ ...goldChipSx, maxWidth: '100%' }} />
+                                    ? (
+                                      <Tooltip title={budgetChipLabel(e.budgetCode, e.budgetType)}>
+                                        <Chip label={(isCategoryTarget(e.budgetType) ? 'Category · ' : 'Dept · ') + e.budgetCode} size="small" sx={{ ...goldChipSx, maxWidth: '100%' }} />
+                                      </Tooltip>
+                                    )
                                     : notSet}
                                 </Box>
                                 <Box sx={{ minWidth: 118, display: 'flex', justifyContent: 'flex-start' }}>

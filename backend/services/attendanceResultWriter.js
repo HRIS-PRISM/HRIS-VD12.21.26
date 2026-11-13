@@ -393,7 +393,7 @@ async function upsertFromManualShortfall({
   await upsertAttendanceResult({
     employee_number,
     result_date,
-    source_type: "ABSENT",
+    source_type: String(leave_code || "").trim().toUpperCase() === "TARDINESS" ? "TARDINESS" : "ABSENT",
     source_key,
     original_hours: sh,
     leave_used: mapLeaveUsed(leave_code),

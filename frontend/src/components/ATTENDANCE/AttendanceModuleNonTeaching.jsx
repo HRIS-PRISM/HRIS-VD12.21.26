@@ -101,6 +101,7 @@ import {
   getApprovedHalfDayDatesSet,
   getEffectiveTardinessFromReview,
   getEffectiveTardinessFromApproved,
+  getApprovedHalfDayLateSlotSec,
   getRowHalfDayUiStatus,
   shouldZeroAmPmHalfDayColumns,
   countSuggestedHalfDays,
@@ -406,6 +407,20 @@ const getRejectedHalfDayLateMinuteSec = (entry) => {
   return parseDurationToMinuteSec(eff.total);
 };
 
+/** Arrival late on an HR-approved half day (minute precision), per half worked. */
+const getApprovedHalfDayLateMinuteSlots = (row) => {
+  const { morning, afternoon } = getApprovedHalfDayLateSlotSec(row);
+  return {
+    morning: Math.floor(morning / 60) * 60,
+    afternoon: Math.floor(afternoon / 60) * 60,
+  };
+};
+
+const getApprovedHalfDayLateMinuteSec = (row) => {
+  const { morning, afternoon } = getApprovedHalfDayLateMinuteSlots(row);
+  return morning + afternoon;
+};
+
 const computeApprovedHalfDayShortfallMinuteSec = (row, entry) => {
   const schedWorkSec = getOfficialSchedWorkMinuteSec(row);
   if (schedWorkSec == null) return 0;
@@ -581,7 +596,10 @@ const computeNonTeachingMinuteBuckets = (rows, reviewByDate, calendarMaps, tardO
     if (entry?.status === HALF_DAY_STATUS.APPROVED && hasHrHalfDayConfirmation(entry)) {
       halfDays += 1;
       halfDayShortfallSecTotal += computeApprovedHalfDayShortfallMinuteSec(row, entry);
-      // Half-day shortfall → Overall only; not Late Total
+      // Half-day shortfall → Overall only; arrival late still counts in Late Total
+      const halfDayLate = getApprovedHalfDayLateMinuteSec(row);
+      lateShortfallSecTotal += halfDayLate;
+      lateTotalDisplaySec += halfDayLate;
       return;
     }
 
@@ -687,7 +705,10 @@ const getRowTotalTardinessMinuteDisplay = (
     if (eff?.total) return displayDurationHhMm(eff.total);
   }
   if (entry?.status === HALF_DAY_STATUS.APPROVED && hasHrHalfDayConfirmation(entry)) {
-    return formatDurationHhMm(computeApprovedHalfDayShortfallMinuteSec(row, entry));
+    return formatDurationHhMm(
+      computeApprovedHalfDayShortfallMinuteSec(row, entry) +
+        getApprovedHalfDayLateMinuteSec(row),
+    );
   }
   return displayDurationHhMm(fallbackTotal ?? ZERO_HM);
 };
@@ -963,7 +984,17 @@ const getCellValue = (row, colKey, isFurlough = false, tardOverrides = null, rev
       if (isFurlough) return !row.formattedFacultyMaxRenderedTimeAM || row.formattedFacultyMaxRenderedTimeAM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyMaxRenderedTimeAM);
       return !row.officialTimeIN || row.formattedFacultyRenderedTimeAM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyRenderedTimeAM);
     case '_morningTardiness': {
-      if (zeroAmPmHalfDay || isFurlough) return ZERO_HM;
+      if (isFurlough) return ZERO_HM;
+      {
+        const approvedEntry = reviewByDate?.[normalizeReviewDate(row?.date)];
+        if (
+          approvedEntry?.status === HALF_DAY_STATUS.APPROVED &&
+          hasHrHalfDayConfirmation(approvedEntry)
+        ) {
+          return formatDurationHhMm(getApprovedHalfDayLateMinuteSlots(row).morning);
+        }
+      }
+      if (zeroAmPmHalfDay) return ZERO_HM;
       const d = normalizeReviewDate(row?.date);
       const entry = reviewByDate?.[d];
       if (entry?.status === HALF_DAY_STATUS.REJECTED) {
@@ -991,7 +1022,17 @@ const getCellValue = (row, colKey, isFurlough = false, tardOverrides = null, rev
       if (isFurlough) return !row.formattedFacultyMaxRenderedTimePM || row.formattedFacultyMaxRenderedTimePM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyMaxRenderedTimePM);
       return !row.officialBreaktimeOUT || !row.timeOUT || row.formattedFacultyRenderedTimePM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyRenderedTimePM);
     case '_afternoonTardiness': {
-      if (zeroAmPmHalfDay || isFurlough) return ZERO_HM;
+      if (isFurlough) return ZERO_HM;
+      {
+        const approvedEntry = reviewByDate?.[normalizeReviewDate(row?.date)];
+        if (
+          approvedEntry?.status === HALF_DAY_STATUS.APPROVED &&
+          hasHrHalfDayConfirmation(approvedEntry)
+        ) {
+          return formatDurationHhMm(getApprovedHalfDayLateMinuteSlots(row).afternoon);
+        }
+      }
+      if (zeroAmPmHalfDay) return ZERO_HM;
       const d = normalizeReviewDate(row?.date);
       const entry = reviewByDate?.[d];
       if (entry?.status === HALF_DAY_STATUS.REJECTED) {

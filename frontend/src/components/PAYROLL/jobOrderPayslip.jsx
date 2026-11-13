@@ -31,6 +31,11 @@ export const getJobOrderFigures = (emp) => {
 export const renderedDays = (v) => {
   const h = Number(v);
   if (Number.isNaN(h) || h <= 0) return '';
-  const d = Math.floor(h / 8), r = h % 8;
-  return `${d} days${r > 0 ? ` & ${r} hrs` : ''}`;
+  // rh can be decimal hours (21.9 = 21:54), so split it on whole minutes.
+  const totalMin = Math.round(h * 60);
+  const d = Math.floor(totalMin / 480);
+  const r = Math.floor((totalMin % 480) / 60);
+  const m = totalMin % 60;
+  const time = [r > 0 ? `${r} hrs` : '', m > 0 ? `${m} mins` : ''].filter(Boolean).join(' ');
+  return `${d} days${time ? ` & ${time}` : ''}`;
 };

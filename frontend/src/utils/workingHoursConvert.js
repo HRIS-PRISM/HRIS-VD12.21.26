@@ -82,3 +82,15 @@ export function reverseConvert(totalDecimal, hoursTable, minutesTable, dayType) 
   }
   return { hours: bestH, minutes: bestM };
 }
+
+/** Quick Converter forward result: table value for the whole hours (hours × 1h rate past the table) + table value for the minutes. */
+export function hoursToConverterDecimal(hours, hoursTable, minutesTable, dayType) {
+  const totalMin = Math.round(Math.abs(Number(hours) || 0) * 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  const hRow = (Array.isArray(hoursTable) ? hoursTable : []).find((r) => Number(r.rate_value) === h);
+  const mRow = (Array.isArray(minutesTable) ? minutesTable : []).find((r) => Number(r.rate_value) === m);
+  const hDec = h === 0 ? 0 : Number(hRow?.decimal_equivalent ?? h * getHourlyDecimalRate(hoursTable, dayType));
+  const mDec = m === 0 ? 0 : Number(mRow?.decimal_equivalent ?? 0);
+  return Number((hDec + mDec).toFixed(3));
+}

@@ -359,6 +359,41 @@ db.query("SHOW COLUMNS FROM transaction_table LIKE 'message'", (err, cols) => {
   });
 });
 
+// Net Amount Due is saved with each processed and released payroll record
+['payroll_processed', 'payroll_released'].forEach((table) => {
+  db.query(`ALTER TABLE ${table} ADD COLUMN netAmountDue DECIMAL(15,2) NULL AFTER netSalary`, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table} netAmountDue migration:`, err.message);
+  });
+});
+
+// Appendix 33 deduction columns that had no place to be entered: GSIS Others,
+// Pag-IBIG Calamity Loan, Pag-IBIG Others and MTSLA Salary Loan. Same type as gfal.
+const APPENDIX33_EXTRA_DEDUCTIONS = ['gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan'];
+let extraDeductionColumnsPending = APPENDIX33_EXTRA_DEDUCTIONS.length * 3;
+['remittance_table', 'payroll_processed', 'payroll_released'].forEach((table) => {
+  APPENDIX33_EXTRA_DEDUCTIONS.forEach((column) => {
+    db.query(`ALTER TABLE ${table} ADD COLUMN ${column} DECIMAL(10,2) NOT NULL DEFAULT 0.00`, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table}.${column} migration:`, err.message);
+      // Totals pick the new columns up only after every column exists.
+      if (--extraDeductionColumnsPending > 0) return;
+      const addToTotal = (formulaKey, term, marker) => {
+        db.query(
+          `UPDATE payroll_formulas
+              SET formula_expression = CONCAT(formula_expression, ?)
+            WHERE formula_key = ? AND formula_expression NOT LIKE ?`,
+          [term, formulaKey, `%${marker}%`],
+          (fErr) => {
+            if (fErr) console.error(`payroll_formulas.${formulaKey} migration:`, fErr.message);
+          },
+        );
+      };
+      addToTotal('totalGsisDeds', ' + (parseFloat(item.gsisOthers) || 0)', 'gsisOthers');
+      addToTotal('totalPagibigDeds', ' + (parseFloat(item.pagibigCalLoan) || 0) + (parseFloat(item.pagibigOthers) || 0)', 'pagibigCalLoan');
+      addToTotal('totalOtherDeds', ' + (parseFloat(item.mtslaSalaryLoan) || 0)', 'mtslaSalaryLoan');
+    });
+  });
+});
+
 // Failed-password lockout (kept in the database so a restart does not reset it)
 [
   'ALTER TABLE users ADD COLUMN failed_login_count INT NOT NULL DEFAULT 0',

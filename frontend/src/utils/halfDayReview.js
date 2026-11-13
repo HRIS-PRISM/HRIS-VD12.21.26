@@ -14,6 +14,7 @@ import {
   isHalfDayByRenderedThreshold,
   computeArrivalLateSec,
   computeEarlyLeaveUndertimeSec,
+  getEffectiveArrivalSec,
 } from './officialAttendanceFromDailyRows';
 import { sanitizeDurationHhMmSs } from './dtrLateUndertimeFromOverall';
 
@@ -554,6 +555,38 @@ export function computeApprovedTardinessFromRendered(row, entry, moduleType) {
   };
   if (moduleType === MODULE_TYPES.FACULTY_30HRS) return base;
   return base;
+}
+
+/**
+ * Arrival late on an HR-approved half day, split by the half actually worked:
+ * morning half → measured from official Time IN, afternoon half → from
+ * official Break OUT (PM start). The missing half is charged as the half-day
+ * shortfall (Earnings / leave credits), so there is no undertime here.
+ */
+export function getApprovedHalfDayLateSlotSec(row) {
+  const none = { morning: 0, afternoon: 0 };
+  if (!row) return none;
+  const arrival = getEffectiveArrivalSec(row);
+  const offIn = parseOfficialTimeToSeconds(row?.officialTimeIN);
+  if (arrival == null || offIn == null) return none;
+  const offBrkIn = parseOfficialTimeToSeconds(row?.officialBreaktimeIN);
+  const offBrkOut = parseOfficialTimeToSeconds(row?.officialBreaktimeOUT);
+  if (offBrkIn != null && offBrkOut != null && offBrkOut >= offBrkIn) {
+    if (arrival >= offBrkIn) {
+      return { morning: 0, afternoon: Math.max(0, arrival - offBrkOut) };
+    }
+    return { morning: Math.max(0, arrival - offIn), afternoon: 0 };
+  }
+  // No break on the schedule: only a morning-half arrival can be measured.
+  const offOut = parseOfficialTimeToSeconds(row?.officialTimeOUT);
+  if (offOut != null && arrival >= offIn + (offOut - offIn) / 2) return none;
+  return { morning: Math.max(0, arrival - offIn), afternoon: 0 };
+}
+
+/** Total arrival late (seconds) on an HR-approved half day. */
+export function computeApprovedHalfDayLateSec(row) {
+  const { morning, afternoon } = getApprovedHalfDayLateSlotSec(row);
+  return morning + afternoon;
 }
 
 export function computeApprovedHalfDayShortfallSec(row, entry, moduleType) {

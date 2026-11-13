@@ -6,6 +6,7 @@ const { authenticateToken, logAudit, requireAdmin, requireSelfOrAdmin } = requir
 const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 const { getPayrollStage, stageLockMessage } = require('../utils/payrollStage');
 const { getRemittanceLock, lockMessage } = require('../utils/remittanceLock');
+const { resolveHoursPerDay } = require('../services/hoursPerDayService');
 
 /** 409 body when a JO payroll row is no longer Pending, or null when it may change. */
 const joStageRefusal = async (row, verb) => {
@@ -64,7 +65,7 @@ router.get('/payroll-jo', authenticateToken, requireAdmin, (req, res) => {
     p.dateCreated,
     p.status,
     itt.item_description AS position,
-    da.code AS department,
+    COALESCE(NULLIF(p.department, ''), da.code) AS department,
     da.name AS departmentName,
     sgt.sg_number,
     CASE itt.step
@@ -149,7 +150,7 @@ router.get('/payroll-jo/:id', authenticateToken, requireAdmin, (req, res) => {
     p.status,
     itt.item_description AS position,
 
-    da.code AS department,
+    COALESCE(NULLIF(p.department, ''), da.code) AS department,
     da.name AS departmentName,
     sgt.sg_number,
     CASE itt.step
@@ -223,7 +224,7 @@ router.get('/payroll-jo/search', authenticateToken, requireAdmin, (req, res) => 
     p.netSalary,
     p.dateCreated,
     itt.item_description AS position,
-    da.code AS department,
+    COALESCE(NULLIF(p.department, ''), da.code) AS department,
     da.name AS departmentName,
     sgt.sg_number,
     CASE itt.step
@@ -540,10 +541,44 @@ router.delete('/payroll-jo/:id', authenticateToken, requireAdmin, async (req, re
   });
 });
 
+// UPDATE the department of one pending JO payroll record. Only this record changes;
+// the employee's Department Assignment stays as it is.
+router.put('/payroll-jo/:id/department', authenticateToken, requireAdmin, async (req, res) => {
+  const { id } = req.params;
+  const department = String(req.body?.department ?? '').trim();
+  if (!department) {
+    return res.status(400).json({ message: 'Department is required' });
+  }
+
+  try {
+    const before = await fetchAuditRow('payroll_processing', id);
+    if (!before) {
+      return res.status(404).json({ message: 'JO payroll record not found' });
+    }
+    const refusal = await joStageRefusal(before, 'edit this payroll');
+    if (refusal) return res.status(409).json(refusal);
+
+    const [known] = await db.promise().query('SELECT code FROM department_table WHERE code = ? LIMIT 1', [department]);
+    if (known.length === 0) {
+      return res.status(400).json({ message: `Unknown department: ${department}` });
+    }
+
+    await db.promise().query('UPDATE payroll_processing SET department = ? WHERE id = ?', [department, id]);
+    logAudit(req.user, 'Update', 'payroll_processing', id, before.employeeNumber,
+      auditDiff('update', before, { department }));
+    notifyPayrollChanged('updated', { module: 'payroll-jo', id });
+    res.json({ message: 'Department updated successfully' });
+  } catch (e) {
+    console.error('Error updating JO payroll department:', e);
+    logAudit(req.user, 'Update Failed', 'payroll_processing', id, null);
+    res.status(500).json({ message: 'Error updating department' });
+  }
+});
+
 // UPDATE SSS and PAGIBIG contributions in remittance_table
 router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
-  const { employeeNumber, sssContribution, pagibigContribution } = req.body;
+  const { employeeNumber, sssContribution, pagibigContribution, philhealthContribution } = req.body;
 
   if (!employeeNumber) {
     return res.status(400).json({ message: 'Employee number is required' });
@@ -558,6 +593,34 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, asy
   } catch (e) {
     console.error('Error checking remittance lock:', e);
     return res.status(500).json({ message: 'Error checking payroll status' });
+  }
+
+  // PhilHealth has its own table; its latest row is the one payroll reads.
+  if (philhealthContribution !== undefined) {
+    try {
+      const amount = Number(philhealthContribution) || 0;
+      const [phRows] = await db.promise().query(
+        'SELECT id, PhilHealthContribution FROM philhealth WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
+        [employeeNumber],
+      );
+      if (phRows.length > 0) {
+        await db.promise().query('UPDATE philhealth SET PhilHealthContribution = ? WHERE id = ?', [amount, phRows[0].id]);
+        logAudit(req.user, 'Update', 'philhealth', phRows[0].id, employeeNumber,
+          auditDiff('update', phRows[0], { PhilHealthContribution: amount }));
+      } else {
+        const [phInsert] = await db.promise().query(
+          'INSERT INTO philhealth (employeeNumber, PhilHealthContribution) VALUES (?, ?)',
+          [employeeNumber, amount],
+        );
+        logAudit(req.user, 'Create', 'philhealth', phInsert.insertId, employeeNumber,
+          auditDiff('create', null, { PhilHealthContribution: amount }));
+      }
+      notifyPayrollChanged('updated', { module: 'philhealth', employeeNumber });
+    } catch (e) {
+      console.error('Error saving PhilHealth contribution:', e);
+      logAudit(req.user, 'Update Failed', 'philhealth', null, employeeNumber);
+      return res.status(500).json({ message: 'Error saving PhilHealth contribution' });
+    }
   }
 
   // The latest remittance row is the one payroll reads
@@ -624,7 +687,9 @@ router.put('/payroll-jo/:id/contributions', authenticateToken, requireAdmin, asy
 
 // GET official time schedule with time ranges
 // GET official time schedule with smart day formatting
-router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdmin('employeeNumber'), (req, res) => {
+router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdmin('employeeNumber'), async (req, res) => {
+  // Length of one workday on the schedule covering ?date (10 on a compressed week).
+  const { hoursPerDay } = await resolveHoursPerDay(req.params.employeeNumber, req.query.date);
   const { employeeNumber } = req.params;
 
   const sql = `
@@ -656,6 +721,7 @@ router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdm
         daysCovered: '—',
         numberOfDays: 0,
         timeRange: '—',
+        hoursPerDay,
       });
     }
 
@@ -720,6 +786,7 @@ router.get('/official-time/:employeeNumber', authenticateToken, requireSelfOrAdm
       daysCovered: daysCovered,
       numberOfDays: days.length,
       timeRange: timeRange,
+      hoursPerDay,
       officialTimeIN: timeIN,
       officialTimeOUT: timeOUT,
     });

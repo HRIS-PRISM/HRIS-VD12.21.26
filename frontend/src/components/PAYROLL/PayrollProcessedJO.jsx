@@ -2,12 +2,11 @@ import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
-  Table, TableHead, TableBody, TableRow, TableCell,
-  TableContainer, TablePagination, Paper, Typography,
+  TablePagination, Typography,
   Box, CircularProgress, Alert, Button, FormControl,
   InputLabel, Select, MenuItem, InputAdornment,
   Grid, Card, Chip, IconButton, Tooltip, alpha,
-  Modal, Avatar, Fade, styled, Snackbar, Checkbox, Slide,
+  Modal, Avatar, Fade, styled, Snackbar, Slide,
   TextField, Portal,
 } from '@mui/material';
 import LoadingOverlay from '../LoadingOverlay';
@@ -16,10 +15,7 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
-import usePinnedColumns, {
-  PINNED_PAYROLL_COLUMNS,
-  PINNED_PAYROLL_HEADER_KEYS,
-} from '../../hooks/usePinnedColumns';
+import JoPayrollSheet, { joSheetRows, resolveJoSheetTab } from './JoPayrollSheet';
 import SearchIcon from '@mui/icons-material/Search';
 import {
   CloudUpload, DeleteForever, Delete as DeleteIcon,
@@ -50,8 +46,6 @@ const T = {
   divider: 'rgba(0,0,0,0.08)',
   font: "'Poppins', sans-serif",
 };
-
-const STICKY_ACTIONS_WIDTH = 104;
 
 // ─── Styled Primitives ────────────────────────────────────────────────────────
 const SectionCard = styled(Card)({
@@ -101,26 +95,6 @@ const filterSelectSx = {
 
 const globalFontSx = { '& *': { fontFamily: `${T.font} !important` } };
 
-const stickyActionsHeaderSx = {
-  borderBottom: `2px solid ${T.accentBorder}`,
-  borderLeft: `2px solid ${T.accentBorder}`,
-  py: 1.2, px: 1.5,
-  fontSize: '0.65rem', fontWeight: 800, color: T.accent,
-  textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap',
-  bgcolor: '#fff', fontFamily: T.font,
-  position: 'sticky', right: 0, zIndex: 53,
-  boxShadow: `-2px 0 6px ${alpha(T.accent, 0.07)}`,
-};
-
-const getStickyActionsBodySx = (index) => ({
-  borderBottom: 'none', py: 1.05,
-  minWidth: STICKY_ACTIONS_WIDTH,
-  position: 'sticky', right: 0, zIndex: 41,
-  bgcolor: index % 2 === 0 ? '#ffffff' : '#f9f4f4',
-  boxShadow: `-2px 0 6px ${alpha(T.accent, 0.07)}`,
-  borderLeft: `2px solid ${T.accentBorder}`,
-});
-
 // ── Sub-components ─────────────────────────────────────────────────────────────
 const StatusChip = ({ released }) => (
   <Chip
@@ -135,20 +109,10 @@ const StatusChip = ({ released }) => (
   />
 );
 
-const ExcelTableCell = ({ children, ...props }) => (
-  <TableCell
-    {...props}
-    sx={{ whiteSpace: 'nowrap', fontSize: '0.82rem', fontFamily: T.font, borderBottom: 'none', ...props.sx }}
-  >
-    {children}
-  </TableCell>
-);
-
 // ─────────────────────────────────────────────────────────────────────────────
 const PayrollProcessed = () => {
   const { settings } = useSystemSettings();
   const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo'); // same access as Job Order Payroll
-  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
 
   const [finalizedData, setFinalizedData] = useState([]);
   const [filteredFinalizedData, setFilteredFinalizedData] = useState([]);
@@ -180,6 +144,7 @@ const PayrollProcessed = () => {
   const [summaryData, setSummaryData] = useState({
     totalEmployees: 0, processedEmployees: 0, totalReleased: 0, totalNetSalary: 0,
   });
+  const [sheetTab, setSheetTab] = useState('ALL');
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
   const getAuthHeaders = () => {
@@ -223,7 +188,7 @@ const PayrollProcessed = () => {
     setPage(0);
   };
 
-  const applyFilters = (department, search, filterDate, month, year, data = finalizedData) => {
+  const filterRecords = (department, search, filterDate, month, year, data) => {
     let filtered = [...data];
     if (department) filtered = filtered.filter((r) => r.department === department);
     if (search) {
@@ -242,7 +207,11 @@ const PayrollProcessed = () => {
     }
     if (month) filtered = filtered.filter((r) => r.startDate && String(new Date(r.startDate).getMonth() + 1).padStart(2, '0') === month);
     if (year) filtered = filtered.filter((r) => r.startDate && new Date(r.startDate).getFullYear().toString() === year);
-    setFilteredFinalizedData(filtered);
+    return filtered;
+  };
+
+  const applyFilters = (department, search, filterDate, month, year) => {
+    setFilteredFinalizedData(filterRecords(department, search, filterDate, month, year, finalizedData));
     setPage(0);
   };
 
@@ -252,7 +221,11 @@ const PayrollProcessed = () => {
       const res = await axios.get(`${API_BASE_URL}/PayrollRoute/payroll-processed`, getAuthHeaders());
       const joData = res.data.filter((item) => Number(item.isJobOrder) === 1);
       setFinalizedData(joData);
-      setFilteredFinalizedData(joData);
+      // Keep the active filters and page through a refresh, stepping back if the page no longer exists.
+      const filtered = filterRecords(selectedDepartment, searchTerm, selectedDate, selectedMonth, selectedYear, joData);
+      setFilteredFinalizedData(filtered);
+      const lastPage = Math.max(0, Math.ceil(joSheetRows(filtered, sheetTab).length / rowsPerPage) - 1);
+      setPage((current) => Math.min(current, lastPage));
       const totalNet = joData.reduce((sum, item) => sum + parseFloat(item.netSalary || 0), 0);
       setSummaryData((prev) => ({
         totalEmployees: joData.length, processedEmployees: joData.length,
@@ -416,6 +389,68 @@ const PayrollProcessed = () => {
     { label: 'Total Net Salary', value: `₱${summaryData.totalNetSalary.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, icon: TrendingUpIcon, color: T.accent },
   ];
 
+  // ── Sheet columns ─────────────────────────────────────────────────────────────
+  const renderedText = (row) => {
+    if (!row.rh) return '';
+    const totalMin = Math.round(Number(row.rh) * 60);
+    const days = Math.floor(totalMin / 480);
+    const hours = Math.floor((totalMin % 480) / 60);
+    const mins = totalMin % 60;
+    return `${days}d${hours > 0 ? ` ${hours}h` : ''}${mins > 0 ? ` ${mins}m` : ''}`;
+  };
+  const joSheetItems = [
+    { label: 'Department', key: 'department', type: 'text', width: 13, value: (r) => r.department },
+    {
+      group: 'PERIOD COVERED',
+      cols: [
+        { label: 'Start Date', key: 'startDate', type: 'text', width: 12, value: (r) => r.startDate },
+        { label: 'End Date', key: 'endDate', type: 'text', width: 12, value: (r) => r.endDate },
+      ],
+    },
+    { label: 'Rendered Days & Hours', key: 'rendered', type: 'text', width: 13, value: renderedText },
+    { label: 'Gross Salary', key: 'grossSalary', width: 13, strong: true, value: (r) => r.grossSalary },
+    {
+      group: 'DEDUCTIONS',
+      cols: [
+        { label: 'Hrs', key: 'h', type: 'int', width: 7, value: (r) => r.h },
+        { label: 'Mins', key: 'm', type: 'int', width: 7, value: (r) => r.m },
+        { label: 'ABS.', key: 'abs', width: 12, strong: true, value: (r) => r.abs },
+      ],
+    },
+    { label: 'SSS', key: 'sss', width: 11, input: true, value: (r) => r.sss },
+    { label: 'PAG-IBIG', key: 'pagibig', width: 11, input: true, value: (r) => r.pagibig || r.pagibigFundCont },
+    { label: 'PHILHEALTH', key: 'philhealth', width: 11, value: (r) => r.PhilHealthContribution },
+    { label: 'Net Amount Due', key: 'netSalary', width: 13, strong: true, value: (r) => r.netSalary },
+    { label: 'Date Submitted', key: 'dateCreated', type: 'text', width: 22, value: (r) => (r.dateCreated ? new Date(r.dateCreated).toLocaleString() : '') },
+  ];
+  const renderRowActions = (row) => {
+    const isReleased = releasedIdSet.has(getRecordKey(row));
+    const isSelected = selectedRows.includes(row.id);
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
+        <Tooltip title={isReleased ? 'Cannot delete released records' : 'Delete Record'}>
+          <span>
+            <IconButton
+              size="small"
+              disabled={isReleased}
+              onClick={() => (isSelected ? initiateDelete(selectedRows) : initiateDelete(row))}
+              sx={{
+                width: 28, height: 28, borderRadius: 1.5,
+                bgcolor: isReleased ? '#f5f5f5' : alpha('#ef4444', 0.07),
+                color: isReleased ? '#ccc' : '#ef4444',
+                border: `1px solid ${isReleased ? '#e0e0e0' : 'rgba(239,68,68,0.3)'}`,
+                '&:hover': { bgcolor: '#ef4444', color: '#fff' },
+                transition: 'all 0.15s',
+              }}
+            >
+              <DeleteIcon sx={{ fontSize: 13 }} />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </Box>
+    );
+  };
+
   // ─────────────────────────────────────────────────────────────────────────────
   return (
     <Box
@@ -490,7 +525,7 @@ const PayrollProcessed = () => {
             {hasActiveFilters && (
               <Box sx={{ px: 1, py: 0.2, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${T.accentBorder}`, borderRadius: '20px' }}>
                 <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>
-                  {[selectedDepartment, selectedStatus, selectedMonth, selectedYear, selectedDate, searchTerm].filter(Boolean).length} active
+                  {[selectedDepartment, selectedMonth, selectedYear, selectedDate, searchTerm].filter(Boolean).length} active
                 </Typography>
               </Box>
             )}
@@ -589,7 +624,7 @@ const PayrollProcessed = () => {
       {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 2, fontFamily: T.font }} icon={<Error />}>{error}</Alert>}
 
       {/* ── Table Card ── */}
-      <SectionCard sx={{ mb: 2, overflow: 'hidden', '& .MuiTableHead-root .MuiTableCell-root': { fontSize: '0.65rem !important', fontFamily: `${T.font} !important` }, '& .MuiTableBody-root .MuiTableCell-root': { fontSize: '0.82rem !important', fontFamily: `${T.font} !important` } }}>
+      <SectionCard sx={{ mb: 2, overflow: 'hidden' }}>
 
         {/* Table header bar */}
         <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
@@ -626,160 +661,28 @@ const PayrollProcessed = () => {
           </Box>
         )}
 
-        {/* Table */}
-        {(filteredFinalizedData.length > 0 || loading) && (
-          <TableContainer component={Paper} elevation={0} sx={{ overflowX: 'auto', borderRadius: 0, position: 'relative' }}>
-            <Table sx={{ minWidth: 2200, tableLayout: 'auto', borderCollapse: 'separate', borderSpacing: 0 }}>
-              <TableHead>
-                <TableRow sx={{ bgcolor: '#fff' }}>
-                  {/* Checkbox */}
-                  <TableCell padding="checkbox" ref={pin.headerRef('checkbox')} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.5, px: 2, bgcolor: alpha(T.accent, 0.03), ...pin.headerSx('checkbox') }}>
-                    <Checkbox
-                      size="small"
-                      sx={{ color: '#fff', '&.Mui-checked': { color: '#fff' }, '&.MuiCheckbox-indeterminate': { color: '#fff' }, p: 0 }}
-                      indeterminate={(() => {
-                        const pageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-                        const selectable = pageRows.filter((r) => !releasedIdSet.has(getRecordKey(r)));
-                        const selectedOnPage = selectedRows.filter((id) => selectable.some((r) => r.id === id));
-                        return selectedOnPage.length > 0 && selectedOnPage.length < selectable.length;
-                      })()}
-                      checked={(() => {
-                        const pageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-                        const selectable = pageRows.filter((r) => !releasedIdSet.has(getRecordKey(r)));
-                        if (!selectable.length) return false;
-                        return selectable.every((r) => selectedRows.includes(r.id));
-                      })()}
-                      onChange={(e) => {
-                        const pageRows = filteredFinalizedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-                        const selectable = pageRows.filter((r) => !releasedIdSet.has(getRecordKey(r)));
-                        const ids = selectable.map((r) => r.id);
-                        if (e.target.checked) setSelectedRows((prev) => [...new Set([...prev, ...ids])]);
-                        else setSelectedRows((prev) => prev.filter((id) => !ids.includes(id)));
-                      }}
-                    />
-                  </TableCell>
-                  {['No.', 'Department', 'Employee #', 'Start Date', 'End Date', 'Name', 'Position', 'Gross Salary', 'Rendered Days & Hours', 'ABS', 'H', 'M', 'SSS', 'PAGIBIG', 'PhilHealth', 'Net Salary', 'Date Submitted'].map((label) => {
-                    const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
-                    return (
-                      <TableCell key={label} ref={pinKey ? pin.headerRef(pinKey) : undefined} sx={{ borderBottom: `2px solid ${T.accentBorder}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: alpha(T.accent, 0.03), fontFamily: T.font, ...(pinKey && pin.headerSx(pinKey)) }}>
-                        {label}
-                      </TableCell>
-                    );
-                  })}
-                  {/* Sticky status */}
-                  <TableCell align="center" sx={{ borderBottom: `2px solid ${T.accentBorder}`, borderLeft: `2px solid ${T.accentBorder}`, py: 1.2, px: 1.5, fontSize: '0.65rem', fontWeight: 800, color: T.accent, textTransform: 'uppercase', letterSpacing: '0.06em', whiteSpace: 'nowrap', bgcolor: '#fff', fontFamily: T.font, position: 'sticky', right: STICKY_ACTIONS_WIDTH, zIndex: 52, width: 110, minWidth: 110 }}>
-                    Status
-                  </TableCell>
-                  {/* Sticky actions */}
-                  <TableCell align="center" sx={stickyActionsHeaderSx}>Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {loading ? (
-                  <TableRow>
-                    <TableCell colSpan={21} align="center" sx={{ py: 6 }}>
-                      <CircularProgress sx={{ color: T.accent }} />
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredFinalizedData
-                    .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                    .map((row, index) => {
-                      const isReleased = releasedIdSet.has(getRecordKey(row));
-                      const isSelected = selectedRows.includes(row.id);
-                      const pinnedCellSx = (k) => pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
-                      return (
-                        <TableRow
-                          key={row.id}
-                          sx={{
-                            height: 56,
-                            bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd,
-                            '&:hover': { bgcolor: `${T.rowHover} !important` },
-                            transition: 'background-color 0.12s',
-                            borderBottom: `1px solid ${T.divider}`,
-                          }}
-                        >
-                          <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}>
-                            <Checkbox
-                              size="small"
-                              checked={isSelected}
-                              disabled={isReleased}
-                              onChange={(e) => {
-                                e.stopPropagation();
-                                if (isReleased) return;
-                                if (isSelected) setSelectedRows((prev) => prev.filter((id) => id !== row.id));
-                                else setSelectedRows((prev) => [...prev, row.id]);
-                              }}
-                              sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent }, p: 0 }}
-                            />
-                          </TableCell>
-                          <ExcelTableCell sx={{ color: T.muted }}>{page * rowsPerPage + index + 1}</ExcelTableCell>
-                          <ExcelTableCell sx={pinnedCellSx('department')}>{row.department || '—'}</ExcelTableCell>
-                          <ExcelTableCell sx={{ fontFamily: 'monospace', fontWeight: 600, ...pinnedCellSx('employeeNumber') }}>{row.employeeNumber || '—'}</ExcelTableCell>
-                          <ExcelTableCell>{row.startDate || '—'}</ExcelTableCell>
-                          <ExcelTableCell>{row.endDate || '—'}</ExcelTableCell>
-                          <ExcelTableCell sx={{ fontWeight: 600, ...pinnedCellSx('name') }}>{row.name || '—'}</ExcelTableCell>
-                          <ExcelTableCell>{row.position || '—'}</ExcelTableCell>
-                          <ExcelTableCell sx={{ fontWeight: 700, color: T.accent }}>
-                            {row.grossSalary ? Number(row.grossSalary).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell>
-                            {row.rh ? (() => {
-                              const totalHours = Number(row.rh);
-                              const days = Math.floor(totalHours / 8);
-                              const hours = totalHours % 8;
-                              return `${days}d${hours > 0 ? ` ${hours}h` : ''}`;
-                            })() : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ fontWeight: 700, color: '#d32f2f' }}>
-                            {row.abs ? Number(row.abs).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ textAlign: 'center' }}>{row.h || 0}</ExcelTableCell>
-                          <ExcelTableCell sx={{ textAlign: 'center' }}>{row.m || 0}</ExcelTableCell>
-                          <ExcelTableCell>{row.sss ? Number(row.sss).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}</ExcelTableCell>
-                          <ExcelTableCell>{Number(row.pagibig || row.pagibigFundCont || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</ExcelTableCell>
-                          <ExcelTableCell>{Number(row.PhilHealthContribution || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</ExcelTableCell>
-                          <ExcelTableCell sx={{ fontWeight: 800, color: '#2e7d32' }}>
-                            {row.netSalary ? Number(row.netSalary).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ color: T.muted, fontSize: '0.75rem !important' }}>
-                            {row.dateCreated ? new Date(row.dateCreated).toLocaleString() : '—'}
-                          </ExcelTableCell>
-                          {/* Sticky status */}
-                          <ExcelTableCell sx={{ borderBottom: 'none', textAlign: 'center', borderLeft: `2px solid ${T.accentBorder}`, position: 'sticky', right: STICKY_ACTIONS_WIDTH, zIndex: 40, width: 110, minWidth: 110, bgcolor: index % 2 === 0 ? '#ffffff' : '#f9f4f4' }}>
-                            <StatusChip released={isReleased} />
-                          </ExcelTableCell>
-                          {/* Sticky actions */}
-                          <ExcelTableCell sx={getStickyActionsBodySx(index)}>
-                            <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
-                              <Tooltip title={isReleased ? 'Cannot delete released records' : 'Delete Record'}>
-                                <span>
-                                  <IconButton
-                                    size="small"
-                                    disabled={isReleased}
-                                    onClick={() => isSelected ? initiateDelete(selectedRows) : initiateDelete(row)}
-                                    sx={{
-                                      width: 28, height: 28, borderRadius: 1.5,
-                                      bgcolor: isReleased ? '#f5f5f5' : alpha('#ef4444', 0.07),
-                                      color: isReleased ? '#ccc' : '#ef4444',
-                                      border: `1px solid ${isReleased ? '#e0e0e0' : 'rgba(239,68,68,0.3)'}`,
-                                      '&:hover': { bgcolor: '#ef4444', color: '#fff' },
-                                      transition: 'all 0.15s',
-                                    }}
-                                  >
-                                    <DeleteIcon sx={{ fontSize: 13 }} />
-                                  </IconButton>
-                                </span>
-                              </Tooltip>
-                            </Box>
-                          </ExcelTableCell>
-                        </TableRow>
-                      );
-                    })
-                )}
-              </TableBody>
-            </Table>
-          </TableContainer>
+        {/* Sheet, laid out like the Appendix 33 views in Payroll Processing */}
+        {loading ? (
+          <Box sx={{ py: 6, textAlign: 'center' }}>
+            <CircularProgress sx={{ color: T.accent }} />
+          </Box>
+        ) : (
+          filteredFinalizedData.length > 0 && (
+            <JoPayrollSheet
+              items={joSheetItems}
+              rows={filteredFinalizedData}
+              departments={departments}
+              tab={sheetTab}
+              onTabChange={(next) => { setSheetTab(next); setPage(0); }}
+              page={page}
+              rowsPerPage={rowsPerPage}
+              selected={selectedRows}
+              setSelected={setSelectedRows}
+              isSelectable={(row) => !releasedIdSet.has(getRecordKey(row))}
+              renderStatus={(row) => <StatusChip released={releasedIdSet.has(getRecordKey(row))} />}
+              renderActions={renderRowActions}
+            />
+          )
         )}
 
         {/* Pagination */}
@@ -788,14 +691,16 @@ const PayrollProcessed = () => {
             <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.text, fontFamily: T.font }}>Total: {filteredFinalizedData.length}</Typography>
             <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>Selected: {selectedRows.length}</Typography>
           </Box>
-          <TablePagination
-            component="div" count={filteredFinalizedData.length} page={page}
-            onPageChange={(e, newPage) => setPage(newPage)}
-            rowsPerPage={rowsPerPage}
-            onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
-            rowsPerPageOptions={[10, 25, 50, 100]}
-            sx={{ '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows': { fontSize: '0.78rem', fontWeight: 600, color: T.muted, fontFamily: T.font } }}
-          />
+          {resolveJoSheetTab(filteredFinalizedData, sheetTab) !== 'SUMMARY' && (
+            <TablePagination
+              component="div" count={joSheetRows(filteredFinalizedData, sheetTab).length} page={page}
+              onPageChange={(e, newPage) => setPage(newPage)}
+              rowsPerPage={rowsPerPage}
+              onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
+              rowsPerPageOptions={[10, 25, 50, 100]}
+              sx={{ '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows': { fontSize: '0.78rem', fontWeight: 600, color: T.muted, fontFamily: T.font } }}
+            />
+          )}
         </Box>
       </SectionCard>
 

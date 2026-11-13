@@ -597,14 +597,22 @@ const pageRowsOf = (pages) => {
  * The template's page 1 repeated `count` times (rows shifted by one page each time). The template's
  * own later pages hold only 4, 2, 3, 3 and 1 names, so every page is built from page 1 (9 names).
  */
-export const expandAbstractStructure = (structure, count) => {
+export const expandAbstractStructure = (structure, count, slotsPerPage = null) => {
   const first = structure?.pages?.[0];
   if (!first) return { slots: [], pages: [] };
-  const height = structure.pageRows || pageRowsOf(structure.pages);
+  // Screen / PDF only: a different number of name slots per page than the template, same row spacing.
+  let baseSlots = first.slots;
+  const wanted = Math.floor(Number(slotsPerPage) || 0);
+  if (wanted > 0 && baseSlots.length && wanted !== baseSlots.length) {
+    const step = baseSlots.length > 1 ? baseSlots[1].row - baseSlots[0].row : 2;
+    baseSlots = Array.from({ length: wanted }, (_, j) => ({ ...baseSlots[0], row: baseSlots[0].row + j * step, no: j + 1 }));
+  }
+  const lastRow = baseSlots.length ? baseSlots[baseSlots.length - 1].row : 0;
+  const height = Math.max(structure.pageRows || pageRowsOf(structure.pages), lastRow + 14);
   const pages = [];
   for (let k = 0; k < Math.max(1, count); k += 1) {
     const subjectCell = first.subjectCell ? { ...first.subjectCell, row: first.subjectCell.row + k * height } : null;
-    const pageSlots = first.slots.map((slot) => ({ ...slot, row: slot.row + k * height, subjectCell }));
+    const pageSlots = baseSlots.map((slot) => ({ ...slot, row: slot.row + k * height, subjectCell }));
     pages.push({ subject: first.subject, subjectCell, slots: pageSlots });
   }
   return { slots: pages.flatMap((page) => page.slots), pages };
@@ -614,9 +622,9 @@ export const expandAbstractStructure = (structure, count) => {
  * Plans every employee onto as many page-1 copies as they need (nobody is left out), dropping the
  * unused pages at the end. Used by the screen, the PDF and the Excel alike.
  */
-export const planAbstractLayout = (structure, employees = [], numbering = {}) => {
+export const planAbstractLayout = (structure, employees = [], numbering = {}, slotsPerPage = null) => {
   const depts = new Set(employees.map((emp) => String(emp.department || emp.subject || '').trim().toUpperCase()));
-  const plan = planAbstractPages(expandAbstractStructure(structure, employees.length + depts.size + 1), employees, numbering);
+  const plan = planAbstractPages(expandAbstractStructure(structure, employees.length + depts.size + 1, slotsPerPage), employees, numbering);
   let last = plan.pages.length - 1;
   while (last > 0 && !plan.pages[last].subject) last -= 1;
   return { ...plan, pages: plan.pages.slice(0, last + 1) };
@@ -814,10 +822,26 @@ const numberPageLabels = (sheetXml, sst) => {
   return xml;
 };
 
+/**
+ * The preparer's mark beside each "page N" (column G, e.g. "gel444"): the typed one, or blank.
+ * The template's own mark belongs to whoever made the template, so it is never kept.
+ */
+const rewriteFooterCode = (sheetXml, sst, code) => {
+  const value = String(code || '').trim();
+  const cells = listSheetCells(sheetXml, parseSharedStrings(sst.xml))
+    .filter((cell) => /^page\s+\d+$/i.test(String(cell.text || '').trim()));
+  let xml = sheetXml;
+  cells.forEach((cell) => {
+    xml = value ? setCellValue(xml, cell.row, 7, 'text', value, sst) : setCellValue(xml, cell.row, 7, 'empty', '', sst);
+  });
+  return xml;
+};
+
 const fillAdminSheet = (sheetXml, sst, employees = [], period = null, preparedBy = null, notes = '', texts = [], numbering = {}) => {
   const { slots, pages } = collectPages(sheetXml, sst);
   let xml = rewritePeriodLabels(sheetXml, sst, period);
   xml = rewritePreparedBy(xml, sst, preparedBy);
+  xml = rewriteFooterCode(xml, sst, preparedBy?.code);
   xml = rewriteNotes(xml, sst, notes);
   xml = rewriteTexts(xml, sst, texts);
 
@@ -918,7 +942,9 @@ const rebuildAdminWorkbook = (files, sst, months, preparedBy = null, notes = '',
     const employees = month.employees || [];
     const count = Math.max(1, planAbstractLayout(structure, employees, numbering).pages.length);
     let xml = buildRepeatedSheet(masterXml, height, count, colWidths);
-    xml = fillAdminSheet(xml, sst, employees, periodMeta(month.year, month.month), preparedBy, notes, texts, numbering);
+    // A date typed in the layout ("November 05, 2026") replaces today's date.
+    const period = { ...periodMeta(month.year, month.month), ...(month.letterDate ? { letterDate: month.letterDate } : {}) };
+    xml = fillAdminSheet(xml, sst, employees, period, preparedBy, notes, texts, numbering);
     xml = numberPageLabels(xml, sst);
     return { name: adminSheetName(month.year, month.month), xml, count };
   });

@@ -11,6 +11,7 @@ import {
   computeMissingBreakMinuteSec,
 } from '../../utils/attendanceDurationHhMm';
 import { personnelScopeFromEmployment } from '../../utils/earningsEmpCatRules';
+import { dtrReasonKeyword } from '../../utils/attendanceReasonPresets';
 import {
   HALF_DAY_STATUS,
   MODULE_TYPES,
@@ -675,8 +676,15 @@ export default function DTRTemplate({
         .map((s) => s.trim())
         .filter(Boolean)
         .join(' · ');
+      // One word only (SO / WFH / ATTACHMENT …) — full reason on hover.
       if (fill) {
-        tags.push({ key: 'fillSched', text: fit(fill), title: fill, color: '#1565c0' });
+        tags.push({
+          key: 'fillSched',
+          text: dtrReasonKeyword(fill) || fit(fill),
+          title: fill,
+          color: '#1565c0',
+          isReason: true,
+        });
       } else {
         // Times typed in by hand and saved with a reason (no Fill Sched).
         // Screen only — never printed. Full text stays in the hover title.
@@ -685,9 +693,10 @@ export default function DTRTemplate({
         if (screenNotes && reason && !isSystemRemark) {
           tags.push({
             key: 'manualEdit',
-            text: fit(reason),
+            text: dtrReasonKeyword(reason) || fit(reason),
             title: reason,
             color: '#1565c0',
+            isReason: true,
           });
         }
       }
@@ -1598,13 +1607,20 @@ export default function DTRTemplate({
           : rowTint;
       // Marks the main indicator hides (other leave / holiday / suspension, half day,
       // Fill Sched reason) — small tags under the day number.
-      const extraTags =
+      const allDayTags =
         outsideRange || isSpecialDtr
           ? []
-          : buildExtraDayTags(fullDate, dateIndicator, record).slice(
-              0,
-              screenNotes ? 4 : 2,
-            );
+          : buildExtraDayTags(fullDate, dateIndicator, record);
+      // The one-word reason (SO / WFH / ATTACHMENT …) is kept apart: it goes in
+      // the empty Late / U-time cells, or under the day number when those have data.
+      // Screen preview only — never on the printed / PDF DTR.
+      const reasonTag = screenNotes
+        ? allDayTags.find((t) => t.isReason) || null
+        : null;
+      const otherDayTags = allDayTags
+        .filter((t) => !t.isReason)
+        .slice(0, screenNotes ? 4 : 2);
+      const extraTags = reasonTag ? [...otherDayTags, reasonTag] : otherDayTags;
 
       // HOLIDAY / ON LEAVE / SUSPENSION banner only when the day has no punches.
       // If the employee punched that day, keep the time grid and note the mark
@@ -1877,9 +1893,16 @@ export default function DTRTemplate({
           ? cellIndicator.label
           : null;
       const timeCellIndicator = rowNote ? null : cellIndicator;
+      // No Late / U-time on the day → the reason word fills those cells;
+      // otherwise it stays under the day number.
+      const reasonInDeductionCells =
+        Boolean(reasonTag) && !rowNote && !lateCellValue && !undertimeCellValue;
+      const dayColumnTags = reasonInDeductionCells
+        ? extraTags.filter((t) => t !== reasonTag)
+        : extraTags;
       return (
         <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
-          {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel, extraTags)}
+          {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel, dayColumnTags)}
           {renderDtrAmPmWatermarkCell(
             record?.timeIN,
             formatTime(record?.timeIN || ''),
@@ -1933,6 +1956,21 @@ export default function DTRTemplate({
               {/* ~17 characters fit at the normal size; longer labels shrink to stay on one line. */}
               <span style={{ ...dtrWmSpanStyle, fontSize: `${Math.min(8.5, (8.5 * 17) / rowNote.length)}px` }}>
                 {rowNote}
+              </span>
+            </td>
+          ) : reasonInDeductionCells ? (
+            <td
+              colSpan={2}
+              title={reasonTag.title}
+              style={{
+                ...styleObj,
+                backgroundColor: rowTint,
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
+            >
+              <span style={{ ...dtrWmSpanStyle, color: reasonTag.color }}>
+                {reasonTag.text}
               </span>
             </td>
           ) : (

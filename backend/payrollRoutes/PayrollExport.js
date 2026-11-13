@@ -4,10 +4,12 @@ const db = require('../db');
 const express = require('express');
 const multer = require('multer');
 const router = express.Router();
-const { authenticateToken, requireAdmin, requireTechnical } = require('../middleware/auth');
+const { authenticateToken, requireAdmin, requireTechnical, logAudit } = require('../middleware/auth');
+const { auditDiff } = require('../utils/auditChanges');
 const { buildRun } = require('../services/payrollTemplate/buildRun');
 const {
   fillAppendix33,
+  blankAppendix33,
   Appendix33CapacityError,
   Appendix33MappingError,
   MONTH_NAMES,
@@ -16,6 +18,7 @@ const {
   describeLayout,
   saveOverrides,
   resetOverrides,
+  FIELD_META,
 } = require('../services/payrollTemplate/positionOverrides');
 const {
   listTemplates,
@@ -28,6 +31,7 @@ const {
 } = require('../services/payrollTemplate/templateStore');
 const { getResolved, resolveScopeTemplate } = require('../services/payrollTemplate/positionOverrides');
 const M = require('../services/payrollTemplate/appendix33Map');
+const { buildAppendix33Preview } = require('../services/payrollTemplate/previewAppendix33');
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
@@ -494,6 +498,31 @@ router.post('/export-appendix33', authenticateToken, requireAdmin, (req, res) =>
         : (department ? `_${department}` : '');
       const filename = `EARIST_Payroll_${MONTH_NAMES[month - 1]}_${year}${scopeSuffix}.xlsm`;
       const active = getActiveTemplate();
+
+      // Preview: the same workbook, drawn as JSON for the on-screen preview, plus the
+      // file itself so the Download button saves exactly what was previewed.
+      if (req.body?.preview === true || req.query.preview === '1') {
+        let preview = null;
+        let previewError = '';
+        try {
+          preview = buildAppendix33Preview(buffer);
+        } catch (previewErr) {
+          console.error('Appendix 33 export: preview failed', previewErr);
+          previewError = 'The preview could not be drawn, but the workbook is ready to download.';
+        }
+        return res.json({
+          filename,
+          mime: XLSM_MIME,
+          file: buffer.toString('base64'),
+          employees: rows.length,
+          skippedNoBudget,
+          template: active ? active.name : '',
+          templateId: active ? active.id : '',
+          preview,
+          previewError,
+        });
+      }
+
       res.setHeader('Content-Type', XLSM_MIME);
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('Content-Length', buffer.length);
@@ -506,6 +535,45 @@ router.post('/export-appendix33', authenticateToken, requireAdmin, (req, res) =>
       res.send(buffer);
     });
   });
+});
+
+const LAYOUT_TABLE = 'appendix33_layout';
+const TEMPLATE_TABLE = 'appendix33_templates';
+const COLUMN_SHEETS = { wtax: 'WTAX', pay: 'PAY', deds: 'DEDS' };
+const TEMPLATE_LABELS = { name: 'Name', originalName: 'File', status: 'Status', activeTemplate: 'Template in use' };
+
+/** A layout's settings as one flat row, keyed "section.field", with readable labels. */
+function flattenLayout(layout) {
+  const row = {};
+  const labels = {};
+  const add = (section, key, label) => {
+    row[`${section}.${key}`] = layout[section][key];
+    labels[`${section}.${key}`] = label;
+  };
+  Object.entries(COLUMN_SHEETS).forEach(([section, sheet]) => {
+    const names = Object.fromEntries((FIELD_META[section] || []).map((f) => [f.key, f.label]));
+    Object.keys(layout[section] || {}).forEach((key) => add(section, key, `${sheet} column: ${names[key] || key}`));
+  });
+  Object.keys(layout.firstRows || {}).forEach((key) => add('firstRows', key, `First row: ${key.toUpperCase()}`));
+  Object.keys(layout.departments || {}).forEach((key) => add('departments', key, `Department: ${key}`));
+  Object.keys(layout.employmentTypes || {}).forEach((key) => add('employmentTypes', key, `Employment category: ${key}`));
+  return { row, labels };
+}
+
+/** Records a layout change. Settings added or removed count too, so both sides list every key. */
+function auditLayoutChange(req, action, before, after) {
+  const a = flattenLayout(before);
+  const b = flattenLayout(after);
+  const keys = [...new Set([...Object.keys(a.row), ...Object.keys(b.row)])];
+  const padded = (row) => Object.fromEntries(keys.map((key) => [key, row[key] ?? null]));
+  const details = auditDiff('update', padded(a.row), padded(b.row), { labels: { ...a.labels, ...b.labels } });
+  if (details.changes.length > 0) logAudit(req.user, action, LAYOUT_TABLE, null, null, details);
+}
+
+const templateRow = (template) => ({
+  name: template?.name,
+  originalName: template?.originalName,
+  status: template?.status,
 });
 
 /**
@@ -561,7 +629,9 @@ router.get('/appendix33-layout', authenticateToken, requireTechnical, (req, res)
  */
 router.put('/appendix33-layout', authenticateToken, requireTechnical, (req, res) => {
   try {
+    const before = getResolved();
     const current = saveOverrides(req.body || {});
+    auditLayoutChange(req, 'Updated Appendix 33 layout', before, current);
     res.json({ message: 'Appendix 33 positions saved', current, activeTemplate: listTemplates().active });
   } catch (err) {
     return res.status(400).json({ error: err.message || 'Could not save positions' });
@@ -569,7 +639,9 @@ router.put('/appendix33-layout', authenticateToken, requireTechnical, (req, res)
 });
 
 router.post('/appendix33-layout/reset', authenticateToken, requireTechnical, (req, res) => {
+  const before = getResolved();
   const current = resetOverrides();
+  auditLayoutChange(req, 'Reset Appendix 33 layout to defaults', before, current);
   res.json({ message: 'Appendix 33 positions restored to defaults', current, activeTemplate: listTemplates().active });
 });
 
@@ -586,9 +658,10 @@ router.get('/appendix33-template', authenticateToken, requireTechnical, (req, re
   if (!active) return res.status(404).json({ error: 'No template is in use' });
   try {
     const { buffer, downloadName } = readTemplateBuffer(active.id);
+    const blank = blankAppendix33(buffer);
     res.setHeader('Content-Type', XLSM_MIME);
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
-    res.send(buffer);
+    res.send(blank);
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });
   }
@@ -597,9 +670,10 @@ router.get('/appendix33-template', authenticateToken, requireTechnical, (req, re
 router.get('/appendix33-templates/:id/download', authenticateToken, requireTechnical, (req, res) => {
   try {
     const { buffer, downloadName } = readTemplateBuffer(req.params.id);
+    const blank = blankAppendix33(buffer);
     res.setHeader('Content-Type', XLSM_MIME);
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
-    res.send(buffer);
+    res.send(blank);
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });
   }
@@ -615,6 +689,7 @@ router.post('/appendix33-template', authenticateToken, requireTechnical, upload.
   }
   const activate = String(req.body?.activate || '').toLowerCase() === 'true';
   try {
+    const existingIds = new Set(listTemplates().templates.map((t) => t.id));
     const library = addTemplate({
       buffer: req.file.buffer,
       originalName: req.file.originalname,
@@ -622,6 +697,15 @@ router.post('/appendix33-template', authenticateToken, requireTechnical, upload.
       uploadedBy: req.user?.employeeNumber || req.user?.username || '',
       activate,
     });
+    const added = library.templates.find((t) => !existingIds.has(t.id));
+    logAudit(
+      req.user,
+      `Uploaded Appendix 33 template: ${added?.name || req.file.originalname}`,
+      TEMPLATE_TABLE,
+      added?.id,
+      null,
+      auditDiff('create', null, templateRow(added), { labels: TEMPLATE_LABELS }),
+    );
     return res.json({
       message: activate
         ? `Uploaded and set as the template in use: ${library.active?.name}`
@@ -639,7 +723,16 @@ router.post('/appendix33-template', authenticateToken, requireTechnical, upload.
 
 router.post('/appendix33-templates/:id/activate', authenticateToken, requireTechnical, (req, res) => {
   try {
+    const previous = listTemplates().active;
     const library = setActive(req.params.id);
+    logAudit(
+      req.user,
+      `Activated Appendix 33 template: ${library.active?.name}`,
+      TEMPLATE_TABLE,
+      req.params.id,
+      null,
+      auditDiff('update', { activeTemplate: previous?.name }, { activeTemplate: library.active?.name }, { labels: TEMPLATE_LABELS }),
+    );
     res.json({
       message: `Now in use: ${library.active?.name}`,
       ...library,
@@ -651,7 +744,16 @@ router.post('/appendix33-templates/:id/activate', authenticateToken, requireTech
 
 router.post('/appendix33-templates/:id/deactivate', authenticateToken, requireTechnical, (req, res) => {
   try {
+    const before = listTemplates().templates.find((t) => t.id === req.params.id);
     const library = setInactive(req.params.id);
+    logAudit(
+      req.user,
+      `Deactivated Appendix 33 template: ${before?.name}`,
+      TEMPLATE_TABLE,
+      req.params.id,
+      null,
+      auditDiff('update', { status: before?.status }, { status: 'inactive' }, { labels: TEMPLATE_LABELS }),
+    );
     res.json({ message: 'Template set to Inactive', ...library });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });
@@ -660,7 +762,16 @@ router.post('/appendix33-templates/:id/deactivate', authenticateToken, requireTe
 
 router.delete('/appendix33-templates/:id', authenticateToken, requireTechnical, (req, res) => {
   try {
+    const before = listTemplates().templates.find((t) => t.id === req.params.id);
     const library = removeTemplate(req.params.id);
+    logAudit(
+      req.user,
+      `Deleted Appendix 33 template: ${before?.name}`,
+      TEMPLATE_TABLE,
+      req.params.id,
+      null,
+      auditDiff('delete', templateRow(before), null, { labels: TEMPLATE_LABELS }),
+    );
     res.json({ message: 'Template deleted', ...library });
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });

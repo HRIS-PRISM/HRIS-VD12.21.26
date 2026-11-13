@@ -370,6 +370,52 @@ class Sheet {
     }
   }
 
+  /**
+   * Widens columns so numbers fit. A column only ever grows: one that is already wide
+   * enough is left exactly as the template has it, and the rest of a shared column
+   * definition (<col min="8" max="12">) keeps its own width.
+   * @param {Map<number, number>} minWidths 1-based column number -> width in characters
+   * @returns {number} how many columns were widened
+   */
+  widenColumns(minWidths) {
+    const block = /<cols>([\s\S]*?)<\/cols>/.exec(this.head);
+    if (!block) return 0;
+    const defaultWidth = Number(getAttr(/<sheetFormatPr\b[^>]*>/.exec(this.head)?.[0] || '', 'defaultColWidth')) || 9.14;
+
+    let defs = [...block[1].matchAll(/<col\b([^>]*?)\/>/g)].map((m) => ({
+      min: Number(getAttr(m[1], 'min')),
+      max: Number(getAttr(m[1], 'max')),
+      attrs: m[1],
+    }));
+    let widened = 0;
+
+    for (const [col, width] of [...minWidths].sort((a, b) => a[0] - b[0])) {
+      const at = defs.findIndex((d) => col >= d.min && col <= d.max);
+      const def = at === -1 ? null : defs[at];
+      const current = def ? Number(getAttr(def.attrs, 'width')) || defaultWidth : defaultWidth;
+      if (current >= width) continue;
+
+      const base = def ? def.attrs : '';
+      const own = (min, max) => setAttr(setAttr(base, 'min', min), 'max', max);
+      const widenedAttrs = setAttr(
+        setAttr(setAttr(own(col, col), 'width', width), 'customWidth', '1'),
+        'bestFit',
+        null,
+      );
+      const pieces = [];
+      if (def && def.min < col) pieces.push({ min: def.min, max: col - 1, attrs: own(def.min, col - 1) });
+      pieces.push({ min: col, max: col, attrs: widenedAttrs });
+      if (def && def.max > col) pieces.push({ min: col + 1, max: def.max, attrs: own(col + 1, def.max) });
+      defs = at === -1 ? [...defs, ...pieces] : [...defs.slice(0, at), ...pieces, ...defs.slice(at + 1)];
+      defs.sort((a, b) => a.min - b.min);
+      widened += 1;
+    }
+
+    if (widened === 0) return 0;
+    this.head = this.head.replace(block[0], `<cols>${defs.map((d) => `<col${d.attrs}/>`).join('')}</cols>`);
+    return widened;
+  }
+
   toXml() {
     return this.head + this.rows.map((r) => r.toXml()).join('') + this.tail;
   }

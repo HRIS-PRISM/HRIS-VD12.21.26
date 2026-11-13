@@ -231,4 +231,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { inspectAndWriteLayout, TEMPLATE_PATH, LAYOUT_PATH };
+module.exports = { inspectAndWriteLayout, buildLayout, TEMPLATE_PATH, LAYOUT_PATH };
