@@ -403,6 +403,13 @@ export const componentMapping = {
     description: 'Audit Trail',
     icon: History,
   },
+  'online-users': {
+    componentPath: 'components/OnlineUsers.jsx',
+    routePath: '/online-users',
+    componentName: 'OnlineUsers',
+    description: 'Online Users',
+    icon: People,
+  },
   'admin-action-trail': {
     componentPath: 'components/AdminActionTrail.jsx',
     routePath: '/admin-action-trail',

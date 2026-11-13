@@ -58,6 +58,7 @@ const announcementsRoutes = require('./routes/announcements');
 const suspensionsRoutes = require('./routes/suspensions');
 const auditRoutes = require('./routes/audit');
 const adminActionTrailRoutes = require('./routes/adminActionTrail');
+const onlineUsersRoutes = require('./routes/onlineUsers');
 const tasksRoutes = require('./routes/tasks');
 const dashboardRoutes = require('./routes/dashboard');
 const notesRoutes = require('./routes/notes');
@@ -215,6 +216,25 @@ db.query(
   (seedErr) => {
     if (seedErr && seedErr.code !== 'ER_NO_SUCH_TABLE') {
       console.error('admin-action-trail page seed:', seedErr.message);
+    }
+  },
+);
+
+// Online Users page (live list of signed-in users, their devices and IPs)
+db.query(
+  `INSERT INTO pages (page_name, page_description, page_url, page_group, component_identifier)
+   SELECT
+     'Online Users',
+     'Users currently signed in, how many, and where the system is open',
+     '/online-users',
+     'superadmin,technical',
+     'online-users'
+   WHERE NOT EXISTS (
+     SELECT 1 FROM pages WHERE component_identifier = 'online-users'
+   )`,
+  (seedErr) => {
+    if (seedErr && seedErr.code !== 'ER_NO_SUCH_TABLE') {
+      console.error('online-users page seed:', seedErr.message);
     }
   },
 );
@@ -786,6 +806,7 @@ app.use('/', philhealthRoutes);
 app.use('/', profileRoutes);
 app.use('/', auditRoutes);
 app.use('/', adminActionTrailRoutes);
+app.use('/', onlineUsersRoutes);
 app.use('/', tasksRoutes);
 app.use('/', dashboardRoutes);
 app.use('/', notesRoutes);

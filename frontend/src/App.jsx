@@ -152,6 +152,7 @@ import UsersList from "./components/UsersList";
 import PagesList from "./components/PagesList";
 import AuditLogs from "./components/AuditLogs";
 import AdminActionTrail from "./components/AdminActionTrail";
+import OnlineUsers from "./components/OnlineUsers";
 import Settings from "./components/Settings";
 import AdminSecurity from "./components/AdminManagement";
 import PayrollJO from "./components/PAYROLL/PayrollJO";
@@ -1875,6 +1876,10 @@ function App() {
             <Route
               path="/admin-action-trail"
               element={adminPage(AdminActionTrail, 'admin-action-trail', 'You do not have permission to access Admin Action Trail.')}
+            />
+            <Route
+              path="/online-users"
+              element={superTechPage(OnlineUsers, 'online-users', 'You do not have permission to access Online Users.')}
             />
             <Route
               path="/reports"

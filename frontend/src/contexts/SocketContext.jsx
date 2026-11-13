@@ -105,6 +105,22 @@ export function SocketProvider({ children }) {
     return () => clearInterval(pingInterval);
   }, [socket, connected]);
 
+  // Tell the server which page this tab is on (shown in System Administration > Online Users)
+  useEffect(() => {
+    if (!socket || !connected) return;
+    let last = null;
+    const report = () => {
+      const path = window.location.pathname;
+      if (path !== last) {
+        last = path;
+        socket.emit('presence:page', { path });
+      }
+    };
+    report();
+    const id = setInterval(report, 3000);
+    return () => clearInterval(id);
+  }, [socket, connected]);
+
   const value = useMemo(
     () => ({
       socket,

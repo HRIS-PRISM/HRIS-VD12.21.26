@@ -389,6 +389,7 @@ const Sidebar = ({
     "department-table",
     "department-assignment",
     "payroll-formulas",
+    "online-users",
     "admin-security",
     "admin-content",
     "pds-templates",
@@ -716,6 +717,8 @@ const Sidebar = ({
       setSelectedItem("payroll-formulas");
     } else if (currentPath === "/admin-content") {
       setSelectedItem("admin-content");
+    } else if (currentPath === "/online-users") {
+      setSelectedItem("online-users");
     } else if (currentPath === "/admin-security") {
       setSelectedItem("admin-security");
     } else if (currentPath === "/system-settings") {
@@ -836,7 +839,7 @@ const Sidebar = ({
 
   // System Administration group headings only show when at least one item under them is available to this user
   const isTechOrSuper = userRole === "technical" || userRole === "superadmin";
-  const showUsersGroup = shouldShowMenuItem("/users-list") || shouldShowMenuItem("/registration") || shouldShowMenuItem("/reset-password")
+  const showUsersGroup = shouldShowMenuItem("/users-list") || (isTechOrSuper && shouldShowMenuItem("/online-users")) || shouldShowMenuItem("/registration") || shouldShowMenuItem("/reset-password")
     || (userRole !== "staff" && shouldShowMenuItem("/supervisor-assignment"));
   const showOrgGroup = shouldShowMenuItem("/employee-category") || shouldShowMenuItem("/department-table") || shouldShowMenuItem("/department-assignment");
   const showPayrollGroup = shouldShowMenuItem("/payroll-formulas") || (isTechOrSuper && shouldShowMenuItem("/pds-templates"));
@@ -2313,6 +2316,35 @@ const Sidebar = ({
                           />
                         </ListItem>
                       )}
+
+                    {/* Online Users */}
+                    {isTechOrSuper && shouldShowMenuItem("/online-users") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/online-users"
+                        onClick={() => handleItemClick("online-users")}
+                        sx={{
+                          bgcolor: selectedItem === "online-users" ? settings.accentColor || "#FEF9E1" : "inherit",
+                          color: selectedItem === "online-users" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                          "& .MuiListItemIcon-root": { color: selectedItem === "online-users" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                          "& .MuiListItemText-primary": { color: selectedItem === "online-users" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": { color: settings.textSecondaryColor },
+                            "& .MuiListItemText-primary": { color: settings.textSecondaryColor },
+                          },
+                          borderTopRightRadius: selectedItem === "online-users" ? "15px" : 0,
+                          borderBottomRightRadius: selectedItem === "online-users" ? "15px" : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <DevicesIcon />
+                        </ListItemIcon>
+                        <ListItemText primary="Online Users" sx={{ marginLeft: "-10px" }} />
+                      </ListItem>
+                    )}
 
                     {/* Registration */}
                     {shouldShowMenuItem("/registration") && (

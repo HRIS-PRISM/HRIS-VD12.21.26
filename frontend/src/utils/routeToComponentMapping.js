@@ -81,6 +81,7 @@ export const routeToComponentMap = {
   '/announcement': 'announcement',
   '/audit-logs': 'audit-logs',
   '/admin-action-trail': 'admin-action-trail',
+  '/online-users': 'online-users',
   '/pages-list': 'pages-list',
   '/bulk-register': 'bulk-register',
   '/philhealth-table': 'philhealth',
