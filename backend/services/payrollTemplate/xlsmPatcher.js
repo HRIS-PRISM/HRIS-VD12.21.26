@@ -227,6 +227,18 @@ class Sheet {
     return r ? r.cell(col) : null;
   }
 
+  /**
+   * Collapses rows fromNum..toNum (inclusive) the way Excel's "Hide" does. The rows,
+   * their formulas and every reference to them stay exactly where they are, so SUM
+   * ranges and cross-sheet links keep working; the rows just stop showing and printing.
+   */
+  hideRows(fromNum, toNum) {
+    for (let num = fromNum; num <= toNum; num += 1) {
+      const row = this.ensureRow(num);
+      row.attrs = setAttr(row.attrs, 'hidden', '1');
+    }
+  }
+
   /** @returns {string|null} formula body of a cell, shared groups already expanded */
   formulaAt(ref) {
     const c = this.cell(ref);
@@ -642,6 +654,55 @@ class XlsmPackage {
     this.sheetPaths = this.readSheetIndex();
     this.cloneDefinedNames(sourceName, newName);
     return true;
+  }
+
+  /**
+   * Renames a tab and re-points everything that referred to the old name: formulas
+   * on every sheet (SUMMARY rows read each block's PAY / DEDS), Print_Area /
+   * Print_Titles and other defined names. Cached sheet edits are flushed first so
+   * none are lost when the sheet XML is rewritten.
+   *
+   * The caller validates the new name (see applyEdits.js).
+   */
+  renameSheet(oldName, newName) {
+    if (!this.sheetPaths.has(oldName)) throw new Error(`No such sheet: ${oldName}`);
+    if (oldName === newName) return;
+
+    for (const [name, sheet] of this.sheets) {
+      this.writeText(this.sheetPaths.get(name), sheet.toXml());
+    }
+    this.sheets.clear();
+
+    for (const path of new Set(this.sheetPaths.values())) {
+      this.writeText(path, retargetSheetRef(this.text(path), oldName, newName));
+    }
+
+    const wbPath = 'xl/workbook.xml';
+    let wb = this.text(wbPath);
+    wb = wb.replace(
+      /<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g,
+      (full, attrs, body) => `<definedName${attrs}>${retargetSheetRef(body, oldName, newName)}</definedName>`,
+    );
+    wb = wb.replace(/<sheet\b[^>]*\/>/g, (tag) => (
+      getAttr(tag, 'name') === escapeXml(oldName)
+        ? tag.replace(/\bname="[^"]*"/, `name="${escapeXml(newName)}"`)
+        : tag
+    ));
+    this.writeText(wbPath, wb);
+
+    // The document-properties title list is cosmetic; keep it in step when present.
+    const appPath = 'docProps/app.xml';
+    if (this.entries[appPath]) {
+      this.writeText(
+        appPath,
+        this.text(appPath).replace(
+          `<vt:lpstr>${escapeXml(oldName)}</vt:lpstr>`,
+          `<vt:lpstr>${escapeXml(newName)}</vt:lpstr>`,
+        ),
+      );
+    }
+
+    this.sheetPaths = this.readSheetIndex();
   }
 
   /**

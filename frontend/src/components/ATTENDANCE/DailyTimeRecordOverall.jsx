@@ -631,6 +631,17 @@ const mapEmploymentCategoryRow = (item) => {
   };
 };
 
+// DTR Print Group: parent-level grouping used by the DTR print filter so that
+// e.g. "Non-Academic | Job Order - Graduate" and "... - Undergraduate" both
+// roll up under "Non-Academic | Job Order". Derived from existing columns.
+const GROUP_FILTER_PREFIX = 'group::';
+const dtrPrintGroupOf = (meta) => {
+  if (!meta?.label) return '';
+  if (/^(job\s*order|jo)\b/i.test(String(meta.typeName || '').trim()) && meta.parentGroup)
+    return `${meta.parentGroup} | Job Order`;
+  return meta.label;
+};
+
 const sameEmpCatMeta = (a, b) =>
   (!a && !b) ||
   (Boolean(a && b) &&
@@ -3078,6 +3089,21 @@ const DailyTimeRecordFaculty = ({
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [empCatMap]);
 
+  // Parent print groups that roll up 2+ distinct categories (e.g. Job Order Graduate + Undergraduate)
+  const printGroupOptions = useMemo(() => {
+    const groups = new Map();
+    Object.values(empCatMap || {}).forEach((c) => {
+      const g = dtrPrintGroupOf(c);
+      if (!g) return;
+      if (!groups.has(g)) groups.set(g, { labels: new Set(), colorHex: c.colorHex || '#757575' });
+      groups.get(g).labels.add(c.label);
+    });
+    return [...groups.entries()]
+      .filter(([, v]) => v.labels.size > 1)
+      .map(([label, v]) => ({ label, colorHex: v.colorHex }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [empCatMap]);
+
   // ─── Month click ────────────────────────────────────────────────────────
   const handleMonthClick = (idx) => {
     const start = new Date(Date.UTC(selectedYear, idx, 1));
@@ -3352,10 +3378,15 @@ const DailyTimeRecordFaculty = ({
     // Employment Category module label ("Group | Type"), not the old numeric id
     if (employmentCategoryFilter !== '')
       filtered = filtered.filter((u) => {
-        const label = empCatMap[String(u.employeeNumber)]?.label || '';
-        return employmentCategoryFilter === '__UNASSIGNED__'
-          ? !label
-          : label === employmentCategoryFilter;
+        const meta = empCatMap[String(u.employeeNumber)];
+        const label = meta?.label || '';
+        if (employmentCategoryFilter === '__UNASSIGNED__') return !label;
+        if (employmentCategoryFilter.startsWith(GROUP_FILTER_PREFIX))
+          return (
+            dtrPrintGroupOf(meta) ===
+            employmentCategoryFilter.slice(GROUP_FILTER_PREFIX.length)
+          );
+        return label === employmentCategoryFilter;
       });
     if (registrationStatusFilter)
       filtered = filtered.filter(
@@ -3527,7 +3558,9 @@ const DailyTimeRecordFaculty = ({
     employmentCategory:
       employmentCategoryFilter === '__UNASSIGNED__'
         ? 'No category'
-        : employmentCategoryFilter || '',
+        : employmentCategoryFilter.startsWith(GROUP_FILTER_PREFIX)
+          ? `${employmentCategoryFilter.slice(GROUP_FILTER_PREFIX.length)} (All)`
+          : employmentCategoryFilter || '',
   });
 
   const resolvePdfFileName = (users) => {
@@ -4869,11 +4902,32 @@ const DailyTimeRecordFaculty = ({
     persistDtrDayHoursOverrides(next);
   };
 
+  /** Batch: how many selected (else all loaded) employees get each auto hour value. */
+  const batchAutoHoursCounts = (() => {
+    if (!isBatchDayHours) return [];
+    const pool = selectedUsers?.size
+      ? allUsersDTR.filter((u) => selectedUsers.has(u.employeeNumber))
+      : allUsersDTR;
+    const counts = new Map();
+    pool.forEach((u) => {
+      const h = resolveDayHours(u.employeeNumber).auto;
+      counts.set(h, (counts.get(h) || 0) + 1);
+    });
+    return [...counts.entries()].sort((a, b) => a[0] - b[0]);
+  })();
+  // One value: show it. Mixed: stay "Auto"; each row in the table shows its own hours.
+  const batchAutoLabel =
+    batchAutoHoursCounts.length === 1 ? ` (${batchAutoHoursCounts[0][0]})` : '';
+
   const dayHoursHint = () => {
     if (isBatchDayHours) {
-      return batchDayHoursOverride
-        ? `Set by hand: ${batchDayHoursOverride} hrs for everyone in this batch.`
-        : "Each employee follows their Employment Category.";
+      if (batchDayHoursOverride)
+        return `Set by hand: ${batchDayHoursOverride} hrs for everyone in this batch.`;
+      return batchAutoHoursCounts.length
+        ? `Each employee follows their Employment Category: ${batchAutoHoursCounts
+            .map(([h, n]) => `${h} hrs × ${n}`)
+            .join(', ')}.`
+        : 'Each employee follows their Employment Category.';
     }
     if (!hasDayHoursEmployee) return 'Follows the Employment Category.';
     if (activeDayHours.override) {
@@ -4905,8 +4959,11 @@ const DailyTimeRecordFaculty = ({
       >
         {[null, ...DTR_DEDUCTION_DAY_HOURS_OPTIONS].map((hours) => {
           const active = selectedDayHoursOverride === hours;
-          const autoHours =
-            !isBatchDayHours && hasDayHoursEmployee ? ` (${activeDayHours.auto})` : '';
+          const autoHours = isBatchDayHours
+            ? batchAutoLabel
+            : hasDayHoursEmployee
+              ? ` (${activeDayHours.auto})`
+              : '';
           return (
             <Box
               key={hours ?? 'auto'}
@@ -6754,6 +6811,8 @@ const DailyTimeRecordFaculty = ({
                                     renderValue={(v) => {
                                       if (v === '') return 'All Categories';
                                       if (v === '__UNASSIGNED__') return 'No category';
+                                      if (String(v).startsWith(GROUP_FILTER_PREFIX))
+                                        return `${String(v).slice(GROUP_FILTER_PREFIX.length)} (All)`;
                                       const c = batchScopeCatOptions.find((o) => o.label === v);
                                       return (
                                         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, maxWidth: '100%' }}>
@@ -6775,6 +6834,17 @@ const DailyTimeRecordFaculty = ({
                                     >
                                       No category
                                     </MenuItem>
+                                    {/* Parent-level print groups (include all subcategories) */}
+                                    {printGroupOptions.map((g) => (
+                                      <MenuItem
+                                        key={`${GROUP_FILTER_PREFIX}${g.label}`}
+                                        value={`${GROUP_FILTER_PREFIX}${g.label}`}
+                                        sx={{ fontSize: '0.82rem', gap: 0.75, fontWeight: 700 }}
+                                      >
+                                        <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: safeCategoryColor(g.colorHex), flexShrink: 0, display: 'inline-block' }} />
+                                        {g.label} (All)
+                                      </MenuItem>
+                                    ))}
                                     {/* Employment Category module labels */}
                                     {batchScopeCatOptions.map((option) => (
                                       <MenuItem
@@ -7092,22 +7162,38 @@ const DailyTimeRecordFaculty = ({
                                               );
                                             }
                                             const color = safeCategoryColor(cat.colorHex);
+                                            const dayHrs = resolveDayHours(user.employeeNumber);
                                             return (
-                                              <Tooltip title={cat.label}>
-                                                <Chip
-                                                  label={cat.label}
-                                                  size="small"
-                                                  sx={{
-                                                    bgcolor: alpha(color, 0.1),
-                                                    color,
-                                                    border: `1px solid ${alpha(color, 0.5)}`,
-                                                    fontWeight: 600,
-                                                    fontSize: '0.68rem',
-                                                    height: 20,
-                                                    maxWidth: '100%',
-                                                  }}
-                                                />
-                                              </Tooltip>
+                                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                                                <Tooltip title={cat.label}>
+                                                  <Chip
+                                                    label={cat.label}
+                                                    size="small"
+                                                    sx={{
+                                                      bgcolor: alpha(color, 0.1),
+                                                      color,
+                                                      border: `1px solid ${alpha(color, 0.5)}`,
+                                                      fontWeight: 600,
+                                                      fontSize: '0.68rem',
+                                                      height: 20,
+                                                      minWidth: 0,
+                                                    }}
+                                                  />
+                                                </Tooltip>
+                                                <Tooltip
+                                                  title={
+                                                    dayHrs.override
+                                                      ? `Set by hand: ${dayHrs.hours} hrs per day`
+                                                      : `Auto: ${dayHrs.hours} hrs per day`
+                                                  }
+                                                >
+                                                  <Typography
+                                                    sx={{ fontSize: '0.68rem', fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}
+                                                  >
+                                                    {dayHrs.hours} hrs
+                                                  </Typography>
+                                                </Tooltip>
+                                              </Box>
                                             );
                                           })()}
                                         </TableCell>

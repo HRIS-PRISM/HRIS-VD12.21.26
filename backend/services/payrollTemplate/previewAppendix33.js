@@ -1188,7 +1188,10 @@ function buildSheet(book, styles, name, index, theme, printAreas, images) {
       const { text, kind } = displayText(value, xf.fmt);
       if (text === '' && !isVisualStyle(s)) continue;
       const entry = [r, c, useStyle(s)];
-      if (text !== '') entry.push(text, kind);
+      const isFormula = Boolean(cell && cell.formula);
+      if (text !== '' || isFormula) entry.push(text, text === '' ? 'blank' : kind);
+      // 6th item: 1 when the cell is calculated, so the editor can warn before replacing it
+      if (isFormula) entry.push(1);
       cells.push(entry);
     }
   }

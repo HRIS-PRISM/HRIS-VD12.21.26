@@ -368,20 +368,26 @@ const EmployeeCard = ({ name, number, trailing = null, size = 34 }) => (
 // employment category. Both are chosen from that layout's allow-list.
 const BUDGET_TARGET_DEPARTMENT = 'department';
 const BUDGET_TARGET_CATEGORY = 'employment_category';
+// A tab added by name from the Payroll pages ("Add tab"); exported as <name>-WTAX / -PAY / -DEDS.
+const BUDGET_TARGET_CUSTOM = 'custom_tab';
 
-const budgetTargetKind = (kind) => (
-  String(kind || '').trim().toLowerCase() === BUDGET_TARGET_CATEGORY
-    ? BUDGET_TARGET_CATEGORY
-    : BUDGET_TARGET_DEPARTMENT
-);
+const budgetTargetKind = (kind) => {
+  const k = String(kind || '').trim().toLowerCase();
+  if (k === BUDGET_TARGET_CATEGORY) return BUDGET_TARGET_CATEGORY;
+  if (k === BUDGET_TARGET_CUSTOM) return BUDGET_TARGET_CUSTOM;
+  return BUDGET_TARGET_DEPARTMENT;
+};
 
 const isCategoryTarget = (kind) => budgetTargetKind(kind) === BUDGET_TARGET_CATEGORY;
+const isCustomTarget = (kind) => budgetTargetKind(kind) === BUDGET_TARGET_CUSTOM;
 
-const budgetTargetNoun = (kind) => (isCategoryTarget(kind) ? 'employment category' : 'department');
+const budgetTargetNoun = (kind) => (
+  isCategoryTarget(kind) ? 'employment category' : isCustomTarget(kind) ? 'custom tab' : 'department'
+);
 
 /** Short tag for compact chips, e.g. "Budget (Dept): CEN" or "Budget (Category): Non-Teaching". */
 const budgetChipLabel = (code, kind) => (
-  isCategoryTarget(kind) ? `Budget (Category): ${code}` : `Budget (Dept): ${code}`
+  isCategoryTarget(kind) ? `Budget (Category): ${code}` : isCustomTarget(kind) ? `Budget (Tab): ${code}` : `Budget (Dept): ${code}`
 );
 
 /** Configured colour value (Employment Category's colorHex) — hex only, else the accent. */
@@ -403,7 +409,11 @@ const categoryMatchKey = (value) => {
  * one key; department targets are keyed by code.
  */
 const budgetFilterKey = (code, kind) => (
-  isCategoryTarget(kind) ? `cat:${categoryMatchKey(code)}` : `dept:${String(code || '').trim().toUpperCase()}`
+  isCategoryTarget(kind)
+    ? `cat:${categoryMatchKey(code)}`
+    : isCustomTarget(kind)
+      ? `tab:${String(code || '').trim().toUpperCase()}`
+      : `dept:${String(code || '').trim().toUpperCase()}`
 );
 
 /** Sentinel for "the value is empty" in the records filter dropdowns. */
@@ -475,14 +485,14 @@ const SetupFlags = ({ code, budgetCode, compact = false }) => (
 const APPENDIX33_BADGE = {
   allowed: { color: T.ok, bg: T.okBg, border: T.okBorder, Icon: CheckCircleIcon, label: 'Appendix 33' },
   blocked: { color: T.warn, bg: T.warnBg, border: T.warnBorder, Icon: ErrorOutlineIcon, label: 'Not in Appendix 33' },
-  nobudget: { color: T.muted, bg: 'rgba(0,0,0,0.04)', border: 'rgba(0,0,0,0.12)', Icon: RemoveIcon, label: 'Not exported' },
+  nobudget: { color: T.muted, bg: 'rgba(0,0,0,0.04)', border: 'rgba(0,0,0,0.12)', Icon: RemoveIcon, label: 'No budget' },
   unknown: { color: T.faint, bg: 'transparent', border: T.divider, Icon: HelpOutlineIcon, label: 'Appendix 33 ?' },
 };
 
 const appendix33Tip = (status) => {
   if (status === 'allowed') return 'This budget is allowed in the Appendix 33 payroll layout, so the export charges this tab.';
   if (status === 'blocked') return 'This budget is not enabled in the Appendix 33 payroll layout, so the export has no tab to charge it to until it is allowed there.';
-  if (status === 'nobudget') return 'No Budget Department set — this employee is left out of the Appendix 33 export until one is set.';
+  if (status === 'nobudget') return 'No Budget Department set — this employee is still exported in Appendix 33, under their own department / employment category.';
   return 'The Appendix 33 layout has not loaded yet.';
 };
 
@@ -518,7 +528,7 @@ const Appendix33Note = ({ status, target, noun }) => {
   const allowed = status === 'allowed';
   const text = allowed
     ? `“${target}” is allowed in the Appendix 33 payroll — the export charges this ${noun}.`
-    : 'No Budget Department yet — this employee will be left out of the Appendix 33 export until one is set.';
+    : 'No Budget Department yet — this employee is still exported in Appendix 33 under their own department / employment category.';
   const Icon = allowed ? CheckCircleIcon : ErrorOutlineIcon;
   return (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.6, mt: 0.75, ml: 0.5 }}>
@@ -605,6 +615,7 @@ const BudgetTargetAutocomplete = ({
 
   const targetKind = budgetTargetKind(kind);
   const category = isCategoryTarget(targetKind);
+  const customTab = isCustomTarget(targetKind);
 
   useEffect(() => { setQuery(value || ''); }, [value]);
   useEffect(() => {
@@ -634,7 +645,9 @@ const BudgetTargetAutocomplete = ({
   const validationError = scopesLoaded && !isAllowedSelection
     ? (category
       ? `"${trimmedValue}" is not configured in Employment Category.`
-      : `"${trimmedValue}" is not enabled in the Appendix 33 layout's department tab.`)
+      : customTab
+        ? `"${trimmedValue}" is not a custom tab. Add it with "Add tab" in Payroll first.`
+        : `"${trimmedValue}" is not enabled in the Appendix 33 layout's department tab.`)
     : (scopesError && trimmedValue ? scopesError : '');
 
   return (
@@ -771,6 +784,13 @@ const BudgetKindToggle = ({ value, onChange, disabled = false }) => {
           disabled={disabled}
           control={<Radio size="small" sx={radioSx} />}
           label="Employment Category"
+          sx={{ m: 0, cursor: disabled ? 'default' : 'pointer', '& .MuiFormControlLabel-label': labelSx }}
+        />
+        <FormControlLabel
+          value={BUDGET_TARGET_CUSTOM}
+          disabled={disabled}
+          control={<Radio size="small" sx={radioSx} />}
+          label="Custom tab"
           sx={{ m: 0, cursor: disabled ? 'default' : 'pointer', '& .MuiFormControlLabel-label': labelSx }}
         />
       </RadioGroup>
@@ -967,6 +987,7 @@ const DepartmentAssignment = () => {
   const [assignBudgetType, setAssignBudgetType] = useState(BUDGET_TARGET_DEPARTMENT);
   const [appendix33DeptScopes, setAppendix33DeptScopes] = useState([]);
   const [appendix33EmpTypeScopes, setAppendix33EmpTypeScopes] = useState([]);
+  const [customTabNames, setCustomTabNames] = useState([]);
   // Employment Category set-up — the module's own list (Manage Types / Assign
   // Categories in EmployeeCategory.js), the source for the category choice.
   const [empTypeConfigs, setEmpTypeConfigs] = useState([]);
@@ -1114,6 +1135,7 @@ const DepartmentAssignment = () => {
         code: d.typeName,
         description: d.parentGroup || 'Employment category',
       })));
+      setCustomTabNames((Array.isArray(r.data?.customTabs) ? r.data.customTabs : []).map((c) => c.name).filter(Boolean));
       setAppendix33ScopesLoaded(true);
     } catch {
       setAppendix33DeptScopes([]);
@@ -1352,6 +1374,9 @@ const DepartmentAssignment = () => {
       return appendix33EmpTypeNameSet.has(v.toUpperCase()) || appendix33EmpTypeNameSet.has(categoryMatchKey(v))
         ? 'allowed' : 'blocked';
     }
+    if (isCustomTarget(kind)) {
+      return customTabNames.some((n) => n.toUpperCase() === v.toUpperCase()) ? 'allowed' : 'blocked';
+    }
     return appendix33DeptCodeSet.has(v.toUpperCase()) ? 'allowed' : 'blocked';
   };
 
@@ -1414,7 +1439,10 @@ const DepartmentAssignment = () => {
   ];
 
   /** Option list of the selected budget target kind. */
-  const budgetOptionsFor = (kind) => (isCategoryTarget(kind) ? empTypeOptions : deptBudgetOptions);
+  const customTabOptions = customTabNames.map((n) => ({ code: n, description: 'Custom tab', appendix33: 'allowed' }));
+  const budgetOptionsFor = (kind) => (
+    isCategoryTarget(kind) ? empTypeOptions : isCustomTarget(kind) ? customTabOptions : deptBudgetOptions
+  );
   /** Per-kind fetch state, so the field validates against its own list. */
   const budgetLoadedFor = (kind) => (isCategoryTarget(kind) ? empTypeLoaded : appendix33ScopesLoaded);
   const budgetLoadingFor = (kind) => (isCategoryTarget(kind) ? empTypeLoading : appendix33ScopesLoading);
@@ -1442,6 +1470,13 @@ const DepartmentAssignment = () => {
       return '';
     }
 
+    if (isCustomTarget(kind)) {
+      if (appendix33ScopesError) return appendix33ScopesError;
+      if (!appendix33ScopesLoaded) return 'Waiting for the custom tabs to load.';
+      return customTabNames.some((n) => n.toUpperCase() === v.toUpperCase())
+        ? '' : `“${v}” is not a custom tab. Add it with “Add tab” in Payroll first.`;
+    }
+
     if (appendix33ScopesError) return appendix33ScopesError;
     if (!appendix33ScopesLoaded) return 'Waiting for the Appendix 33 department configuration to load.';
     if (!appendix33DeptCodeSet.has(v.toUpperCase())) {
@@ -1458,6 +1493,7 @@ const DepartmentAssignment = () => {
       return empTypeNameSet.has(v.toUpperCase()) || empTypeBareSet.has(v.toUpperCase());
     }
     if (appendix33ScopesError || !appendix33ScopesLoaded) return false;
+    if (isCustomTarget(kind)) return customTabNames.some((n) => n.toUpperCase() === v.toUpperCase());
     return appendix33DeptCodeSet.has(v.toUpperCase());
   };
 
@@ -1509,7 +1545,7 @@ const DepartmentAssignment = () => {
     const budgetWarning = getBudgetScopeWarning(assignBudgetCode, assignBudgetType);
     if (budgetWarning || !isBudgetTargetAllowed(assignBudgetCode, assignBudgetType)) {
       showSnackbar(
-        budgetWarning || `Choose an allowed ${isCategoryTarget(assignBudgetType) ? 'Employment Category' : 'Budget Department'} from the Appendix 33 layout.`,
+        budgetWarning || `Choose an allowed ${isCategoryTarget(assignBudgetType) ? 'Employment Category' : isCustomTarget(assignBudgetType) ? 'custom tab' : 'Budget Department'} from the Appendix 33 layout.`,
         'error',
       );
       return;
@@ -1551,7 +1587,7 @@ const DepartmentAssignment = () => {
     const budgetWarning = getBudgetScopeWarning(editAssignment.budgetCode, editAssignment.budgetType);
     if (budgetWarning || !isBudgetTargetAllowed(editAssignment.budgetCode, editAssignment.budgetType)) {
       showSnackbar(
-        budgetWarning || `Choose an allowed ${isCategoryTarget(editAssignment.budgetType) ? 'Employment Category' : 'Budget Department'} from the Appendix 33 layout.`,
+        budgetWarning || `Choose an allowed ${isCategoryTarget(editAssignment.budgetType) ? 'Employment Category' : isCustomTarget(editAssignment.budgetType) ? 'custom tab' : 'Budget Department'} from the Appendix 33 layout.`,
         'error',
       );
       return;
@@ -1926,7 +1962,7 @@ const DepartmentAssignment = () => {
                       scopesLoaded={budgetLoadedFor(assignBudgetType)}
                       scopesLoading={budgetLoadingFor(assignBudgetType)}
                       scopesError={budgetErrorFor(assignBudgetType)}
-                      placeholder={isCategoryTarget(assignBudgetType) ? 'Select employment category…' : 'Select department to charge…'}
+                      placeholder={isCategoryTarget(assignBudgetType) ? 'Select employment category…' : isCustomTarget(assignBudgetType) ? 'Select custom tab…' : 'Select department to charge…'}
                     />
                     {assignBudgetWarning && (
                       <Typography sx={{ fontSize: '0.7rem', color: T.warn, mt: 0.75, ml: 0.5, lineHeight: 1.45 }}>
@@ -2303,7 +2339,7 @@ const DepartmentAssignment = () => {
                                   {e.budgetCode
                                     ? (
                                       <Tooltip title={budgetChipLabel(e.budgetCode, e.budgetType)}>
-                                        <Chip label={(isCategoryTarget(e.budgetType) ? 'Category · ' : 'Dept · ') + e.budgetCode} size="small" sx={{ ...goldChipSx, maxWidth: '100%' }} />
+                                        <Chip label={(isCategoryTarget(e.budgetType) ? 'Category · ' : isCustomTarget(e.budgetType) ? 'Tab · ' : 'Dept · ') + e.budgetCode} size="small" sx={{ ...goldChipSx, maxWidth: '100%' }} />
                                       </Tooltip>
                                     )
                                     : notSet}
@@ -2708,7 +2744,7 @@ const DepartmentAssignment = () => {
                                        
                                       />
                                       <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.85, ml: 0.5, lineHeight: 1.5 }}>
-                                        Optional. Two choices: <b>Department</b> (charge the pay to another office tab) or <b>Employment Category</b> (charge the pay to a category tab from the Employment Category set-up). This employee’s department above stays unchanged, and leaving it blank uses the department above.
+                                        Optional. Choose <b>Department</b> (charge the pay to another office tab), <b>Employment Category</b> (a category tab from the Employment Category set-up) or <b>Custom tab</b> (a tab added by name in Payroll). This employee’s department above stays unchanged, and leaving it blank uses the department above.
                                       </Typography>
                                     </Box>
                                   ) : (

@@ -78,6 +78,8 @@ const emptyMaps = () => ({
   firstRows: { wtax: 8, pay: 21, deds: 20 },
   departments: {},
   employmentTypes: {},
+  departmentTitles: {},
+  employmentTypeTitles: {},
 });
 
 const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChange }) => {
@@ -112,6 +114,8 @@ const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChan
         firstRows: { ...(data.current?.firstRows || {}) },
         departments: { ...(data.current?.departments || {}) },
         employmentTypes: { ...(data.current?.employmentTypes || {}) },
+        departmentTitles: { ...(data.current?.departmentTitles || {}) },
+        employmentTypeTitles: { ...(data.current?.employmentTypeTitles || {}) },
       });
       setTemplateDepartments(data.templateDepartments || []);
       setDbDepartments(data.dbDepartments || []);
@@ -151,6 +155,10 @@ const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChan
       ...prev,
       employmentTypes: { ...prev.employmentTypes, [typeName]: templateKey },
     }));
+  };
+
+  const setTitle = (section, name, value) => {
+    setDraft((prev) => ({ ...prev, [section]: { ...prev[section], [name]: value } }));
   };
 
   const handleSave = async () => {
@@ -404,7 +412,7 @@ const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChan
                 </Alert>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {[...dbDepartments, ...extraMapped.map((code) => ({ code, description: 'Not in department table' }))].map((dept) => (
-                    <Box key={dept.code} sx={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 1, alignItems: 'center' }}>
+                    <Box key={dept.code} sx={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1.2fr', gap: 1, alignItems: 'center' }}>
                       <Typography sx={{ fontSize: '0.78rem', fontFamily: T.font, color: T.text }}>
                         <strong>{dept.code}</strong>
                         <Box component="span" sx={{ color: T.muted, display: 'block', fontSize: '0.68rem' }}>{dept.description}</Box>
@@ -424,6 +432,14 @@ const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChan
                           ))}
                         </Select>
                       </FormControl>
+                      <FieldInput
+                        size="small"
+                        label="Sheet title (optional)"
+                        placeholder={dept.description}
+                        value={draft.departmentTitles?.[dept.code] || ''}
+                        onChange={(e) => setTitle('departmentTitles', dept.code, e.target.value)}
+                        inputProps={{ maxLength: 120 }}
+                      />
                     </Box>
                   ))}
                 </Box>
@@ -445,7 +461,7 @@ const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChan
                 ) : (
                   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {uniqueEmpTypes.map((row) => (
-                      <Box key={`${row.parentGroup}-${row.typeName}`} sx={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 1, alignItems: 'center' }}>
+                      <Box key={`${row.parentGroup}-${row.typeName}`} sx={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1.2fr', gap: 1, alignItems: 'center' }}>
                         <Typography sx={{ fontSize: '0.78rem', fontFamily: T.font, color: T.text }}>
                           <strong>{row.typeName}</strong>
                           <Box component="span" sx={{ color: T.muted, display: 'block', fontSize: '0.68rem' }}>
@@ -469,6 +485,14 @@ const Appendix33LayoutDialog = ({ open, onClose, onMessage, onBusy, onActiveChan
                             ))}
                           </Select>
                         </FormControl>
+                        <FieldInput
+                          size="small"
+                          label="Sheet title (optional)"
+                          placeholder={row.typeName}
+                          value={draft.employmentTypeTitles?.[row.typeName] || ''}
+                          onChange={(e) => setTitle('employmentTypeTitles', row.typeName, e.target.value)}
+                          inputProps={{ maxLength: 120 }}
+                        />
                       </Box>
                     ))}
                   </Box>
