@@ -1,6 +1,6 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
 import { requireConfidential } from '../../utils/confidentialGate';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
@@ -1035,7 +1035,7 @@ const PayrollReleased = () => {
                       No categories loaded
                     </MenuItem>
                   ) : (
-                    employmentCategoryOptions.map((item) => (
+                    employmentCategoryOptions.filter((o) => !isJobOrderLabel(o.label)).map((item) => (
                       <MenuItem
                         key={item.label}
                         value={item.label}

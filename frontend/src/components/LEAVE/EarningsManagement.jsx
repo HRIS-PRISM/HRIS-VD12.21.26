@@ -4634,8 +4634,10 @@ const EarningsManagement = () => {
                         </Typography>
                       </MenuItem>
                     )}
-                    {Object.entries(groupedTypeConfigs).flatMap(
-                      ([group, items]) => [
+                    {Object.entries(groupedTypeConfigs)
+              .map(([g, it]) => [g, it.filter((t) => !isJobOrderLabel(t.typeName))])
+              .filter(([, it]) => it.length > 0)
+              .flatMap(([group, items]) => [
                         <MenuItem
                           key={`gh-${group}`}
                           value={`group||${group}`}

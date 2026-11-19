@@ -112,7 +112,7 @@ import useAttendanceRealtimeRefresh from "../../hooks/useAttendanceRealtimeRefre
 import AccessDenied from "../AccessDenied";
 import CircularProgress from "@mui/material/CircularProgress";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
-import { JOB_ORDER_ALL, matchesCategoryId, hasJobOrderCategory } from "../../utils/jobOrderCategoryFilter";
+import { JOB_ORDER_ALL, matchesCategoryId, hasJobOrderCategory, isJobOrderLabel } from "../../utils/jobOrderCategoryFilter";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3714,7 +3714,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                         {hasJobOrderCategory(employmentCategoryList.map((c) => c.label)) && (
                           <MenuItem value={JOB_ORDER_ALL} sx={{ fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
                         )}
-                        {employmentCategoryList.map((c) => (
+                        {employmentCategoryList.filter((c) => !isJobOrderLabel(c.label)).map((c) => (
                           <MenuItem key={c.id} value={String(c.id)}>
                             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                               <Circle sx={{ fontSize: 8, color: c.colorHex || DEFAULT_CATEGORY_COLOR }} />

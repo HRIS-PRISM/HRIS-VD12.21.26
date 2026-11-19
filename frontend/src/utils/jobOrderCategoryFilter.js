@@ -4,7 +4,7 @@
  * category, so one option selects both (and any Job Order type added later).
  */
 // Doubles as the display text, so chips / export headers read naturally.
-export const JOB_ORDER_ALL = 'Job Order (All)';
+export const JOB_ORDER_ALL = 'Job Order';
 export const JOB_ORDER_ALL_LABEL = JOB_ORDER_ALL;
 
 const JOB_ORDER_NAME = /\bjob[\s-]*order\b/i;

@@ -97,7 +97,7 @@ import {
 import PayrollCellTrace, { TRACE_CELL_COLOR, TRACE_SOURCE_COLOR } from './PayrollCellTrace';
 import { traceCell } from '../../utils/payrollCellTrace';
 import { netAmountDueOf } from '../../utils/payrollCalculator';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
 
 
 const isRowProcessed = (row) => row.status === 'Processed' || row.status === 1;
@@ -3941,7 +3941,7 @@ const PayrollProcess = () => {
                     No categories loaded
                   </MenuItem>
                 ) : (
-                  employmentCategoryOptions.map((item) => (
+                  employmentCategoryOptions.filter((o) => !isJobOrderLabel(o.label)).map((item) => (
                     <MenuItem
                       key={item.label}
                       value={item.label}

@@ -2,7 +2,7 @@ import API_BASE_URL from '../../apiConfig';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { pushAuditSource } from '../../utils/axiosSetup';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
 import { useSocket } from '../../contexts/SocketContext';
 import LoadingOverlay from '../LoadingOverlay';
 import SuccessfulOverlay from '../SuccessfulOverlay';
@@ -2635,7 +2635,7 @@ const goToComputationModule = async (selectedComputationType) => {
                 {hasJobOrderCategory(empCatOptions.map((c) => c.label)) && (
                   <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.76rem', fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
                 )}
-                {empCatOptions.map((c) => (
+                {empCatOptions.filter((c) => !isJobOrderLabel(c.label)).map((c) => (
                   <MenuItem key={c.label} value={c.label} sx={{ fontSize: '0.76rem', gap: 0.75 }}>
                     <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: c.colorHex, flexShrink: 0, display: 'inline-block' }} />
                     {c.label}

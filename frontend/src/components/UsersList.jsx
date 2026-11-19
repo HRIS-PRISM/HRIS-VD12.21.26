@@ -3167,8 +3167,10 @@ html, body { overflow: hidden !important; }
               </MenuItem>
             )}
 
-            {Object.entries(groupedTypeConfigs).flatMap(
-              ([group, items]) => [
+            {Object.entries(groupedTypeConfigs)
+              .map(([g, it]) => [g, it.filter((t) => !isJobOrderLabel(t.typeName))])
+              .filter(([, it]) => it.length > 0)
+              .flatMap(([group, items]) => [
                 <ListSubheader
                   key={`hdr-${group}`}
                   sx={{

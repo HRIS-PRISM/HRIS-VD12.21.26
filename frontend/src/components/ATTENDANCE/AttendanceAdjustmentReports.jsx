@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { sortEmployeesByLastName } from '../../utils/sortEmployeesByLastName';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -1526,7 +1526,7 @@ const AttendanceAdjustmentReports = () => {
                       {hasJobOrderCategory(empCatOptions) && (
                         <MenuItem value={JOB_ORDER_ALL} sx={{ ...menuItemSx, fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
                       )}
-                      {empCatOptions.map((label) => (
+                      {empCatOptions.filter((label) => !isJobOrderLabel(label)).map((label) => (
                         <MenuItem key={label} value={label} sx={menuItemSx}>{label}</MenuItem>
                       ))}
                     </Select>

@@ -43,7 +43,7 @@ import {
   HeadTip,
 } from './appendix33Sheet';
 import { netAmountDueOf } from '../../utils/payrollCalculator';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
 import {
   CloudUpload,
   DeleteForever,
@@ -2842,7 +2842,7 @@ const PayrollProcessed = () => {
                     No categories loaded
                   </MenuItem>
                 ) : (
-                  employmentCategoryOptions.map((item) => (
+                  employmentCategoryOptions.filter((o) => !isJobOrderLabel(o.label)).map((item) => (
                     <MenuItem key={item.label} value={item.label} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: item.colorHex, flexShrink: 0 }} />
