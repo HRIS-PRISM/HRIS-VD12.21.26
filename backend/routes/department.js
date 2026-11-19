@@ -325,8 +325,37 @@ router.put('/api/department-table/:id', async (req, res) => {
   const before = await fetchAuditRow('department_table', id);
 
   const sql = `UPDATE department_table SET code = ?, description = ? WHERE id = ?`;
-  db.query(sql, [code, description, id], (err, result) => {
+  db.query(sql, [code, description, id], async (err, result) => {
     if (err) return res.status(500).send(err);
+
+    // Everything that points at a department does so by its code, so a renamed
+    // code must follow through — otherwise employees keep the old code (e.g. "PE")
+    // and the Users List / filters / supervisor links still show it.
+    const oldCode = String(before?.code ?? '').trim();
+    const newCode = String(code ?? '').trim();
+    if (oldCode && newCode && oldCode !== newCode) {
+      const cascades = [
+        ['department_assignment', 'code'],
+        ['department_assignment', 'designatedOfficeCode'],
+        ['supervisor_assignment', 'departmentCode'],
+        ['organization_subdepartment', 'parent'],
+        ['staff_development_employee', 'department'],
+      ];
+      for (const [table, column] of cascades) {
+        try {
+          await new Promise((resolve, reject) =>
+            db.query(
+              `UPDATE \`${table}\` SET \`${column}\` = ? WHERE \`${column}\` = ?`,
+              [newCode, oldCode],
+              (e) => (e ? reject(e) : resolve()),
+            ),
+          );
+        } catch (e) {
+          // A table/column that does not exist in this deployment is fine to skip.
+          console.warn(`department rename cascade skipped for ${table}.${column}:`, e.message);
+        }
+      }
+    }
 
     try {
       logAudit(req.user, 'Update', 'department_table', id, null,

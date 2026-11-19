@@ -677,6 +677,260 @@ const ModalHeader = ({ icon: Icon, title, subtitle, onClose }) => (
 
 const fmtCount = (n) => Number(n || 0).toLocaleString();
 
+// ─── Compact stat card (same look as the Home admin dashboard stats) ───────────
+const UsersStatCard = ({ icon: Icon, value, label, sideMeta, sections }) => {
+  const hasSideMeta = Array.isArray(sideMeta) && sideMeta.length > 0;
+  const isSplit = Array.isArray(sections) && sections.length > 1;
+  return (
+    <SectionCard
+      sx={{
+        height: { xs: 70, sm: 80, md: 90 },
+        width: "100%",
+        transition: "all 0.2s ease",
+        "&:hover": { transform: "translateY(-3px)" },
+      }}
+    >
+      {isSplit ? (
+        <CardContent
+          sx={{
+            p: { xs: 0.75, md: 0.9 },
+            height: "100%",
+            display: "flex",
+            alignItems: "stretch",
+            position: "relative",
+            boxSizing: "border-box",
+            overflow: "hidden",
+            "&:last-child": { pb: { xs: 0.75, md: 0.9 } },
+          }}
+        >
+          <Box
+            sx={{
+              position: "absolute",
+              top: { xs: 5, md: 7 },
+              left: { xs: 5, md: 7 },
+              width: 18,
+              height: 18,
+              borderRadius: "6px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: T.accentFaint,
+              color: T.accent,
+              zIndex: 1,
+            }}
+          >
+            <Icon sx={{ fontSize: 11 }} />
+          </Box>
+          {sections.map((s, i) => (
+            <React.Fragment key={s.label}>
+              {i > 0 && (
+                <Box
+                  sx={{
+                    width: "1.5px",
+                    alignSelf: "stretch",
+                    my: 0.35,
+                    bgcolor: T.accent,
+                    borderRadius: 1,
+                    flexShrink: 0,
+                    opacity: 0.85,
+                  }}
+                />
+              )}
+              <Box
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  textAlign: "center",
+                  px: 0.35,
+                }}
+              >
+                <Typography
+                  sx={{
+                    fontWeight: 800,
+                    color: T.text,
+                    lineHeight: 1,
+                    fontSize: { xs: "0.95rem", sm: "1.05rem", md: "1.2rem" },
+                    mb: 0.25,
+                  }}
+                >
+                  {fmtCount(s.value)}
+                </Typography>
+                <Typography
+                  sx={{
+                    color: T.text,
+                    fontSize: { xs: "0.48rem", sm: "0.52rem", md: "0.58rem" },
+                    fontWeight: 700,
+                    lineHeight: 1.15,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    maxWidth: "100%",
+                  }}
+                >
+                  {s.label}
+                </Typography>
+              </Box>
+            </React.Fragment>
+          ))}
+        </CardContent>
+      ) : (
+        <CardContent
+          sx={{
+            p: { xs: 1, md: 1.25 },
+            height: "100%",
+            display: "flex",
+            flexDirection: hasSideMeta ? "row" : "column",
+            alignItems: "stretch",
+            gap: hasSideMeta ? 0.75 : 0.5,
+            boxSizing: "border-box",
+            overflow: "hidden",
+            "&:last-child": { pb: { xs: 1, md: 1.25 } },
+          }}
+        >
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              minWidth: 0,
+              flex: 1,
+              gap: hasSideMeta ? 0.4 : 0.5,
+            }}
+          >
+            <Box
+              sx={{
+                width: hasSideMeta ? 22 : 28,
+                height: hasSideMeta ? 22 : 28,
+                borderRadius: "7px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                bgcolor: T.accentFaint,
+                color: T.accent,
+                flexShrink: 0,
+              }}
+            >
+              <Icon sx={{ fontSize: hasSideMeta ? 13 : 15 }} />
+            </Box>
+            <Box sx={{ minWidth: 0, mt: "auto", overflow: "hidden" }}>
+              <Typography
+                sx={{
+                  fontWeight: 700,
+                  color: T.text,
+                  lineHeight: 1,
+                  fontSize: hasSideMeta
+                    ? { xs: "0.95rem", sm: "1.1rem", md: "1.25rem" }
+                    : { xs: "1.05rem", sm: "1.25rem", md: "1.45rem" },
+                  mb: 0.2,
+                }}
+              >
+                {fmtCount(value)}
+              </Typography>
+              <Typography
+                sx={{
+                  color: T.muted,
+                  fontSize: hasSideMeta ? "0.62rem" : "0.7rem",
+                  fontWeight: 600,
+                  lineHeight: 1.2,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {label}
+              </Typography>
+            </Box>
+          </Box>
+          {hasSideMeta && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "stretch",
+                gap: 0.4,
+                flexShrink: 0,
+                pl: 0.6,
+                ml: 0.1,
+                borderLeft: `1px solid ${T.divider}`,
+                alignSelf: "stretch",
+              }}
+            >
+              {[...new Set(sideMeta.map((m) => m.group))].map((group, gi) => (
+                <Box
+                  key={group}
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignSelf: "stretch",
+                    minWidth: 0,
+                    ml: gi > 0 ? 0.5 : 0,
+                    pl: gi > 0 ? 0.75 : 0,
+                    borderLeft: gi > 0 ? `1px solid ${T.divider}` : "none",
+                  }}
+                >
+                  <Typography
+                    sx={{
+                      fontSize: "0.46rem",
+                      fontWeight: 800,
+                      letterSpacing: "0.1em",
+                      textTransform: "uppercase",
+                      color: T.faint,
+                      lineHeight: 1,
+                      mb: 0.35,
+                    }}
+                  >
+                    {group}
+                  </Typography>
+                  <Box sx={{ display: "flex", gap: 0.4, flex: 1, minHeight: 0 }}>
+                    {sideMeta
+                      .filter((m) => m.group === group)
+                      .map((m) => (
+                        <Box
+                          key={m.label}
+                          sx={{
+                            width: { xs: 42, sm: 48, md: 52 },
+                            px: 0.35,
+                            borderRadius: "8px",
+                            border: `1px solid ${T.accentBorder}`,
+                            bgcolor: T.accentFaint,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            textAlign: "center",
+                          }}
+                        >
+                          <Typography
+                            sx={{
+                              fontWeight: 800,
+                              color: T.text,
+                              fontSize: { xs: "0.78rem", sm: "0.88rem", md: "0.95rem" },
+                              lineHeight: 1,
+                              mb: 0.25,
+                            }}
+                          >
+                            {fmtCount(m.value)}
+                          </Typography>
+                          <Typography
+                            sx={{ fontSize: "0.48rem", fontWeight: 600, color: T.muted, lineHeight: 1.1 }}
+                          >
+                            {m.label}
+                          </Typography>
+                        </Box>
+                      ))}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </CardContent>
+      )}
+    </SectionCard>
+  );
+};
+
 const DialogAccentBar = () => (
   <Box
     sx={{
@@ -2693,146 +2947,46 @@ html, body { overflow: hidden !important; }
           flexShrink: 0,
           display: "grid",
           gridTemplateColumns: {
-            xs: "1fr 1fr",
-            md: "repeat(5,1fr)",
+            xs: "1fr",
+            md: "1.7fr 1.2fr 1.5fr 0.7fr",
           },
           gap: 1.25,
         }}
       >
-        {[
-          {
-            icon: AccountCircle,
-            value: userStats.total,
-            label: "Total Employees",
-            accent: T.accent,
-            sub: `Manila ${fmtCount(userStats.manila)}  ·  Cavite ${fmtCount(userStats.cavite)}`,
-          },
-          {
-            icon: SupervisorAccount,
-            value: userStats.superadmin,
-            label: "Superadmins",
-            accent: T.accent,
-          },
-          {
-            icon: AdminPanelSettings,
-            value: userStats.administrator,
-            label: "Admins",
-            accent: T.accentMid,
-          },
-          {
-            icon: Work,
-            value: userStats.staff,
-            label: "Staff Members",
-            accent: T.muted,
-          },
-          {
-            icon: Visibility,
-            value: filteredUsers.length,
-            label: "Filtered Results",
-            accent: T.muted,
-          },
-        ].map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <SectionCard key={i}>
-              <Box
-                sx={{
-                  px: 2.25,
-                  py: 1.6,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.5,
-                }}
-              >
-                <Box
-                  sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 2,
-                    bgcolor: alpha(stat.accent, 0.1),
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  <Icon sx={{ fontSize: 17, color: stat.accent }} />
-                </Box>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography
-                    sx={{
-                      fontWeight: 900,
-                      fontSize: "1.25rem",
-                      color: T.text,
-                      lineHeight: 1,
-                    }}
-                  >
-                    {fmtCount(stat.value)}
-                  </Typography>
-                  <Typography
-                    sx={{
-                      fontSize: "0.7rem",
-                      color: T.muted,
-                      mt: 0.25,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {stat.label}
-                  </Typography>
-                  {stat.sub && (
-                    <Typography
-                      sx={{
-                        fontSize: "0.62rem",
-                        color: T.faint,
-                        mt: 0.2,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {stat.sub}
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
-            </SectionCard>
-          );
-        })}
+        <UsersStatCard
+          icon={AccountCircle}
+          value={userStats.total}
+          label="Total Employees"
+          sideMeta={[
+            { group: "Branch", label: "Manila", value: userStats.manila },
+            { group: "Branch", label: "Cavite", value: userStats.cavite },
+            { group: "Status", label: "Active", value: userStats.Active },
+            { group: "Status", label: "Inactive", value: userStats.Inactive },
+          ]}
+        />
+        <UsersStatCard
+          icon={SupervisorAccount}
+          sections={[
+            { label: "Superadmin", value: userStats.superadmin },
+            { label: "Admin", value: userStats.administrator },
+            { label: "Staff", value: userStats.staff },
+          ]}
+        />
+        <UsersStatCard
+          icon={Work}
+          sections={[
+            { label: "Default", value: userStats.Default },
+            { label: "Resigned", value: userStats.Resigned },
+            { label: "Terminated", value: userStats.Terminated },
+            { label: "Retired", value: userStats.Retired },
+          ]}
+        />
+        <UsersStatCard
+          icon={Visibility}
+          value={filteredUsers.length}
+          label="Filtered"
+        />
       </Box>
-      <Typography
-        sx={{
-          mt: -0.5,
-          mb: 1.25,
-          px: 0.25,
-          fontSize: "0.7rem",
-          color: T.muted,
-          flexShrink: 0,
-        }}
-      >
-        Active {fmtCount(userStats.Active)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Inactive {fmtCount(userStats.Inactive)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Default {fmtCount(userStats.Default)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Resigned {fmtCount(userStats.Resigned)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Terminated {fmtCount(userStats.Terminated)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Retired {fmtCount(userStats.Retired)}
-      </Typography>
 
       {/* ── Registered Users — filters + table share one card ── */}
       <SectionCard
