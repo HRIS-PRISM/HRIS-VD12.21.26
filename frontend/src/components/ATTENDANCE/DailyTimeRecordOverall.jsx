@@ -1704,6 +1704,8 @@ const DailyTimeRecordFaculty = ({
           startDate,
           endDate,
           moduleType,
+          // After a Modification / drawer change the saved totals are outdated.
+          forceRecompute: force,
         });
         if (!applied?.byDate) return;
         computedLateRef.current = { ...computedLateRef.current, [key]: applied.byDate };

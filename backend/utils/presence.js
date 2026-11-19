@@ -24,8 +24,10 @@ function addConnection(socket) {
     ip: clientIpFromSocket(socket),
     userAgent: clean(socket.handshake?.headers?.['user-agent'], 300),
     page: '',
+    tokenHash: clean(socket.tokenHash, 64), // never sent to the browser
     connectedAt: now,
     lastSeen: now,
+    lastActive: now, // last real user input (click / key / navigation)
   });
 }
 
@@ -34,7 +36,7 @@ function setPage(socketId, page) {
   if (!entry) return false;
   // Path only: strip query string / hash so tokens or ids in URLs are never shown
   entry.page = clean(page, 200).split(/[?#]/)[0];
-  entry.lastSeen = Date.now();
+  entry.lastSeen = entry.lastActive = Date.now();
   return true;
 }
 
@@ -43,12 +45,34 @@ function touch(socketId) {
   if (entry) entry.lastSeen = Date.now();
 }
 
+/** The tab reported real user input. */
+function markActive(socketId) {
+  const entry = connections.get(socketId);
+  if (!entry) return false;
+  entry.lastSeen = entry.lastActive = Date.now();
+  return true;
+}
+
+/** Socket ids to drop when ending a session. */
+function socketIdsFor({ employeeNumber, tokenHash }) {
+  const ids = [];
+  for (const c of connections.values()) {
+    if (employeeNumber && c.employeeNumber === String(employeeNumber)) ids.push(c.socketId);
+    else if (tokenHash && c.tokenHash === tokenHash) ids.push(c.socketId);
+  }
+  return ids;
+}
+
+function getConnection(socketId) {
+  return connections.get(socketId) || null;
+}
+
 function removeConnection(socketId) {
   return connections.delete(socketId);
 }
 
 /** Connections grouped by user: [{ employeeNumber, username, role, sessions: [...] }] */
-function listOnline() {
+function listOnline({ withHash = false } = {}) {
   const byUser = new Map();
   for (const c of connections.values()) {
     const key = c.employeeNumber;
@@ -67,9 +91,11 @@ function listOnline() {
       page: c.page,
       connectedAt: c.connectedAt,
       lastSeen: c.lastSeen,
+      lastActive: c.lastActive,
+      ...(withHash ? { tokenHash: c.tokenHash } : {}),
     });
   }
   return [...byUser.values()];
 }
 
-module.exports = { addConnection, setPage, touch, removeConnection, listOnline };
+module.exports = { addConnection, setPage, touch, markActive, socketIdsFor, getConnection, removeConnection, listOnline };

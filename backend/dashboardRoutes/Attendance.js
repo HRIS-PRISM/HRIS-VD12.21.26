@@ -3960,7 +3960,11 @@
         getDayOfWeek,
         determineSpecialType,
         safeSpecialTypeForDb,
-        toManilaTime: convertToManilaTime,
+        // Same converter as the single-employee sync and the per-day restore
+        // (coerces the BIGINT millis with Number() and rejects invalid dates);
+        // the local helper used `new Date(value)` which yields "Invalid Date"
+        // — and therefore blank punches — when MySQL returns the millis as a string.
+        toManilaTime: convertDeviceMillisToManila,
       });
 
       const savedCount = syncStats.saved;

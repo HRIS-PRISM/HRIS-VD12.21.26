@@ -71,6 +71,20 @@ function revokeSession(token) {
   });
 }
 
+function revokeSessionByHash(hash) {
+  activeCache.delete(hash);
+  return new Promise((resolve) => {
+    db.query(
+      'UPDATE auth_sessions SET is_active = 0, last_activity = NOW() WHERE session_token = ?',
+      [hash],
+      (err) => {
+        if (err) console.error('[sessions] revoke-by-hash error:', err.message);
+        resolve();
+      },
+    );
+  });
+}
+
 /** Ends every session of an employee (password reset/change, deactivation). */
 function revokeAllSessions(employeeNumber, { exceptToken = null } = {}) {
   // The cache only holds hashes, so clear it entirely; it refills within one lookup
@@ -89,4 +103,4 @@ function revokeAllSessions(employeeNumber, { exceptToken = null } = {}) {
   });
 }
 
-module.exports = { hashToken, clientIp, createSession, isSessionActive, revokeSession, revokeAllSessions };
+module.exports = { hashToken, clientIp, createSession, isSessionActive, revokeSession, revokeSessionByHash, revokeAllSessions };

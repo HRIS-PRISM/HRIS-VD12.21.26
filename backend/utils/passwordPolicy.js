@@ -24,8 +24,8 @@ const HISTORY_KEEP = 20;
 
 // Progressive lockout. The card sets the number of wrong passwords (lockAttempts) and the
 // length of the FIRST lock (lockMinutes). Each time the account is locked again, the lock gets
-// longer (x1, x5, x20); the 4th lock cannot be waited out: an administrator has to reset it.
-const LOCK_MULTIPLIERS = [1, 5, 20];
+// longer (x1, x2, x4); the 4th lock cannot be waited out: an administrator has to reset it.
+const LOCK_MULTIPLIERS = [1, 2, 4];
 const HARD_LOCK_LEVEL = LOCK_MULTIPLIERS.length + 1;
 
 [

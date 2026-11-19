@@ -1,7 +1,7 @@
 const socketIO = require('socket.io');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET, VERIFY_OPTIONS } = require('../config/jwt');
-const { isSessionActive } = require('../utils/sessions');
+const { isSessionActive, hashToken } = require('../utils/sessions');
 
 const presence = require('../utils/presence');
 
@@ -79,6 +79,7 @@ function initializeSocket(server) {
     isSessionActive(token)
       .then((active) => {
         if (!active) return next(new Error('Session expired'));
+        socket.tokenHash = hashToken(token);
         socket.userId = decoded.employeeNumber;
         socket.userRole = decoded.role;
         socket.username = decoded.username;
@@ -112,6 +113,9 @@ function initializeSocket(server) {
     // Live presence (feeds System Administration > Online Users)
     presence.addConnection(socket);
     notifyPresenceChanged();
+    socket.on('presence:activity', () => {
+      presence.markActive(socket.id);
+    });
     socket.on('presence:page', (data) => {
       if (presence.setPage(socket.id, data?.path)) notifyPresenceChanged();
     });

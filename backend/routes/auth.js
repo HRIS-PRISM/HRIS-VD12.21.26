@@ -13,7 +13,8 @@ const { createChallenge, getChallenge, refreshCode, verifyChallenge, CODE_TTL_MS
 const FIFTEEN_MIN = 15 * 60 * 1000;
 const passwordPolicy = require('../utils/passwordPolicy');
 const MAX_FAILED_LOGINS = 5;
-const LOCK_MINUTES = 15;
+// A wrong-password count older than this is forgotten
+const FAIL_WINDOW_MIN = 15;
 const SESSION_HOURS = 10;
 // Probing detector: one IP failing against several different accounts
 const PROBE_THRESHOLD = 3;
@@ -40,6 +41,36 @@ const noteFailedAttempt = (req, employeeNumber) => {
 };
 // Same answer for an unknown employee number and a wrong password
 const GENERIC_LOGIN_ERROR = 'Invalid employee number or password';
+const attemptsLeftMessage = (left) => `${GENERIC_LOGIN_ERROR}. ${left} attempt${left === 1 ? '' : 's'} remaining.`;
+const lockedMessage = (minutes) =>
+  `Too many failed login attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
+
+// A number that is not an account gets the same countdown and the same lock as a real one,
+// so the answer does not reveal which employee numbers exist. Kept in memory only.
+const ghostFails = new Map(); // employeeNumber -> { count, last, lockedUntil, level, hard }
+function ghostAttempt(employeeNumber, lock) {
+  const key = String(employeeNumber || '').trim().toLowerCase().slice(0, 64);
+  const now = Date.now();
+  let g = ghostFails.get(key);
+  if (g && g.hard) return { admin: true };
+  if (g && g.lockedUntil > now) return { locked: true, seconds: Math.ceil((g.lockedUntil - now) / 1000) };
+  if (!g) g = { count: 0, last: now, lockedUntil: 0, level: 0, hard: false };
+  else if (now - g.last > FAIL_WINDOW_MIN * 60 * 1000) g.count = 0;
+  g.count += 1;
+  g.last = now;
+  ghostFails.set(key, g);
+  if (ghostFails.size > 5000) ghostFails.clear();
+  if (g.count < lock.attempts) return { locked: false, left: lock.attempts - g.count };
+  g.count = 0;
+  g.level += 1;
+  if (g.level >= passwordPolicy.HARD_LOCK_LEVEL) {
+    g.hard = true;
+    return { admin: true };
+  }
+  const seconds = lock.baseMinutes * passwordPolicy.LOCK_MULTIPLIERS[g.level - 1] * 60;
+  g.lockedUntil = now + seconds * 1000;
+  return { locked: true, seconds };
+}
 // Compared against when the employee number does not exist, so both cases take as long
 const DUMMY_HASH = bcrypt.hashSync('no-such-account-placeholder', 10);
 
@@ -201,7 +232,11 @@ router.post('/login', limitByIp('login', 20, FIFTEEN_MIN), async (req, res) => {
       await bcrypt.compare(password, DUMMY_HASH);
       auditAuth(employeeNumber, 'Failed login: unknown employee number', 'failed');
       noteFailedAttempt(req, employeeNumber);
-      return res.status(400).json({ message: GENERIC_LOGIN_ERROR });
+      const ghost = ghostAttempt(employeeNumber, await passwordPolicy.getLockoutSettings());
+      if (ghost.locked) {
+        return res.status(423).json({ message: lockedMessage(Math.ceil(ghost.seconds / 60)), retryAfter: ghost.seconds });
+      }
+      return res.status(400).json({ message: attemptsLeftMessage(ghost.left), attemptsLeft: ghost.left });
     }
 
     if (Number(user.admin_locked) === 1) {
@@ -213,10 +248,10 @@ router.post('/login', limitByIp('login', 20, FIFTEEN_MIN), async (req, res) => {
     }
 
     if (Number(user.is_locked) === 1) {
-      const retryAfter = Number(user.lock_seconds) || LOCK_MINUTES * 60;
+      const retryAfter = Math.max(Number(user.lock_seconds) || 0, 1);
       auditAuth(user.employeeNumber, 'Failed login: account temporarily locked', 'failed');
       return res.status(423).json({
-        message: `Too many failed login attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
+        message: lockedMessage(Math.ceil(retryAfter / 60)),
         retryAfter,
       });
     }
@@ -224,40 +259,75 @@ router.post('/login', limitByIp('login', 20, FIFTEEN_MIN), async (req, res) => {
     const isMatch = user.password ? await bcrypt.compare(password, user.password) : false;
     if (!isMatch) {
       const lock = await passwordPolicy.getLockoutSettings();
-      const failedSoFar = (Number(user.failed_login_count) || 0) + 1;
       auditAuth(user.employeeNumber, 'Failed login: wrong password', 'failed');
       noteFailedAttempt(req, user.employeeNumber);
 
-      if (failedSoFar < lock.attempts) {
-        await db.promise().query('UPDATE users SET failed_login_count = ? WHERE id = ?', [failedSoFar, user.id]);
-        return res.status(400).json({ message: GENERIC_LOGIN_ERROR });
+      // Count in the database, not from the row read before the password check: quick or
+      // overlapping attempts would otherwise overwrite each other and under-count.
+      // Old failures expire on their own: a wrong password after a quiet period starts a fresh count
+      await db.promise().query(
+        `UPDATE users
+            SET failed_login_count = IF(last_failed_login_at IS NULL OR last_failed_login_at < NOW() - INTERVAL ${FAIL_WINDOW_MIN} MINUTE, 1, failed_login_count + 1),
+                last_failed_login_at = NOW()
+          WHERE id = ?`,
+        [user.id],
+      );
+      const [[cur]] = await db.promise().query(
+        `SELECT failed_login_count, lockout_level, admin_locked,
+                (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked,
+                GREATEST(TIMESTAMPDIFF(SECOND, NOW(), locked_until), 0) AS lock_seconds
+           FROM users WHERE id = ?`,
+        [user.id],
+      );
+
+      // A parallel attempt already locked the account: do not count or escalate it again
+      if (Number(cur.admin_locked) === 1 || Number(cur.is_locked) === 1) {
+        const retryAfter = Math.max(Number(cur.lock_seconds) || 0, 1);
+        return res.status(423).json({
+          message: Number(cur.admin_locked) === 1
+            ? 'This account is locked because of repeated failed logins. Please contact an administrator to reset your password.'
+            : lockedMessage(Math.ceil(retryAfter / 60)),
+          retryAfter,
+          ...(Number(cur.admin_locked) === 1 ? { adminLocked: true } : {}),
+        });
       }
 
-      // Too many wrong passwords: lock, and lock for longer than last time
-      const level = (Number(user.lockout_level) || 0) + 1;
+      if (Number(cur.failed_login_count) < lock.attempts) {
+        const left = lock.attempts - Number(cur.failed_login_count);
+        return res.status(400).json({ message: attemptsLeftMessage(left), attemptsLeft: left });
+      }
+
+      // Too many wrong passwords. Each lock is longer than the last (the base time doubled each
+      // time); after the last one an administrator has to reset the account. The guarded UPDATE
+      // means only the request that really sets the lock escalates it: rapid clicking cannot
+      // push an account up a level.
+      const level = (Number(cur.lockout_level) || 0) + 1;
       if (level >= passwordPolicy.HARD_LOCK_LEVEL) {
-        await db.promise().query(
-          'UPDATE users SET admin_locked = 1, lockout_level = ?, failed_login_count = 0, locked_until = NULL WHERE id = ?',
+        const [hardResult] = await db.promise().query(
+          `UPDATE users SET admin_locked = 1, lockout_level = ?, failed_login_count = 0, locked_until = NULL, last_failed_login_at = NULL
+            WHERE id = ? AND admin_locked = 0`,
           [level, user.id],
         );
-        auditAuth(user.employeeNumber, 'Account locked until an administrator resets it: repeated failed logins', 'failed', {
-          audit_event: 'security',
-        });
-        return res.status(423).json({
-          message: 'This account is locked because of repeated failed logins. Please contact an administrator to reset your password.',
-          adminLocked: true,
-        });
+        if (hardResult.affectedRows > 0) {
+          auditAuth(user.employeeNumber, 'Account locked until an administrator resets it: repeated failed logins', 'failed', {
+            audit_event: 'security',
+          });
+        }
+        return res.status(423).json({ message: ADMIN_LOCKED_MESSAGE, adminLocked: true });
       }
       const minutes = lock.baseMinutes * passwordPolicy.LOCK_MULTIPLIERS[level - 1];
-      await db.promise().query(
-        'UPDATE users SET locked_until = NOW() + INTERVAL ? MINUTE, failed_login_count = 0, lockout_level = ? WHERE id = ?',
+      const [lockResult] = await db.promise().query(
+        `UPDATE users SET locked_until = NOW() + INTERVAL ? MINUTE, failed_login_count = 0, last_failed_login_at = NULL, lockout_level = ?
+          WHERE id = ? AND (locked_until IS NULL OR locked_until <= NOW())`,
         [minutes, level, user.id],
       );
-      auditAuth(user.employeeNumber, `Account locked for ${minutes} minutes: too many failed logins (lock #${level})`, 'failed', {
-        audit_event: 'security',
-      });
+      if (lockResult.affectedRows > 0) {
+        auditAuth(user.employeeNumber, `Account locked for ${minutes} minutes: too many failed logins (lock #${level})`, 'failed', {
+          audit_event: 'security',
+        });
+      }
       return res.status(423).json({
-        message: `Too many failed login attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        message: lockedMessage(minutes),
         retryAfter: minutes * 60,
       });
     }
@@ -268,7 +338,7 @@ router.post('/login', limitByIp('login', 20, FIFTEEN_MIN), async (req, res) => {
     }
 
     if (Number(user.failed_login_count) > 0 || user.locked_until || Number(user.lockout_level) > 0) {
-      await db.promise().query('UPDATE users SET failed_login_count = 0, locked_until = NULL, lockout_level = 0 WHERE id = ?', [user.id]);
+      await db.promise().query('UPDATE users SET failed_login_count = 0, locked_until = NULL, lockout_level = 0, last_failed_login_at = NULL WHERE id = ?', [user.id]);
     }
     auditAuth(user.employeeNumber, 'Login password verified', 'success');
 
@@ -335,21 +405,23 @@ router.post('/verify-2fa-code', limitByIp('otp-verify', 30, FIFTEEN_MIN), async 
     auditAuth(emp, `Failed verification code: ${result.reason}`, 'failed');
     noteFailedAttempt(req, emp);
     if (result.locked) {
+      // Same lock time as wrong passwords (the Lock duration setting), not a fixed 15 minutes
+      const { baseMinutes: lockMinutes } = await passwordPolicy.getLockoutSettings();
       // Re-entering the password would otherwise hand out a fresh set of attempts
       try {
         await db.promise().query(
           'UPDATE users SET locked_until = NOW() + INTERVAL ? MINUTE, failed_login_count = 0 WHERE id = ?',
-          [LOCK_MINUTES, result.challenge.userId],
+          [lockMinutes, result.challenge.userId],
         );
       } catch (e) {
         console.error('[auth] OTP lock error:', e.message);
       }
-      auditAuth(emp, `Account locked for ${LOCK_MINUTES} minutes: too many wrong verification codes`, 'failed', {
+      auditAuth(emp, `Account locked for ${lockMinutes} minutes: too many wrong verification codes`, 'failed', {
         audit_event: 'security',
       });
       return res.status(429).json({
-        error: `Too many wrong codes. Your account is locked for ${LOCK_MINUTES} minutes.`,
-        retryAfter: LOCK_MINUTES * 60,
+        error: `Too many wrong codes. Your account is locked for ${lockMinutes} minute${lockMinutes === 1 ? '' : 's'}.`,
+        retryAfter: lockMinutes * 60,
         restart: true,
       });
     }

@@ -419,6 +419,8 @@ let extraDeductionColumnsPending = APPENDIX33_EXTRA_DEDUCTIONS.length * 3;
 [
   'ALTER TABLE users ADD COLUMN failed_login_count INT NOT NULL DEFAULT 0',
   'ALTER TABLE users ADD COLUMN locked_until DATETIME NULL DEFAULT NULL',
+  // When the latest wrong password happened, so old failures expire instead of lingering
+  'ALTER TABLE users ADD COLUMN last_failed_login_at DATETIME NULL DEFAULT NULL',
 ].forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME') {

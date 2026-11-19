@@ -480,7 +480,7 @@ const AdminSecurity = () => {
     {
       tag: "Lockout",
       title: `Locks after ${policy.lockAttempts} wrong attempts`,
-      body: `The first lock lasts ${policy.lockMinutes} minutes and grows each time. After ${3} locks an administrator must reset the account.`,
+      body: `The first lock lasts ${policy.lockMinutes} minutes and doubles each time they fail again. After ${3} locks an administrator must reset the account. A correct sign-in starts everything over.`,
     },
     {
       tag: "Idle",
@@ -983,7 +983,7 @@ const AdminSecurity = () => {
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, columnGap: 4 }}>
           {ruleRow("requireCurrent", "Ask for current password", "Needed before it can be changed", sw("requireCurrent"))}
           {ruleRow("lockAttempts", "Lock after wrong attempts", "Stops guessing attacks", sel("lockAttempts", attemptOptions))}
-          {ruleRow("lockMinutes", "Lock duration", "First lock; each repeat is longer, then an admin must reset", sel("lockMinutes", lockOptions))}
+          {ruleRow("lockMinutes", "Lock duration", "First lock; each repeat doubles, then an admin must reset", sel("lockMinutes", lockOptions))}
           {ruleRow("idleMinutes", "Ask again after idle", "Shows \"I'm still here\"; signs out if not answered", sel("idleMinutes", idleOptions))}
         </Box>
       </Box>

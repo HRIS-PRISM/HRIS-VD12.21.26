@@ -272,6 +272,33 @@ export const buildLateUndertimeInputHash = (row) =>
   ].join('|');
 
 /**
+ * True when every saved day that carries an input hash was computed from the
+ * same punches (Time IN / Break / Time OUT) the attendance rows have now.
+ * A Modification (e.g. adding a missing Time IN) changes the punches, so the
+ * saved late/undertime for that day is outdated and must be recomputed.
+ */
+export const storedLateMatchesCurrentPunches = (storedByDate, rows) => {
+  const byDate = {};
+  (rows || []).forEach((r) => {
+    const d = String(r?.date || '').slice(0, 10);
+    if (d) byDate[d] = r;
+  });
+  return Object.entries(storedByDate || {}).every(([date, entry]) => {
+    const hash = String(entry?.inputHash || '').trim();
+    const row = byDate[date];
+    if (!hash || !row) return true;
+    const parts = hash.split('|');
+    const current = [
+      normLateInputClock(row.timeIN),
+      normLateInputClock(row.breaktimeIN),
+      normLateInputClock(row.breaktimeOUT),
+      normLateInputClock(row.timeOUT),
+    ];
+    return current.every((v, i) => v === (parts[i + 1] ?? ''));
+  });
+};
+
+/**
  * Keep stored late/undertime when input hash matches; otherwise use freshly computed.
  * Review overrides (approved / rejected / pending) always win (`skipStorageMerge`).
  */
