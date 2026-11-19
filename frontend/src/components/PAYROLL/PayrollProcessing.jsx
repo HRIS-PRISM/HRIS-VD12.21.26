@@ -97,6 +97,7 @@ import {
 import PayrollCellTrace, { TRACE_CELL_COLOR, TRACE_SOURCE_COLOR } from './PayrollCellTrace';
 import { traceCell } from '../../utils/payrollCellTrace';
 import { netAmountDueOf } from '../../utils/payrollCalculator';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
 
 
 const isRowProcessed = (row) => row.status === 'Processed' || row.status === 1;
@@ -774,7 +775,7 @@ const PayrollProcess = () => {
       if (selectedEmpCat) {
         baseFiltered = baseFiltered.filter((record) => {
           const cat = empCatMap[record.employeeNumber?.toString()];
-          return cat?.label === selectedEmpCat;
+          return matchesCategoryLabel(cat?.label, selectedEmpCat);
         });
       }
       setFilteredData(baseFiltered);
@@ -920,7 +921,7 @@ const PayrollProcess = () => {
     let base = getFilteredRows(data, selectedDepartment, selectedStatus, selectedMonth, selectedYear);
     if (selectedEmpCat) {
       base = base.filter(
-        (r) => empCatMap[r.employeeNumber?.toString()]?.label === selectedEmpCat,
+        (r) => matchesCategoryLabel(empCatMap[r.employeeNumber?.toString()]?.label, selectedEmpCat),
       );
     }
     const monthFiltered = base.filter((r) => {
@@ -3922,6 +3923,11 @@ const PayrollProcess = () => {
                     All Categories
                   </em>
                 </MenuItem>
+                {hasJobOrderCategory(employmentCategoryOptions.map((o) => o.label)) && (
+                  <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.82rem', fontFamily: T.font, fontWeight: 700 }}>
+                    {JOB_ORDER_ALL}
+                  </MenuItem>
+                )}
                 {employmentCategoryOptions.length === 0 ? (
                   <MenuItem
                     disabled

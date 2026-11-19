@@ -1,5 +1,6 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
 import { requireConfidential } from '../../utils/confidentialGate';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
@@ -343,7 +344,7 @@ const PayrollReleased = () => {
     }
     if (selectedEmpCat) {
       base = base.filter(
-        (r) => empCatMap[r.employeeNumber?.toString()]?.label === selectedEmpCat,
+        (r) => matchesCategoryLabel(empCatMap[r.employeeNumber?.toString()]?.label, selectedEmpCat),
       );
     }
 
@@ -1016,6 +1017,11 @@ const PayrollReleased = () => {
                   <MenuItem value="">
                     <em style={{ fontSize: '0.82rem', fontFamily: T.font }}>All Categories</em>
                   </MenuItem>
+                  {hasJobOrderCategory(employmentCategoryOptions.map((o) => o.label)) && (
+                    <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.82rem', fontFamily: T.font, fontWeight: 700 }}>
+                      {JOB_ORDER_ALL}
+                    </MenuItem>
+                  )}
                   {employmentCategoryOptions.length === 0 ? (
                     <MenuItem
                       disabled

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { sortEmployeesByLastName } from '../../utils/sortEmployeesByLastName';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -708,7 +709,7 @@ const AttendanceAdjustmentReports = () => {
 
   // Server already applied most filters; keep emp-category + light safety filters client-side
   const filtered = useMemo(() => adjustments.filter(r => {
-    if (empCatFilter !== 'all' && getEmpCatLabelForEmployee(r.employeeNumber) !== empCatFilter) return false;
+    if (empCatFilter !== 'all' && !matchesCategoryLabel(getEmpCatLabelForEmployee(r.employeeNumber), empCatFilter)) return false;
     return true;
   }), [adjustments, empCatFilter, getEmpCatLabelForEmployee]);
 
@@ -802,7 +803,7 @@ const AttendanceAdjustmentReports = () => {
       const displayName = formatPersonDisplayName(personMap[emp], u.PersonName || emp);
       if (searchEmpNum && !emp.toLowerCase().includes(searchEmpNum.toLowerCase())) return false;
       if (searchName && !displayName.toLowerCase().includes(searchName.toLowerCase())) return false;
-      if (empCatFilter !== 'all' && getEmpCatLabelForEmployee(emp) !== empCatFilter) return false;
+      if (empCatFilter !== 'all' && !matchesCategoryLabel(getEmpCatLabelForEmployee(emp), empCatFilter)) return false;
       if (deviceDeptFilter !== 'all') {
         const code = deptCodeByEmployee[emp] || '';
         if (deviceDeptFilter === '__UNASSIGNED__') {
@@ -1522,6 +1523,9 @@ const AttendanceAdjustmentReports = () => {
                     <Select value={empCatFilter} onChange={e => { setEmpCatFilter(e.target.value); setPage(0); }} sx={selectSx}>
                       <MenuItem value="all" sx={menuItemSx}>All Categories</MenuItem>
                       <MenuItem value="Unassigned" sx={menuItemSx}>Unassigned</MenuItem>
+                      {hasJobOrderCategory(empCatOptions) && (
+                        <MenuItem value={JOB_ORDER_ALL} sx={{ ...menuItemSx, fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
+                      )}
                       {empCatOptions.map((label) => (
                         <MenuItem key={label} value={label} sx={menuItemSx}>{label}</MenuItem>
                       ))}

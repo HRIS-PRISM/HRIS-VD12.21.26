@@ -43,6 +43,7 @@ import {
   HeadTip,
 } from './appendix33Sheet';
 import { netAmountDueOf } from '../../utils/payrollCalculator';
+import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory } from '../../utils/jobOrderCategoryFilter';
 import {
   CloudUpload,
   DeleteForever,
@@ -442,7 +443,7 @@ const PayrollProcessed = () => {
       if (selectedEmpCat) {
         filteredByEmpCat = allData.filter((record) => {
           const cat = empCatMap[record.employeeNumber?.toString()];
-          return cat?.label === selectedEmpCat;
+          return matchesCategoryLabel(cat?.label, selectedEmpCat);
         });
       }
       
@@ -2831,6 +2832,11 @@ const PayrollProcessed = () => {
                 <MenuItem value="">
                   <em style={{ fontSize: '0.82rem', fontFamily: T.font }}>All Categories</em>
                 </MenuItem>
+                {hasJobOrderCategory(employmentCategoryOptions.map((o) => o.label)) && (
+                  <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.82rem', fontFamily: T.font, fontWeight: 700 }}>
+                    {JOB_ORDER_ALL}
+                  </MenuItem>
+                )}
                 {employmentCategoryOptions.length === 0 ? (
                   <MenuItem disabled sx={{ fontSize: '0.82rem', fontStyle: 'italic', color: '#999', fontFamily: T.font }}>
                     No categories loaded

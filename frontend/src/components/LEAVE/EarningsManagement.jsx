@@ -116,6 +116,7 @@ import {
   parseOfficialTimeToSeconds,
 } from "../../utils/officialAttendanceFromDailyRows";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
+import { JOB_ORDER_ALL, isJobOrderLabel } from "../../utils/jobOrderCategoryFilter";
 import { aggregateAttendanceResultsForAbstract } from "./EARNINGS/aggregateAttendanceResultsForAbstract";
 import { StepRow, StepProgress, StepPill } from "./EARNINGS/EarningsStepper";
 import { LeaveCreditsPanel } from "./EARNINGS/LeaveCreditsPanel";
@@ -3853,6 +3854,8 @@ const EarningsManagement = () => {
         const cat = empCatMap[String(emp.employeeNumber)];
         if (!cat) return false;
         if (filterType === "group") return cat.parentGroup === filterValue;
+        if (filterType === "joborder")
+          return isJobOrderLabel(cat.typeName, cat.label);
         const [pg, tn] = filterValue.split("|");
         return cat.parentGroup === pg && cat.typeName === tn;
       });
@@ -4570,6 +4573,18 @@ const EarningsManagement = () => {
                           </Typography>
                         );
                       const [ft, fv] = val.split("||");
+                      if (ft === "joborder")
+                        return (
+                          <Typography
+                            sx={{
+                              fontSize: "0.76rem",
+                              fontWeight: 700,
+                              color: T.accent,
+                            }}
+                          >
+                            {JOB_ORDER_ALL}
+                          </Typography>
+                        );
                       if (ft === "group")
                         return (
                           <Typography
@@ -4601,6 +4616,24 @@ const EarningsManagement = () => {
                         All Categories
                       </Typography>
                     </MenuItem>
+                    {Object.values(groupedTypeConfigs)
+                      .flat()
+                      .some((t) => isJobOrderLabel(t.typeName)) && (
+                      <MenuItem
+                        value="joborder||all"
+                        sx={{ py: 0.6, bgcolor: alpha(T.accent, 0.04) }}
+                      >
+                        <Typography
+                          sx={{
+                            fontSize: "0.76rem",
+                            fontWeight: 700,
+                            color: T.accent,
+                          }}
+                        >
+                          {JOB_ORDER_ALL}
+                        </Typography>
+                      </MenuItem>
+                    )}
                     {Object.entries(groupedTypeConfigs).flatMap(
                       ([group, items]) => [
                         <MenuItem

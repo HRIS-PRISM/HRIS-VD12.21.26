@@ -91,6 +91,7 @@ import useAttendanceRealtimeRefresh from "../../hooks/useAttendanceRealtimeRefre
 import AccessDenied from "../AccessDenied";
 import CircularProgress from "@mui/material/CircularProgress";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
+import { JOB_ORDER_ALL, matchesCategoryId, hasJobOrderCategory } from "../../utils/jobOrderCategoryFilter";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 import AttendanceEmployeeSearchField from "./AttendanceEmployeeSearchField";
 import {
@@ -3053,7 +3054,7 @@ const OfficialTimeForm = ({
 
     // [NEW] Employment Category filter — independent from Department filter above
     if (filterEmploymentCategory) {
-      list = list.filter((u) => String(u.employmentCategoryId || "") === String(filterEmploymentCategory));
+      list = list.filter((u) => matchesCategoryId(u.employmentCategoryId, filterEmploymentCategory, employmentCategoryList));
     }
 
     if (filterStatus) {
@@ -3908,6 +3909,9 @@ const OfficialTimeForm = ({
                         }}
                       >
                         <MenuItem value="">All Employment Categories</MenuItem>
+                        {hasJobOrderCategory(employmentCategoryList.map((c) => c.label)) && (
+                          <MenuItem value={JOB_ORDER_ALL} sx={{ fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
+                        )}
                         {employmentCategoryList.map((c) => (
                           <MenuItem key={c.id} value={String(c.id)}>
                             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>

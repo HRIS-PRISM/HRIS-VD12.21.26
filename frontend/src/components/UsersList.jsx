@@ -1,4 +1,5 @@
 import { requireConfidential } from "../utils/confidentialGate";
+import { JOB_ORDER_ALL, isJobOrderLabel } from "../utils/jobOrderCategoryFilter";
 import API_BASE_URL from "../apiConfig";
 import React, {
   useState,
@@ -1257,6 +1258,18 @@ const UsersList = () => {
   const categoryFilterLabels = useMemo(() => {
     if (!categoryFilter) return null;
     const [filterType, filterValue] = categoryFilter.split("||");
+    if (filterType === "joborder") {
+      const labels = new Set();
+      typeConfigs.forEach((t) => {
+        if (!isJobOrderLabel(t.typeName)) return;
+        labels.add(
+          t.parentGroup && t.typeName
+            ? `${t.parentGroup} | ${t.typeName}`
+            : t.typeName || "",
+        );
+      });
+      return labels;
+    }
     if (filterType === "group") {
       const labels = new Set();
       typeConfigs.forEach((t) => {
@@ -2929,7 +2942,9 @@ html, body { overflow: hidden !important; }
       (() => {
         const [filterType, filterValue] = categoryFilter.split("||");
         let label = "";
-        if (filterType === "group") {
+        if (filterType === "joborder") {
+          label = JOB_ORDER_ALL;
+        } else if (filterType === "group") {
           label = `All: ${filterValue}`;
         } else {
           const cfg = typeConfigs.find(
@@ -3068,6 +3083,17 @@ html, body { overflow: hidden !important; }
                   </Box>
                 );
               const [filterType, filterValue] = val.split("||");
+              if (filterType === "joborder")
+                return (
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                    <Circle sx={{ fontSize: 9, color: T.accent }} />
+                    <Typography
+                      sx={{ fontSize: "0.8rem", color: T.accent, fontWeight: 700 }}
+                    >
+                      {JOB_ORDER_ALL}
+                    </Typography>
+                  </Box>
+                );
               if (filterType === "group")
                 return (
                   <Box
@@ -3127,6 +3153,19 @@ html, body { overflow: hidden !important; }
                 </Typography>
               </Box>
             </MenuItem>
+
+            {typeConfigs.some((t) => isJobOrderLabel(t.typeName)) && (
+              <MenuItem value="joborder||all">
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <Circle sx={{ fontSize: 8, color: T.accent }} />
+                  <Typography
+                    sx={{ fontSize: "0.83rem", color: T.accent, fontWeight: 700 }}
+                  >
+                    {JOB_ORDER_ALL}
+                  </Typography>
+                </Box>
+              </MenuItem>
+            )}
 
             {Object.entries(groupedTypeConfigs).flatMap(
               ([group, items]) => [
