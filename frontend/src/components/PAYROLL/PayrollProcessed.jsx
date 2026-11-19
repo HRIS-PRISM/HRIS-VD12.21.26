@@ -43,7 +43,7 @@ import {
   HeadTip,
 } from './appendix33Sheet';
 import { netAmountDueOf } from '../../utils/payrollCalculator';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
+import { matchesCategoryLabel, jobOrderFilterItems, jobOrderItemSx } from '../../utils/jobOrderCategoryFilter';
 import {
   CloudUpload,
   DeleteForever,
@@ -2832,18 +2832,13 @@ const PayrollProcessed = () => {
                 <MenuItem value="">
                   <em style={{ fontSize: '0.82rem', fontFamily: T.font }}>All Categories</em>
                 </MenuItem>
-                {hasJobOrderCategory(employmentCategoryOptions.map((o) => o.label)) && (
-                  <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.82rem', fontFamily: T.font, fontWeight: 700 }}>
-                    {JOB_ORDER_ALL}
-                  </MenuItem>
-                )}
                 {employmentCategoryOptions.length === 0 ? (
                   <MenuItem disabled sx={{ fontSize: '0.82rem', fontStyle: 'italic', color: '#999', fontFamily: T.font }}>
                     No categories loaded
                   </MenuItem>
                 ) : (
-                  employmentCategoryOptions.filter((o) => !isJobOrderLabel(o.label)).map((item) => (
-                    <MenuItem key={item.label} value={item.label} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>
+                  jobOrderFilterItems(employmentCategoryOptions).map((item) => (
+                    <MenuItem key={item.label} value={item.label} sx={{ fontSize: '0.82rem', fontFamily: T.font, ...jobOrderItemSx(item) }}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: item.colorHex, flexShrink: 0 }} />
                         {item.label}

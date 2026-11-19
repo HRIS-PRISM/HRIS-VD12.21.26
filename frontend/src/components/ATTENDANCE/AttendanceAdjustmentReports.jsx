@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { sortEmployeesByLastName } from '../../utils/sortEmployeesByLastName';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
+import { matchesCategoryLabel, buildCategoryOptions } from '../../utils/jobOrderCategoryFilter';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -1523,11 +1523,8 @@ const AttendanceAdjustmentReports = () => {
                     <Select value={empCatFilter} onChange={e => { setEmpCatFilter(e.target.value); setPage(0); }} sx={selectSx}>
                       <MenuItem value="all" sx={menuItemSx}>All Categories</MenuItem>
                       <MenuItem value="Unassigned" sx={menuItemSx}>Unassigned</MenuItem>
-                      {hasJobOrderCategory(empCatOptions) && (
-                        <MenuItem value={JOB_ORDER_ALL} sx={{ ...menuItemSx, fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
-                      )}
-                      {empCatOptions.filter((label) => !isJobOrderLabel(label)).map((label) => (
-                        <MenuItem key={label} value={label} sx={menuItemSx}>{label}</MenuItem>
+                      {buildCategoryOptions(empCatOptions).map((o) => (
+                        <MenuItem key={o.key} value={o.value} sx={{ ...menuItemSx, ...(o.isJobOrderGroup ? { fontWeight: 700 } : {}), ...(o.isJobOrderChild ? { pl: 4 } : {}) }}>{o.label}</MenuItem>
                       ))}
                     </Select>
                   </FormControl>

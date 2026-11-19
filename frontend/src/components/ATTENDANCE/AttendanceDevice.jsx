@@ -2,7 +2,7 @@ import API_BASE_URL from '../../apiConfig';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { pushAuditSource } from '../../utils/axiosSetup';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
+import { matchesCategoryLabel, jobOrderFilterItems, jobOrderItemSx } from '../../utils/jobOrderCategoryFilter';
 import { useSocket } from '../../contexts/SocketContext';
 import LoadingOverlay from '../LoadingOverlay';
 import SuccessfulOverlay from '../SuccessfulOverlay';
@@ -2632,11 +2632,8 @@ const goToComputationModule = async (selectedComputationType) => {
               >
                 <MenuItem value="" sx={{ fontSize: '0.76rem' }}>All Employment Categories</MenuItem>
                 <MenuItem value="__UNASSIGNED__" sx={{ fontSize: '0.76rem' }}>Unassigned</MenuItem>
-                {hasJobOrderCategory(empCatOptions.map((c) => c.label)) && (
-                  <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.76rem', fontWeight: 700 }}>{JOB_ORDER_ALL}</MenuItem>
-                )}
-                {empCatOptions.filter((c) => !isJobOrderLabel(c.label)).map((c) => (
-                  <MenuItem key={c.label} value={c.label} sx={{ fontSize: '0.76rem', gap: 0.75 }}>
+                {jobOrderFilterItems(empCatOptions).map((c) => (
+                  <MenuItem key={c.label} value={c.label} sx={{ fontSize: '0.76rem', gap: 0.75, ...jobOrderItemSx(c) }}>
                     <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: c.colorHex, flexShrink: 0, display: 'inline-block' }} />
                     {c.label}
                   </MenuItem>

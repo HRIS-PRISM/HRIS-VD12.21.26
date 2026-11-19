@@ -97,7 +97,7 @@ import {
 import PayrollCellTrace, { TRACE_CELL_COLOR, TRACE_SOURCE_COLOR } from './PayrollCellTrace';
 import { traceCell } from '../../utils/payrollCellTrace';
 import { netAmountDueOf } from '../../utils/payrollCalculator';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
+import { matchesCategoryLabel, jobOrderFilterItems, jobOrderItemSx } from '../../utils/jobOrderCategoryFilter';
 
 
 const isRowProcessed = (row) => row.status === 'Processed' || row.status === 1;
@@ -3923,11 +3923,6 @@ const PayrollProcess = () => {
                     All Categories
                   </em>
                 </MenuItem>
-                {hasJobOrderCategory(employmentCategoryOptions.map((o) => o.label)) && (
-                  <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.82rem', fontFamily: T.font, fontWeight: 700 }}>
-                    {JOB_ORDER_ALL}
-                  </MenuItem>
-                )}
                 {employmentCategoryOptions.length === 0 ? (
                   <MenuItem
                     disabled
@@ -3941,11 +3936,11 @@ const PayrollProcess = () => {
                     No categories loaded
                   </MenuItem>
                 ) : (
-                  employmentCategoryOptions.filter((o) => !isJobOrderLabel(o.label)).map((item) => (
+                  jobOrderFilterItems(employmentCategoryOptions).map((item) => (
                     <MenuItem
                       key={item.label}
                       value={item.label}
-                      sx={{ fontSize: '0.82rem', fontFamily: T.font }}
+                      sx={{ fontSize: '0.82rem', fontFamily: T.font, ...jobOrderItemSx(item) }}
                     >
                       <Box
                         sx={{ display: 'flex', alignItems: 'center', gap: 1 }}

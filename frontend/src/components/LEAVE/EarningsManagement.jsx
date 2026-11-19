@@ -116,7 +116,7 @@ import {
   parseOfficialTimeToSeconds,
 } from "../../utils/officialAttendanceFromDailyRows";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
-import { JOB_ORDER_ALL, isJobOrderLabel } from "../../utils/jobOrderCategoryFilter";
+import { isJobOrderLabel, withJobOrderRow } from "../../utils/jobOrderCategoryFilter";
 import { aggregateAttendanceResultsForAbstract } from "./EARNINGS/aggregateAttendanceResultsForAbstract";
 import { StepRow, StepProgress, StepPill } from "./EARNINGS/EarningsStepper";
 import { LeaveCreditsPanel } from "./EARNINGS/LeaveCreditsPanel";
@@ -3855,7 +3855,10 @@ const EarningsManagement = () => {
         if (!cat) return false;
         if (filterType === "group") return cat.parentGroup === filterValue;
         if (filterType === "joborder")
-          return isJobOrderLabel(cat.typeName, cat.label);
+          return (
+            cat.parentGroup === filterValue &&
+            isJobOrderLabel(cat.typeName, cat.label)
+          );
         const [pg, tn] = filterValue.split("|");
         return cat.parentGroup === pg && cat.typeName === tn;
       });
@@ -4582,7 +4585,7 @@ const EarningsManagement = () => {
                               color: T.accent,
                             }}
                           >
-                            {JOB_ORDER_ALL}
+                            {fv} | Job Order
                           </Typography>
                         );
                       if (ft === "group")
@@ -4616,28 +4619,8 @@ const EarningsManagement = () => {
                         All Categories
                       </Typography>
                     </MenuItem>
-                    {Object.values(groupedTypeConfigs)
-                      .flat()
-                      .some((t) => isJobOrderLabel(t.typeName)) && (
-                      <MenuItem
-                        value="joborder||all"
-                        sx={{ py: 0.6, bgcolor: alpha(T.accent, 0.04) }}
-                      >
-                        <Typography
-                          sx={{
-                            fontSize: "0.76rem",
-                            fontWeight: 700,
-                            color: T.accent,
-                          }}
-                        >
-                          {JOB_ORDER_ALL}
-                        </Typography>
-                      </MenuItem>
-                    )}
-                    {Object.entries(groupedTypeConfigs)
-              .map(([g, it]) => [g, it.filter((t) => !isJobOrderLabel(t.typeName))])
-              .filter(([, it]) => it.length > 0)
-              .flatMap(([group, items]) => [
+                    {Object.entries(groupedTypeConfigs).flatMap(
+                      ([group, items]) => [
                         <MenuItem
                           key={`gh-${group}`}
                           value={`group||${group}`}
@@ -4653,11 +4636,21 @@ const EarningsManagement = () => {
                             {group} (all)
                           </Typography>
                         </MenuItem>,
-                        ...items.map((item) => (
+                        ...withJobOrderRow(items).map((item) => item.__jobOrderRow ? (
+                          <MenuItem
+                            key={`jo-`}
+                            value={`joborder||${group}`}
+                            sx={{ py: 0.4, pl: 3 }}
+                          >
+                            <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, color: T.accent }}>
+                              Job Order (Graduate + Undergraduate)
+                            </Typography>
+                          </MenuItem>
+                        ) : (
                           <MenuItem
                             key={`t-${item.id}`}
                             value={`type||${item.parentGroup}|${item.typeName}`}
-                            sx={{ py: 0.4, pl: 3 }}
+                            sx={{ py: 0.4, pl: isJobOrderLabel(item.typeName) ? 5 : 3 }}
                           >
                             <Box
                               sx={{

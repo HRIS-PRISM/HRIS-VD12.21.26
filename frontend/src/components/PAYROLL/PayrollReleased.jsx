@@ -1,6 +1,6 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
 import { requireConfidential } from '../../utils/confidentialGate';
-import { JOB_ORDER_ALL, matchesCategoryLabel, hasJobOrderCategory, isJobOrderLabel } from '../../utils/jobOrderCategoryFilter';
+import { matchesCategoryLabel, jobOrderFilterItems, jobOrderItemSx } from '../../utils/jobOrderCategoryFilter';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
@@ -1017,11 +1017,6 @@ const PayrollReleased = () => {
                   <MenuItem value="">
                     <em style={{ fontSize: '0.82rem', fontFamily: T.font }}>All Categories</em>
                   </MenuItem>
-                  {hasJobOrderCategory(employmentCategoryOptions.map((o) => o.label)) && (
-                    <MenuItem value={JOB_ORDER_ALL} sx={{ fontSize: '0.82rem', fontFamily: T.font, fontWeight: 700 }}>
-                      {JOB_ORDER_ALL}
-                    </MenuItem>
-                  )}
                   {employmentCategoryOptions.length === 0 ? (
                     <MenuItem
                       disabled
@@ -1035,11 +1030,11 @@ const PayrollReleased = () => {
                       No categories loaded
                     </MenuItem>
                   ) : (
-                    employmentCategoryOptions.filter((o) => !isJobOrderLabel(o.label)).map((item) => (
+                    jobOrderFilterItems(employmentCategoryOptions).map((item) => (
                       <MenuItem
                         key={item.label}
                         value={item.label}
-                        sx={{ fontSize: '0.82rem', fontFamily: T.font }}
+                        sx={{ fontSize: '0.82rem', fontFamily: T.font, ...jobOrderItemSx(item) }}
                       >
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Box

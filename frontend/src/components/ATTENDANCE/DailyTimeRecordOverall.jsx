@@ -143,7 +143,6 @@ import {
   resolveAttendanceModuleFromEmployment,
 } from '../../utils/earningsEmpCatRules';
 import { computeAndApplyModuleLateUndertime } from '../../utils/computeModuleLateUndertimeForDtr';
-import { isJobOrderLabel } from "../../utils/jobOrderCategoryFilter";
 import {
   buildReviewByDate,
   parseHalfDayReviewJson,
@@ -6849,7 +6848,7 @@ const DailyTimeRecordFaculty = ({
                                       </MenuItem>
                                     ))}
                                     {/* Employment Category module labels */}
-                                    {batchScopeCatOptions.filter((o) => !isJobOrderLabel(o.label)).map((option) => (
+                                    {batchScopeCatOptions.map((option) => (
                                       <MenuItem
                                         key={option.label}
                                         value={option.label}
