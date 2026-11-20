@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Box, ButtonBase, IconButton, Paper, Portal, Tooltip, Typography } from '@mui/material';
 import { ArrowBack, ChevronRight, Close } from '@mui/icons-material';
 
@@ -7,6 +7,49 @@ const MUTED = '#6b7280';
 const BORDER = 'rgba(109,35,35,0.14)';
 export const TRACE_CELL_COLOR = { line: '#217346', fill: '#e2f0d9' };
 export const TRACE_SOURCE_COLOR = { line: '#2f75b5', fill: '#ddebf7' };
+
+/** Value box in the panel header; typeable like a spreadsheet formula bar when the cell can be edited. */
+const TraceValueInput = ({ editor }) => {
+  const [draft, setDraft] = useState(null);
+  return (
+    <input
+      value={draft ?? editor.display}
+      inputMode="decimal"
+      autoComplete="off"
+      aria-label="Cell value"
+      onFocus={(e) => {
+        const n = Number(String(editor.value ?? '').replace(/,/g, ''));
+        setDraft(!Number.isFinite(n) || n === 0 ? '' : String(editor.value).replace(/,/g, ''));
+        const el = e.currentTarget;
+        requestAnimationFrame(() => el.select());
+      }}
+      onChange={(e) => /^[\d.,]*$/.test(e.target.value) && setDraft(e.target.value)}
+      onBlur={() => {
+        const d = draft;
+        setDraft(null);
+        if (d !== null) editor.onCommit(d);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          setDraft(null);
+          e.currentTarget.blur();
+        }
+      }}
+      style={{
+        width: 120,
+        textAlign: 'right',
+        font: 'inherit',
+        fontSize: '1.05rem',
+        fontWeight: 700,
+        padding: '4px 8px',
+        border: '1px solid #217346',
+        borderRadius: 6,
+        outline: 'none',
+      }}
+    />
+  );
+};
 
 const SourceRow = ({ source, currentView, onGoTo }) => {
   const onThisView = source.target?.viewKey === currentView;
@@ -48,7 +91,7 @@ const SourceRow = ({ source, currentView, onGoTo }) => {
 };
 
 /** Floating panel showing how the clicked payroll cell got its amount. */
-const PayrollCellTrace = ({ trace, employeeName, currentView, canGoBack, onGoTo, onBack, onClose }) => (
+const PayrollCellTrace = ({ trace, editor, employeeName, currentView, canGoBack, onGoTo, onBack, onClose }) => (
   <Portal>
     <Paper
       elevation={8}
@@ -82,7 +125,11 @@ const PayrollCellTrace = ({ trace, employeeName, currentView, canGoBack, onGoTo,
             {trace.label}
           </Typography>
         </Box>
-        <Typography sx={{ fontSize: '1.05rem', fontWeight: 700 }}>{trace.valueText}</Typography>
+        {editor ? (
+          <TraceValueInput key={editor.key} editor={{ ...editor, display: trace.valueText }} />
+        ) : (
+          <Typography sx={{ fontSize: '1.05rem', fontWeight: 700 }}>{trace.valueText}</Typography>
+        )}
         <IconButton size="small" onClick={onClose} aria-label="Close">
           <Close fontSize="small" />
         </IconButton>

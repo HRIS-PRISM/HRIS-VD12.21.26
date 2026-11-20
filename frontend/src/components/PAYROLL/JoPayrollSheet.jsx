@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Box, Button, Checkbox, Tooltip, alpha } from '@mui/material';
-import { RestartAlt } from '@mui/icons-material';
+import { RestartAlt, ChevronLeft as ChevronLeftIcon, ChevronRight as ChevronRightIcon } from '@mui/icons-material';
 import { HeadTip, OverflowTip, excelWidthPx, toNum } from './appendix33Sheet';
 
 // Job Order payroll drawn the way Payroll Processing draws Appendix 33: an Excel
@@ -32,11 +32,21 @@ const XL = {
   green: '#217346',
   inputFill: '#dce6f2',
 };
+// Page palette (same maroon as the payroll pages).
+const T = {
+  accent: '#6d2323',
+  accentDark: '#5a1d1d',
+  accentFaint: 'rgba(109,35,35,0.06)',
+  accentBorder: 'rgba(109,35,35,0.14)',
+  accentHover: 'rgba(109,35,35,0.10)',
+  muted: '#6b6b6b',
+  font: "'Poppins', sans-serif",
+};
 const CHECK_W = 44;
 const STATUS_W = 124;
 const ACTIONS_W = 124;
 const ROW_H = 40;
-const HEAD_H = [36, 60];
+const HEAD_H = [26, 42];
 const TAB_COLORS = [
   '#4472c4', '#ed7d31', '#70ad47', '#ffc000', '#5b9bd5',
   '#a5a5a5', '#264478', '#9e480e', '#43682b', '#997300', '#7030a0', '#c00000',
@@ -97,6 +107,11 @@ const sheetSx = {
     fontFamily: `${XL.font} !important`,
     textTransform: 'uppercase',
   },
+  // Column headers and the Status column use Poppins; the numbers stay Times.
+  '& table .xl-head, & table .xl-head *, & table .xl-side, & table .xl-side *': {
+    fontFamily: `${T.font} !important`,
+  },
+  '& table .xl-head': { fontSize: '9.5pt !important' },
   '& table': {
     borderCollapse: 'separate',
     borderSpacing: 0,
@@ -198,10 +213,13 @@ export default function JoPayrollSheet({
   isSelectable,
   renderStatus,
   renderActions,
+  pager,
 }) {
   const [tabOrder, setTabOrder] = useState(readTabOrder);
   const [draggedTab, setDraggedTab] = useState(null);
   const [dragOverTab, setDragOverTab] = useState(null);
+  const tabScrollRef = useRef(null);
+  const [tabScrollEdge, setTabScrollEdge] = useState({ left: false, right: true });
 
   const columns = columnsOf(items);
   const activeTab = resolveJoSheetTab(rows, tab);
@@ -264,16 +282,56 @@ export default function JoPayrollSheet({
           fontFamily: XL.uiFont,
         }}
       >
+        {/* Excel-style tab scroll buttons */}
+        <Box sx={{ display: 'flex', flexShrink: 0, gap: 0.25 }}>
+          {[
+            ['Scroll tabs left', -1, ChevronLeftIcon, tabScrollEdge.left],
+            ['Scroll tabs right', 1, ChevronRightIcon, tabScrollEdge.right],
+          ].map(([label, dir, Icon, enabled]) => (
+            <Box
+              key={label}
+              component="button"
+              type="button"
+              aria-label={label}
+              title={label}
+              disabled={!enabled}
+              onClick={() => tabScrollRef.current?.scrollBy({ left: dir * 240, behavior: 'smooth' })}
+              sx={{
+                width: 28,
+                height: 34,
+                border: 'none',
+                bgcolor: 'transparent',
+                display: 'grid',
+                placeItems: 'center',
+                color: enabled ? '#1a1a1a' : '#b8b8b8',
+                cursor: enabled ? 'pointer' : 'default',
+                '&:hover': { color: enabled ? T.accent : '#b8b8b8' },
+              }}
+            >
+              <Icon sx={{ fontSize: 22 }} />
+            </Box>
+          ))}
+        </Box>
         <Box
+          ref={tabScrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const left = el.scrollLeft > 2;
+            const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+            setTabScrollEdge((p) => (p.left === left && p.right === right ? p : { left, right }));
+          }}
           sx={{
             display: 'flex',
             alignItems: 'center',
-            gap: 0.75,
+            gap: 0.25,
             overflowX: 'auto',
             flex: 1,
             minWidth: 0,
-            pb: 0.25,
-            '&::-webkit-scrollbar': { height: 6 },
+            p: 0.4,
+            borderRadius: '10px',
+            bgcolor: T.accentFaint,
+            border: `1px solid ${T.accentBorder}`,
+            '&::-webkit-scrollbar': { height: 5 },
             '&::-webkit-scrollbar-thumb': { background: '#cbd5e1', borderRadius: 3 },
           }}
         >
@@ -313,28 +371,25 @@ export default function JoPayrollSheet({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 0.875,
-                    height: 34,
+                    height: 28,
                     px: 1.5,
-                    borderRadius: '9px',
-                    border: `1px solid ${active ? t.color : '#e2e8f0'}`,
-                    bgcolor: active ? t.color : '#fff',
-                    color: active ? '#fff' : '#334155',
+                    borderRadius: '8px',
+                    border: 'none',
+                    bgcolor: active ? t.color : 'transparent',
+                    color: active ? '#fff' : T.accent,
                     fontFamily: XL.uiFont,
-                    fontSize: '13px',
-                    fontWeight: active ? 700 : 600,
+                    fontSize: '0.68rem',
+                    letterSpacing: '0.04em',
+                    fontWeight: 800,
                     whiteSpace: 'nowrap',
                     cursor: draggedTab === t.key ? 'grabbing' : 'pointer',
                     opacity: draggedTab === t.key ? 0.45 : 1,
-                    boxShadow: active
-                      ? `0 3px 10px ${alpha(t.color, 0.35)}`
-                      : '0 1px 2px rgba(15,23,42,0.06)',
+                    boxShadow: active ? `0 2px 8px ${alpha(t.color, 0.35)}` : 'none',
                     outline: isDropTarget ? `2px dashed ${t.color}` : 'none',
                     outlineOffset: 2,
                     transition: 'background-color .15s, box-shadow .15s, transform .15s',
                     '&:hover': {
-                      bgcolor: active ? t.color : alpha(t.color, 0.08),
-                      borderColor: t.color,
-                      transform: 'translateY(-1px)',
+                      bgcolor: active ? t.color : alpha(t.color, 0.1),
                     },
                     '&:focus-visible': { outline: `2px solid ${t.color}`, outlineOffset: 2 },
                   }}
@@ -375,8 +430,35 @@ export default function JoPayrollSheet({
             );
           })}
         </Box>
-        <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 1.5, pl: 1 }}>
-          <Box component="span" sx={{ fontSize: '12px', color: '#64748b', fontFamily: XL.uiFont }}>
+        <Box
+          sx={{
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.25,
+            ml: 1,
+            p: 0.4,
+            borderRadius: '10px',
+            bgcolor: T.accentFaint,
+            border: `1px solid ${T.accentBorder}`,
+            '& .MuiButton-root': {
+              height: 28,
+              minWidth: 0,
+              px: 1.5,
+              borderRadius: '8px',
+              border: 'none',
+              bgcolor: 'transparent',
+              fontSize: '0.68rem',
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              boxShadow: 'none',
+              '&:hover': { bgcolor: T.accentHover, border: 'none' },
+              '&.Mui-disabled': { bgcolor: 'transparent', border: 'none' },
+              '& .MuiButton-startIcon': { mr: 0.5, '& svg': { fontSize: 16 } },
+            },
+          }}
+        >
+          <Box component="span" sx={{ fontSize: '0.64rem', color: T.muted, fontFamily: XL.uiFont, px: 1, whiteSpace: 'nowrap' }}>
             Drag tabs to reorder
           </Box>
           <Button
@@ -694,6 +776,7 @@ export default function JoPayrollSheet({
           </tbody>
         </table>
       </Box>
+      {pager}
       {renderTabs()}
     </Box>
   );

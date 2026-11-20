@@ -26,6 +26,7 @@ import {
 } from '@mui/icons-material';
 import BusinessCenterIcon from '@mui/icons-material/BusinessCenter';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import BarChartIcon from '@mui/icons-material/BarChart';
 
 // ─── Unified Design Tokens (mirrors PayrollJO) ────────────────────────────────
 const T = {
@@ -84,9 +85,9 @@ const AccentButton = styled(Button)({
 });
 
 const filterSelectSx = {
-  borderRadius: 2,
-  bgcolor: '#fafafa',
-  fontSize: '0.875rem',
+  borderRadius: '10px',
+  bgcolor: '#fff',
+  fontSize: '0.8rem',
   fontFamily: T.font,
   '& .MuiOutlinedInput-notchedOutline': { borderColor: '#e5e7eb' },
   '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder },
@@ -119,7 +120,8 @@ const PayrollProcessed = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [showReport, setShowReport] = useState(true);
+  const [rowsPerPage, setRowsPerPage] = useState(20);
   const [departments, setDepartments] = useState([]);
   const [selectedDepartment, setSelectedDepartment] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -452,6 +454,30 @@ const PayrollProcessed = () => {
   };
 
   // ─────────────────────────────────────────────────────────────────────────────
+  /** Buttons shown at the bottom of the report panel (or under the table when it is hidden). */
+  const renderPayrollActions = (stacked) => (
+    <>
+      <AccentButton
+        variant="outlined"
+        fullWidth={stacked}
+        onClick={() => (window.location.href = '/payroll-table')}
+        startIcon={<Pending sx={{ fontSize: '16px !important' }} />}
+        sx={{ bgcolor: '#fff', borderColor: T.accentBorder, color: T.accent, fontSize: '0.74rem', px: 2, height: 36, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}
+      >
+        View Pending Payroll
+      </AccentButton>
+      <AccentButton
+        variant="outlined"
+        fullWidth={stacked}
+        onClick={() => (window.location.href = '/payroll-released')}
+        startIcon={<BusinessCenterIcon sx={{ fontSize: '16px !important' }} />}
+        sx={{ bgcolor: '#fff', borderColor: T.accentBorder, color: T.accent, fontSize: '0.74rem', px: 2, height: 36, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}
+      >
+        View Released Payroll
+      </AccentButton>
+    </>
+  );
+
   return (
     <Box
       sx={{
@@ -464,25 +490,112 @@ const PayrollProcessed = () => {
     >
 
       {/* ── Page Header ── */}
-      <SectionCard sx={{ mb: 2 }}>
-        <Box sx={{ px: 4, py: 3, background: T.headerGrad, display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', overflow: 'hidden' }}>
-          <Box sx={{ position: 'absolute', top: -50, right: -50, width: 200, height: 200, borderRadius: '50%', background: 'radial-gradient(circle, rgba(109,35,35,0.1) 0%, transparent 70%)' }} />
-          <Box sx={{ position: 'absolute', bottom: -30, left: '30%', width: 150, height: 150, borderRadius: '50%', background: 'radial-gradient(circle, rgba(109,35,35,0.07) 0%, transparent 70%)' }} />
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, position: 'relative', zIndex: 1 }}>
-            <Payment sx={{ fontSize: 32, color: T.accent }} />
+      <SectionCard sx={{ mb: 1.5 }}>
+        <Box
+          sx={{
+            px: 3,
+            py: 1.25,
+            background: T.headerGrad,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          <Box
+            sx={{
+              position: 'absolute',
+              top: -50,
+              right: -50,
+              width: 200,
+              height: 200,
+              borderRadius: '50%',
+              background:
+                'radial-gradient(circle, rgba(109,35,35,0.1) 0%, transparent 70%)',
+            }}
+          />
+          <Box
+            sx={{
+              position: 'absolute',
+              bottom: -30,
+              left: '30%',
+              width: 150,
+              height: 150,
+              borderRadius: '50%',
+              background:
+                'radial-gradient(circle, rgba(109,35,35,0.07) 0%, transparent 70%)',
+            }}
+          />
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 3,
+              position: 'relative',
+              zIndex: 1,
+            }}
+          >
+            <Payment sx={{ fontSize: 26, color: T.accent }} />
             <Box>
-              <Typography sx={{ fontSize: '1.25rem', fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.3, fontFamily: T.font }}>
+              <Typography
+                sx={{
+                  fontSize: '1.1rem',
+                  fontWeight: 900,
+                  color: T.accent,
+                  lineHeight: 1.2,
+                  mb: 0,
+                  fontFamily: T.font,
+                }}
+              >
                 Payroll Processed
               </Typography>
-              <Typography sx={{ fontSize: '0.82rem', color: T.accentMid, fontWeight: 700, opacity: 0.9, fontFamily: T.font }}>
+              <Typography
+                sx={{
+                  fontSize: '0.82rem',
+                  color: T.accentMid,
+                  fontWeight: 700,
+                  opacity: 0.9,
+                  fontFamily: T.font,
+                }}
+              >
                 Administrative Panel • View and manage all processed Job Order payroll records
               </Typography>
             </Box>
           </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, position: 'relative', zIndex: 1 }}>
-            <Chip label="Job Order" size="small" sx={{ bgcolor: alpha(T.accent, 0.12), color: T.accent, fontWeight: 600, fontSize: '0.72rem', fontFamily: T.font }} />
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.5,
+              position: 'relative',
+              zIndex: 1,
+            }}
+          >
+            <Chip
+              label="Job Order"
+              size="small"
+              sx={{
+                bgcolor: alpha(T.accent, 0.12),
+                color: T.accent,
+                fontWeight: 600,
+                fontSize: '0.72rem',
+                fontFamily: T.font,
+              }}
+            />
             <Tooltip title="Refresh Data">
-              <IconButton onClick={() => { fetchFinalizedPayroll(); fetchReleasedPayroll(); }} sx={{ bgcolor: alpha(T.accent, 0.08), border: `1px solid ${T.accentBorder}`, color: T.accent, width: 36, height: 36, borderRadius: 2, '&:hover': { bgcolor: T.accentFaint } }}>
+              <IconButton
+                onClick={() => { fetchFinalizedPayroll(); fetchReleasedPayroll(); }}
+                sx={{
+                  bgcolor: alpha(T.accent, 0.08),
+                  border: `1px solid ${T.accentBorder}`,
+                  color: T.accent,
+                  width: 36,
+                  height: 36,
+                  borderRadius: 2,
+                  '&:hover': { bgcolor: T.accentFaint },
+                }}
+              >
                 <Refresh sx={{ fontSize: 18 }} />
               </IconButton>
             </Tooltip>
@@ -490,58 +603,12 @@ const PayrollProcessed = () => {
         </Box>
       </SectionCard>
 
-      {/* ── Stats Strip ── */}
-      <Box sx={{ mb: 2, display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 1.5 }}>
-        {statCards.map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <SectionCard key={stat.label}>
-              <Box sx={{ px: 2.5, py: 2, display: 'flex', alignItems: 'center', gap: 1.75 }}>
-                <Box sx={{ width: 38, height: 38, borderRadius: 2, bgcolor: alpha(stat.color, 0.1), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Icon sx={{ fontSize: 18, color: stat.color }} />
-                </Box>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 900, fontSize: typeof stat.value === 'string' ? '1rem' : '1.35rem', color: T.text, lineHeight: 1, fontFamily: T.font }}>
-                    {stat.value}
-                  </Typography>
-                  <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: T.font }}>
-                    {stat.label}
-                  </Typography>
-                </Box>
-              </Box>
-            </SectionCard>
-          );
-        })}
-      </Box>
 
+      <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'stretch' }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
       {/* ── Filters ── */}
-      <SectionCard sx={{ mb: 2 }}>
-        <Box sx={{ px: 3.5, py: 1.5, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-            <FilterList sx={{ fontSize: 14, color: T.accent }} />
-            <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>
-              Search & Filter
-            </Typography>
-            {hasActiveFilters && (
-              <Box sx={{ px: 1, py: 0.2, bgcolor: alpha(T.accent, 0.1), border: `1px solid ${T.accentBorder}`, borderRadius: '20px' }}>
-                <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>
-                  {[selectedDepartment, selectedMonth, selectedYear, selectedDate, searchTerm].filter(Boolean).length} active
-                </Typography>
-              </Box>
-            )}
-          </Box>
-          {hasActiveFilters && (
-            <AccentButton
-              size="small"
-              onClick={clearAllFilters}
-              startIcon={<Close sx={{ fontSize: 13 }} />}
-              sx={{ fontSize: '0.72rem', color: '#d32f2f', border: '1px solid rgba(211,47,47,0.3)', px: 1.25, py: 0.3, height: 26, '&:hover': { bgcolor: alpha('#d32f2f', 0.06), transform: 'none' } }}
-            >
-              Clear all
-            </AccentButton>
-          )}
-        </Box>
-        <Box sx={{ px: 3.5, py: 2.5 }}>
+      <SectionCard sx={{ mb: 1.5 }}>
+        <Box sx={{ px: 2, py: 1.75 }}>
           <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <FieldInput
               size="small"
@@ -589,6 +656,7 @@ const PayrollProcessed = () => {
               InputLabelProps={{ shrink: true }}
               sx={{ minWidth: 170, flex: '0 0 auto' }}
             />
+            {hasActiveFilters && (<AccentButton size="small" onClick={clearAllFilters} startIcon={<Close sx={{ fontSize: 12 }} />} sx={{ ml: 'auto', fontSize: '0.68rem', color: '#d32f2f', border: '1px solid rgba(211,47,47,0.3)', px: 1, height: 34, '&:hover': { bgcolor: alpha('#d32f2f', 0.06), transform: 'none' } }}>Clear all</AccentButton>)}
           </Box>
 
           {/* Active filter chips */}
@@ -620,29 +688,27 @@ const PayrollProcessed = () => {
         </Box>
       </SectionCard>
 
+
       {/* ── Error alert ── */}
       {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 2, fontFamily: T.font }} icon={<Error />}>{error}</Alert>}
 
       {/* ── Table Card ── */}
-      <SectionCard sx={{ mb: 2, overflow: 'hidden' }}>
+      <SectionCard sx={{ mb: 0, overflow: 'hidden' }}>
 
-        {/* Table header bar */}
-        <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+        {/* Table header bar: title, report toggle, actions */}
+        <Box sx={{ px: 2, py: 1.25, borderBottom: `1px solid ${T.divider}`, bgcolor: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
           <Box>
             <Typography sx={{ fontWeight: 700, fontSize: '0.88rem', color: T.text, fontFamily: T.font }}>Processed JO Payroll Data</Typography>
-            <Typography sx={{ fontSize: '0.72rem', color: T.faint, mt: 0.1, fontFamily: T.font }}>
-              Total {filteredFinalizedData.length} records · {selectedRows.length} selected
+            <Typography sx={{ fontSize: '0.68rem', color: T.muted, fontFamily: T.font }}>
+              Total {filteredFinalizedData.length} records ·{' '}
+              <Box component="span" sx={{ fontWeight: 700, color: T.accent }}>{selectedRows.length} selected</Box>
             </Typography>
           </Box>
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-            {selectedRows.length > 0 && (
-              <Box sx={{ px: 1.5, py: 0.35, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderRadius: '20px' }}>
-                <Typography sx={{ fontSize: '0.68rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>{selectedRows.length} selected</Typography>
-              </Box>
-            )}
-            <AccentButton variant="outlined" size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />}
-              onClick={() => { fetchFinalizedPayroll(); fetchReleasedPayroll(); }}
-              sx={{ fontSize: '0.72rem', px: 1.25, py: 0.35, height: 28, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <AccentButton variant="outlined" size="small" startIcon={<BarChartIcon sx={{ fontSize: 14 }} />} onClick={() => setShowReport((v) => !v)} sx={{ fontSize: '0.72rem', px: 1.5, height: 32, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
+              {showReport ? 'Hide report' : 'Show report'}
+            </AccentButton>
+            <AccentButton variant="outlined" size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />} onClick={() => { fetchFinalizedPayroll(); fetchReleasedPayroll(); }} sx={{ fontSize: '0.72rem', px: 1.5, height: 32, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
               Refresh
             </AccentButton>
           </Box>
@@ -669,6 +735,28 @@ const PayrollProcessed = () => {
         ) : (
           filteredFinalizedData.length > 0 && (
             <JoPayrollSheet
+              pager={
+                <Box sx={{ display: 'flex', justifyContent: 'flex-end', borderTop: `1px solid ${T.divider}`, bgcolor: '#fff', px: 1.5 }}>
+                <TablePagination
+                  component="div"
+                  count={joSheetRows(filteredFinalizedData, sheetTab).length}
+                  page={page}
+                  onPageChange={(e, newPage) => setPage(newPage)}
+                  rowsPerPage={rowsPerPage}
+                  onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
+                  rowsPerPageOptions={[10, 20, 50, 100]}
+                  sx={{
+                    border: 'none',
+                    minHeight: 0,
+                    '& .MuiToolbar-root': { minHeight: 36, pl: 1 },
+                    '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows, & .MuiTablePagination-select': { fontSize: '0.72rem', fontWeight: 600, color: T.muted, fontFamily: T.font, m: 0 },
+                    '& .MuiTablePagination-input': { mr: 1.5, ml: 0.5, border: `1px solid ${T.accentBorder}`, borderRadius: '8px', bgcolor: '#fff', '&:hover': { borderColor: T.accent } },
+                    '& .MuiTablePagination-select': { py: '4px !important', pl: '10px !important' },
+                    '& .MuiTablePagination-selectIcon': { color: T.accent },
+                  }}
+                />
+              </Box>
+              }
               items={joSheetItems}
               rows={filteredFinalizedData}
               departments={departments}
@@ -685,22 +773,9 @@ const PayrollProcessed = () => {
           )
         )}
 
-        {/* Pagination */}
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: `1px solid ${T.divider}`, px: 3.5, py: 0.5, bgcolor: T.accentFaint }}>
-          <Box sx={{ display: 'flex', gap: 3 }}>
-            <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.text, fontFamily: T.font }}>Total: {filteredFinalizedData.length}</Typography>
-            <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.accent, fontFamily: T.font }}>Selected: {selectedRows.length}</Typography>
-          </Box>
-          {resolveJoSheetTab(filteredFinalizedData, sheetTab) !== 'SUMMARY' && (
-            <TablePagination
-              component="div" count={joSheetRows(filteredFinalizedData, sheetTab).length} page={page}
-              onPageChange={(e, newPage) => setPage(newPage)}
-              rowsPerPage={rowsPerPage}
-              onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
-              rowsPerPageOptions={[10, 25, 50, 100]}
-              sx={{ '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows': { fontSize: '0.78rem', fontWeight: 600, color: T.muted, fontFamily: T.font } }}
-            />
-          )}
+        {/* Actions live in the report panel; shown here only when the panel is hidden */}
+        <Box sx={{ display: { xs: 'flex', lg: showReport ? 'none' : 'flex' }, justifyContent: 'flex-end', gap: 1, borderTop: `1px solid ${T.divider}`, px: 2, py: 0.75, bgcolor: '#fff' }}>
+          {renderPayrollActions(false)}
         </Box>
       </SectionCard>
 
@@ -716,6 +791,99 @@ const PayrollProcessed = () => {
           sx={{ borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}>
           View Released Payroll
         </AccentButton>
+      </Box>
+
+
+      </Box>
+
+      {/* ── Payroll report panel (follows the filters) ── */}
+      {showReport && (() => {
+        const reportRows = filteredFinalizedData;
+        const flat = joSheetItems.flatMap((i) => i.cols || [i]);
+        const num = (v) => parseFloat(String(v ?? '').replace(/,/g, '')) || 0;
+        const sumKey = (key) => {
+          const col = flat.find((x) => x.key === key);
+          return col ? reportRows.reduce((acc, r) => acc + num(col.value(r)), 0) : 0;
+        };
+        const peso = (n) => `₱${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const total = reportRows.length;
+        const countA = reportRows.filter((r) => releasedIdSet.has(getRecordKey(r))).length;
+        const countB = total - countA;
+        const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+        const gross = sumKey('grossSalary');
+        const net = sumKey('netSalary');
+        const totals = [{ label: 'Absences', value: sumKey('abs') }, { label: 'SSS', value: sumKey('sss') }, { label: 'PAG-IBIG', value: sumKey('pagibig') }, { label: 'PhilHealth', value: sumKey('philhealth') }];
+        const first = reportRows[0];
+        const start = first?.startDate ? new Date(first.startDate) : null;
+        const period = start && !Number.isNaN(start.getTime()) ? start.toLocaleString('en-US', { month: 'long', year: 'numeric' }) : null;
+        const miniCard = (label, value, color, Icon, note) => (
+          <Box sx={{ flex: 1, minWidth: 0, p: 1.5, borderRadius: '12px', border: `1px solid ${alpha(color, 0.25)}`, bgcolor: '#fff', display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <Box sx={{ width: 22, height: 22, borderRadius: '6px', bgcolor: alpha(color, 0.12), display: 'grid', placeItems: 'center' }}>
+                <Icon sx={{ fontSize: 14, color }} />
+              </Box>
+              <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: T.muted, fontFamily: T.font }}>{label}</Typography>
+            </Box>
+            <Typography sx={{ fontSize: '1.4rem', fontWeight: 800, color: T.text, lineHeight: 1.1, fontFamily: T.font }}>{value}</Typography>
+            <Box sx={{ height: 4, borderRadius: 2, bgcolor: alpha(color, 0.14), overflow: 'hidden' }}>
+              <Box sx={{ width: `${pct(value)}%`, height: '100%', bgcolor: color, transition: 'width .3s' }} />
+            </Box>
+            <Typography sx={{ fontSize: '0.64rem', color: T.muted, fontFamily: T.font }}>{note}</Typography>
+          </Box>
+        );
+        const bigCard = (label, value, note) => (
+          <Box sx={{ p: 1.75, borderRadius: '12px', color: '#fff', background: `linear-gradient(135deg, ${T.accent} 0%, ${T.accentMid} 100%)`, boxShadow: `0 4px 14px ${alpha(T.accent, 0.3)}` }}>
+            <Typography sx={{ fontSize: '0.68rem', fontWeight: 600, opacity: 0.85, fontFamily: T.font }}>{label}</Typography>
+            <Typography sx={{ fontSize: '1.45rem', fontWeight: 800, lineHeight: 1.2, fontFamily: T.font, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</Typography>
+            {note && <Typography sx={{ fontSize: '0.62rem', opacity: 0.85, fontFamily: T.font }}>{note}</Typography>}
+          </Box>
+        );
+        return (
+          <Box sx={{ width: 275, flexShrink: 0, display: { xs: 'none', lg: 'flex' }, flexDirection: 'column', bgcolor: '#fdf8f8', border: '0.5px solid rgba(0,0,0,0.09)', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.07)', overflow: 'hidden' }}>
+            <Box sx={{ px: 1.75, py: 1.5, bgcolor: '#fdf5f5', borderBottom: `1px solid ${T.divider}` }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography sx={{ fontWeight: 700, fontSize: '0.88rem', color: T.text, lineHeight: 1.25, fontFamily: T.font }}>Payroll<br />Report</Typography>
+                <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <Box sx={{ px: 1, height: 22, display: 'inline-flex', alignItems: 'center', borderRadius: '11px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, fontSize: '0.64rem', fontWeight: 700, color: '#334155', fontFamily: T.font }}>All employees</Box>
+                  {period && (<Box sx={{ px: 1, height: 22, display: 'inline-flex', alignItems: 'center', borderRadius: '11px', bgcolor: T.accent, color: '#fff', fontSize: '0.64rem', fontWeight: 700, fontFamily: T.font }}>{period}</Box>)}
+                </Box>
+              </Box>
+              <Typography sx={{ mt: 0.75, fontSize: '0.64rem', color: T.muted, fontFamily: T.font }}>Updates with the filters</Typography>
+            </Box>
+            <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              <Box sx={{ p: 1.5, borderRadius: '12px', border: `1px solid ${T.divider}`, bgcolor: '#fff' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                  <Box sx={{ width: 34, height: 34, borderRadius: '9px', bgcolor: T.accentFaint, display: 'grid', placeItems: 'center' }}>
+                    {React.createElement(statCards[0].icon, { sx: { fontSize: 18, color: T.accent } })}
+                  </Box>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontSize: '0.68rem', fontWeight: 600, color: T.muted, fontFamily: T.font }}>Total Employees</Typography>
+                    <Typography sx={{ fontSize: '1.45rem', fontWeight: 800, color: T.text, lineHeight: 1.1, fontFamily: T.font }}>{total.toLocaleString('en-US')}</Typography>
+                  </Box>
+                </Box>
+                <Typography sx={{ mt: 0.75, fontSize: '0.64rem', color: T.muted, fontFamily: T.font }}>{selectedRows.length} selected</Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                {miniCard('Released', countA, '#1565C0', statCards[2].icon, `${pct(countA)}% of employees`)}
+                {miniCard('Awaiting Release', countB, '#2E7D32', statCards[1].icon, countB > 0 ? `${pct(countB)}% still to release` : 'All released')}
+              </Box>
+              {bigCard('Gross Salary', peso(gross))}
+              {bigCard('Total Net Salary', peso(net), `Gross ${peso(gross)} − Deductions ${peso(gross - net)}`)}
+              <Box sx={{ borderRadius: '12px', border: `1px solid ${T.divider}`, px: 1.5, py: 0.5 }}>
+                {totals.map((item, i) => (
+                  <Box key={item.label} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, py: 1, borderBottom: i < totals.length - 1 ? `1px dashed ${T.divider}` : 'none' }}>
+                    <Typography sx={{ fontSize: '0.64rem', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: T.muted, fontFamily: T.font }}>{item.label}</Typography>
+                    <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, fontFamily: T.font, whiteSpace: 'nowrap' }}>{peso(item.value)}</Typography>
+                  </Box>
+                ))}
+              </Box>
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {renderPayrollActions(true)}
+              </Box>
+            </Box>
+          </Box>
+        );
+      })()}
       </Box>
 
       {/* ── Floating Release Bar ── */}
