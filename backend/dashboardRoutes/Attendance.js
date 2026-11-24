@@ -313,12 +313,12 @@
 
   const MODIFIER_NAME_JOINS = `
     LEFT JOIN person_table modp
-      ON CAST(ar.modified_by AS CHAR) = CAST(modp.agencyEmployeeNum AS CHAR)
+      ON CAST(ar.modified_by AS CHAR) COLLATE utf8mb4_general_ci = CAST(modp.agencyEmployeeNum AS CHAR) COLLATE utf8mb4_general_ci
     LEFT JOIN users modu
-      ON CAST(ar.modified_by AS CHAR) = CAST(modu.employeeNumber AS CHAR)
-      OR ar.modified_by = modu.username
+      ON CAST(ar.modified_by AS CHAR) COLLATE utf8mb4_general_ci = CAST(modu.employeeNumber AS CHAR) COLLATE utf8mb4_general_ci
+      OR CAST(ar.modified_by AS CHAR) COLLATE utf8mb4_general_ci = CAST(modu.username AS CHAR) COLLATE utf8mb4_general_ci
     LEFT JOIN person_table modu_p
-      ON modu.employeeNumber = modu_p.agencyEmployeeNum`;
+      ON CAST(modu.employeeNumber AS CHAR) COLLATE utf8mb4_general_ci = CAST(modu_p.agencyEmployeeNum AS CHAR) COLLATE utf8mb4_general_ci`;
 
   /**
    * Fill Leave: attendancerecord.leave_fill only stores the leave_request id (plus the
@@ -1375,7 +1375,8 @@
           ELSE 0
         END AS manualEntry
       FROM attendancerecord ar
-      INNER JOIN person_table p ON ar.personID = p.agencyEmployeeNum
+      INNER JOIN person_table p
+        ON ar.personID COLLATE utf8mb4_general_ci = p.agencyEmployeeNum COLLATE utf8mb4_general_ci
       LEFT JOIN (
         SELECT
           PersonID,
@@ -1384,11 +1385,12 @@
         WHERE PersonID = ?
           AND AttendanceDateTime BETWEEN ? AND ?
         GROUP BY PersonID, attDate
-      ) ari_daily ON ari_daily.PersonID = ar.personID AND ari_daily.attDate = ar.date             
+        ) ari_daily ON ari_daily.PersonID COLLATE utf8mb4_general_ci = ar.personID COLLATE utf8mb4_general_ci
+          AND ari_daily.attDate = ar.date
       ${MODIFIER_NAME_JOINS}
       ${LEAVE_FILL_JOINS}
       LEFT JOIN officialtime ot ON DAYNAME(ar.date) = ot.day
-        AND ar.personID = ot.employeeID
+        AND ar.personID COLLATE utf8mb4_general_ci = ot.employeeID COLLATE utf8mb4_general_ci
         AND ar.date BETWEEN ot.startDate AND ot.endDate
       WHERE ar.personID = ? AND ar.date BETWEEN ? AND ?
       ORDER BY ar.date ASC;
