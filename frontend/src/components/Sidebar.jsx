@@ -2992,47 +2992,6 @@ const Sidebar = ({
                   <Collapse in={open2} timeout="auto" unmountOnExit>
                     <List component="div" disablePadding sx={{ pl: 5.4 }}>
                       <ListItem sx={{ pl: "19px", pt: 0.5, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Device Records</Typography></ListItem>
-                      {shouldShowMenuItem('/facial-attendance') && <ListItem button component={Link} to="/facial-attendance"
-                        onClick={() => handleItemClick('facial-attendance')}
-                        sx={{
-                          bgcolor:
-                            selectedItem === 'facial-attendance'
-                              ? settings.accentColor || '#FEF9E1'
-                              : 'inherit',
-                          color:
-                            selectedItem === 'facial-attendance'
-                              ? settings.textPrimaryColor
-                              : settings.textSecondaryColor,
-                          '& .MuiListItemIcon-root': {
-                            color:
-                              selectedItem === 'facial-attendance'
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          '& .MuiListItemText-primary': {
-                            color:
-                              selectedItem === 'facial-attendance'
-                                ? settings.textPrimaryColor
-                                : settings.textSecondaryColor,
-                          },
-                          '&:hover': {
-                            bgcolor: settings.hoverColor || '#6D2323',
-                            color: settings.textSecondaryColor,
-                            '& .MuiListItemIcon-root': {
-                              color: settings.textSecondaryColor,
-                            },
-                            '& .MuiListItemText-primary': {
-                              color: settings.textSecondaryColor,
-                            },
-                          },
-                          borderTopRightRadius:
-                            selectedItem === 'facial-attendance' ? '15px' : 0,
-                          borderBottomRightRadius:
-                            selectedItem === 'facial-attendance' ? '15px' : 0,
-                        }}>
-                        <ListItemIcon sx={{ marginRight: '-1rem' }}><CameraAltOutlined/></ListItemIcon>
-                        <ListItemText primary="Facial Attendance Setup" sx={{ marginLeft: '-10px' }}/>
-                      </ListItem>}
                       {/* DEVICE RECORD */}
                       <ListItem
                         button
@@ -3142,6 +3101,48 @@ const Sidebar = ({
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
+
+                      {shouldShowMenuItem('/facial-attendance') && <ListItem button component={Link} to="/facial-attendance"
+                        onClick={() => handleItemClick('facial-attendance')}
+                        sx={{
+                          bgcolor:
+                            selectedItem === 'facial-attendance'
+                              ? settings.accentColor || '#FEF9E1'
+                              : 'inherit',
+                          color:
+                            selectedItem === 'facial-attendance'
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+                          '& .MuiListItemIcon-root': {
+                            color:
+                              selectedItem === 'facial-attendance'
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          '& .MuiListItemText-primary': {
+                            color:
+                              selectedItem === 'facial-attendance'
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          '&:hover': {
+                            bgcolor: settings.hoverColor || '#6D2323',
+                            color: settings.textSecondaryColor,
+                            '& .MuiListItemIcon-root': {
+                              color: settings.textSecondaryColor,
+                            },
+                            '& .MuiListItemText-primary': {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+                          borderTopRightRadius:
+                            selectedItem === 'facial-attendance' ? '15px' : 0,
+                          borderBottomRightRadius:
+                            selectedItem === 'facial-attendance' ? '15px' : 0,
+                        }}>
+                        <ListItemIcon sx={{ marginRight: '-1rem' }}><CameraAltOutlined/></ListItemIcon>
+                        <ListItemText primary="Facial Attendance Setup" sx={{ marginLeft: '-10px' }}/>
+                      </ListItem>}
 
                       <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Daily Attendance</Typography></ListItem>
                       {/* OVERALL DAILY TIME RECORD */}
