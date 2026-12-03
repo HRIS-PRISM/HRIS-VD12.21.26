@@ -35,7 +35,7 @@ function createFacialAttendanceAdminRouter({auth,service,outsideService=outside,
  router.post('/references/:id/revoke',run(async(req,res)=>{const referenceId=id(req.params.id);const result=await service.revokeReference(referenceId,req.user.employeeNumber,req.body.reason);
   auth.logAudit(req.user,'Revoked employee face reference','face_reference',referenceId,result.employeeNumber,{reason:req.body.reason});res.json({success:true});}));
  router.put('/zones/:branch',run(async(req,res)=>{const b=branch(req.params.branch),result=await service.updateZone(b,req.body,req.user.employeeNumber);
-  auth.logAudit(req.user,'Updated campus attendance area','attendance_campus_zone',b,null,{branch:b,latitude:result.latitude,longitude:result.longitude,radius_m:result.radius_m,enabled:result.enabled});res.json(result);}));
+  auth.logAudit(req.user,'Updated campus attendance area','attendance_campus_zone',b,null,{branch:b,latitude:result.latitude,longitude:result.longitude,radius_m:result.radius_m,enabled:result.enabled,boundary:result.boundary});res.json(result);}));
  router.post('/zones/:branch/check',run(async(req,res)=>res.json(await service.checkZone(branch(req.params.branch),req.body))));
  return router;
 }

@@ -1764,8 +1764,30 @@ const Sidebar = ({
               </ListItem>
             )}
 
-            <ListItem button component={Link} to="/staff-development-orders" onClick={()=>handleItemClick('staff-development-orders')} sx={{bgcolor:currentPath==='/staff-development-orders'?(settings.accentColor||'#FEF9E1'):'inherit'}}>
-              <ListItemIcon><DescriptionIcon /></ListItemIcon><ListItemText primary="SO Request" sx={{marginLeft:'-10px'}} />
+            <ListItem
+              button
+              component={Link}
+              to="/staff-development-orders"
+              onClick={() => handleItemClick("staff-development-orders")}
+              sx={{
+                bgcolor: currentPath === "/staff-development-orders" ? settings.accentColor || "#FEF9E1" : "inherit",
+                color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                "& .MuiListItemIcon-root": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                "& .MuiListItemText-primary": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                "&:hover": {
+                  bgcolor: currentPath === "/staff-development-orders" ? settings.accentColor || "#FEF9E1" : settings.hoverColor || "#6D2323",
+                  color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                  "& .MuiListItemIcon-root": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                  "& .MuiListItemText-primary": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                },
+                borderTopRightRadius: currentPath === "/staff-development-orders" ? "15px" : 0,
+                borderBottomRightRadius: currentPath === "/staff-development-orders" ? "15px" : 0,
+              }}
+            >
+              <ListItemIcon>
+                <DescriptionIcon />
+              </ListItemIcon>
+              <ListItemText primary="SO Request" sx={{ marginLeft: "-10px" }} />
             </ListItem>
 
             {/* PAYSLIP */}

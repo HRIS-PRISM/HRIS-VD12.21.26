@@ -6,12 +6,12 @@ function createMobileClockSetup({query=async(sql,args)=>(await db.promise().quer
   const status=await loadStatus(employee);
   const [references,zones]=await Promise.all([
    query("SELECT id,version FROM face_reference WHERE employee_number=? AND status='active' ORDER BY version DESC",[employee]),
-   query(`SELECT u.branch,z.campus_name,z.enabled,z.latitude,z.longitude,z.radius_m,z.max_accuracy_m
+   query(`SELECT u.branch,z.campus_name,z.enabled,z.latitude,z.longitude,z.radius_m,z.max_accuracy_m,z.boundary
     FROM users u LEFT JOIN attendance_campus_zone z ON z.branch=u.branch WHERE u.employeeNumber=?`,[employee]),
 
   ]);
   const zone=zones[0],referenceReady=references.length===1;
-  const campusReady=zone&&[0,1].includes(Number(zone.branch))&&zone.branch!=null&&Number(zone.enabled)===1&&zone.latitude!=null&&zone.longitude!=null&&Number(zone.radius_m)>0;
+  const campusReady=zone&&[0,1].includes(Number(zone.branch))&&zone.branch!=null&&Number(zone.enabled)===1&&(!!zone.boundary||zone.latitude!=null&&zone.longitude!=null&&Number(zone.radius_m)>0);
   return {date:status.date,classification:status.classification,recordingEnabled:status.recordingEnabled===true,
    campus:{name:zone?.campus_name||'No configured campus',configured:!!campusReady,maxAccuracyMetres:zone?.max_accuracy_m==null?null:Number(zone.max_accuracy_m)},
    attendancePolicy:'campus_only',outsidePermission:{active:false,scope:null,endsOn:null},

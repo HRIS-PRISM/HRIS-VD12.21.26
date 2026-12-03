@@ -34,3 +34,29 @@ test('Disabled zones can be unconfigured; enabling requires a valid surveyed are
  ])assert.throws(()=>validateZone(bad));
  assert.equal(validateZone({...zone}).enabled,1);
 });
+
+// Drawn campus boundary: an L-shaped outline of roughly 220 m, with the notch to the north-east.
+{
+ const test=require('node:test'),assert=require('node:assert/strict');
+ const {validateZone,evaluateGeofence}=require('../services/attendanceGeofence');
+ const outline=[[14.600,121.000],[14.600,121.002],[14.601,121.002],[14.601,121.001],[14.602,121.001],[14.602,121.000]];
+ const zone={branch:0,enabled:1,max_accuracy_m:25,boundary:JSON.stringify(outline),latitude:null,longitude:null,radius_m:null};
+ const check=(latitude,longitude,accuracy=10)=>evaluateGeofence(zone,{latitude,longitude,accuracy,timestamp:Date.now()},0).code;
+ test('boundary accepts readings inside and rejects outside, notch and edge readings',()=>{
+  assert.equal(check(14.6005,121.0005),'INSIDE_CAMPUS');
+  assert.equal(check(14.6015,121.0015),'OUTSIDE_CAMPUS');
+  assert.equal(check(14.599,121.0005),'OUTSIDE_CAMPUS');
+  assert.equal(check(14.60002,121.0005),'OUTSIDE_CAMPUS');
+ });
+ test('boundary can be enabled without a circle and rejects bad shapes',()=>{
+  const input={enabled:true,max_accuracy_m:25,boundary:outline};
+  assert.equal(validateZone(input).boundary,JSON.stringify(outline));
+  assert.throws(()=>validateZone({...input,boundary:outline.slice(0,2)}),/between 3 and 50/);
+  assert.throws(()=>validateZone({...input,boundary:[[14.6,121],[14.601,121.001],[14.6,121.001],[14.601,121]]}),/must not cross/);
+  assert.throws(()=>validateZone({...input,boundary:[[14.6,121],[14.7,121],[14.6,121.1]]}),/2,000 metres/);
+ });
+ test('an unreadable stored boundary does not fall back to the circle',()=>{
+  const broken={...zone,boundary:'oops',latitude:14.6005,longitude:121.0005,radius_m:500};
+  assert.equal(evaluateGeofence(broken,{latitude:14.6005,longitude:121.0005,accuracy:10,timestamp:Date.now()},0).code,'CAMPUS_NOT_CONFIGURED');
+ });
+}

@@ -11,6 +11,8 @@ function ensureFacialAttendanceSchema(){
  if(!schemaPromise)schemaPromise=(async()=>{
   const sql=await fs.readFile(path.join(__dirname,'..','migrations','create_facial_attendance_setup.sql'),'utf8');
   for(const statement of sql.split(';').map(s=>s.trim()).filter(Boolean))await db.promise().query(statement);
+  // Tables created before boundaries existed need the column added.
+  await db.promise().query('ALTER TABLE attendance_campus_zone ADD COLUMN boundary TEXT NULL').catch(error=>{if(error.code!=='ER_DUP_FIELDNAME')throw error;});
   await fs.mkdir(PHOTO_ROOT,{recursive:true});
  })().catch(error=>{schemaPromise=null;throw error;});
  return schemaPromise;
@@ -98,8 +100,8 @@ async function updateZone(branch,input,actor){
  const zone=validateZone(input);
  const version=Number(input.version);
  if(!Number.isInteger(version)||version<1)throw Object.assign(new Error('Reload the campus settings and try again.'),{status:409});
- const result=await query(`UPDATE attendance_campus_zone SET latitude=?,longitude=?,radius_m=?,max_accuracy_m=?,enabled=?,version=version+1,updated_by=?,updated_at=NOW() WHERE branch=? AND version=?`,
- [zone.latitude,zone.longitude,zone.radius_m,zone.max_accuracy_m,zone.enabled,actor,branch,version]);
+ const result=await query(`UPDATE attendance_campus_zone SET latitude=?,longitude=?,radius_m=?,max_accuracy_m=?,enabled=?,boundary=?,version=version+1,updated_by=?,updated_at=NOW() WHERE branch=? AND version=?`,
+ [zone.latitude,zone.longitude,zone.radius_m,zone.max_accuracy_m,zone.enabled,zone.boundary,actor,branch,version]);
  if(!result.affectedRows)throw Object.assign(new Error('These campus settings were changed by another admin. Reload before saving.'),{status:409});
  return (await query('SELECT * FROM attendance_campus_zone WHERE branch=?',[branch]))[0];
 }
