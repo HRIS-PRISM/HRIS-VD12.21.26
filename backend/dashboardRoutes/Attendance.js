@@ -3315,7 +3315,7 @@
       FROM (
         SELECT
           PersonID,
-          PersonName,
+          MAX(PersonName) AS PersonName,
           ${manilaYmdSql()} AS dt,
           MAX(CASE WHEN AttendanceState = 1 THEN 1 ELSE 0 END) AS has_t1,
           MAX(CASE WHEN AttendanceState = 2 THEN 1 ELSE 0 END) AS has_t2,
@@ -3323,7 +3323,7 @@
           MAX(CASE WHEN AttendanceState = 4 THEN 1 ELSE 0 END) AS has_t4
         FROM AttendanceRecordInfo
         WHERE AttendanceDateTime BETWEEN ? AND ?
-        GROUP BY PersonID, PersonName, dt
+        GROUP BY PersonID, dt
       ) daily
       GROUP BY PersonID
       ORDER BY PersonName ASC
@@ -3475,7 +3475,7 @@
       FROM (
         SELECT
           PersonID,
-          PersonName,
+          MAX(PersonName) AS PersonName,
           ${manilaYmdSql()} AS dt,
           MAX(CASE WHEN AttendanceState = 1 THEN 1 ELSE 0 END) AS has_t1,
           MAX(CASE WHEN AttendanceState = 2 THEN 1 ELSE 0 END) AS has_t2,
@@ -3483,7 +3483,7 @@
           MAX(CASE WHEN AttendanceState = 4 THEN 1 ELSE 0 END) AS has_t4
         FROM AttendanceRecordInfo
         WHERE AttendanceDateTime BETWEEN ? AND ?
-        GROUP BY PersonID, PersonName, dt
+        GROUP BY PersonID, dt
       ) daily
       GROUP BY PersonID
       ORDER BY PersonName ASC
@@ -3687,7 +3687,7 @@
 
     const query = `
       SELECT
-        PersonID, PersonName,
+        PersonID, MAX(PersonName) AS PersonName,
         ${manilaYmdSql()} AS Date,
         MIN(CASE WHEN AttendanceState = 1 THEN AttendanceDateTime END) AS Time1,
         MIN(CASE WHEN AttendanceState = 2 THEN AttendanceDateTime END) AS Time2,
@@ -3697,7 +3697,7 @@
         MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
       FROM AttendanceRecordInfo
       WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?
-      GROUP BY Date, PersonID, PersonName
+      GROUP BY Date, PersonID
       HAVING Date BETWEEN ? AND ?
       ORDER BY Date ASC
     `;
@@ -3925,7 +3925,7 @@
         db.query(
           `
             SELECT
-              PersonID, PersonName,
+              PersonID, MAX(PersonName) AS PersonName,
               ${manilaYmdSql()} AS Date,
               MIN(CASE WHEN AttendanceState = 1 THEN AttendanceDateTime END) AS Time1,
               MIN(CASE WHEN AttendanceState = 2 THEN AttendanceDateTime END) AS Time2,
@@ -3935,7 +3935,7 @@
               MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
             FROM AttendanceRecordInfo
             WHERE AttendanceDateTime BETWEEN ? AND ?${personIds ? ' AND PersonID IN (?)' : ''}
-            GROUP BY Date, PersonID, PersonName
+            GROUP BY Date, PersonID
             HAVING Date BETWEEN ? AND ?
           `,
           personIds
@@ -4748,7 +4748,7 @@
 
     const deviceQuery = `
       SELECT
-        PersonID, PersonName,
+        PersonID, MAX(PersonName) AS PersonName,
         ${manilaYmdSql()} AS Date,
         MIN(CASE WHEN AttendanceState = 1 THEN AttendanceDateTime END) AS Time1,
         MIN(CASE WHEN AttendanceState = 2 THEN AttendanceDateTime END) AS Time2,
@@ -4758,7 +4758,7 @@
         MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
       FROM AttendanceRecordInfo
       WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?
-      GROUP BY Date, PersonID, PersonName
+      GROUP BY Date, PersonID
       HAVING Date = ?
       LIMIT 1
     `;
