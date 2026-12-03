@@ -847,6 +847,10 @@ organizationUnits.ensure().catch(e=>console.error('Organization setup:',e.code||
 app.use('/',require('./routes/organizationUnits').createOrganizationRouter({auth:require('./middleware/auth'),service:organizationUnits}));
 const staffDevelopment = require('./services/staffDevelopment').createStaffDevelopment();
 staffDevelopment.ensure().catch(error=>console.error('SO setup:',error.code||error.message));
+let soDeliveryBusy=false;
+const soDeliveryWorker=require('./services/soEdocs').createDelivery();
+const soDeliveryTimer=setInterval(async()=>{if(soDeliveryBusy)return;soDeliveryBusy=true;try{await staffDevelopment.ensure();await soDeliveryWorker.tick();}catch(e){console.error('SO delivery worker unavailable');}finally{soDeliveryBusy=false;}},30000);soDeliveryTimer.unref();
+
 app.use('/', require('./routes/staffDevelopment').createStaffDevelopmentRouter({auth:require('./middleware/auth'),service:staffDevelopment,notify:require('./socket/socketService').notifyAttendanceChanged}));
 app.use('/', require('./routes/mobileRecords').createMobileRecordsRouter({
   authenticateToken: require('./middleware/auth').authenticateToken,

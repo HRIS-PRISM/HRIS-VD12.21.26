@@ -145,6 +145,7 @@ import LeaveBack from "./components/FORMS/LeaveBack";
 import LeaveCommutation from "./components/LEAVE/LeaveCommutation";
 import ServiceCredits from "./components/LEAVE/ServiceCredits";
 import LeaveRequestSupervisor from "./components/LEAVE/LeaveRequestSupervisor";
+import StaffDevelopmentReview from './components/LEAVE/StaffDevelopmentReview';
 import OrganizationUnits from "./components/LEAVE/OrganizationUnits";
 import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
 
@@ -1819,6 +1820,7 @@ function App() {
               path="/earnings-management"
               element={adminPage(EarningsManagement, 'earnings-management', 'You do not have permission to access Earnings Management.')}
             />
+            <Route path="/staff-development-orders" element={<ProtectedRoute allowedRoles={["staff","employee","faculty","administrator","admin","superadmin","technical"]}><StaffDevelopmentReview /></ProtectedRoute>} />
             <Route path="/organization-units" element={<ProtectedRoute allowedRoles={["staff","employee","faculty","administrator","admin","superadmin","technical"]}><OrganizationUnits /></ProtectedRoute>} />
             <Route
               path="/supervisor-assignment"
