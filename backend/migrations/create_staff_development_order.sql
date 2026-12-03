@@ -66,3 +66,21 @@ CREATE TABLE IF NOT EXISTS staff_development_invitation_chunk (
 
 ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS letter_context LONGTEXT NULL;
 ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS filing_context LONGTEXT NULL;
+
+ALTER TABLE staff_development_request MODIFY COLUMN status ENUM('reviewer_pending','pending','preapproved','approved','denied') NOT NULL DEFAULT 'pending';
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS preapproved_by VARCHAR(64) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS preapproved_at DATETIME NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS preapproval_remarks VARCHAR(500) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS hr_final_by VARCHAR(64) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS hr_final_at DATETIME NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS hardcopy_receipt LONGTEXT NULL;
+
+CREATE TABLE IF NOT EXISTS staff_development_reviewer(department_code VARCHAR(50) PRIMARY KEY,employee_number VARCHAR(64) NOT NULL,assigned_by VARCHAR(64) NOT NULL,assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS reviewer_department VARCHAR(50) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS reviewer_employee VARCHAR(64) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS reviewer_approved_by VARCHAR(64) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS reviewer_approved_at DATETIME NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS reviewer_remarks VARCHAR(500) NULL;
+ALTER TABLE staff_development_request ADD COLUMN IF NOT EXISTS pending_attendance LONGTEXT NULL;
+CREATE TABLE IF NOT EXISTS staff_development_assignment_audit(id BIGINT AUTO_INCREMENT PRIMARY KEY,actor VARCHAR(64) NOT NULL,department_code VARCHAR(50) NOT NULL,reviewer VARCHAR(64) NOT NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS staff_development_delivery(request_id BIGINT UNSIGNED PRIMARY KEY,payload LONGTEXT NOT NULL,state VARCHAR(32) NOT NULL DEFAULT 'queued',attempts INT NOT NULL DEFAULT 0,next_attempt DATETIME DEFAULT CURRENT_TIMESTAMP,external_order_id VARCHAR(100) NULL,document_number VARCHAR(150) NULL,external_status VARCHAR(32) NULL,issued_at VARCHAR(50) NULL,document_url TEXT NULL,attachment_state VARCHAR(32) NOT NULL DEFAULT 'pending',last_error VARCHAR(200) NULL,updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB;

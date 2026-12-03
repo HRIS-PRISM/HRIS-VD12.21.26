@@ -2978,7 +2978,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               <ReorderIcon sx={{ fontSize: 26, color: T.accent }} />
               <Box>
-                <Typography sx={{ fontSize: '1.3rem', fontWeight: 600, color: LR.title, lineHeight: 1.25 }}>Leave Request Management</Typography>
+                <Typography sx={{ fontSize: '1.3rem', fontWeight: 600, color: LR.title, lineHeight: 1.25 }}>Leave Request Management</Typography><Button href="/staff-development-orders" size="small">SO President / HR review</Button>
                 <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 400 }}>Administrative panel · Submit and manage employee leave requests</Typography>
               </Box>
             </Box>

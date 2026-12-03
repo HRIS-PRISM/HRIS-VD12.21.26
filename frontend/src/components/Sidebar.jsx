@@ -1761,6 +1761,10 @@ const Sidebar = ({
               </ListItem>
             )}
 
+            <ListItem button component={Link} to="/staff-development-orders" onClick={()=>handleItemClick('staff-development-orders')} sx={{bgcolor:currentPath==='/staff-development-orders'?(settings.accentColor||'#FEF9E1'):'inherit'}}>
+              <ListItemIcon><DescriptionIcon /></ListItemIcon><ListItemText primary="SO Request" sx={{marginLeft:'-10px'}} />
+            </ListItem>
+
             {/* PAYSLIP */}
             {shouldShowMenuItem("/payslip") && (
               <ListItem
