@@ -11,7 +11,6 @@ import {
   Alert,
   Typography,
   Fade,
-  Avatar,
   Tooltip,
   Button,
   TextField,
@@ -42,23 +41,34 @@ import usePageAccess from "../../hooks/usePageAccess";
 import { useSystemSettings } from "../../hooks/useSystemSettings";
 import usePayrollRealtimeRefresh from "../../hooks/usePayrollRealtimeRefresh";
 
-// ── Theme tokens (mirrors DepartmentAssignment) ───────────────
+// ── Poppins (loaded once; remove if already in index.html) ────
+if (typeof document !== "undefined" && !document.getElementById("poppins-font")) {
+  const link = document.createElement("link");
+  link.id = "poppins-font";
+  link.rel = "stylesheet";
+  link.href =
+    "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap";
+  document.head.appendChild(link);
+}
+
+// ── Theme tokens ──────────────────────────────────────────────
 const T = {
   accent: "#6d2323",
   accentDark: "#5a1d1d",
+  accentDeep: "#3a0f0f",
   accentMid: "#8B4545",
   accentFaint: "rgba(109,35,35,0.06)",
-  accentBorder: "rgba(109,35,35,0.14)",
-  accentHover: "rgba(109,35,35,0.10)",
-  headerGrad: "linear-gradient(180deg,#6d2323 0%,#7e2c2c 100%)",
+  accentBorder: "rgba(109,35,35,0.16)",
   rowEven: "#ffffff",
   rowOdd: "rgba(109,35,35,0.025)",
-  rowHover: "rgba(109,35,35,0.055)",
-  text: "#1a1a1a",
+  rowHover: "rgba(109,35,35,0.07)",
+  text: "#2b1414",
   muted: "#6b6b6b",
   faint: "#a0a0a0",
   surface: "#ffffff",
+  page: "#fdf9f8",
   divider: "rgba(0,0,0,0.08)",
+  font: '"Poppins", "Segoe UI", system-ui, sans-serif',
 };
 
 const scrollbarSx = {
@@ -69,17 +79,18 @@ const scrollbarSx = {
 
 // ── Styled components ─────────────────────────────────────────
 const SectionCard = styled(Card)({
-  borderRadius: 12,
-  boxShadow: "0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)",
-  border: "0.5px solid rgba(0,0,0,0.09)",
+  borderRadius: 14,
+  boxShadow: "0 1px 4px rgba(0,0,0,0.06), 0 6px 24px rgba(58,15,15,0.06)",
+  border: `1px solid ${T.accentBorder}`,
   overflow: "hidden",
   background: T.surface,
 });
 
 const FieldInput = styled(TextField)({
   "& .MuiOutlinedInput-root": {
-    borderRadius: 8,
-    fontSize: "0.875rem",
+    borderRadius: 10,
+    fontSize: "0.85rem",
+    fontFamily: T.font,
     backgroundColor: "#fff",
     "& fieldset": { borderColor: T.accentBorder },
     "&:hover fieldset": { borderColor: T.accent },
@@ -88,15 +99,24 @@ const FieldInput = styled(TextField)({
   "& .MuiInputLabel-root.Mui-focused": { color: T.accent },
 });
 
+const SearchInput = styled(TextField)({
+  "& .MuiInputBase-root": { fontSize: "0.85rem", fontFamily: T.font },
+  "& .MuiInput-underline:before": { borderBottom: `1px solid ${T.accentBorder}` },
+  "& .MuiInput-underline:hover:not(.Mui-disabled):before": {
+    borderBottom: `1px solid ${T.accentMid}`,
+  },
+  "& .MuiInput-underline:after": { borderBottom: `2px solid ${T.accent}` },
+});
+
 const AccentButton = styled(Button)({
-  borderRadius: 8,
+  borderRadius: 10,
   textTransform: "none",
+  fontFamily: T.font,
   fontWeight: 600,
-  fontSize: "0.875rem",
+  fontSize: "0.85rem",
   letterSpacing: "0.01em",
-  transition: "all 0.18s ease",
-  "&:hover": { transform: "translateY(-1px)" },
-  "&:active": { transform: "translateY(0)" },
+  boxShadow: "none",
+  transition: "background-color 0.15s ease, border-color 0.15s ease",
 });
 
 // ── Auth helper ───────────────────────────────────────────────
@@ -110,60 +130,74 @@ const getAuthHeaders = () => {
   };
 };
 
-// ── Grid card ─────────────────────────────────────────────────
+// ── Shared code block (the maroon "ID tab") ───────────────────
+const CodeBlock = ({ code, width = 68 }) => (
+  <Box
+    className="dept-code"
+    sx={{
+      minWidth: width,
+      maxWidth: width,
+      px: 1,
+      display: "grid",
+      placeItems: "center",
+      textAlign: "center",
+      bgcolor: T.accent,
+      color: "#fff",
+      fontSize: "0.78rem",
+      fontWeight: 600,
+      letterSpacing: "0.03em",
+      lineHeight: 1.2,
+      wordBreak: "break-word",
+      transition: "background-color 0.15s ease",
+    }}
+  >
+    {code}
+  </Box>
+);
+
+// ── Grid tile ─────────────────────────────────────────────────
 const DeptCard = ({ department, onClick }) => (
   <Box
     onClick={onClick}
+    role="button"
+    tabIndex={0}
+    onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onClick()}
     sx={{
-      p: "12px 14px",
-      borderRadius: 2,
+      display: "flex",
+      alignItems: "stretch",
+      minHeight: 64,
+      borderRadius: 2.5,
+      overflow: "hidden",
       cursor: "pointer",
       bgcolor: "#fff",
       border: `1px solid ${T.accentBorder}`,
-      transition: "all 0.15s ease",
-      "&:hover": {
+      transition: "background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease",
+      "&:hover, &:focus-visible": {
+        outline: "none",
         bgcolor: T.rowHover,
-        borderColor: T.accent,
-        transform: "translateY(-2px)",
-        boxShadow: `0 4px 16px ${alpha(T.accent, 0.12)}`,
+        borderColor: T.accentMid,
+        boxShadow: `0 4px 14px ${alpha(T.accent, 0.12)}`,
       },
-      display: "flex",
-      flexDirection: "column",
-      gap: 0.75,
+      "&:hover .dept-code, &:focus-visible .dept-code": { bgcolor: T.accentDeep },
     }}
   >
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-      <Avatar
-        sx={{
-          width: 28,
-          height: 28,
-          bgcolor: alpha(T.accent, 0.1),
-          color: T.accent,
-        }}
-      >
-        <DomainIcon sx={{ fontSize: 14 }} />
-      </Avatar>
-    </Box>
-    <Box>
-      <Typography sx={{ fontSize: "0.68rem", color: T.faint, mb: 0.1 }}>
-        Code
-      </Typography>
+    <CodeBlock code={department.code} />
+    <Box sx={{ px: 1.5, py: 1, display: "flex", alignItems: "center", minWidth: 0 }}>
       <Typography
+        title={department.description}
         sx={{
-          fontSize: "0.82rem",
-          fontWeight: 700,
+          fontSize: "0.76rem",
+          lineHeight: 1.35,
           color: T.text,
-          lineHeight: 1.2,
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+          wordBreak: "break-word",
         }}
-        noWrap
       >
-        {department.code}
+        {department.description || "—"}
       </Typography>
-      {department.description && (
-        <Typography sx={{ fontSize: "0.7rem", color: T.muted, mt: 0.2 }} noWrap>
-          {department.description}
-        </Typography>
-      )}
     </Box>
   </Box>
 );
@@ -172,34 +206,33 @@ const DeptCard = ({ department, onClick }) => (
 const DeptRow = ({ department, index, onClick }) => (
   <Box
     onClick={onClick}
+    role="button"
+    tabIndex={0}
+    onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onClick()}
     sx={{
-      px: 2,
-      py: 1.25,
       display: "flex",
-      alignItems: "center",
-      gap: 1.5,
-      borderRadius: 1.5,
+      alignItems: "stretch",
+      minHeight: 44,
+      mb: 0.75,
+      borderRadius: 2,
+      overflow: "hidden",
       cursor: "pointer",
       bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd,
-      border: "1px solid transparent",
-      transition: "background 0.13s ease",
-      "&:hover": { bgcolor: T.rowHover },
-      mb: 0.5,
+      border: `1px solid ${T.accentBorder}`,
+      transition: "background-color 0.13s ease, border-color 0.13s ease",
+      "&:hover, &:focus-visible": {
+        outline: "none",
+        bgcolor: T.rowHover,
+        borderColor: T.accentMid,
+      },
+      "&:hover .dept-code, &:focus-visible .dept-code": { bgcolor: T.accentDeep },
     }}
   >
-    <DomainIcon sx={{ fontSize: 16, color: T.accent, flexShrink: 0 }} />
-    <Box sx={{ minWidth: 0 }}>
-      <Typography
-        sx={{ fontSize: "0.83rem", fontWeight: 600, color: T.text }}
-        noWrap
-      >
-        {department.code}
+    <CodeBlock code={department.code} width={96} />
+    <Box sx={{ px: 2, py: 1, display: "flex", alignItems: "center", minWidth: 0 }}>
+      <Typography sx={{ fontSize: "0.8rem", color: T.text }} noWrap>
+        {department.description || "—"}
       </Typography>
-      {department.description && (
-        <Typography sx={{ fontSize: "0.72rem", color: T.muted }} noWrap>
-          {department.description}
-        </Typography>
-      )}
     </Box>
   </Box>
 );
@@ -250,7 +283,9 @@ const DepartmentTable = () => {
         getAuthHeaders(),
       );
       setData(Array.isArray(r.data) ? r.data : []);
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const addEntry = async () => {
@@ -356,10 +391,11 @@ const DepartmentTable = () => {
           flexDirection: "column",
           alignItems: "center",
           py: 8,
+          fontFamily: T.font,
         }}
       >
         <CircularProgress sx={{ color: T.accent, mb: 2 }} />
-        <Typography sx={{ color: T.accent }}>
+        <Typography sx={{ color: T.accent, fontFamily: T.font }}>
           Loading access information…
         </Typography>
       </Box>
@@ -388,445 +424,314 @@ const DepartmentTable = () => {
           left: "63%",
           transform: "translateX(-61%)",
           px: { xs: 2, sm: 3, md: 6 },
+          fontFamily: T.font,
+          "& *": { fontFamily: T.font },
         }}
       >
         <LoadingOverlay open={loading} message="Processing department record…" />
 
         {/* ── Page Header ── */}
-        <SectionCard sx={{ mb: 2, overflow: "hidden" }}>
-          <Box
+        <Box
+          sx={{
+            px: { xs: 2.5, md: 4 },
+            pt: 3,
+            pb: 7,
+            bgcolor: T.accent,
+            borderRadius: "16px",
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 2,
+            flexWrap: "wrap",
+          }}
+        >
+          <Box>
+            <Typography
+              component="h1"
+              sx={{
+                fontSize: { xs: "1.3rem", md: "1.5rem" },
+                fontWeight: 600,
+                color: "#fff",
+                lineHeight: 1.25,
+              }}
+            >
+              Department Information Management
+            </Typography>
+            <Typography sx={{ fontSize: "0.8rem", color: "#e8c9c6", mt: 0.5 }}>
+              Administrative panel · Add and manage department records
+            </Typography>
+          </Box>
+
+          <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+            <Box sx={{ textAlign: "right" }}>
+              <Typography
+                sx={{
+                  fontSize: "2rem",
+                  fontWeight: 600,
+                  color: "#fff",
+                  lineHeight: 1,
+                }}
+              >
+                {data.length}
+              </Typography>
+              <Typography sx={{ fontSize: "0.72rem", color: "#e8c9c6" }}>
+                {data.length === 1 ? "department" : "departments"}
+              </Typography>
+            </Box>
+            <Tooltip title="Refresh data">
+              <IconButton
+                onClick={() => fetchData()}
+                aria-label="Refresh data"
+                sx={{
+                  bgcolor: "rgba(255,255,255,0.14)",
+                  color: "#fff",
+                  width: 38,
+                  height: 38,
+                  "&:hover": { bgcolor: "rgba(255,255,255,0.26)" },
+                }}
+              >
+                <Refresh sx={{ fontSize: 19 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        </Box>
+
+        {/* ── Add bar (overlaps header) ── */}
+        <SectionCard
+          component="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            addEntry();
+          }}
+          sx={{
+            mx: { xs: 1.5, md: 3 },
+            mt: -4.5,
+            mb: 2.5,
+            p: 1.5,
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            flexWrap: "wrap",
+            position: "relative",
+          }}
+        >
+          <FieldInput
+            value={newEntry.code}
+            onChange={(e) => setNewEntry({ ...newEntry, code: e.target.value })}
+            placeholder="Code, e.g. HR"
+            size="small"
+            required
+            sx={{ flex: "1 1 140px" }}
+            inputProps={{ "aria-label": "Department code" }}
+            InputProps={{
+              startAdornment: (
+                <DomainIcon sx={{ color: T.accentMid, mr: 1, fontSize: 17 }} />
+              ),
+            }}
+          />
+          <FieldInput
+            value={newEntry.description}
+            onChange={(e) =>
+              setNewEntry({ ...newEntry, description: e.target.value })
+            }
+            placeholder="Description, e.g. Human Resources"
+            size="small"
+            required
+            sx={{ flex: "2 1 220px" }}
+            inputProps={{ "aria-label": "Department description" }}
+          />
+          <AccentButton
+            type="submit"
+            variant="contained"
+            disabled={loading}
+            startIcon={
+              loading ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : (
+                <AddIcon sx={{ fontSize: "17px !important" }} />
+              )
+            }
             sx={{
-              px: 4,
-              py: 3,
-              background: "linear-gradient(135deg, #fdf5f5 0%, #f0dede 100%)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              position: "relative",
-              overflow: "hidden",
+              height: 40,
+              px: 2.5,
+              flexShrink: 0,
+              bgcolor: T.accent,
+              color: "#fff",
+              "&:hover": { bgcolor: T.accentDeep, boxShadow: "none" },
+              "&:disabled": {
+                bgcolor: `${alpha(T.accent, 0.4)} !important`,
+                color: "#fff !important",
+              },
             }}
           >
-            <Box
-              sx={{
-                position: "absolute",
-                top: -50,
-                right: -50,
-                width: 200,
-                height: 200,
-                borderRadius: "50%",
-                background:
-                  "radial-gradient(circle, rgba(109,35,35,0.1) 0%, transparent 70%)",
-              }}
-            />
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 3,
-                position: "relative",
-                zIndex: 1,
-              }}
-            >
-              <DomainIcon sx={{ fontSize: 32, color: T.accent }} />
-              <Box>
-                <Typography
-                  sx={{
-                    fontSize: "1.25rem",
-                    fontWeight: 900,
-                    color: T.accent,
-                    lineHeight: 1.2,
-                    mb: 0.3,
-                  }}
-                >
-                  Department Information Management
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: "0.82rem",
-                    color: T.accentMid,
-                    fontWeight: 700,
-                    opacity: 0.9,
-                  }}
-                >
-                  Administrative Panel • Add and manage department records
-                </Typography>
-              </Box>
-            </Box>
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                position: "relative",
-                zIndex: 1,
-              }}
-            >
-              <Box
-                sx={{
-                  px: 2.5,
-                  py: 0.75,
-                  borderRadius: 6,
-                  bgcolor: alpha(T.accent, 0.1),
-                  border: `1px solid ${alpha(T.accent, 0.2)}`,
-                }}
-              >
-                <Typography
-                  sx={{ fontSize: "0.8rem", color: T.accent, fontWeight: 700 }}
-                >
-                  {data.length}{" "}
-                  {data.length === 1 ? "department" : "departments"}
-                </Typography>
-              </Box>
-              <Tooltip title="Refresh Data">
-                <IconButton
-                  onClick={() => fetchData()}
-                  sx={{
-                    bgcolor: alpha(T.accent, 0.08),
-                    color: T.accent,
-                    width: 36,
-                    height: 36,
-                    "&:hover": { bgcolor: alpha(T.accent, 0.15) },
-                  }}
-                >
-                  <Refresh sx={{ fontSize: 18 }} />
-                </IconButton>
-              </Tooltip>
-            </Box>
-          </Box>
+            {loading ? "Adding…" : "Add department"}
+          </AccentButton>
         </SectionCard>
 
-        <Grid container spacing={2}>
-          {/* ── LEFT: Add Form ── */}
-          <Grid item xs={12} lg={5}>
-            <SectionCard
+        {/* ── Records ── */}
+        <SectionCard sx={{ display: "flex", flexDirection: "column" }}>
+          {/* Toolbar */}
+          <Box
+            sx={{
+              px: { xs: 2, md: 3 },
+              py: 0.5,
+              display: "flex",
+              alignItems: "center",
+              gap: 2,
+              flexWrap: "wrap",
+              borderBottom: `1px solid ${T.divider}`,
+            }}
+          >
+            <Typography
+              sx={{ fontSize: "0.92rem", fontWeight: 600, color: T.accentDeep }}
+            >
+              Department records
+            </Typography>
+
+            <Box
               sx={{
-                height: "calc(100vh - 280px)",
-                display: "flex",
-                flexDirection: "column",
+                px: 1.25,
+                py: 0.25,
+                borderRadius: 2,
+                bgcolor: alpha(T.accent, 0.09),
               }}
             >
-              {/* Section label */}
-              <Box
-                sx={{
-                  px: 3,
-                  py: 1.25,
-                  borderBottom: `1px solid ${T.divider}`,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.5,
-                  bgcolor: T.accentFaint,
-                  flexShrink: 0,
-                }}
+              <Typography
+                sx={{ fontSize: "0.72rem", color: T.accent, fontWeight: 600 }}
               >
-                <AddIcon sx={{ fontSize: 15, color: T.accent }} />
-                <Typography
-                  sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}
-                >
-                  Add New Department
-                </Typography>
-              </Box>
+                {searchTerm.trim()
+                  ? `${filteredData.length} of ${data.length}`
+                  : `${data.length} total`}
+              </Typography>
+            </Box>
 
-              {/* Fields */}
-              <Box sx={{ px: 3, pt: 2.5, pb: 1, flexShrink: 0 }}>
-                <Typography
-                  sx={{
-                    fontSize: "0.72rem",
-                    fontWeight: 700,
-                    color: alpha(T.accent, 0.55),
-                    textTransform: "uppercase",
-                    letterSpacing: "0.07em",
-                    mb: 0.75,
-                  }}
-                >
-                  Department Code{" "}
-                  <Box component="span" sx={{ color: "#c62828" }}>
-                    *
-                  </Box>
-                </Typography>
-                <FieldInput
-                  value={newEntry.code}
-                  onChange={(e) =>
-                    setNewEntry({ ...newEntry, code: e.target.value })
-                  }
-                  placeholder="e.g. HR, FINANCE, IT"
-                  fullWidth
-                  size="small"
-                  InputProps={{
-                    startAdornment: (
-                      <DomainIcon
-                        sx={{ color: T.muted, mr: 1, fontSize: 15 }}
-                      />
-                    ),
-                  }}
-                />
+            <SearchInput
+              variant="standard"
+              placeholder="Search by code or description"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              sx={{ flex: "1 1 220px", minWidth: 180 }}
+              inputProps={{ "aria-label": "Search departments" }}
+              InputProps={{
+                startAdornment: (
+                  <SearchIcon sx={{ fontSize: 18, color: T.accent, mr: 1 }} />
+                ),
+              }}
+            />
 
-                <Typography
-                  sx={{
-                    fontSize: "0.72rem",
-                    fontWeight: 700,
-                    color: alpha(T.accent, 0.55),
-                    textTransform: "uppercase",
-                    letterSpacing: "0.07em",
-                    mb: 0.75,
-                    mt: 2,
-                  }}
-                >
-                  Description{" "}
-                  <Box component="span" sx={{ color: "#c62828" }}>
-                    *
-                  </Box>
-                </Typography>
-                <FieldInput
-                  value={newEntry.description}
-                  onChange={(e) =>
-                    setNewEntry({ ...newEntry, description: e.target.value })
-                  }
-                  placeholder="e.g. Human Resources"
-                  fullWidth
-                  size="small"
-                />
-              </Box>
-
-              <Box sx={{ flex: 1 }} />
-
-              {/* Submit */}
-              <Box
-                sx={{
-                  px: 3,
-                  py: 1.5,
-                  borderTop: `1px solid ${T.divider}`,
-                  bgcolor: T.accentFaint,
-                  flexShrink: 0,
-                }}
-              >
-                <AccentButton
-                  onClick={addEntry}
-                  variant="contained"
-                  startIcon={
-                    loading ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <AddIcon sx={{ fontSize: "16px !important" }} />
-                    )
-                  }
-                  fullWidth
-                  disabled={loading}
-                  sx={{
-                    height: 38,
+            <ToggleButtonGroup
+              value={viewMode}
+              exclusive
+              onChange={(_, v) => v && setViewMode(v)}
+              size="small"
+              sx={{
+                "& .MuiToggleButton-root": {
+                  px: 1.1,
+                  py: 0.5,
+                  border: `1px solid ${T.accentBorder}`,
+                  color: T.accentMid,
+                  "&.Mui-selected": {
                     bgcolor: T.accent,
                     color: "#fff",
-                    boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
-                    "&:hover": { bgcolor: T.accentDark },
-                    "&:disabled": {
-                      bgcolor: `${alpha(T.accent, 0.35)} !important`,
-                      color: "#fff !important",
-                    },
-                  }}
-                >
-                  {loading ? "Adding…" : "Add Department"}
-                </AccentButton>
-              </Box>
-            </SectionCard>
-          </Grid>
-
-          {/* ── RIGHT: Records ── */}
-          <Grid item xs={12} lg={7}>
-            <SectionCard
-              sx={{
-                height: "calc(100vh - 280px)",
-                display: "flex",
-                flexDirection: "column",
+                    "&:hover": { bgcolor: T.accentDeep },
+                  },
+                },
               }}
             >
-              {/* Section header */}
-              <Box
-                sx={{
-                  px: 3.5,
-                  py: 2,
-                  borderBottom: `1px solid ${T.divider}`,
-                  bgcolor: T.accentFaint,
-                  flexShrink: 0,
-                }}
-              >
+              <ToggleButton value="grid" aria-label="Grid view">
+                <ViewModuleIcon sx={{ fontSize: 17 }} />
+              </ToggleButton>
+              <ToggleButton value="list" aria-label="List view">
+                <ViewListIcon sx={{ fontSize: 17 }} />
+              </ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+
+          {/* Content */}
+          <Box
+            sx={{
+              p: { xs: 1.5, md: 2.5 },
+              bgcolor: T.page,
+              minHeight: 320,
+              maxHeight: "calc(100vh - 420px)",
+              overflowY: "auto",
+              ...scrollbarSx,
+            }}
+          >
+            {filteredData.length === 0 ? (
+              <Box sx={{ py: 8, textAlign: "center" }}>
+                <Box
+                  sx={{
+                    width: 68,
+                    height: 68,
+                    borderRadius: "50%",
+                    bgcolor: T.accentFaint,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    mx: "auto",
+                    mb: 2,
+                  }}
+                >
+                  <DomainIcon sx={{ fontSize: 30, color: alpha(T.accent, 0.35) }} />
+                </Box>
+                <Typography
+                  sx={{
+                    fontSize: "0.9rem",
+                    fontWeight: 600,
+                    color: T.muted,
+                    mb: 0.5,
+                  }}
+                >
+                  {data.length === 0
+                    ? "Add your first department"
+                    : "No departments match your search"}
+                </Typography>
+                <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>
+                  {data.length === 0
+                    ? "Enter a code and description in the bar above."
+                    : "Try a different search term."}
+                </Typography>
+              </Box>
+            ) : viewMode === "grid" ? (
+              <Grid container spacing={1.5}>
+                {filteredData.map((dept) => (
+                  <Grid item xs={12} sm={6} md={4} xl={3} key={dept.id}>
+                    <DeptCard
+                      department={dept}
+                      onClick={() => startEditing(dept)}
+                    />
+                  </Grid>
+                ))}
+              </Grid>
+            ) : (
+              <>
                 <Box
                   sx={{
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    mb: 1.5,
+                    gap: 2,
+                    px: 1.5,
+                    pb: 1,
+                    color: T.accentMid,
+                    fontSize: "0.72rem",
+                    fontWeight: 600,
                   }}
                 >
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                    <DomainIcon sx={{ fontSize: 17, color: T.accent }} />
-                    <Typography
-                      sx={{
-                        fontSize: "0.88rem",
-                        fontWeight: 700,
-                        color: T.text,
-                      }}
-                    >
-                      Department Records
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                    <Box
-                      sx={{
-                        px: 1.5,
-                        py: 0.4,
-                        borderRadius: 6,
-                        bgcolor: alpha(T.accent, 0.08),
-                        border: `1px solid ${alpha(T.accent, 0.15)}`,
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: "0.72rem",
-                          color: T.accent,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {filteredData.length} dept
-                        {filteredData.length !== 1 ? "s" : ""}
-                      </Typography>
-                    </Box>
-                    <ToggleButtonGroup
-                      value={viewMode}
-                      exclusive
-                      onChange={(_, v) => v && setViewMode(v)}
-                      size="small"
-                      sx={{
-                        "& .MuiToggleButton-root": {
-                          px: 1,
-                          py: 0.35,
-                          border: `1px solid ${T.accentBorder}`,
-                          color: T.muted,
-                          "&.Mui-selected": {
-                            bgcolor: T.accentFaint,
-                            color: T.accent,
-                          },
-                        },
-                      }}
-                    >
-                      <ToggleButton value="grid">
-                        <ViewModuleIcon sx={{ fontSize: 14 }} />
-                      </ToggleButton>
-                      <ToggleButton value="list">
-                        <ViewListIcon sx={{ fontSize: 14 }} />
-                      </ToggleButton>
-                    </ToggleButtonGroup>
-                  </Box>
+                  <Box sx={{ minWidth: 96 - 12 }}>Code</Box>
+                  <Box>Description</Box>
                 </Box>
-                <FieldInput
-                  size="small"
-                  placeholder="Search by code or description…"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  fullWidth
-                  InputProps={{
-                    startAdornment: (
-                      <SearchIcon
-                        sx={{ fontSize: 15, color: T.muted, mr: 0.5 }}
-                      />
-                    ),
-                  }}
-                />
-              </Box>
-
-              {/* Content */}
-              <Box
-                sx={{ flexGrow: 1, overflowY: "auto", p: 2, ...scrollbarSx }}
-              >
-                {filteredData.length === 0 ? (
-                  <Box sx={{ py: 10, textAlign: "center" }}>
-                    <Box
-                      sx={{
-                        width: 72,
-                        height: 72,
-                        borderRadius: "50%",
-                        bgcolor: T.accentFaint,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        mx: "auto",
-                        mb: 2,
-                      }}
-                    >
-                      <DomainIcon
-                        sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }}
-                      />
-                    </Box>
-                    <Typography
-                      sx={{
-                        fontSize: "0.9rem",
-                        fontWeight: 600,
-                        color: T.muted,
-                        mb: 0.5,
-                      }}
-                    >
-                      {data.length === 0
-                        ? "No departments yet"
-                        : "No departments match your search"}
-                    </Typography>
-                    <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>
-                      {data.length === 0
-                        ? "Use the form on the left to add a department."
-                        : "Try a different search term."}
-                    </Typography>
-                  </Box>
-                ) : viewMode === "grid" ? (
-                  <Grid container spacing={1.5}>
-                    {filteredData.map((dept) => (
-                      <Grid item xs={6} sm={4} md={3} key={dept.id}>
-                        <DeptCard
-                          department={dept}
-                          onClick={() => startEditing(dept)}
-                        />
-                      </Grid>
-                    ))}
-                  </Grid>
-                ) : (
-                  <>
-                    <Box
-                      sx={{
-                        px: 2,
-                        py: 1,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 2,
-                        bgcolor: alpha(T.accent, 0.04),
-                        borderRadius: 1.5,
-                        mb: 1,
-                      }}
-                    >
-                      {["Code / Description"].map((col) => (
-                        <Typography
-                          key={col}
-                          sx={{
-                            fontSize: "0.65rem",
-                            fontWeight: 700,
-                            color: T.accent,
-                            textTransform: "uppercase",
-                            letterSpacing: "0.07em",
-                          }}
-                        >
-                          {col}
-                        </Typography>
-                      ))}
-                    </Box>
-                    {filteredData.map((dept, i) => (
-                      <DeptRow
-                        key={dept.id}
-                        department={dept}
-                        index={i}
-                        onClick={() => startEditing(dept)}
-                      />
-                    ))}
-                  </>
-                )}
-              </Box>
-            </SectionCard>
-          </Grid>
-        </Grid>
+                {filteredData.map((dept, i) => (
+                  <DeptRow
+                    key={dept.id}
+                    department={dept}
+                    index={i}
+                    onClick={() => startEditing(dept)}
+                  />
+                ))}
+              </>
+            )}
+          </Box>
+        </SectionCard>
 
         {/* ── Edit Modal ── */}
         <Modal
@@ -851,6 +756,8 @@ const DepartmentTable = () => {
                 bgcolor: T.surface,
                 display: "flex",
                 flexDirection: "column",
+                fontFamily: T.font,
+                "& *": { fontFamily: T.font },
               }}
             >
               {selectedDepartment && (
@@ -858,98 +765,79 @@ const DepartmentTable = () => {
                   {/* Modal header */}
                   <Box
                     sx={{
-                      px: 3.5,
-                      py: 2.5,
-                      background: T.headerGrad,
+                      px: 3,
+                      py: 2.25,
+                      bgcolor: T.accentDeep,
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      position: "relative",
-                      overflow: "hidden",
-                      flexShrink: 0,
+                      gap: 2,
                     }}
                   >
-                    <Box
-                      sx={{
-                        position: "absolute",
-                        top: -40,
-                        right: -30,
-                        width: 140,
-                        height: 140,
-                        borderRadius: "50%",
-                        bgcolor: "rgba(255,255,255,0.04)",
-                      }}
-                    />
-                    <Box
-                      sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 2,
-                        position: "relative",
-                        zIndex: 1,
-                      }}
-                    >
-                      <Avatar
+                    <Box sx={{ display: "flex", alignItems: "stretch", gap: 1.75 }}>
+                      <Box
                         sx={{
-                          width: 44,
-                          height: 44,
-                          bgcolor: "rgba(255,255,255,0.15)",
+                          minWidth: 56,
+                          px: 1,
+                          borderRadius: 2,
+                          bgcolor: T.accent,
                           color: "#fff",
+                          display: "grid",
+                          placeItems: "center",
+                          fontSize: "0.8rem",
+                          fontWeight: 600,
+                          textAlign: "center",
+                          wordBreak: "break-word",
                         }}
                       >
-                        <DomainIcon sx={{ fontSize: 22 }} />
-                      </Avatar>
-                      <Box>
+                        {selectedDepartment.code}
+                      </Box>
+                      <Box sx={{ py: 0.25 }}>
                         <Typography
                           sx={{
                             fontSize: "1rem",
-                            fontWeight: 800,
+                            fontWeight: 600,
                             color: "#fff",
-                            lineHeight: 1.2,
+                            lineHeight: 1.25,
                           }}
                         >
-                          {isEditing ? "Edit Department" : "Department Details"}
+                          {isEditing ? "Edit department" : "Department details"}
                         </Typography>
                         <Typography
-                          sx={{
-                            fontSize: "0.72rem",
-                            color: "rgba(255,255,255,0.68)",
-                            mt: 0.3,
-                          }}
+                          sx={{ fontSize: "0.74rem", color: "#e8c9c6", mt: 0.25 }}
                         >
-                          {selectedDepartment.code}
+                          {isEditing
+                            ? "Update the code or description"
+                            : "Review or change this record"}
                         </Typography>
                       </Box>
                     </Box>
                     <IconButton
                       onClick={() => setModalOpen(false)}
                       size="small"
+                      aria-label="Close"
                       sx={{
-                        color: "rgba(255,255,255,0.75)",
-                        "&:hover": { bgcolor: "rgba(255,255,255,0.12)" },
-                        position: "relative",
-                        zIndex: 1,
+                        color: "rgba(255,255,255,0.8)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.14)" },
                       }}
                     >
-                      <Close sx={{ fontSize: 17 }} />
+                      <Close sx={{ fontSize: 18 }} />
                     </IconButton>
                   </Box>
 
                   {/* Modal body */}
                   <Box sx={{ p: 3, ...scrollbarSx }}>
-                    <Grid container spacing={2}>
-                      <Grid item xs={12} sm={6}>
+                    <Grid container spacing={2.5}>
+                      <Grid item xs={12} sm={5}>
                         <Typography
                           sx={{
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            color: alpha(T.accent, 0.55),
-                            textTransform: "uppercase",
-                            letterSpacing: "0.07em",
+                            fontSize: "0.75rem",
+                            fontWeight: 500,
+                            color: T.accentMid,
                             mb: 0.75,
                           }}
                         >
-                          Department Code
+                          Department code
                         </Typography>
                         {isEditing ? (
                           <FieldInput
@@ -966,6 +854,7 @@ const DepartmentTable = () => {
                               fontSize: "0.95rem",
                               fontWeight: 600,
                               color: T.text,
+                              wordBreak: "break-word",
                             }}
                           >
                             {selectedDepartment.code}
@@ -973,14 +862,12 @@ const DepartmentTable = () => {
                         )}
                       </Grid>
 
-                      <Grid item xs={12} sm={6}>
+                      <Grid item xs={12} sm={7}>
                         <Typography
                           sx={{
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            color: alpha(T.accent, 0.55),
-                            textTransform: "uppercase",
-                            letterSpacing: "0.07em",
+                            fontSize: "0.75rem",
+                            fontWeight: 500,
+                            color: T.accentMid,
                             mb: 0.75,
                           }}
                         >
@@ -1002,8 +889,9 @@ const DepartmentTable = () => {
                           <Typography
                             sx={{
                               fontSize: "0.95rem",
-                              fontWeight: 600,
+                              fontWeight: 500,
                               color: T.text,
+                              wordBreak: "break-word",
                             }}
                           >
                             {selectedDepartment.description || "—"}
@@ -1016,12 +904,13 @@ const DepartmentTable = () => {
                   {/* Modal footer */}
                   <Box
                     sx={{
-                      p: 2,
+                      px: 3,
+                      py: 2,
                       borderTop: `1px solid ${T.divider}`,
                       display: "flex",
                       justifyContent: "flex-end",
                       gap: 1.5,
-                      bgcolor: "#fff",
+                      bgcolor: T.page,
                     }}
                   >
                     {!isEditing ? (
@@ -1030,16 +919,15 @@ const DepartmentTable = () => {
                           onClick={() => deleteEntry(selectedDepartment.id)}
                           variant="outlined"
                           startIcon={
-                            <DeleteIcon sx={{ fontSize: "14px !important" }} />
+                            <DeleteIcon sx={{ fontSize: "15px !important" }} />
                           }
                           sx={{
-                            fontSize: "0.8rem",
                             borderColor: "#e57373",
                             color: "#c62828",
                             "&:hover": {
                               bgcolor: "rgba(198,40,40,0.06)",
                               borderColor: "#c62828",
-                              transform: "none",
+                              boxShadow: "none",
                             },
                           }}
                         >
@@ -1049,14 +937,12 @@ const DepartmentTable = () => {
                           onClick={() => setIsEditing(true)}
                           variant="contained"
                           startIcon={
-                            <EditIcon sx={{ fontSize: "14px !important" }} />
+                            <EditIcon sx={{ fontSize: "15px !important" }} />
                           }
                           sx={{
-                            fontSize: "0.8rem",
                             bgcolor: T.accent,
                             color: "#fff",
-                            boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
-                            "&:hover": { bgcolor: T.accentDark },
+                            "&:hover": { bgcolor: T.accentDeep, boxShadow: "none" },
                           }}
                         >
                           Edit
@@ -1068,17 +954,16 @@ const DepartmentTable = () => {
                           onClick={handleCancelEdit}
                           variant="outlined"
                           startIcon={
-                            <CancelIcon sx={{ fontSize: "14px !important" }} />
+                            <CancelIcon sx={{ fontSize: "15px !important" }} />
                           }
                           sx={{
-                            fontSize: "0.8rem",
                             borderColor: T.accentBorder,
                             color: T.muted,
                             "&:hover": {
                               bgcolor: T.accentFaint,
                               borderColor: T.accent,
                               color: T.accent,
-                              transform: "none",
+                              boxShadow: "none",
                             },
                           }}
                         >
@@ -1088,22 +973,20 @@ const DepartmentTable = () => {
                           onClick={saveEdit}
                           variant="contained"
                           startIcon={
-                            <SaveIcon sx={{ fontSize: "14px !important" }} />
+                            <SaveIcon sx={{ fontSize: "15px !important" }} />
                           }
                           disabled={!hasChanges()}
                           sx={{
-                            fontSize: "0.8rem",
-                            bgcolor: "#639922",
+                            bgcolor: T.accent,
                             color: "#fff",
-                            boxShadow: "0 2px 10px rgba(99,153,34,0.32)",
-                            "&:hover": { bgcolor: "#3B6D11" },
+                            "&:hover": { bgcolor: T.accentDeep, boxShadow: "none" },
                             "&:disabled": {
-                              bgcolor: "#b9c7a5 !important",
+                              bgcolor: `${alpha(T.accent, 0.35)} !important`,
                               color: "#fff !important",
                             },
                           }}
                         >
-                          Save
+                          Save changes
                         </AccentButton>
                       </>
                     )}
@@ -1129,7 +1012,7 @@ const DepartmentTable = () => {
           <Alert
             onClose={() => setSnackbar({ ...snackbar, open: false })}
             severity={snackbar.severity}
-            sx={{ width: "100%", borderRadius: 2 }}
+            sx={{ width: "100%", borderRadius: 2, fontFamily: T.font }}
           >
             {snackbar.message}
           </Alert>

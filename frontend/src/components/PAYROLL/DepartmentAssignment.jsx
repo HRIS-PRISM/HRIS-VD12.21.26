@@ -44,7 +44,8 @@ const T = {
   accentSoft:   'rgba(109,35,35,0.08)',
   accentBorder: 'rgba(109,35,35,0.16)',
   accentHover:  'rgba(109,35,35,0.09)',
-  headerGrad:   'linear-gradient(135deg,#5a1d1d 0%,#6d2323 55%,#7a2c2c 100%)',
+  headerGrad:   '#6d2323',
+  band:         '#3a0f0f',
   rowEven:      '#ffffff',
   rowOdd:       'rgba(109,35,35,0.02)',
   rowHover:     'rgba(109,35,35,0.05)',
@@ -219,9 +220,9 @@ const getAuthHeaders = () => {
 };
 
 const SectionCard = styled(Card)({
-  borderRadius: 16,
+  borderRadius: 14,
   boxShadow: T.lift,
-  border: `1px solid ${T.divider}`,
+  border: `1px solid ${T.accentBorder}`,
   overflow: 'hidden',
   background: T.surface,
 });
@@ -289,8 +290,8 @@ const IconTile = ({ children, size = 30, tone = 'accent', sx = {} }) => (
   <Box sx={{
     width: size, height: size, borderRadius: 1.5, flexShrink: 0,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    bgcolor: tone === 'gold' ? T.goldBg : T.accentSoft,
-    color: tone === 'gold' ? T.gold : T.accent,
+    bgcolor: tone === 'gold' ? T.goldBg : T.accent,
+    color: tone === 'gold' ? T.gold : '#fff',
     ...sx,
   }}>
     {children}
@@ -883,6 +884,15 @@ const SingleEmployeeAutocomplete = ({ value, onChange, selectedEmployee, onEmplo
   );
 };
 
+// ── Dept code block (the maroon "ID tab" shared by card + row) ──
+const CodeBlock = ({ code, width = 68 }) => (
+  <Box className="dept-code" sx={{
+    minWidth: width, maxWidth: width, px: 1, display: 'grid', placeItems: 'center', textAlign: 'center',
+    bgcolor: T.accent, color: '#fff', fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.03em',
+    lineHeight: 1.2, wordBreak: 'break-word', transition: 'background-color 0.15s ease',
+  }}>{code}</Box>
+);
+
 // ── Dept Grid Card ────────────────────────────────────────────
 const DeptCard = ({ department, onClick }) => (
   <Box
@@ -891,27 +901,24 @@ const DeptCard = ({ department, onClick }) => (
     tabIndex={0}
     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
     sx={{
-      position: 'relative', p: '14px 16px 14px 18px', borderRadius: R.item, cursor: 'pointer',
-      bgcolor: '#fff', border: `1px solid ${T.divider}`, boxShadow: T.soft,
-      display: 'flex', flexDirection: 'column', gap: 1.25, overflow: 'hidden', outline: 'none',
+      display: 'flex', alignItems: 'stretch', minHeight: 72, borderRadius: R.item, overflow: 'hidden', cursor: 'pointer',
+      bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, outline: 'none',
       transition: 'background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
-      '&::before': { content: '""', position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, bgcolor: alpha(T.accent, 0.22), transition: 'background-color 0.15s ease' },
-      '&:hover': { bgcolor: T.accentFaint, borderColor: T.accentBorder, boxShadow: `0 6px 18px -6px ${alpha(T.accent, 0.22)}` },
-      '&:hover::before': { bgcolor: T.accent },
-      '&:focus-visible': { boxShadow: T.ring, borderColor: T.accent },
+      '&:hover, &:focus-visible': { bgcolor: T.rowHover, borderColor: T.accentMid, boxShadow: `0 4px 14px ${alpha(T.accent, 0.12)}` },
+      '&:hover .dept-code, &:focus-visible .dept-code': { bgcolor: T.band },
+      '&:focus-visible': { boxShadow: T.ring },
     }}
   >
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1 }}>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, color: T.text, lineHeight: 1.2, letterSpacing: '-0.005em' }} noWrap>{department.code}</Typography>
-        {department.description && <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.3 }} noWrap>{department.description}</Typography>}
+    <CodeBlock code={department.code} />
+    <Box sx={{ px: 1.5, py: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 0.5, minWidth: 0 }}>
+      <Typography title={department.description} sx={{ fontSize: '0.76rem', lineHeight: 1.35, color: T.text, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}>
+        {department.description || 'No description'}
+      </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+        <PeopleIcon sx={{ fontSize: 14, color: T.faint }} />
+        <Typography sx={{ fontSize: '0.78rem', fontWeight: 700, color: T.accent, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>{department.employees.length}</Typography>
+        <Typography sx={{ fontSize: '0.7rem', color: T.muted }}>{department.employees.length === 1 ? 'employee' : 'employees'}</Typography>
       </Box>
-      <IconTile size={28}><DomainIcon sx={{ fontSize: 15 }} /></IconTile>
-    </Box>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, pt: 1, borderTop: `1px solid ${T.hairline}` }}>
-      <PeopleIcon sx={{ fontSize: 14, color: T.faint }} />
-      <Typography sx={{ fontSize: '0.95rem', fontWeight: 800, color: T.accent, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{department.employees.length}</Typography>
-      <Typography sx={{ fontSize: '0.7rem', color: T.muted }}>{department.employees.length === 1 ? 'employee' : 'employees'}</Typography>
     </Box>
   </Box>
 );
@@ -924,32 +931,28 @@ const DeptRow = ({ department, index, onClick }) => (
     tabIndex={0}
     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } }}
     sx={{
-      px: 2, py: 1.25, display: 'grid', gridTemplateColumns: '1fr auto', gap: 1, alignItems: 'center',
-      borderRadius: R.control, cursor: 'pointer', bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd, outline: 'none',
-      borderLeft: '3px solid transparent', transition: 'background-color 0.13s ease, border-color 0.13s ease',
-      '&:hover': { bgcolor: T.rowHover, borderLeftColor: T.accent },
-      '&:focus-visible': { boxShadow: T.ring, borderLeftColor: T.accent },
+      display: 'flex', alignItems: 'stretch', minHeight: 46, mb: 0.75, borderRadius: R.control, overflow: 'hidden', cursor: 'pointer', outline: 'none',
+      bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd, border: `1px solid ${T.accentBorder}`,
+      transition: 'background-color 0.13s ease, border-color 0.13s ease',
+      '&:hover, &:focus-visible': { bgcolor: T.rowHover, borderColor: T.accentMid },
+      '&:hover .dept-code, &:focus-visible .dept-code': { bgcolor: T.band },
+      '&:focus-visible': { boxShadow: T.ring },
     }}
   >
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-      <IconTile size={26} sx={{ borderRadius: 1 }}><DomainIcon sx={{ fontSize: 14 }} /></IconTile>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: T.text }} noWrap>{department.code}</Typography>
-        {department.description && <Typography sx={{ fontSize: '0.7rem', color: T.muted }} noWrap>{department.description}</Typography>}
-      </Box>
+    <CodeBlock code={department.code} width={96} />
+    <Box sx={{ flex: 1, px: 2, display: 'flex', alignItems: 'center', minWidth: 0 }}>
+      <Typography noWrap sx={{ fontSize: '0.8rem', color: T.text }}>{department.description || 'No description'}</Typography>
     </Box>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, px: 1, py: 0.25, borderRadius: R.tag, bgcolor: T.accentFaint }}>
-      <PeopleIcon sx={{ fontSize: 13, color: T.faint }} />
-      <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: T.accent, fontVariantNumeric: 'tabular-nums', minWidth: 18, textAlign: 'right' }}>
-        {department.employees.length}
-      </Typography>
+    <Box sx={{ pr: 2, display: 'flex', alignItems: 'center', gap: 0.6 }}>
+      <PeopleIcon sx={{ fontSize: 14, color: T.faint }} />
+      <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.accent, fontVariantNumeric: 'tabular-nums', minWidth: 18, textAlign: 'right' }}>{department.employees.length}</Typography>
     </Box>
   </Box>
 );
 
 // ── Modal Header ──────────────────────────────────────────────
 const ModalHeader = ({ title, subtitle, chips = [], onBack, onClose }) => (
-  <Box sx={{ px: 3.5, py: 2.25, background: T.headerGrad, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+  <Box sx={{ px: 3.5, py: 2.25, background: T.band, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
       <Avatar sx={{ width: 42, height: 42, bgcolor: 'rgba(255,255,255,0.14)', color: '#fff', borderRadius: 2, border: '1px solid rgba(255,255,255,0.18)' }}>
         <DomainIcon sx={{ fontSize: 21 }} />
@@ -974,6 +977,20 @@ const ModalHeader = ({ title, subtitle, chips = [], onBack, onClose }) => (
 // ════════════════════════════════════════════════════════════
 const DepartmentAssignment = () => {
   const { settings } = useSystemSettings();
+
+  // Poppins for this page (and the portal-rendered menus, modal and snackbar); removed on leave
+  useEffect(() => {
+    const link = document.createElement('link');
+    link.id = 'da-poppins-font';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap';
+    const style = document.createElement('style');
+    style.id = 'da-poppins-style';
+    style.textContent = '.da-root, .da-root *, .MuiPopover-root *, .MuiModal-root *, .MuiSnackbar-root * { font-family: "Poppins", "Segoe UI", system-ui, sans-serif !important; }';
+    document.head.appendChild(link);
+    document.head.appendChild(style);
+    return () => { link.remove(); style.remove(); };
+  }, []);
 
   const [data, setData]                     = useState([]);
   const [departmentData, setDepartmentData] = useState([]);
@@ -1774,39 +1791,38 @@ const DepartmentAssignment = () => {
     <>
       <style>{shimmerKeyframes}</style>
       <Fade in timeout={400}>
-        <Box sx={pageWrapSx}>
+        <Box className="da-root" sx={pageWrapSx}>
 
           {/* Page Header */}
-          <SectionCard sx={{ mb: 2, position: 'relative' }}>
-            <Box sx={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: `linear-gradient(180deg, ${T.accent}, ${T.accentDark})` }} />
-            <Box sx={{ pl: 4.5, pr: 4, py: 2.5, bgcolor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5 }}>
-                <Avatar sx={{ width: 48, height: 48, background: T.headerGrad, color: '#fff', borderRadius: 2, boxShadow: `0 6px 16px -4px ${alpha(T.accent, 0.45)}` }}>
-                  <DomainIcon sx={{ fontSize: 25 }} />
-                </Avatar>
-                <Box>
-                  <Typography sx={{ fontSize: '1.3rem', fontWeight: 800, color: T.accent, lineHeight: 1.2, mb: 0.4, letterSpacing: '-0.015em' }}>Department Assignment</Typography>
-                  <Typography sx={{ fontSize: '0.82rem', color: T.muted, fontWeight: 500 }}>Set each employee's department and the budget their salary is charged to.</Typography>
-                </Box>
-              </Box>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                <Button component="a" href="/organization-units" variant="outlined" size="small"
-                  startIcon={<AccountTreeIcon sx={{ fontSize: '16px !important' }} />}
-                  sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', height: 40, borderRadius: R.control, color: T.accent, borderColor: T.accentBorder, '&:hover': { borderColor: T.accent, bgcolor: T.accentFaint } }}>
-                  Sub-departments &amp; designations
-                </Button>
-                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75, px: 2, py: 0.75, borderRadius: R.control, bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}` }}>
-                  <Typography sx={{ fontSize: '1.1rem', color: T.accent, fontWeight: 800, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>{data.length}</Typography>
-                  <Typography sx={{ fontSize: '0.75rem', color: T.muted, fontWeight: 600 }}>{data.length === 1 ? 'record' : 'records'}</Typography>
-                </Box>
-                <Tooltip title="Refresh Data">
-                  <IconButton onClick={() => { fetchAssignments(); fetchDepartmentList(); fetchAppendix33DeptScopes(); fetchEmploymentTypeConfig(); fetchEmploymentCategoryLabels(); }} sx={{ border: `1px solid ${T.accentBorder}`, borderRadius: R.control, color: T.accent, width: 40, height: 40, '&:hover': { bgcolor: T.accentHover }, '&:focus-visible': { boxShadow: T.ring } }}>
-                    <Refresh sx={{ fontSize: 19 }} />
-                  </IconButton>
-                </Tooltip>
+<Box sx={{ mb: 2, px: { xs: 2.5, md: 4 }, py: 3, bgcolor: T.accent, borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>            <Box>
+              <Typography component="h1" sx={{ fontSize: { xs: '1.3rem', md: '1.5rem' }, fontWeight: 600, color: '#fff', lineHeight: 1.25 }}>Department Assignment</Typography>
+              <Typography sx={{ fontSize: '0.8rem', color: '#e8c9c6', mt: 0.5 }}>Set each employee's department and the budget their salary is charged to.</Typography>
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+             <Button component="a" href="/organization-units" variant="contained" disableElevation size="small"
+  startIcon={<AccountTreeIcon sx={{ fontSize: '16px !important' }} />}
+  sx={{
+    textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', height: 38, px: 2,
+    borderRadius: '10px',
+    opacity: '1 !important',
+    backgroundColor: '#fff !important',
+    color: `${T.accent} !important`,
+    boxShadow: '0 2px 6px rgba(0,0,0,0.18)',
+    textDecoration: 'none',
+    '& .MuiButton-startIcon, & .MuiSvgIcon-root': { color: `${T.accent} !important` },
+    transition: 'background-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease',
+    '&:hover': { backgroundColor: '#f7ecea !important', boxShadow: '0 4px 12px rgba(0,0,0,0.25)', transform: 'translateY(-1px)' },
+    '&:active': { transform: 'translateY(0)', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' },
+    '&:focus-visible': { boxShadow: '0 0 0 3px rgba(255,255,255,0.45)' },
+  }}>
+  Sub-departments &amp; designations
+</Button>
+              <Box sx={{ textAlign: 'right' }}>
+                <Typography sx={{ fontSize: '2rem', fontWeight: 600, color: '#fff', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{data.length}</Typography>
+                <Typography sx={{ fontSize: '0.72rem', color: '#e8c9c6' }}>{data.length === 1 ? 'record' : 'records'}</Typography>
               </Box>
             </Box>
-          </SectionCard>
+          </Box>
 
           <Grid container spacing={2}>
             {/* LEFT: Assign Form */}
@@ -2005,7 +2021,7 @@ const DepartmentAssignment = () => {
                   <AccentButton onClick={handleAssign} variant="contained"
                     startIcon={loading ? <CircularProgress size={14} color="inherit" /> : <AddIcon sx={{ fontSize: '16px !important' }} />}
                     fullWidth disabled={loading || !canAssign}
-                    sx={{ height: 42, background: T.headerGrad, color: '#fff', '&:hover': { background: T.accentDark }, '&:disabled': { background: `${alpha(T.accent, 0.35)} !important`, color: '#fff !important' } }}>
+                    sx={{ height: 42, background: T.headerGrad, color: '#fff', '&:hover': { background: T.band }, '&:disabled': { background: `${alpha(T.accent, 0.35)} !important`, color: '#fff !important' } }}>
                     {loading ? 'Assigning…' : `Assign ${assignCount > 0 ? `${assignCount} ` : ''}Employee${assignCount !== 1 ? 's' : ''}`}
                   </AccentButton>
                 </Box>
@@ -2366,7 +2382,7 @@ const DepartmentAssignment = () => {
                   ) : viewMode === 'grid' ? (
                     <Grid container spacing={1.5}>
                       {filteredDepartmentData.map((dept) => (
-                        <Grid item xs={6} sm={4} md={2.4} key={dept.code}>
+                        <Grid item xs={12} sm={6} xl={4} key={dept.code}>
                           <DeptCard department={dept} onClick={() => handleOpenModal(dept)} />
                         </Grid>
                       ))}
@@ -2741,7 +2757,6 @@ const DepartmentAssignment = () => {
                                         status={editChargeStatus}
                                         target={editAssignment.budgetCode}
                                         noun={budgetTargetNoun(editAssignment.budgetType)}
-                                       
                                       />
                                       <Typography sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.85, ml: 0.5, lineHeight: 1.5 }}>
                                         Optional. Choose <b>Department</b> (charge the pay to another office tab), <b>Employment Category</b> (a category tab from the Employment Category set-up) or <b>Custom tab</b> (a tab added by name in Payroll). This employee’s department above stays unchanged, and leaving it blank uses the department above.
@@ -2857,7 +2872,7 @@ const DepartmentAssignment = () => {
                                     variant="contained"
                                     startIcon={<SaveIcon sx={{ fontSize: '15px !important' }} />}
                                     disabled={!hasChanges() || !isBudgetTargetAllowed(editAssignment.budgetCode, editAssignment.budgetType)}
-                                    sx={{ fontSize: '0.82rem', px: 2.25, bgcolor: '#639922', color: '#fff', '&:hover': { bgcolor: '#3B6D11' }, '&:disabled': { bgcolor: '#b9c7a5 !important', color: '#fff !important' } }}
+                                    sx={{ fontSize: '0.82rem', px: 2.25, bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.band }, '&:disabled': { bgcolor: `${alpha(T.accent, 0.35)} !important`, color: '#fff !important' } }}
                                   >
                                     Save Changes
                                   </AccentButton>
@@ -2876,7 +2891,7 @@ const DepartmentAssignment = () => {
                                     onClick={() => setIsEditingModal(true)}
                                     variant="contained"
                                     startIcon={<EditIcon sx={{ fontSize: '15px !important' }} />}
-                                    sx={{ fontSize: '0.82rem', px: 2.25, background: T.headerGrad, color: '#fff', '&:hover': { background: T.accentDark } }}
+                                    sx={{ fontSize: '0.82rem', px: 2.25, background: T.headerGrad, color: '#fff', '&:hover': { background: T.band } }}
                                   >
                                     Edit
                                   </AccentButton>
