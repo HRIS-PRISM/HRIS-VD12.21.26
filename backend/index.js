@@ -97,7 +97,7 @@ const allowedOrigins = [
   'http://192.168.50.97:5137',
   'http://192.168.50.86:5173',
   'http://192.168.50.62:5173',
-  'http://192.168.50.49:5173'
+  'http://192.168.50.63:5137',
 ];
 
 function isOriginAllowed(origin) {

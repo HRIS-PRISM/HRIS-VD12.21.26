@@ -60,3 +60,28 @@ test('Disabled zones can be unconfigured; enabling requires a valid surveyed are
   assert.equal(evaluateGeofence(broken,{latitude:14.6005,longitude:121.0005,accuracy:10,timestamp:Date.now()},0).code,'CAMPUS_NOT_CONFIGURED');
  });
 }
+
+// Two campus areas separated by a road about 22 m wide.
+{
+ const test=require('node:test'),assert=require('node:assert');
+ const {validateZone,evaluateGeofence}=require('../services/attendanceGeofence');
+ const box=(west,east)=>[[14.6,west],[14.601,west],[14.601,east],[14.6,east]];
+ const extra=[{boundary:box(121.0012,121.0022)}];
+ const zone={branch:0,enabled:1,max_accuracy_m:25,boundary:JSON.stringify(box(121,121.001)),extra_areas:JSON.stringify(extra),latitude:null,longitude:null,radius_m:null};
+ const check=(longitude,z=zone)=>evaluateGeofence(z,{latitude:14.6005,longitude,accuracy:8,timestamp:Date.now()},0).code;
+ test('either campus area is accepted but the road between them is not',()=>{
+  assert.equal(check(121.0005),'INSIDE_CAMPUS');
+  assert.equal(check(121.0017),'INSIDE_CAMPUS');
+  assert.equal(check(121.0011),'OUTSIDE_CAMPUS');
+  assert.equal(check(121.0017,{...zone,extra_areas:null}),'OUTSIDE_CAMPUS');
+  assert.equal(check(121.0005,{...zone,extra_areas:'oops'}),'CAMPUS_NOT_CONFIGURED');
+ });
+ test('additional areas are validated before saving',()=>{
+  const input={enabled:true,max_accuracy_m:25,boundary:box(121,121.001)};
+  assert.equal(validateZone({...input,extra_areas:extra}).extra_areas,JSON.stringify(extra));
+  assert.equal(validateZone({...input,extra_areas:[]}).extra_areas,null);
+  assert.throws(()=>validateZone({...input,extra_areas:[{boundary:[]}]}),/Finish each/);
+  assert.throws(()=>validateZone({...input,extra_areas:[{latitude:14.6,longitude:121,radius_m:20}]}),/Area 2: GPS/);
+  assert.throws(()=>validateZone({...input,extra_areas:Array(6).fill(extra[0])}),/up to 5/);
+ });
+}

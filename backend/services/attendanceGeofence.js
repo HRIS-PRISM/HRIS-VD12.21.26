@@ -48,6 +48,35 @@ function boundaryPosition(points,lat,lng){
  });
  return {inside,edge};
 }
+// Additional areas of the same campus, e.g. a building across a public road. Each is a circle or an outline.
+function parseExtraAreas(value){
+ if(value==null||value==='')return [];
+ let areas=value;
+ if(typeof value==='string'){try{areas=JSON.parse(value);}catch{throw invalid('The additional campus areas could not be read. Draw them again.');}}
+ if(areas===null)return [];
+ if(!Array.isArray(areas)||areas.length>5)throw invalid('A campus can have up to 5 additional areas.');
+ return areas.map(area=>{
+  if(area&&area.boundary!=null){
+   if(!Array.isArray(area.boundary)||area.boundary.length>=3){
+    const boundary=parseBoundary(area.boundary);
+    if(boundary)return {boundary};
+   }
+  }else if(area&&numeric(area.latitude)&&numeric(area.longitude)&&numeric(area.radius_m)){
+   const latitude=Number(area.latitude),longitude=Number(area.longitude),radius_m=Number(area.radius_m);
+   if(Math.abs(latitude)<=90&&Math.abs(longitude)<=180&&radius_m>=20&&radius_m<=1000)return {latitude,longitude,radius_m};
+  }
+  throw invalid('Finish each additional area (a center with a 20 to 1,000 metre radius, or at least 3 corners), or remove it.');
+ });
+}
+function validateExtraAreas(value,accuracy){
+ return parseExtraAreas(value).map((area,index)=>{
+  try{
+   if(area.boundary)validateBoundary(area.boundary,accuracy);
+   else if(accuracy>=area.radius_m)throw invalid('GPS uncertainty must be smaller than the attendance radius.');
+  }catch(error){throw invalid(`Area ${index+2}: ${error.message}`);}
+  return area;
+ });
+}
 function validateZone(input){
  const lat=input.latitude==null||input.latitude===''?null:Number(input.latitude);
  const lng=input.longitude==null||input.longitude===''?null:Number(input.longitude);
@@ -58,9 +87,10 @@ function validateZone(input){
  if(radius!==null&&(!numeric(input.radius_m)||radius<20||radius>1000))throw Object.assign(new Error('Attendance radius must be between 20 and 1,000 metres.'),{status:400});
  if(!numeric(input.max_accuracy_m)||accuracy<5||accuracy>100)throw Object.assign(new Error('Maximum GPS uncertainty must be between 5 and 100 metres.'),{status:400});
  const boundary=validateBoundary(input.boundary,accuracy);
+ const extra=validateExtraAreas(input.extra_areas,accuracy);
  if(enabled&&!boundary&&(lat===null||lng===null||radius===null))throw Object.assign(new Error('Set the campus coordinates and radius before enabling its attendance area.'),{status:400});
  if(enabled&&!boundary&&accuracy>=radius)throw Object.assign(new Error('GPS uncertainty must be smaller than the attendance radius.'),{status:400});
- return {latitude:lat,longitude:lng,radius_m:radius,max_accuracy_m:accuracy,enabled:enabled?1:0,boundary:boundary?JSON.stringify(boundary):null};
+ return {latitude:lat,longitude:lng,radius_m:radius,max_accuracy_m:accuracy,enabled:enabled?1:0,boundary:boundary?JSON.stringify(boundary):null,extra_areas:extra.length?JSON.stringify(extra):null};
 }
 function distanceMetres(lat1,lon1,lat2,lon2){
  const rad=value=>value*Math.PI/180;
@@ -73,24 +103,27 @@ function evaluateGeofence(zone,fix,assignedBranch,now=Date.now()){
  if(assignedBranch==null||assignedBranch===''||![0,1].includes(Number(assignedBranch)))return fail('CAMPUS_UNASSIGNED','The employee has no assigned campus.');
  if(!zone||Number(zone.branch)!==Number(assignedBranch)||Number(zone.enabled)!==1)return fail('CAMPUS_NOT_ENABLED','Attendance is not enabled for the assigned campus.');
  // A drawn boundary replaces the circle. An unreadable one fails closed rather than falling back.
- let boundary;
- try{boundary=parseBoundary(zone.boundary);}catch{return fail('CAMPUS_NOT_CONFIGURED','The assigned campus area is not configured.');}
+ let boundary,extra;
+ try{boundary=parseBoundary(zone.boundary);extra=parseExtraAreas(zone.extra_areas);}catch{return fail('CAMPUS_NOT_CONFIGURED','The assigned campus area is not configured.');}
  if(!boundary&&(zone.latitude==null||zone.longitude==null||!numeric(zone.radius_m)))return fail('CAMPUS_NOT_CONFIGURED','The assigned campus area is not configured.');
  if(!fix||!numeric(fix.latitude)||!numeric(fix.longitude)||Math.abs(Number(fix.latitude))>90||Math.abs(Number(fix.longitude))>180||!numeric(fix.accuracy)||Number(fix.accuracy)<0||!numeric(fix.timestamp))return fail('INVALID_LOCATION','A valid, fresh GPS reading is required.');
  if(fix.mocked===true)return fail('MOCK_LOCATION','Mock locations are not accepted.');
  const age=now-Number(fix.timestamp);
  if(age>60000||age< -10000)return fail('STALE_LOCATION','The GPS reading is too old. Obtain a new reading.');
  if(Number(fix.accuracy)>Number(zone.max_accuracy_m))return fail('LOW_ACCURACY','GPS is not accurate enough. Move to an open area and try again.');
- const outsideMessage='The GPS reading is outside, or too close to the edge of, the permitted campus area.';
- if(boundary){
-  const {inside,edge}=boundaryPosition(boundary,Number(fix.latitude),Number(fix.longitude));
-  const details={edge_m:Math.round(edge*10)/10,accuracy_m:Number(fix.accuracy)};
-  if(!inside||Number(fix.accuracy)>edge)return fail('OUTSIDE_CAMPUS',outsideMessage,details);
-  return {allowed:true,code:'INSIDE_CAMPUS',message:'This GPS reading is inside the permitted area.',...details};
+ // The reading must fit wholly inside one area; the gap between areas (e.g. a road) is never accepted.
+ const main=areaCheck(boundary?{boundary}:zone,fix);
+ const match=main.inside?main:extra.map(area=>areaCheck(area,fix)).find(result=>result.inside);
+ if(!match)return fail('OUTSIDE_CAMPUS','The GPS reading is outside, or too close to the edge of, the permitted campus area.',main.details);
+ return {allowed:true,code:'INSIDE_CAMPUS',message:'This GPS reading is inside the permitted area.',...match.details};
+}
+function areaCheck(area,fix){
+ const latitude=Number(fix.latitude),longitude=Number(fix.longitude),accuracy=Number(fix.accuracy);
+ if(area.boundary){
+  const {inside,edge}=boundaryPosition(area.boundary,latitude,longitude);
+  return {inside:inside&&accuracy<=edge,details:{edge_m:Math.round(edge*10)/10,accuracy_m:accuracy}};
  }
- const distance=distanceMetres(Number(zone.latitude),Number(zone.longitude),Number(fix.latitude),Number(fix.longitude));
- const info={distance_m:Math.round(distance*10)/10,accuracy_m:Number(fix.accuracy),radius_m:Number(zone.radius_m)};
- if(distance+Number(fix.accuracy)>Number(zone.radius_m))return fail('OUTSIDE_CAMPUS',outsideMessage,info);
- return {allowed:true,code:'INSIDE_CAMPUS',message:'This GPS reading is inside the permitted area.',...info};
+ const distance=distanceMetres(Number(area.latitude),Number(area.longitude),latitude,longitude);
+ return {inside:distance+accuracy<=Number(area.radius_m),details:{distance_m:Math.round(distance*10)/10,accuracy_m:accuracy,radius_m:Number(area.radius_m)}};
 }
 module.exports={validateZone,evaluateGeofence,distanceMetres,parseBoundary};

@@ -59,8 +59,3 @@ INSERT IGNORE INTO attendance_campus_zone (branch,campus_name) VALUES (0,'EARIST
 INSERT INTO pages (page_name,page_description,page_url,page_group,component_identifier)
  SELECT 'Facial Attendance Setup','Employee face references and campus attendance areas','/facial-attendance','administrator,superadmin,technical','facial-attendance'
  WHERE NOT EXISTS (SELECT 1 FROM pages WHERE component_identifier='facial-attendance');
-
-INSERT INTO page_access (employeeNumber,page_id,page_privilege)
- SELECT u.employeeNumber,p.id,'1' FROM users u JOIN pages p ON p.component_identifier='facial-attendance'
- WHERE LOWER(TRIM(u.role)) IN ('admin','administrator')
- AND NOT EXISTS (SELECT 1 FROM page_access pa WHERE pa.employeeNumber=u.employeeNumber AND pa.page_id=p.id);

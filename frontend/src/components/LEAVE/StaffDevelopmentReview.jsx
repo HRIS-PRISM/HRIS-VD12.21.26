@@ -79,7 +79,7 @@ export default function StaffDevelopmentReview(){
  const me=getUserInfo()?.employeeNumber;
  const go=id=>{setTab(id);setNotice('');setError('');};
  const tiles=[['all','All requests',T.text],...Object.entries(statuses).map(([k,v])=>[k,v.label,v.color])];
- return <Box sx={{py:{xs:1,md:2},pb:'64px',mt:{xs:0,md:-2},width:'100vw',maxWidth:'100%',position:'relative',left:'63%',transform:'translateX(-61%)',px:{xs:2,sm:3,md:6},...controlsSx}}>
+ return <Box sx={{pt:{xs:1,md:2},pb:{xs:'64px',lg:current==='requests'?0:'64px'},mb:{lg:current==='requests'?-5:0},mt:{xs:0,md:-2},width:'100vw',maxWidth:'100%',position:'relative',left:'63%',transform:'translateX(-61%)',px:{xs:2,sm:3,md:6},...controlsSx}}>
  <Box sx={{...cardSx,mb:2,background:'linear-gradient(100deg,#5a1d1d 0%,#6d2323 40%,#a8454a 100%)'}}>
  <Box sx={{px:3,py:2,display:'flex',alignItems:'center',flexWrap:'wrap',gap:2}}>
  <Box sx={{width:40,height:40,borderRadius:'10px',bgcolor:'rgba(255,255,255,0.14)',border:'1px solid rgba(255,255,255,0.28)',display:'flex',alignItems:'center',justifyContent:'center'}}><OrderIcon sx={{fontSize:20,color:'#fff'}}/></Box>
@@ -92,7 +92,7 @@ export default function StaffDevelopmentReview(){
  </Box>
  </Box>
  {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{notice&&<Alert severity="success" sx={{mb:2}}>{notice}</Alert>}
- <Box ref={columns} sx={{display:current==='requests'?'grid':'none',gridTemplateColumns:{xs:'minmax(0,1fr)',lg:access.canFile?'290px minmax(0,1fr)':'minmax(0,1fr)'},gap:2,alignItems:'start',mb:2}}>
+ <Box ref={columns} sx={{display:current==='requests'?'grid':'none',gridTemplateColumns:{xs:'minmax(0,1fr)',lg:access.canFile?'290px minmax(0,1fr)':'minmax(0,1fr)'},gap:2,alignItems:'start',mb:{xs:2,lg:0}}}>
  <Card sx={{...cardSx,display:'flex',flexDirection:'column',order:{xs:2,lg:1},height:{lg:'var(--so-fit, calc(100vh - 330px))'},minHeight:{lg:320},maxHeight:{xs:560,lg:'none'}}}>
  <Box sx={toolbarSx}><IconTile><ListIcon sx={{fontSize:15,color:T.accent}}/></IconTile><Typography sx={{...titleSx,flex:1}}>{tiles.find(t=>t[0]===statusFilter)?.[1]} <Box component="span" sx={{color:T.muted,fontWeight:400}}>({shown.length})</Box></Typography></Box>
  <Stack spacing={1} sx={{p:1.5,borderBottom:`1px solid ${T.divider}`}}><TextField size="small" placeholder="Search employee or purpose" value={search} onChange={e=>setSearch(e.target.value)} inputProps={{'aria-label':'Search employee or purpose'}}/>

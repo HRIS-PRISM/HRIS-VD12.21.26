@@ -265,7 +265,20 @@ const Sidebar = ({
     "/leave-request-user",
   ];
 
+  // Facial Attendance Setup has its own access rule, so the server is asked directly.
+  const [facialAllowed, setFacialAllowed] = useState(false);
+  useEffect(() => {
+    axios
+      .get(`${API_BASE_URL}/api/facial-attendance/admin/me`, getAuthHeaders())
+      .then((res) => setFacialAllowed(res.data.allowed === true))
+      .catch(() => setFacialAllowed(false));
+  }, [resolvedEmployeeNumber]);
+
   const shouldShowMenuItem = (route) => {
+    if (route === "/facial-attendance") {
+      return facialAllowed;
+    }
+
     if (route === "/home" || route === "/admin-home" || route === "/profile") {
       return true;
     }
@@ -2974,6 +2987,13 @@ const Sidebar = ({
                   </List>
                 </Collapse>
               </>
+            )}
+
+            {userRole === "staff" && facialAllowed && (
+              <ListItem button component={Link} to="/facial-attendance" onClick={() => handleItemClick("facial-attendance")} sx={{ color: settings.textSecondaryColor }}>
+                <ListItemIcon><CameraAltOutlined sx={{ color: settings.textSecondaryColor }} /></ListItemIcon>
+                <ListItemText primary="Facial Attendance Setup" />
+              </ListItem>
             )}
 
             {userRole !== "staff" &&

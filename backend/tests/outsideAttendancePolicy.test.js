@@ -14,6 +14,6 @@ test('retired permission mutations fail closed and effective settings always den
 });
 test('authorized admins cannot enable outside attendance through old endpoints',async()=>{
  const express=require('express'),{createFacialAttendanceAdminRouter}=require('../routes/facialAttendanceAdmin');const app=express();app.use(express.json());let writes=0;
- const next=(req,res,n)=>{req.user={employeeNumber:'ADMIN'};n();};app.use(createFacialAttendanceAdminRouter({auth:{authenticateToken:next,requireAdmin:next,requirePageAccess:()=>next},service:{ensureFacialAttendanceSchema:async()=>{}},outsideService:{savePermission:async()=>writes++}}));const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const url=`http://127.0.0.1:${server.address().port}`;
+ const next=(req,res,n)=>{req.user={employeeNumber:'ADMIN'};n();};app.use(createFacialAttendanceAdminRouter({auth:{authenticateToken:next,requireAdmin:next,requirePageAccess:()=>next},service:{ensureFacialAttendanceSchema:async()=>{},hasAccess:async()=>true},outsideService:{savePermission:async()=>writes++}}));const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const url=`http://127.0.0.1:${server.address().port}`;
  try{for(const endpoint of ['/outside-permissions/global','/employees/SELF/outside-permission']){const r=await fetch(url+endpoint,{method:'PUT',headers:{'content-type':'application/json'},body:'{"enabled":true}'});assert.equal(r.status,410);}assert.equal(writes,0);}finally{await new Promise(r=>server.close(r));}
 });

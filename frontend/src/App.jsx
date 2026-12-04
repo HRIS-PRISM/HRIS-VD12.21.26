@@ -1863,8 +1863,8 @@ function App() {
               element={superTechPage(UsersList, 'users-list', 'You do not have permission to access User Management.')}
             />
             <Route path="/facial-attendance" element={
-              <ProtectedRoute allowedRoles={ADMIN_ROUTE_ROLES}>
-                {adminPage(FacialAttendanceAdmin, 'facial-attendance', 'You do not have access to Facial Attendance Setup.')}
+              <ProtectedRoute allowedRoles={['administrator', 'superadmin', 'technical', 'staff']}>
+                <FacialAttendanceAdmin />
               </ProtectedRoute>
             } />
             <Route

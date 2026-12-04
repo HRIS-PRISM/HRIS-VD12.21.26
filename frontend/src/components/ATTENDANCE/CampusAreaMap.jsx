@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Box, Typography } from '@mui/material';
+import { AdsClickOutlined } from '@mui/icons-material';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { T } from '../LEAVE/soStyles';
@@ -15,24 +16,33 @@ const dot = (size, fill, border, cursor) => L.divIcon({
 });
 
 // boundary: null shows the circle; an array of [lat, lng] corners shows the drawn shape.
-export default function CampusAreaMap({ branch, latitude, longitude, radius, boundary, disabled, onPick, onRadius, onBoundary }) {
- const node = useRef(null), map = useRef(null), area = useRef(null);
+export default function CampusAreaMap({ branch, latitude, longitude, radius, boundary, others = [], disabled, onPick, onRadius, onBoundary, onExpand, onDone, height = 200 }) {
+ const node = useRef(null), map = useRef(null), area = useRef(null), context = useRef(null);
  // Map handlers outlive a render, so they read the latest props through a ref.
  const latest = useRef({});
- latest.current = { boundary, disabled, onPick, onRadius, onBoundary };
+ // An edit made on the map must not move the view under the pointer.
+ const edited = useRef(false);
+ const fromMap = handler => (...args) => { edited.current = true; handler(...args); };
+ latest.current = { boundary, disabled, onPick: fromMap(onPick), onRadius: fromMap(onRadius), onBoundary: fromMap(onBoundary), onExpand, onDone };
+ // A finished area has a center, or at least three corners.
+ latest.current.complete = boundary ? boundary.length >= 3 : number(latitude) !== null && number(longitude) !== null;
 
  useEffect(() => {
-  // Wheel zoom stays off so scrolling the page does not get caught by the map.
-  const instance = L.map(node.current, { scrollWheelZoom: false }).setView(...(startViews[Number(branch)] || startViews[0]));
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(instance);
+  const instance = L.map(node.current, { scrollWheelZoom: true, zoomControl: false }).setView(...(startViews[Number(branch)] || startViews[0]));
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 22, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(instance);
+  L.control.zoom({ position: 'topright' }).addTo(instance);
   instance.on('click', event => {
    const current = latest.current;
-   if (current.disabled) return;
+   // The small map only opens the large one, so a click there never moves the area.
+   if (current.onExpand) { current.onExpand(); return; }
+   // Only a view-only large map closes on click. While editing, clicks belong to the area.
+   if (current.disabled) { if (current.complete && current.onDone) current.onDone(); return; }
    const point = event.latlng.wrap();
    if (!current.boundary) current.onPick(point.lat.toFixed(7), point.lng.toFixed(7));
    // A new shape is drawn corner by corner; after three, corners are added with the small dots.
    else if (current.boundary.length < 3) current.onBoundary([...current.boundary, round(point)]);
   });
+  context.current = L.featureGroup().addTo(instance);
   area.current = L.layerGroup().addTo(instance);
   map.current = instance;
   const observer = new ResizeObserver(() => instance.invalidateSize());
@@ -42,7 +52,8 @@ export default function CampusAreaMap({ branch, latitude, longitude, radius, bou
 
  // Move only when the area is off screen or too small to read.
  const show = bounds => {
-  if (!map.current.getBounds().contains(bounds) || map.current.getZoom() < 15) map.current.fitBounds(bounds, { animate: false, padding: [20, 20] });
+  if (edited.current) return;
+  if (!map.current.getBounds().contains(bounds) || map.current.getZoom() < 15) map.current.fitBounds(bounds, { animate: false, padding: [20, 20], maxZoom: 19 });
  };
 
  const drawShape = points => {
@@ -85,23 +96,54 @@ export default function CampusAreaMap({ branch, latitude, longitude, radius, bou
     handle.on('dragend', () => { const size = measure(handle.getLatLng()); handle.setLatLng(edge(size)); latest.current.onRadius(String(size)); });
    }
   }
-  L.circleMarker([lat, lng], { radius: 6, color: '#fff', weight: 2, fillColor: T.accent, fillOpacity: 1, interactive: false }).addTo(area.current);
+  if (metres > 0 && !disabled) L.polyline([[lat, lng], [lat, L.latLng(lat, lng).toBounds(metres * 2).getEast()]], { color: T.accent, weight: 1.5, dashArray: '3 4', interactive: false }).addTo(area.current);
+  if (onDone && !disabled) {
+   // Clicks close the large map, so the center is moved by dragging it.
+   const center = L.marker([lat, lng], { icon: dot(16, T.accent, '#fff', 'move'), draggable: true, keyboard: false, title: 'Drag to move the center' }).addTo(area.current);
+   center.on('dragend', () => { const point = center.getLatLng().wrap(); latest.current.onPick(point.lat.toFixed(7), point.lng.toFixed(7)); });
+  } else L.circleMarker([lat, lng], { radius: 6, color: '#fff', weight: 2, fillColor: T.accent, fillOpacity: 1, interactive: false }).addTo(area.current);
   show(L.latLng(lat, lng).toBounds(Math.max(metres || 0, 50) * 3));
+ };
+
+ // The campus's other areas are shown for reference only; they are edited by selecting them.
+ const drawOthers = () => {
+  context.current.clearLayers();
+  const style = { color: T.accent, weight: 1.5, dashArray: '4 4', fillOpacity: 0.07, interactive: false };
+  others.forEach(other => {
+   const lat = number(other.latitude), lng = number(other.longitude), metres = number(other.radius_m);
+   if (other.boundary) { if (other.boundary.length > 2) L.polygon(other.boundary, style).addTo(context.current); }
+   else if (lat !== null && lng !== null && metres > 0 && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) L.polygon(Array.from({ length: 48 }, (_, i) => {
+    const angle = i * Math.PI / 24, step = metres / 111195;
+    return [lat + step * Math.cos(angle), lng + step * Math.sin(angle) / Math.cos(lat * Math.PI / 180)];
+   }), style).addTo(context.current);
+  });
  };
 
  useEffect(() => {
   area.current.clearLayers();
+  drawOthers();
+  // A new, still empty area opens beside the existing ones.
+  const blank = boundary ? !boundary.length : number(latitude) === null || number(longitude) === null;
+  const bounds = context.current.getBounds();
+  if (blank && bounds.isValid()) show(bounds);
   if (boundary) drawShape(boundary);
   else drawCircle();
- }, [latitude, longitude, radius, boundary, disabled]);
+  edited.current = false;
+ }, [latitude, longitude, radius, boundary, disabled, JSON.stringify(others)]);
 
- const hint = !boundary ? 'Click the map to set the center. Drag the white dot on the circle’s edge to change the radius.'
-  : boundary.length < 3 ? `Click the map to place corners (${boundary.length} of at least 3).`
-  : 'Drag a white dot to move a corner, click it to remove it, or drag a small dot to add one.';
+ const empty = !boundary && (number(latitude) === null || number(longitude) === null);
+ const hint = onExpand ? 'Click the map to enlarge'
+  : disabled ? (onDone ? 'View only. Choose Edit area to change, or click the map to close' : 'View only')
+  : !boundary ? (onDone && !empty ? 'Click or drag to move the center, drag the side dot to resize' : 'Click the map to set the center')
+  : boundary.length < 3 ? `Click the map to place corners (${boundary.length} of at least 3)`
+  : 'Drag white dots to move, click to remove, drag small dots to add';
 
- return <Box>
+ return <Box sx={{ position: 'relative', height: '100%' }}>
   {/* zIndex keeps Leaflet's layers below the app bar and footer. */}
-  <Box ref={node} role="region" aria-label="Campus attendance area map" sx={{ height: 340, borderRadius: 2, border: `1px solid ${T.divider}`, position: 'relative', zIndex: 0 }}/>
-  <Typography sx={{ fontSize: '0.68rem', color: T.muted, mt: 0.5 }}>{hint}</Typography>
+  <Box ref={node} role="region" aria-label="Campus attendance area map" sx={{ height, position: 'relative', zIndex: 0 }}/>
+  {empty && <Box aria-hidden sx={{ position: 'absolute', left: '50%', top: '50%', width: 30, height: 30, transform: 'translate(-50%, -50%)', zIndex: 1, pointerEvents: 'none', borderRadius: '50%', border: `1.5px dashed ${T.accent}`, '&::before, &::after': { content: '""', position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', bgcolor: T.accent }, '&::before': { width: 38, height: '1px' }, '&::after': { width: '1px', height: 38 } }}/>}
+  <Box sx={{ position: 'absolute', ...(empty ? { left: '50%', top: 'calc(50% + 26px)', transform: 'translateX(-50%)', whiteSpace: 'nowrap' } : { left: 10, bottom: 10, maxWidth: '62%' }), zIndex: 1, pointerEvents: 'none', display: 'flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.5, borderRadius: 5, bgcolor: 'rgba(255,255,255,0.95)', boxShadow: '0 1px 4px rgba(0,0,0,0.1)' }}>
+   <AdsClickOutlined sx={{ fontSize: 13, color: T.muted }}/><Typography sx={{ fontSize: '0.66rem', color: T.text }}>{hint}</Typography>
+  </Box>
  </Box>;
 }
