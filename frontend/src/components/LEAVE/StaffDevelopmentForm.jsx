@@ -47,7 +47,7 @@ export default function StaffDevelopmentForm({access,onClear,onSubmitted,viewing
  const [paper,setPaper]=useState('');
  const signatory=(access.notedBy||[]).find(n=>n.key===noted);
  const partial=JSON.stringify({employees:selected.map(p=>({employeeNumber:p.employeeNumber,employeeName:p.employeeName,departmentName:p.departmentName})),startDate:start,endDate:end,purpose,invitationFilename:invitation?.filename,letterEdits:edits,managerFiling:access.mode==='manager',officeName:access.mode==='manager'?(access.offices||[]).find(o=>o.code===office)?.name:signatory?.officeName,notedBy:signatory?{name:signatory.name,title:signatory.title,officeName:signatory.officeName}:null});
- useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{axios.post(`${API_BASE_URL}${endpoint}/preview/live`,JSON.parse(partial),{...auth(),signal:controller.signal}).then(r=>setPaper(r.data.html)).catch(()=>{});},300);return()=>{clearTimeout(timer);controller.abort();};},[partial]);
+ useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{axios.post(`${API_BASE_URL}${endpoint}/preview/live`,JSON.parse(partial),{...auth(),signal:controller.signal}).then(r=>{rememberScroll();setPaper(r.data.html);}).catch(()=>{});},300);return()=>{clearTimeout(timer);controller.abort();};},[partial]);
  const [live,setLive]=useState(null),[liveBusy,setLiveBusy]=useState(false),[liveError,setLiveError]=useState('');
  useEffect(()=>{
   setLiveError('');
@@ -58,9 +58,11 @@ export default function StaffDevelopmentForm({access,onClear,onSubmitted,viewing
  },[serialized,ready]);
  useEffect(()=>()=>{if(live)URL.revokeObjectURL(live);},[live]);
  const missing=[!selected.length&&'Choose the employee(s)',access.mode==='manager'?!office&&'Choose the requesting office':!noted&&'Choose who it is noted by',(!start||!end||start>end)&&'Set a valid start and end date',purpose.trim().length<5&&'Write the purpose / training details'].filter(Boolean);
- const paperFrame=useRef(null);
+ // Each new draft reloads the frame, so its scroll position is carried over.
+ const paperFrame=useRef(null),paperScroll=useRef(0);
+ const rememberScroll=()=>{const frame=paperFrame.current,page=frame?.contentDocument?.scrollingElement;if(page&&frame.dataset.draft)paperScroll.current=page.scrollTop;};
  useEffect(()=>{setEditor(null);setError('');},[viewing?.id]);
- const makeEditable=()=>{const doc=paperFrame.current?.contentDocument;if(!editor||!doc)return;doc.querySelectorAll('[data-edit]').forEach(node=>{node.setAttribute('contenteditable','plaintext-only');node.setAttribute('spellcheck','true');node.style.cssText+=';outline:1.5px dashed #6d2323;outline-offset:3px;background:#fff8f0;cursor:text';});};
+ const onPaperLoad=()=>{const doc=paperFrame.current?.contentDocument;if(!doc)return;if(!viewing&&doc.scrollingElement)doc.scrollingElement.scrollTop=paperScroll.current;if(!editor)return;doc.querySelectorAll('[data-edit]').forEach(node=>{node.setAttribute('contenteditable','plaintext-only');node.setAttribute('spellcheck','true');node.style.cssText+=';outline:1.5px dashed #6d2323;outline-offset:3px;background:#fff8f0;cursor:text';});};
  const saveWordingEdits=()=>{
   const doc=paperFrame.current?.contentDocument,text={},limits={subject:200,salutation:150,body:10000,closing:150};
   for(const [name,max] of Object.entries(limits)){text[name]=(doc?.querySelector(`[data-edit="${name}"]`)?.innerText||'').replace(/ /g,' ').trim();if(!text[name]){setError(`The ${name} cannot be empty.`);return;}if(text[name].length>max){setError(`The ${name} is too long (limit ${max} characters).`);return;}}
@@ -78,7 +80,7 @@ export default function StaffDevelopmentForm({access,onClear,onSubmitted,viewing
  {editor&&<><Button size="small" variant="outlined" disabled={busy} onClick={()=>{setEditor(null);setError('');}}>Cancel</Button><Button size="small" variant="contained" disabled={busy} onClick={saveWordingEdits}>{viewing?'Save wording':'Use edited wording'}</Button></>}
  {!editor&&<>
  {viewing&&<Button size="small" variant="contained" startIcon={<BackIcon/>} onClick={onCloseViewing}>Back to draft</Button>}
- {(viewing||ready)&&<Tooltip title={viewing?(viewing.canEdit?'':'Only the requester can edit, and only before the VP / Manager reviews it.'):(ready?'':'Fill in all required fields first.')}><span><Button size="small" variant="outlined" startIcon={<EditIcon/>} disabled={busy||(viewing?!viewing.canEdit:!ready)} onClick={()=>{setError('');setEditor({html:viewing?viewing.html:paper});}}>Edit letter wording</Button></span></Tooltip>}
+ {(viewing||ready)&&<Tooltip title={viewing?(viewing.canEdit?'':'Only the requester can edit, and only before the VP / Manager reviews it.'):(ready?'':'Fill in all required fields first.')}><span><Button size="small" variant="outlined" startIcon={<EditIcon/>} disabled={busy||(viewing?!viewing.canEdit:!ready)} onClick={()=>{setError('');rememberScroll();setEditor({html:viewing?viewing.html:paper});}}>Edit letter wording</Button></span></Tooltip>}
  <Button size="small" variant="outlined" startIcon={<PrintIcon/>} disabled={viewing?false:!ready||!paper} onClick={()=>printLetter(viewing?viewing.html:paper)}>Print</Button>
  <Button size="small" variant="outlined" startIcon={<DownloadIcon/>} disabled={viewing?false:!live} {...(viewing?{onClick:()=>onDownloadViewing(viewing.id)}:{component:'a',href:live||undefined,download:'SO-request-draft.pdf'})}>Download PDF</Button></>}
  </Box>
@@ -86,7 +88,7 @@ export default function StaffDevelopmentForm({access,onClear,onSubmitted,viewing
  {!viewing&&liveBusy&&<LinearProgress sx={{flexShrink:0}}/>}
  <Box sx={{flex:1,minHeight:0,bgcolor:'#f1eeed',display:'flex',flexDirection:'column',alignItems:'center',p:2,overflow:'auto'}}>
  {!viewing&&liveError&&<Alert severity="warning" sx={{width:'100%',maxWidth:794,mb:1,flexShrink:0}}>{liveError}</Alert>}
- {viewing||paper?<Box component="iframe" key={editor?'edit':'view'} ref={paperFrame} onLoad={makeEditable} title="SO request letter" sandbox={editor?'allow-same-origin':''} srcDoc={hideScrollbar(editor?editor.html:viewing?viewing.html:paper)} sx={{width:'100%',maxWidth:794,flex:1,minHeight:0,border:0,bgcolor:'#fff',boxShadow:2}}/>:<Box sx={{width:'100%',maxWidth:600,flex:1,bgcolor:'#fff',boxShadow:2,display:'flex',alignItems:'center',justifyContent:'center'}}><Typography sx={{fontSize:'0.85rem',color:T.muted}}>Loading the letter preview...</Typography></Box>}
+ {viewing||paper?<Box component="iframe" key={editor?'edit':'view'} ref={paperFrame} onLoad={onPaperLoad} data-draft={viewing?undefined:'true'} title="SO request letter" sandbox="allow-same-origin" srcDoc={hideScrollbar(editor?editor.html:viewing?viewing.html:paper)} sx={{width:'100%',maxWidth:794,flex:1,minHeight:0,border:0,bgcolor:'#fff',boxShadow:2}}/>:<Box sx={{width:'100%',maxWidth:600,flex:1,bgcolor:'#fff',boxShadow:2,display:'flex',alignItems:'center',justifyContent:'center'}}><Typography sx={{fontSize:'0.85rem',color:T.muted}}>Loading the letter preview...</Typography></Box>}
  </Box></Box>
 
  <Box sx={{...cardSx,display:'flex',flexDirection:'column',height:{md:'var(--so-fit, calc(100vh - 330px))'},minHeight:{md:320},'& .MuiAutocomplete-tag':{maxWidth:'calc(100% - 8px)'}}}>

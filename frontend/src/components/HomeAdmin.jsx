@@ -1850,6 +1850,32 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
   const openDeviceAttendance = () =>
     navigate("/facial_device");
 
+  // Phone test punches: fetched and shown for the technical role only (the server enforces it too).
+  const showMobile = getUserRole() === "technical";
+  const [mobileRecords, setMobileRecords] = useState([]);
+  useEffect(() => {
+    if (!showMobile) return undefined;
+    let alive = true;
+    const load = () =>
+      axios
+        .get(`${API_BASE_URL}/api/mobile-access/punches`, getAuthHeaders())
+        .then((res) => {
+          if (alive && Array.isArray(res.data)) setMobileRecords(res.data);
+        })
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 15000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [showMobile]);
+  const feed = mobileRecords.length
+    ? [...records, ...mobileRecords]
+        .sort((a, b) => Number(b.AttendanceDateTime) - Number(a.AttendanceDateTime))
+        .slice(0, MAX_FR_ROWS)
+    : records;
+
   const flagAsNew = useCallback((keys) => {
     if (!keys.length) return;
     setNewKeys((prev) => {
@@ -2038,7 +2064,7 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
               </Box>
             ))}
           </Box>
-        ) : records.length === 0 ? (
+        ) : feed.length === 0 ? (
           <Box
             sx={{
               display: "flex",
@@ -2056,11 +2082,11 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
             </Typography>
           </Box>
         ) : (
-          records.map((row) => {
-            const key = recordKey(row);
+          feed.map((row) => {
+            const key = `${recordKey(row)}-${row.DeviceName || "device"}`;
             const stateInfo = resolveFrState(row.AttendanceState);
             const StateIcon = stateInfo.icon;
-            const isNew = newKeys.has(key);
+            const isNew = newKeys.has(recordKey(row));
             return (
               <Box
                 key={key}
@@ -2106,6 +2132,9 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
                   </Typography>
                   <Typography sx={{ fontSize: "0.62rem", color: T.faint }}>
                     ID: {row.PersonID} · {formatFrDate(row.AttendanceDateTime)}
+                    {row.DeviceName === "Mobile" && (
+                      <Box component="span" sx={{ color: "#2e7d32", fontWeight: 700 }}> · Mobile</Box>
+                    )}
                   </Typography>
                 </Box>
 

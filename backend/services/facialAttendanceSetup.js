@@ -89,6 +89,16 @@ async function readReferenceImage(id){
  try{return await fs.readFile(photoPath(rows[0].storage_key));}
  catch(error){if(error.code==='ENOENT')throw Object.assign(new Error('The saved reference photo is unavailable. Capture a replacement.'),{status:404});throw error;}
 }
+// Restoring saves a copy of an older photo as a new version, so history is never rewritten.
+async function restoreReference(id,actor,expectedId){
+ const [row]=await query('SELECT employee_number,version,status,file_sha256,image_width,image_height FROM face_reference WHERE id=?',[id]);
+ if(!row)throw Object.assign(new Error('Reference not found.'),{status:404});
+ if(row.status==='active')throw Object.assign(new Error('This version is already the active reference.'),{status:409});
+ const buffer=await readReferenceImage(id);
+ if(crypto.createHash('sha256').update(buffer).digest('hex')!==row.file_sha256)throw Object.assign(new Error('The saved photo no longer matches its record. Capture a new one.'),{status:409});
+ const saved=await saveReference(row.employee_number,{buffer,width:row.image_width,height:row.image_height,sha256:row.file_sha256},actor,expectedId);
+ return {...saved,employeeNumber:row.employee_number,restoredFrom:Number(row.version)};
+}
 async function revokeReference(id,actor,reason){
  if(typeof reason!=='string'||reason.trim().length<5||reason.length>500)throw Object.assign(new Error('Enter a reason between 5 and 500 characters.'),{status:400});
  const rows=await query('SELECT employee_number FROM face_reference WHERE id=?',[id]);
@@ -140,4 +150,4 @@ async function setAccess(employee,allowed){
  return {employeeNumber:employee,allowed};
 }
 async function checkZone(branch,fix){return evaluateGeofence((await query('SELECT * FROM attendance_campus_zone WHERE branch=?',[branch]))[0],fix,branch);}
-module.exports={ensureFacialAttendanceSchema,validateReferenceImage,listEmployees,overview,references,saveReference,readReferenceImage,revokeReference,updateZone,checkZone,hasAccess,accessList,setAccess};
+module.exports={ensureFacialAttendanceSchema,validateReferenceImage,listEmployees,overview,references,saveReference,readReferenceImage,restoreReference,revokeReference,updateZone,checkZone,hasAccess,accessList,setAccess};

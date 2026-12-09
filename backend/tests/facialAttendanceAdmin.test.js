@@ -28,7 +28,7 @@ test('Admin setup protects every endpoint and never reports facial clock-in as e
  const base=`http://127.0.0.1:${server.address().port}/admin`;
  const headers={authorization:'administrator','x-page-access':'yes'};
  try{
-  for(const [method,path] of [['GET','/outside-permissions'],['PUT','/outside-permissions/global'],['GET','/employees/00123/outside-permission'],['PUT','/employees/00123/outside-permission'],['POST','/employees/00123/location-check'],['GET','/overview'],['GET','/employees'],['GET','/references/1/image'],['POST','/employees/00123/reference'],['PUT','/zones/0'],['POST','/references/1/revoke']]){
+  for(const [method,path] of [['GET','/outside-permissions'],['PUT','/outside-permissions/global'],['GET','/employees/00123/outside-permission'],['PUT','/employees/00123/outside-permission'],['POST','/employees/00123/location-check'],['GET','/overview'],['GET','/employees'],['GET','/references/1/image'],['POST','/employees/00123/reference'],['PUT','/zones/0'],['POST','/references/1/revoke'],['POST','/references/1/restore']]){
    assert.equal((await fetch(base+path,{method})).status,401);
    assert.equal((await fetch(base+path,{method,headers:{authorization:'staff'}})).status,403);
   }

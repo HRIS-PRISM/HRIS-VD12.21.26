@@ -151,6 +151,7 @@ import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
 
 import UsersList from "./components/UsersList";
 import PagesList from "./components/PagesList";
+import MobileAccess from "./components/MobileAccess";
 import AuditLogs from "./components/AuditLogs";
 import AdminActionTrail from "./components/AdminActionTrail";
 import OnlineUsers from "./components/OnlineUsers";
@@ -1898,6 +1899,10 @@ function App() {
             <Route
               path="/payroll-formulas"
               element={superTechPage(PayrollFormulas, 'payroll-formulas', 'You do not have permission to access Payroll Formulas.')}
+            />
+            <Route
+              path="/mobile-access"
+              element={technicalPage(MobileAccess, 'mobile-access', 'Only the technical team can open Mobile Configuration.')}
             />
             <Route
               path="/admin-security"

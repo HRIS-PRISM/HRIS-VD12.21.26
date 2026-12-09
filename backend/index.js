@@ -151,6 +151,15 @@ app.use(
   ),
 );
 
+// Mobile app access switches: checked before any route handles a mobile request.
+const mobileAccess = require('./services/mobileAccess').createMobileAccess();
+mobileAccess.ensure().catch(error => console.error('Mobile access setup:', error.code || error.message));
+app.use(require('./middleware/mobileAccessGate').createMobileAccessGate({ access: mobileAccess }));
+app.use('/', require('./routes/mobileAccess').createMobileAccessRouter({
+  ...require('./middleware/auth'),
+  access: mobileAccess,
+}));
+
 // Static file serving
 app.use('/uploads', express.static('uploads'));
 

@@ -182,6 +182,9 @@ function CapturePanel({employee,onSaved,onBusy}){
  const [photo,setPhoto]=useState(null),[photoUrl,setPhotoUrl]=useState(''),[confirmed,setConfirmed]=useState(false),[history,setHistory]=useState([]),[historyLoading,setHistoryLoading]=useState(false);
  const [savedPhoto,setSavedPhoto]=useState(''),[revokeOpen,setRevokeOpen]=useState(false),[reason,setReason]=useState('');
  const active=history.find(reference=>reference.status==='active');
+ // An older version being looked at before it is restored.
+ const [viewing,setViewing]=useState(null),[viewUrl,setViewUrl]=useState(''),[viewError,setViewError]=useState(''),[sameperson,setSameperson]=useState(false);
+ useEffect(()=>{setViewUrl('');setViewError('');setSameperson(false);if(!viewing)return;let alive=true,url;axios.get(`${base}/references/${viewing.id}/image`,{...config(),responseType:'blob'}).then(r=>{if(alive){url=URL.createObjectURL(r.data);setViewUrl(url);}}).catch(()=>{if(alive)setViewError('This saved photo could not be loaded.');});return()=>{alive=false;if(url)URL.revokeObjectURL(url);};},[viewing?.id]);
  const stop=()=>{stream.current?.getTracks().forEach(track=>track.stop());stream.current=null;if(video.current)video.current.srcObject=null;};
  const loadHistory=async()=>{setHistoryLoading(true);try{const r=await axios.get(`${base}/employees/${encodeURIComponent(employee.employeeNumber)}/references`,config());setHistory(r.data);return r.data;}finally{setHistoryLoading(false);}};
  useEffect(()=>{onBusy(opening||saving);return()=>onBusy(false);},[opening,saving]);
@@ -214,6 +217,7 @@ function CapturePanel({employee,onSaved,onBusy}){
    await axios.post(`${base}/employees/${encodeURIComponent(employee.employeeNumber)}/reference`,data,config());setPhoto(null);setConfirmed(false);await loadHistory();setSuccess('Reference photo enrolled.');onSaved();
   }catch(e){setError(errorMessage(e));}finally{setSaving(false);}
  };
+ const restore=async()=>{setSaving(true);setViewError('');try{const r=await axios.post(`${base}/references/${viewing.id}/restore`,{identityConfirmed:true,expectedReferenceId:active?.id??''},config());const from=viewing.version;setViewing(null);await loadHistory();setSuccess(`Version ${from} restored as version ${r.data.version}.`);onSaved();}catch(e){setViewError(errorMessage(e));await loadHistory().catch(()=>{});}finally{setSaving(false);}};
  const revoke=async()=>{setSaving(true);setError('');try{await axios.post(`${base}/references/${active.id}/revoke`,{reason},config());setRevokeOpen(false);setReason('');await loadHistory();setSuccess('Reference revoked. This photo will not be used for future verification.');onSaved();}catch(e){setError(errorMessage(e));}finally{setSaving(false);}};
  if(!employee)return <Card sx={{...cardSx,display:'flex',flexDirection:'column'}}>
   <PanelHeader icon={CameraAltOutlined} title="Reference photo"/>
@@ -276,11 +280,26 @@ function CapturePanel({employee,onSaved,onBusy}){
      <Typography sx={{fontSize:'0.76rem'}}>Captured {timestamp(active.capturedAt)}</Typography><Typography sx={noteSx}>By {active.capturedBy}</Typography>
      <Button size="small" color="error" variant="outlined" onClick={()=>setRevokeOpen(true)} disabled={saving} sx={{mt:1}}>Revoke reference</Button>
     </>:!historyLoading&&<Typography sx={noteSx}>No active reference yet.</Typography>}
-    {history.length>0&&<Box sx={{alignSelf:'stretch',display:'flex',flexDirection:'column',flex:{lg:1},minHeight:{lg:120},mt:2,pt:1.5,borderTop:`1px solid ${T.divider}`}}><Typography sx={{...capSx,mb:0.5}}>Enrollment history</Typography><Box tabIndex={0} aria-label="Enrollment history list" sx={{flex:{lg:1},minHeight:0,maxHeight:{xs:240,lg:'none'},overflowY:'auto',pr:0.5}}>{history.map(item=><Stack key={item.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{py:.5}}><Box><Typography sx={{fontSize:'0.74rem',fontWeight:600}}>Version {item.version}</Typography><Typography sx={{fontSize:'0.66rem',color:T.muted}}>{timestamp(item.capturedAt)}</Typography></Box><StatusPill tone={item.status==='active'?'green':'grey'} label={item.status}/></Stack>)}</Box></Box>}
+    {history.length>0&&<Box sx={{alignSelf:'stretch',display:'flex',flexDirection:'column',flex:{lg:1},minHeight:{lg:120},mt:2,pt:1.5,borderTop:`1px solid ${T.divider}`}}><Typography sx={{...capSx,mb:0.5}}>Enrollment history</Typography><Box tabIndex={0} aria-label="Enrollment history list" sx={{flex:{lg:1},minHeight:0,maxHeight:{xs:240,lg:'none'},overflowY:'auto',pr:0.5}}>{history.map(item=><Stack key={item.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1} role="button" tabIndex={0} aria-label={`Preview version ${item.version}`} title="Preview this version" onClick={()=>setViewing(item)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setViewing(item);}}} sx={{py:.5,px:.5,cursor:'pointer',borderRadius:1.5,'&:hover':{bgcolor:T.accentFaint}}}><Box><Typography sx={{fontSize:'0.74rem',fontWeight:600}}>Version {item.version}</Typography><Typography sx={{fontSize:'0.66rem',color:T.muted}}>{timestamp(item.capturedAt)}</Typography></Box><StatusPill tone={item.status==='active'?'green':'grey'} label={item.status}/></Stack>)}</Box></Box>}
    </Box>
   </Box>
   {/* A pop-up notice, so confirming a save does not push the camera down. */}
   <Snackbar open={!!success} autoHideDuration={4000} onClose={(_,reason)=>{if(reason!=='clickaway')setSuccess('');}} anchorOrigin={{vertical:'top',horizontal:'right'}} sx={{'&&':{top:80}}}><Alert severity="success" onClose={()=>setSuccess('')} sx={{boxShadow:'0 6px 20px rgba(0,0,0,0.15)'}}>{success}</Alert></Snackbar>
+  <Dialog PaperProps={{sx:{...controlsSx,borderRadius:3}}} open={!!viewing} onClose={()=>{if(!saving)setViewing(null);}} fullWidth maxWidth="xs">
+   <DialogTitle sx={{fontSize:'1rem',fontWeight:800,fontFamily:font}}>Version {viewing?.version}</DialogTitle>
+   <DialogContent>
+    <Typography sx={{fontSize:'0.76rem',color:T.muted,mb:1.5}}>Saved {timestamp(viewing?.capturedAt)} · {viewing?.status}</Typography>
+    {viewError&&<Alert severity="error" sx={{mb:1.5}}>{viewError}</Alert>}
+    {viewUrl?<Box component="img" src={viewUrl} alt={`Saved face reference version ${viewing?.version}`} sx={{display:'block',width:'100%',maxHeight:'50vh',objectFit:'contain',borderRadius:2,bgcolor:'#000'}}/>:!viewError&&<Box sx={{py:6,textAlign:'center'}}><CircularProgress size={24}/></Box>}
+    {viewing?.revocationReason&&<Alert severity="warning" sx={{mt:1.5}}>Revoked: {viewing.revocationReason}</Alert>}
+    {viewing&&viewing.status!=='active'&&(blocked(employee)?<Typography sx={{fontSize:'0.76rem',mt:1.5}}>This account is inactive, so no version can be restored.</Typography>
+     :<FormControlLabel sx={{mt:1.5,alignItems:'flex-start'}} control={<Checkbox size="small" checked={sameperson} onChange={e=>setSameperson(e.target.checked)} disabled={saving}/>} label={<Typography sx={{fontSize:'0.78rem',pt:0.9}}>I verified this photo is {employeeName(employee)}.</Typography>}/>)}
+   </DialogContent>
+   <DialogActions>
+    <Button onClick={()=>setViewing(null)} disabled={saving}>Close</Button>
+    {viewing&&viewing.status!=='active'&&<Button variant="contained" onClick={restore} disabled={!viewUrl||!sameperson||saving||blocked(employee)}>{saving?'Restoring…':'Restore this version'}</Button>}
+   </DialogActions>
+  </Dialog>
   <Dialog PaperProps={{sx:{...controlsSx,borderRadius:3}}} open={revokeOpen} onClose={()=>{if(!saving)setRevokeOpen(false);}} fullWidth maxWidth="sm"><DialogTitle sx={{fontSize:'1rem',fontWeight:800,fontFamily:font}}>Revoke this face reference?</DialogTitle><DialogContent><Typography sx={{mb:2,fontSize:'0.82rem'}}>The photo remains in the audit history and will no longer be an active reference for this employee.</Typography><TextField label="Reason" fullWidth multiline minRows={2} value={reason} onChange={e=>setReason(e.target.value)} inputProps={{maxLength:500}}/></DialogContent><DialogActions><Button onClick={()=>setRevokeOpen(false)} disabled={saving}>Cancel</Button><Button color="error" variant="outlined" disabled={saving||reason.trim().length<5} onClick={revoke}>Revoke</Button></DialogActions></Dialog>
  </Card>;
 }

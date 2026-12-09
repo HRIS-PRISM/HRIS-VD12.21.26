@@ -42,11 +42,12 @@ test('Disabled zones can be unconfigured; enabling requires a valid surveyed are
  const outline=[[14.600,121.000],[14.600,121.002],[14.601,121.002],[14.601,121.001],[14.602,121.001],[14.602,121.000]];
  const zone={branch:0,enabled:1,max_accuracy_m:25,boundary:JSON.stringify(outline),latitude:null,longitude:null,radius_m:null};
  const check=(latitude,longitude,accuracy=10)=>evaluateGeofence(zone,{latitude,longitude,accuracy,timestamp:Date.now()},0).code;
- test('boundary accepts readings inside and rejects outside, notch and edge readings',()=>{
+ test('a drawn boundary accepts points inside, including near the edge, and rejects outside and notch',()=>{
   assert.equal(check(14.6005,121.0005),'INSIDE_CAMPUS');
   assert.equal(check(14.6015,121.0015),'OUTSIDE_CAMPUS');
   assert.equal(check(14.599,121.0005),'OUTSIDE_CAMPUS');
-  assert.equal(check(14.60002,121.0005),'OUTSIDE_CAMPUS');
+  assert.equal(check(14.60002,121.0005,20),'INSIDE_CAMPUS');
+  assert.equal(check(14.60002,121.0005,30),'LOW_ACCURACY');
  });
  test('boundary can be enabled without a circle and rejects bad shapes',()=>{
   const input={enabled:true,max_accuracy_m:25,boundary:outline};

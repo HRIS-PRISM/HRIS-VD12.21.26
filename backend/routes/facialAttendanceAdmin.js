@@ -47,6 +47,13 @@ function createFacialAttendanceAdminRouter({auth,service,outsideService=outside,
   auth.logAudit(req.user,'Enrolled employee face reference','face_reference',result.id,emp,{version:result.version,source:'Admin camera capture'});
   res.status(201).json(result);
  }));
+ router.post('/references/:id/restore',run(async(req,res)=>{
+  const referenceId=id(req.params.id);
+  if(req.body?.identityConfirmed!==true)return res.status(400).json({error:'Verify that the selected employee is the person in the photo.'});
+  const result=await service.restoreReference(referenceId,req.user.employeeNumber,req.body.expectedReferenceId);
+  auth.logAudit(req.user,'Restored employee face reference','face_reference',result.id,result.employeeNumber,{version:result.version,restoredFrom:result.restoredFrom});
+  res.status(201).json(result);
+ }));
  router.post('/references/:id/revoke',run(async(req,res)=>{const referenceId=id(req.params.id);const result=await service.revokeReference(referenceId,req.user.employeeNumber,req.body.reason);
   auth.logAudit(req.user,'Revoked employee face reference','face_reference',referenceId,result.employeeNumber,{reason:req.body.reason});res.json({success:true});}));
  router.put('/zones/:branch',run(async(req,res)=>{const b=branch(req.params.branch),result=await service.updateZone(b,req.body,req.user.employeeNumber);

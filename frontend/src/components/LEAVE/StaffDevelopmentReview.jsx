@@ -44,6 +44,7 @@ export default function StaffDevelopmentReview(){
  const [letter,setLetter]=useState(null);
  const [ask,confirmDialog]=useSoConfirm();
  const [help,setHelp]=useState(null);
+ const [viewAll,setViewAll]=useState(false);
  // Size the three columns to end just above the fixed footer, wherever they start on the page.
  const columns=useRef(null);
  useEffect(()=>{
@@ -94,7 +95,7 @@ export default function StaffDevelopmentReview(){
  {error&&<Alert severity="error" sx={{mb:2}}>{error}</Alert>}{notice&&<Alert severity="success" sx={{mb:2}}>{notice}</Alert>}
  <Box ref={columns} sx={{display:current==='requests'?'grid':'none',gridTemplateColumns:{xs:'minmax(0,1fr)',lg:access.canFile?'290px minmax(0,1fr)':'minmax(0,1fr)'},gap:2,alignItems:'start',mb:{xs:2,lg:0}}}>
  <Card sx={{...cardSx,display:'flex',flexDirection:'column',order:{xs:2,lg:1},height:{lg:'var(--so-fit, calc(100vh - 330px))'},minHeight:{lg:320},maxHeight:{xs:560,lg:'none'}}}>
- <Box sx={toolbarSx}><IconTile><ListIcon sx={{fontSize:15,color:T.accent}}/></IconTile><Typography sx={{...titleSx,flex:1}}>{tiles.find(t=>t[0]===statusFilter)?.[1]} <Box component="span" sx={{color:T.muted,fontWeight:400}}>({shown.length})</Box></Typography></Box>
+ <Box sx={toolbarSx}><IconTile><ListIcon sx={{fontSize:15,color:T.accent}}/></IconTile><Typography sx={{...titleSx,flex:1}}>{tiles.find(t=>t[0]===statusFilter)?.[1]} <Box component="span" sx={{color:T.muted,fontWeight:400}}>({shown.length})</Box></Typography><Button size="small" onClick={()=>setViewAll(true)} sx={{fontSize:'0.72rem',whiteSpace:'nowrap'}}>View all</Button></Box>
  <Stack spacing={1} sx={{p:1.5,borderBottom:`1px solid ${T.divider}`}}><TextField size="small" placeholder="Search employee or purpose" value={search} onChange={e=>setSearch(e.target.value)} inputProps={{'aria-label':'Search employee or purpose'}}/>
  <TextField SelectProps={{MenuProps:menuProps}} select size="small" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} inputProps={{'aria-label':'Filter by status'}}>{tiles.map(([k,label])=><MenuItem key={k} value={k}>{label} ({k==='all'?searched.length:searched.filter(r=>r.status===k).length})</MenuItem>)}</TextField>
  <TextField SelectProps={{MenuProps:menuProps}} select size="small" value={period} onChange={e=>setPeriod(e.target.value)} inputProps={{'aria-label':'Filter by date'}}><MenuItem value="all">All dates</MenuItem><MenuItem value="upcoming">Current and upcoming</MenuItem><MenuItem value="past">Past</MenuItem></TextField></Stack>
@@ -118,6 +119,15 @@ export default function StaffDevelopmentReview(){
  {statuses[help?.status]?.step&&<Typography sx={{fontSize:'0.68rem',color:T.muted,mb:0.5}}>Step {statuses[help.status].step} of 4</Typography>}
  {(statusHelp[help?.status]||[]).map(line=><Typography key={line} sx={{fontSize:'0.76rem',mt:0.5}}>{line}</Typography>)}
  </Popover>
+ <Dialog PaperProps={{sx:{...controlsSx,borderRadius:3,overflow:'hidden',height:'calc(100vh - 140px)'}}} open={viewAll} onClose={()=>setViewAll(false)} fullWidth maxWidth="lg">
+ <Box sx={toolbarSx}><IconTile><ListIcon sx={{fontSize:15,color:T.accent}}/></IconTile><Typography sx={{...titleSx,flex:1}}>{tiles.find(t=>t[0]===statusFilter)?.[1]} <Box component="span" sx={{color:T.muted,fontWeight:400}}>({shown.length})</Box></Typography><IconButton aria-label="Close" size="small" onClick={()=>setViewAll(false)}><CloseIcon sx={{fontSize:16}}/></IconButton></Box>
+ <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'2fr 1fr 1fr'},gap:1,p:1.5,borderBottom:`1px solid ${T.divider}`}}><TextField size="small" placeholder="Search employee or purpose" value={search} onChange={e=>setSearch(e.target.value)} inputProps={{'aria-label':'Search all requests'}}/>
+ <TextField SelectProps={{MenuProps:menuProps}} select size="small" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} inputProps={{'aria-label':'Filter all requests by status'}}>{tiles.map(([k,label])=><MenuItem key={k} value={k}>{label} ({k==='all'?searched.length:searched.filter(r=>r.status===k).length})</MenuItem>)}</TextField>
+ <TextField SelectProps={{MenuProps:menuProps}} select size="small" value={period} onChange={e=>setPeriod(e.target.value)} inputProps={{'aria-label':'Filter all requests by date'}}><MenuItem value="all">All dates</MenuItem><MenuItem value="upcoming">Current and upcoming</MenuItem><MenuItem value="past">Past</MenuItem></TextField></Box>
+ <TableContainer sx={scrollSx}><Table stickyHeader size="small"><TableHead><TableRow sx={headSx}>{['SO','Employee','Purpose','Dates','Status'].map(h=><TableCell key={h}>{h}</TableCell>)}<TableCell align="right">Actions</TableCell></TableRow></TableHead>
+ <TableBody>{shown.map(r=>{const s=statuses[r.status]||{label:r.status,color:T.text,bg:'#eee'};return <TableRow key={r.id} hover sx={cellSx}><TableCell sx={{fontWeight:800,whiteSpace:'nowrap'}}>#{r.id}</TableCell><TableCell sx={{fontWeight:700}}>{r.attendeeName||r.requesterName||r.requester}{Number(r.employeeCount)>1&&` +${Number(r.employeeCount)-1}`}</TableCell><TableCell sx={{maxWidth:260,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{r.purpose}</TableCell><TableCell sx={{whiteSpace:'nowrap'}}>{shortDate(r.startDate)}{r.endDate!==r.startDate&&` – ${shortDate(r.endDate)}`}</TableCell><TableCell><Box component="span" sx={{...pillSx,bgcolor:s.bg,color:s.color}}>{s.label}</Box></TableCell><TableCell align="right" sx={{whiteSpace:'nowrap'}}><Button size="small" variant="contained" disableElevation onClick={()=>open(r.id)} sx={{mr:1}}>View details</Button><Button size="small" variant="outlined" onClick={()=>{setViewAll(false);viewLetter(r.id);}}>Preview letter</Button></TableCell></TableRow>;})}</TableBody></Table>
+ {!shown.length&&<Typography sx={emptySx}>{rows.length?'No SO requests match these filters':'No SO requests to show'}</Typography>}</TableContainer>
+ </Dialog>
  {confirmDialog}
  {current==='reviewers'&&assignments&&<Box sx={{display:'grid',gridTemplateColumns:{xs:'minmax(0,1fr)',md:'300px minmax(0,1fr)'},gap:2,alignItems:'stretch'}}>
  <Card sx={{...panelSx,overflowY:'auto'}}><Box sx={toolbarSx}><IconTile><PersonIcon sx={{fontSize:15,color:T.accent}}/></IconTile><Typography sx={{...titleSx,flex:1}}>Assign a reviewer</Typography><Chip size="small" label="SUPERADMIN" sx={{fontSize:'0.6rem',fontWeight:700}}/></Box>
@@ -164,7 +174,7 @@ export default function StaffDevelopmentReview(){
  {detail.canHrFinalize&&<Typography sx={{fontSize:'0.78rem'}}>After checking the hard copies, approve the prepared attendance or deny finalization.</Typography>}
  </Stack>
  <Box sx={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:1,px:2.5,py:1.5,borderTop:`1px solid ${T.divider}`,bgcolor:'#faf8f7'}}>
- {detail.canDownloadRequest&&<Button size="small" variant="outlined" startIcon={<LetterIcon/>} disabled={busy} onClick={()=>{const id=request.id;closeDetail();viewLetter(id);}}>Preview letter</Button>}
+ {detail.canDownloadRequest&&<Button size="small" variant="outlined" startIcon={<LetterIcon/>} disabled={busy} onClick={()=>{const id=request.id;closeDetail();setViewAll(false);viewLetter(id);}}>Preview letter</Button>}
  {detail.canDownloadRequest&&request.invitation_id&&<Button size="small" variant="outlined" startIcon={<ClipIcon/>} disabled={busy} onClick={()=>downloadInvitation(request.id)}>Invitation PDF</Button>}
  <Box sx={{flex:1}}/>
  {detail.canReviewerApprove&&<><Button size="small" color="error" disabled={busy} onClick={()=>decide('reviewer-decision',true)}>Deny</Button><Button size="small" variant="contained" disabled={busy} onClick={()=>decide('reviewer-decision')}>VP/Manager pre-approve</Button></>}

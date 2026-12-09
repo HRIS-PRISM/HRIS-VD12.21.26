@@ -7,6 +7,7 @@
   } = require('../socket/attendanceRecordInfoSocketApi');
   const { logAudit, authenticateToken, requireAdmin, requireSupervisorModuleAccess } = require('../middleware/auth');
   const { requireEmployeeAccess } = require('../utils/employeeAccess');
+  const { punchSource } = require('../services/mobilePunchSource');
   const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
   /** Overall attendance totals worth showing before → after (the big JSON columns are left out). */
@@ -886,7 +887,7 @@
    * administrative endpoint retain its current employee-selection rules while
    * the personal endpoint always supplies the verified session identity.
    */
-  function handleRawAttendanceRequest(
+  async function handleRawAttendanceRequest(
     req,
     res,
     personID,
@@ -908,21 +909,22 @@
       ? manilaDayRangeMs(startDate, endDate)
       : { startTimestamp: new Date(startDate).getTime(), endTimestamp: new Date(endDate).getTime() };
 
+    const source = await punchSource(personID, req.body?.includeMobile === true);
     const where = 'WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?';
     const query = `
       SELECT PersonID, AttendanceDateTime, AttendanceState, DeviceName
-      FROM AttendanceRecordInfo
+      FROM ${source.from}
       ${where}${paged ? ` ORDER BY AttendanceDateTime ${sortDir} LIMIT ? OFFSET ?` : ''}`;
     const params = paged
-      ? [personID, startTimestamp, endTimestamp, pageSize, (page - 1) * pageSize]
-      : [personID, startTimestamp, endTimestamp];
+      ? [...source.params, personID, startTimestamp, endTimestamp, pageSize, (page - 1) * pageSize]
+      : [...source.params, personID, startTimestamp, endTimestamp];
 
     // Paged: count the whole range at the same time as the page is read
     const countPromise = paged
       ? new Promise((resolve, reject) => {
         db.query(
-          `SELECT COUNT(*) AS total FROM AttendanceRecordInfo ${where}`,
-          [personID, startTimestamp, endTimestamp],
+          `SELECT COUNT(*) AS total FROM ${source.from} ${where}`,
+          [...source.params, personID, startTimestamp, endTimestamp],
           (countErr, countRows) => (countErr ? reject(countErr) : resolve(Number(countRows?.[0]?.total || 0))),
         );
       })
@@ -955,7 +957,8 @@
           AttendanceDateTime: record.AttendanceDateTime,
           // Where the punch was recorded — lets the employee check it is theirs
           DeviceName: record.DeviceName || null,
-          Branch: deviceBranchCode(record.DeviceName),
+          // A phone is not a campus device, so it has no branch
+          Branch: record.DeviceName === 'Mobile' ? null : deviceBranchCode(record.DeviceName),
         };
       });
 

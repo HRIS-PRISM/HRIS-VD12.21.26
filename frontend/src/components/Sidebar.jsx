@@ -77,6 +77,7 @@ import {
   Assessment,
   Settings,
   AdminPanelSettings,
+  PhoneAndroid,
   Forum as ForumIcon,
   ContactPage,
   PointOfSale,
@@ -404,6 +405,7 @@ const Sidebar = ({
     "payroll-formulas",
     "online-users",
     "admin-security",
+    "mobile-access",
     "admin-content",
     "pds-templates",
     "system-settings",
@@ -734,6 +736,8 @@ const Sidebar = ({
       setSelectedItem("online-users");
     } else if (currentPath === "/admin-security") {
       setSelectedItem("admin-security");
+    } else if (currentPath === "/mobile-access") {
+      setSelectedItem("mobile-access");
     } else if (currentPath === "/system-settings") {
       setSelectedItem("system-settings");
     } else if (currentPath === "/profile") {
@@ -856,7 +860,7 @@ const Sidebar = ({
     || (userRole !== "staff" && shouldShowMenuItem("/supervisor-assignment"));
   const showOrgGroup = shouldShowMenuItem("/employee-category") || shouldShowMenuItem("/department-table") || shouldShowMenuItem("/department-assignment");
   const showPayrollGroup = shouldShowMenuItem("/payroll-formulas") || (isTechOrSuper && shouldShowMenuItem("/pds-templates"));
-  const showSystemGroup = shouldShowMenuItem("/admin-security") || shouldShowMenuItem("/admin-content") || (isTechOrSuper && shouldShowMenuItem("/system-settings"));
+  const showSystemGroup = userRole === "technical" || shouldShowMenuItem("/admin-security") || shouldShowMenuItem("/admin-content") || (isTechOrSuper && shouldShowMenuItem("/system-settings"));
 
   const showSupervisorPanel =
     showSupervisorDTR ||
@@ -2869,6 +2873,34 @@ const Sidebar = ({
                             primary="System Configuration"
                             sx={{ marginLeft: "-10px" }}
                           />
+                        </ListItem>
+                      )}
+
+                    {userRole === "technical" && (
+                        <ListItem
+                          button
+                          component={Link}
+                          to="/mobile-access"
+                          onClick={() => handleItemClick("mobile-access")}
+                          sx={{
+                            bgcolor: selectedItem === "mobile-access" ? settings.accentColor || "#FEF9E1" : "inherit",
+                            color: selectedItem === "mobile-access" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root, & .MuiListItemText-primary": {
+                              color: selectedItem === "mobile-access" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                            },
+                            "&:hover": {
+                              bgcolor: settings.hoverColor || "#6D2323",
+                              color: settings.textSecondaryColor,
+                              "& .MuiListItemIcon-root, & .MuiListItemText-primary": { color: settings.textSecondaryColor },
+                            },
+                            borderTopRightRadius: selectedItem === "mobile-access" ? "15px" : 0,
+                            borderBottomRightRadius: selectedItem === "mobile-access" ? "15px" : 0,
+                          }}
+                        >
+                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                            <PhoneAndroid />
+                          </ListItemIcon>
+                          <ListItemText primary="Mobile Configuration" sx={{ marginLeft: "-10px" }} />
                         </ListItem>
                       )}
 
