@@ -60,7 +60,9 @@ export const parseClockToMinuteSec = (timeStr) => {
   const mm = Number(m[2]);
   const mer = (m[4] || '').toUpperCase();
   if ([hh, mm].some(Number.isNaN)) return null;
-  if (mer) { if (hh === 12) hh = 0; if (mer === 'PM') hh += 12; }
+  // A 24-hour value that still carries a stray AM/PM ("13:00:00 PM") is
+  // already on the 24h clock — adding 12 again made the lunch break 13 hours.
+  if (mer && hh <= 12) { if (hh === 12) hh = 0; if (mer === 'PM') hh += 12; }
   return hh * 3600 + mm * 60;
 };
 

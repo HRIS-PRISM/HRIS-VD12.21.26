@@ -210,7 +210,7 @@ export const rowsToByDateMap = (rows) => {
  * Bump when late/undertime formula changes so stored values recompute.
  * Values stay sticky when punches + official times are unchanged.
  */
-export const LATE_UNDERTIME_FORMULA_VERSION = 'v9-halfday-late';
+export const LATE_UNDERTIME_FORMULA_VERSION = 'v10-break-24h-fix';
 
 /**
  * True when any saved day carries an input hash from an older formula
