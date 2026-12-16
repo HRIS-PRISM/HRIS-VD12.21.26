@@ -145,9 +145,13 @@ const isEmptyPunchClock = (t) => {
 
 /** Official lunch window length (minute precision). */
 const getOfficialBreakDurationMinuteSec = (row) => {
-  const breakIn = parseClockToMinuteSec(row?.officialBreaktimeIN);
+  let breakIn = parseClockToMinuteSec(row?.officialBreaktimeIN);
   const breakOut = parseClockToMinuteSec(row?.officialBreaktimeOUT);
   if (breakIn == null || breakOut == null) return 0;
+  // Some schedules store the lunch start as "12:00:00 AM" (midnight) when it
+  // means noon, which made the break 13 hours long. A break never starts
+  // before 6 AM, so read it as the PM time.
+  if (breakIn < 6 * 3600) breakIn += 12 * 3600;
   let end = breakOut;
   while (end <= breakIn) end += 12 * 3600;
   return Math.max(0, end - breakIn);
@@ -186,12 +190,7 @@ export const getOfficialSchedWorkMinuteSec = (row) => {
   const offOutSec = parseClockToMinuteSec(row?.officialTimeOUT);
   if (offInSec == null || offOutSec == null) return null;
   const schedTotal = Math.max(0, offOutSec - offInSec);
-  const offBreakInSec = parseClockToMinuteSec(row?.officialBreaktimeIN);
-  const offBreakOutSec = parseClockToMinuteSec(row?.officialBreaktimeOUT);
-  const breakSec =
-    offBreakInSec != null && offBreakOutSec != null
-      ? Math.max(0, offBreakOutSec - offBreakInSec)
-      : 0;
+  const breakSec = getOfficialBreakDurationMinuteSec(row);
   return Math.max(0, schedTotal - breakSec);
 };
 
