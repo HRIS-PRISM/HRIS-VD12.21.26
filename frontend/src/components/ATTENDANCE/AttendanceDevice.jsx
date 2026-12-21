@@ -2,6 +2,7 @@ import API_BASE_URL from '../../apiConfig';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { pushAuditSource } from '../../utils/axiosSetup';
+import { matchesCategoryLabel, jobOrderFilterItems, jobOrderItemSx } from '../../utils/jobOrderCategoryFilter';
 import { useSocket } from '../../contexts/SocketContext';
 import LoadingOverlay from '../LoadingOverlay';
 import SuccessfulOverlay from '../SuccessfulOverlay';
@@ -1555,7 +1556,7 @@ const ViewAttendanceRecord = () => {
       f = f.filter((u) => {
         const label = empCatMap?.[String(u.employeeNumber)]?.label || '';
         if (empCatFilter === '__UNASSIGNED__') return !label;
-        return label === empCatFilter;
+        return matchesCategoryLabel(label, empCatFilter);
       });
     }
     if (!trimmedSearch) return f;
@@ -2631,8 +2632,8 @@ const goToComputationModule = async (selectedComputationType) => {
               >
                 <MenuItem value="" sx={{ fontSize: '0.76rem' }}>All Employment Categories</MenuItem>
                 <MenuItem value="__UNASSIGNED__" sx={{ fontSize: '0.76rem' }}>Unassigned</MenuItem>
-                {empCatOptions.map((c) => (
-                  <MenuItem key={c.label} value={c.label} sx={{ fontSize: '0.76rem', gap: 0.75 }}>
+                {jobOrderFilterItems(empCatOptions).map((c) => (
+                  <MenuItem key={c.label} value={c.label} sx={{ fontSize: '0.76rem', gap: 0.75, ...jobOrderItemSx(c) }}>
                     <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: c.colorHex, flexShrink: 0, display: 'inline-block' }} />
                     {c.label}
                   </MenuItem>

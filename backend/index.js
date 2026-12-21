@@ -43,6 +43,7 @@ const passwordRoutes = require('./routes/password');
 const settingsRoutes = require('./routes/settings');
 const learningRoutes = require('./routes/learning');
 const userRoutes = require('./routes/users');
+const credentialRoutes = require('./routes/credentials');
 const pageRoutes = require('./routes/pages');
 const officialtimeRoutes = require('./routes/officialtime');
 const remittanceRoutes = require('./routes/remittance');
@@ -57,6 +58,7 @@ const announcementsRoutes = require('./routes/announcements');
 const suspensionsRoutes = require('./routes/suspensions');
 const auditRoutes = require('./routes/audit');
 const adminActionTrailRoutes = require('./routes/adminActionTrail');
+const onlineUsersRoutes = require('./routes/onlineUsers');
 const tasksRoutes = require('./routes/tasks');
 const dashboardRoutes = require('./routes/dashboard');
 const notesRoutes = require('./routes/notes');
@@ -77,6 +79,7 @@ const deductionsRoutes = require('./routes/deductions');
 const leaveSalaryShortfallRoutes = require('./routes/leaveSalaryShortfallRoutes');
 const leaveBorrowRoutes = require('./routes/leaveBorrowRoutes');
 const attendanceResultRoutes = require('./routes/attendanceResultRoutes');
+const abstractManualEntriesRoutes = require('./routes/abstractManualEntriesRoutes');
 const supervisorRoutes = require('./routes/supervisor');
 const attendanceComputationViewStateRoutes = require('./routes/attendanceComputationViewState');
 
@@ -94,7 +97,7 @@ const allowedOrigins = [
   'http://192.168.50.97:5137',
   'http://192.168.50.86:5173',
   'http://192.168.50.62:5173',
-  'http://192.168.50.49:5173'
+  'http://192.168.50.63:5137',
 ];
 
 function isOriginAllowed(origin) {
@@ -147,6 +150,15 @@ app.use(
     require('./middleware/auth').logAudit,
   ),
 );
+
+// Mobile app access switches: checked before any route handles a mobile request.
+const mobileAccess = require('./services/mobileAccess').createMobileAccess();
+mobileAccess.ensure().catch(error => console.error('Mobile access setup:', error.code || error.message));
+app.use(require('./middleware/mobileAccessGate').createMobileAccessGate({ access: mobileAccess }));
+app.use('/', require('./routes/mobileAccess').createMobileAccessRouter({
+  ...require('./middleware/auth'),
+  access: mobileAccess,
+}));
 
 // Static file serving
 app.use('/uploads', express.static('uploads'));
@@ -213,6 +225,25 @@ db.query(
   (seedErr) => {
     if (seedErr && seedErr.code !== 'ER_NO_SUCH_TABLE') {
       console.error('admin-action-trail page seed:', seedErr.message);
+    }
+  },
+);
+
+// Online Users page (live list of signed-in users, their devices and IPs)
+db.query(
+  `INSERT INTO pages (page_name, page_description, page_url, page_group, component_identifier)
+   SELECT
+     'Online Users',
+     'Users currently signed in, how many, and where the system is open',
+     '/online-users',
+     'superadmin,technical',
+     'online-users'
+   WHERE NOT EXISTS (
+     SELECT 1 FROM pages WHERE component_identifier = 'online-users'
+   )`,
+  (seedErr) => {
+    if (seedErr && seedErr.code !== 'ER_NO_SUCH_TABLE') {
+      console.error('online-users page seed:', seedErr.message);
     }
   },
 );
@@ -358,10 +389,47 @@ db.query("SHOW COLUMNS FROM transaction_table LIKE 'message'", (err, cols) => {
   });
 });
 
+// Net Amount Due is saved with each processed and released payroll record
+['payroll_processed', 'payroll_released'].forEach((table) => {
+  db.query(`ALTER TABLE ${table} ADD COLUMN netAmountDue DECIMAL(15,2) NULL AFTER netSalary`, (err) => {
+    if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table} netAmountDue migration:`, err.message);
+  });
+});
+
+// Appendix 33 deduction columns that had no place to be entered: GSIS Others,
+// Pag-IBIG Calamity Loan, Pag-IBIG Others and MTSLA Salary Loan. Same type as gfal.
+const APPENDIX33_EXTRA_DEDUCTIONS = ['gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan'];
+let extraDeductionColumnsPending = APPENDIX33_EXTRA_DEDUCTIONS.length * 3;
+['remittance_table', 'payroll_processed', 'payroll_released'].forEach((table) => {
+  APPENDIX33_EXTRA_DEDUCTIONS.forEach((column) => {
+    db.query(`ALTER TABLE ${table} ADD COLUMN ${column} DECIMAL(10,2) NOT NULL DEFAULT 0.00`, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME') console.error(`${table}.${column} migration:`, err.message);
+      // Totals pick the new columns up only after every column exists.
+      if (--extraDeductionColumnsPending > 0) return;
+      const addToTotal = (formulaKey, term, marker) => {
+        db.query(
+          `UPDATE payroll_formulas
+              SET formula_expression = CONCAT(formula_expression, ?)
+            WHERE formula_key = ? AND formula_expression NOT LIKE ?`,
+          [term, formulaKey, `%${marker}%`],
+          (fErr) => {
+            if (fErr) console.error(`payroll_formulas.${formulaKey} migration:`, fErr.message);
+          },
+        );
+      };
+      addToTotal('totalGsisDeds', ' + (parseFloat(item.gsisOthers) || 0)', 'gsisOthers');
+      addToTotal('totalPagibigDeds', ' + (parseFloat(item.pagibigCalLoan) || 0) + (parseFloat(item.pagibigOthers) || 0)', 'pagibigCalLoan');
+      addToTotal('totalOtherDeds', ' + (parseFloat(item.mtslaSalaryLoan) || 0)', 'mtslaSalaryLoan');
+    });
+  });
+});
+
 // Failed-password lockout (kept in the database so a restart does not reset it)
 [
   'ALTER TABLE users ADD COLUMN failed_login_count INT NOT NULL DEFAULT 0',
   'ALTER TABLE users ADD COLUMN locked_until DATETIME NULL DEFAULT NULL',
+  // When the latest wrong password happened, so old failures expire instead of lingering
+  'ALTER TABLE users ADD COLUMN last_failed_login_at DATETIME NULL DEFAULT NULL',
 ].forEach((sql) => {
   db.query(sql, (err) => {
     if (err && err.code !== 'ER_DUP_FIELDNAME') {
@@ -736,6 +804,7 @@ app.use('/', suspensionsRoutes);
 app.use('/', settingsExtendedRoutes);
 app.use('/', directMessagesRoutes);
 app.use('/', learningRoutes);
+app.use('/', credentialRoutes);
 app.use('/', userRoutes);
 app.use('/', pageRoutes);
 app.use('/', officialtimeRoutes);
@@ -748,6 +817,7 @@ app.use('/', philhealthRoutes);
 app.use('/', profileRoutes);
 app.use('/', auditRoutes);
 app.use('/', adminActionTrailRoutes);
+app.use('/', onlineUsersRoutes);
 app.use('/', tasksRoutes);
 app.use('/', dashboardRoutes);
 app.use('/', notesRoutes);
@@ -774,7 +844,69 @@ app.use('/api/deductions', deductionsRoutes);
 app.use('/api/leave-salary-shortfall', leaveSalaryShortfallRoutes);
 app.use('/api/leave-borrow', leaveBorrowRoutes);
 app.use('/api/attendance-result', attendanceResultRoutes);
+app.use('/api/abstract-manual-entries', abstractManualEntriesRoutes);
 app.use('/api/attendance-computation-view-state', attendanceComputationViewStateRoutes);
+app.use('/', require('./routes/mobileDtr').createMobileDtrRouter({
+  ...require('./middleware/auth'),
+  loadData: require('./services/mobileDtrData').loadMobileDtrData,
+  renderPdf: require('./services/mobileDtrPdf').renderMobileDtrPdf,
+}));
+const organizationUnits = require('./services/organizationUnits').createOrganizationUnits();
+organizationUnits.ensure().catch(e=>console.error('Organization setup:',e.code||'unavailable'));
+app.use('/',require('./routes/organizationUnits').createOrganizationRouter({auth:require('./middleware/auth'),service:organizationUnits}));
+const staffDevelopment = require('./services/staffDevelopment').createStaffDevelopment();
+staffDevelopment.ensure().catch(error=>console.error('SO setup:',error.code||error.message));
+let soDeliveryBusy=false;
+const soDeliveryWorker=require('./services/soEdocs').createDelivery();
+const soDeliveryTimer=setInterval(async()=>{if(soDeliveryBusy)return;soDeliveryBusy=true;try{await staffDevelopment.ensure();await soDeliveryWorker.tick();}catch(e){console.error('SO delivery worker unavailable');}finally{soDeliveryBusy=false;}},30000);soDeliveryTimer.unref();
+
+app.use('/', require('./routes/staffDevelopment').createStaffDevelopmentRouter({auth:require('./middleware/auth'),service:staffDevelopment,notify:require('./socket/socketService').notifyAttendanceChanged}));
+app.use('/', require('./routes/mobileRecords').createMobileRecordsRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  loadRecords: require('./services/mobileRecords').createMobileRecords(),
+}));
+const facialAttendanceSetup = require('./services/facialAttendanceSetup');
+app.use('/', require('./routes/localLiveness').createLocalLivenessRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  service: require('./services/localLiveness').createLocalLiveness({
+    service: facialAttendanceSetup,
+    loadStatus: require('./services/mobileClockStatus').createMobileClockStatus(),
+  }),
+}));
+app.use('/', require('./routes/localFaceDiagnostic').createLocalFaceDiagnosticRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  match: require('./services/localFaceMatching').createFaceMatchDiagnostic({
+    service: facialAttendanceSetup,
+    loadStatus: require('./services/mobileClockStatus').createMobileClockStatus(),
+  }),
+}));
+const mobileAttendanceRuntime = require('./services/mobileAttendance').createMobileAttendance({
+  faceService: facialAttendanceSetup,
+  checkLocation: require('./services/outsideAttendancePolicy').checkEmployeeLocation,
+});
+mobileAttendanceRuntime.prepare().then(() => console.log('Mobile attendance trial ready.')).catch(error => {
+  console.error('Mobile attendance preparation:', error.code || error.message);
+});
+app.use('/', require('./routes/mobileAttendance').createMobileAttendanceRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  service: mobileAttendanceRuntime,
+}));
+app.use('/', require('./routes/mobileClock').createMobileClockRouter({
+  authenticateToken: require('./middleware/auth').authenticateToken,
+  loadStatus: mobileAttendanceRuntime.status,
+  savePunch: mobileAttendanceRuntime.writer,
+  loadSetup: require('./services/mobileClockSetup').createMobileClockSetup({loadStatus:mobileAttendanceRuntime.status}),
+  checkLocation: require('./services/outsideAttendancePolicy').checkEmployeeLocation,
+}));
+facialAttendanceSetup.ensureFacialAttendanceSchema().catch(error => {
+  console.error('Facial attendance setup initialization:', error.message);
+});
+app.use('/api/facial-attendance/admin', require('./routes/facialAttendanceAdmin').createFacialAttendanceAdminRouter({
+  auth: require('./middleware/auth'),
+  service: facialAttendanceSetup,
+  reviewService: mobileAttendanceRuntime.store,
+  recordingStatus: mobileAttendanceRuntime.isReady,
+}));
 
 // ── Serve the production frontend build (retire the server) ──
 // Registered AFTER all API routes so existing endpoints keep priority; static
@@ -918,6 +1050,30 @@ ensureDepartmentAssignmentBudgetTarget
     })),
     Promise.resolve(),
   );
+
+// Designated office: where an employee actually works when that differs from
+// their home department (department_assignment.code). Supervisors of EITHER
+// the home department or the designated office can see the employee in the
+// Supervisor Panel. leave_request.supervisor_acted_* records which supervisor
+// approved/denied, so two supervisors with visibility never conflict.
+[
+  `ALTER TABLE department_assignment ADD COLUMN designatedOfficeCode VARCHAR(50) NULL COMMENT 'Optional office the employee works in; its supervisors also see the employee' AFTER code`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_by VARCHAR(50) NULL COMMENT 'Employee number of the supervisor who approved/denied'`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_name VARCHAR(255) NULL`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_role VARCHAR(100) NULL`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_dept VARCHAR(50) NULL COMMENT 'Department/office code the supervisor acted under'`,
+  `ALTER TABLE leave_request ADD COLUMN supervisor_acted_at DATETIME NULL`,
+].reduce(
+  (chain, sql) => chain.then(() => new Promise((resolve) => {
+    db.query(sql, (err) => {
+      if (err && err.code !== 'ER_DUP_FIELDNAME' && err.code !== 'ER_BAD_FIELD_ERROR') {
+        console.error('designated office / supervisor action column ensure:', err.message);
+      }
+      resolve();
+    });
+  })),
+  Promise.resolve(),
+);
 
 // Employee numbers can contain letters (part-timers use 'PT2026099C').
 // These columns were INT, which silently stored such IDs as 0. Convert them to

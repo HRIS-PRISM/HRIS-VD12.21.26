@@ -47,6 +47,11 @@ import {
 } from '@mui/icons-material';
 
 export const componentMapping = {
+  'facial-attendance': {
+    componentPath: 'components/ATTENDANCE/FacialAttendanceAdmin.jsx',
+    routePath: '/facial-attendance', componentName: 'FacialAttendanceAdmin',
+    description: 'Employee face references and campus attendance areas', icon: Badge,
+  },
   pds1: {
     componentPath: 'components/PDS/PDS1.jsx',
     routePath: '/pds1',
@@ -397,6 +402,13 @@ export const componentMapping = {
     componentName: 'AuditLogs',
     description: 'Audit Trail',
     icon: History,
+  },
+  'online-users': {
+    componentPath: 'components/OnlineUsers.jsx',
+    routePath: '/online-users',
+    componentName: 'OnlineUsers',
+    description: 'Online Users',
+    icon: People,
   },
   'admin-action-trail': {
     componentPath: 'components/AdminActionTrail.jsx',

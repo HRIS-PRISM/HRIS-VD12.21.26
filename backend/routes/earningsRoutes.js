@@ -13,7 +13,7 @@ const { creditName } = require("../utils/leaveCreditNames");
   const { applyLateEarningCarry, reverseLateEarningCarry } = require("../services/lateEarningCarry");
   const leaveRules = require("../services/leaveRequestRules");
   const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
-  const { resolveHoursPerDay } = require("../services/hoursPerDayService");
+  const { resolveDeductionDayHours } = require("../services/hoursPerDayService");
   const leaveBorrow = require("../services/leaveBorrowService");
   const attendanceWriter = require("../services/attendanceResultWriter");
   const {
@@ -71,12 +71,9 @@ const { creditName } = require("../utils/leaveCreditNames");
   } = require("../utils/leaveAssignmentBalanceUtils");
 
   const toNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-  /** Day length for an employee in a period (HR override > officialtime schedule > 8h), see hoursPerDayService. */
-  const hoursPerDayForPeriod = async (employeeNumber, year, month) => {
-    const y = parseInt(year, 10);
-    const m = parseInt(month, 10);
-    const date = Number.isFinite(y) && m >= 1 && m <= 12 ? `${y}-${String(m).padStart(2, "0")}-01` : null;
-    return (await resolveHoursPerDay(employeeNumber, date)).hoursPerDay;
+  /** Day length for attendance deductions (6 for Academic - 30 Hours, otherwise 8), see hoursPerDayService. */
+  const hoursPerDayForPeriod = async (employeeNumber) => {
+    return (await resolveDeductionDayHours(employeeNumber)).hoursPerDay;
   };
 
   /**
@@ -1184,6 +1181,13 @@ const { creditName } = require("../utils/leaveCreditNames");
 
   // ─── Earnings audit trail API ────────────────────────────────────────────────
   // GET /api/earnings/audit/:type/:earningId
+  /** Hours in one day for this employee's absence / tardiness deductions. */
+  router.get("/deduction-day-hours/:employeeNumber", authenticateToken, requireSelfOrAdmin('employeeNumber'), async (req, res) => {
+    const { hoursPerDay, failed } = await resolveDeductionDayHours(req.params.employeeNumber);
+    if (failed) return res.status(500).json({ error: "Could not determine the employee's deduction day length" });
+    res.json({ employeeNumber: String(req.params.employeeNumber), hours_per_day: hoursPerDay });
+  });
+
   router.get("/audit/:type/:earningId", authenticateToken, requireAdmin, (req, res) => {
     const { type, earningId } = req.params;
     if (!type || earningId === undefined || earningId === null || String(earningId).trim() === "") {
@@ -4540,7 +4544,7 @@ const earnedHrs = toNum(earned_hours || ot_hours);
 
       // Balance check: deductions come back first, then the earned credits go
       const balBefore = isSc ? await getScRemainingHoursTotal(emp) : await getCtoRemainingHoursTotal(emp);
-      const { hoursPerDay: voidHpd } = await resolveHoursPerDay(emp);
+      const { hoursPerDay: voidHpd } = await resolveDeductionDayHours(emp);
       const restoredHrs =
         approvedDeductions.reduce((s, r) => s + Math.abs(toNum(r.earned_hours)), 0) + directHrs;
       const removedHrs = approvedEarned.reduce((s, r) => s + toNum(r.earned_hours), 0);

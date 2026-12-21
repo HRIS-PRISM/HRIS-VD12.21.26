@@ -75,6 +75,7 @@ import {
 import AccessDenied from '../AccessDenied';
 import LoadingOverlay from '../LoadingOverlay';
 import { computeAbsentDays } from './attendanceMetrics';
+import { getOfficialTimeOverlapWarning } from './officialTimeOverlap';
 import {
   buildDailyLateUndertimeRows,
   persistDailyLateUndertimeFromModule,
@@ -97,7 +98,10 @@ import {
   resolveEntryRenderedTotal,
   shouldZeroAmPmHalfDayColumns,
   countSuggestedHalfDays,
+  isHalfDayCandidateRow,
+  createManualFlagEntry,
 } from '../../utils/halfDayReview';
+import HalfDayFlagCheckbox from './HalfDayFlagCheckbox';
 import HalfDayReviewDialog from './HalfDayReviewDialog';
 import HalfDayReviewActions from './HalfDayReviewActions';
 import AttendanceDateTile from './AttendanceDateTile';
@@ -1793,10 +1797,26 @@ const StyledModal = ({
     },
   };
   const cfg = typeConfig[type] || typeConfig.info;
-  const lines = message
+  // Lines prefixed "@kv " render as label/value rows (consecutive ones share one card);
+  // a line prefixed "@fix " renders as a highlighted "To fix" callout. Everything else is unchanged.
+  const lines = [];
+  message
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .forEach((l) => {
+      if (l.startsWith('@kv ')) {
+        const [label, ...val] = l.slice(4).split('|');
+        const row = { label: label.trim(), value: val.join('|').trim() };
+        const prev = lines[lines.length - 1];
+        if (prev && prev.kvRows) prev.kvRows.push(row);
+        else lines.push({ kvRows: [row] });
+      } else if (l.startsWith('@fix ')) {
+        lines.push({ fix: l.slice(5) });
+      } else {
+        lines.push(l);
+      }
+    });
   const isListItem = (l) =>
     l.startsWith('•') ||
     l.startsWith('-') ||
@@ -1925,6 +1945,28 @@ const StyledModal = ({
         }}
       >
         {lines.map((line, i) => {
+          if (line.kvRows) {
+            return (
+              <Box key={i} sx={{ my: 1.5, px: 2, py: 1.25, borderRadius: '8px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderLeft: `4px solid ${alpha(T.accent, 0.7)}` }}>
+                {line.kvRows.map((r, j) => (
+                  <Box key={j} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, py: 0.5 }}>
+                    <Typography sx={{ fontSize: '0.84rem', color: T.muted, fontWeight: 500 }}>{r.label}</Typography>
+                    <Typography sx={{ fontSize: '0.84rem', color: T.accent, fontWeight: 800, textAlign: 'right' }}>{r.value}</Typography>
+                  </Box>
+                ))}
+              </Box>
+            );
+          }
+          if (line.fix) {
+            const [lead, ...rest] = line.fix.split('|');
+            return (
+              <Box key={i} sx={{ mt: 1.5, px: 1.75, py: 1.25, borderRadius: '8px', bgcolor: alpha('#991b1b', 0.07) }}>
+                <Typography sx={{ fontSize: '0.8rem', color: T.muted, fontWeight: 500, lineHeight: 1.6 }}>
+                  <b style={{ color: T.accent }}>{lead.trim()}</b> {rest.join('|').trim()}
+                </Typography>
+              </Box>
+            );
+          }
           if (isListItem(line)) {
             const clean = line.replace(/^[•\-]\s*/, '');
             const [empPart, ...rest] = clean.split(':');
@@ -2113,6 +2155,9 @@ const AttendanceModuleFacultyDesignated = ({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [officialTimeWarning, setOfficialTimeWarning] = useState('');
+  // Biometrics-exempt employee with no official time / no records: blank DTR that can still be saved.
+  const [noOfficialTimeExempt, setNoOfficialTimeExempt] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('regular');
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -2275,15 +2320,19 @@ const AttendanceModuleFacultyDesignated = ({
       return;
     }
     let cancelled = false;
-    fetchEmployeeBranch({
-      apiBaseUrl: API_BASE_URL,
-      getAuthHeaders,
-      employeeNumber: key,
-    }).then((branch) => {
-      if (!cancelled) setEmployeeBranch(branch);
-    });
+    // Debounce so typing in the field doesn't fire a /users lookup per keystroke.
+    const timer = setTimeout(() => {
+      fetchEmployeeBranch({
+        apiBaseUrl: API_BASE_URL,
+        getAuthHeaders,
+        employeeNumber: key,
+      }).then((branch) => {
+        if (!cancelled) setEmployeeBranch(branch);
+      });
+    }, 400);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [employeeNumber]);
 
@@ -2617,9 +2666,31 @@ const AttendanceModuleFacultyDesignated = ({
       
       
       const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];
+      setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
 
       
       
+      setNoOfficialTimeExempt(false);
+      // Biometrics-exempt employees (e.g. the President) have no official time and no punches:
+      // their DTR is legitimately blank, so allow saving an all-zero summary.
+      if (rawRows.length === 0) {
+        let isExempt = false;
+        try {
+          const exRes = await axios.get(`${API_BASE_URL}/auto-attendance/api/auto-attendance/exempt-employees`, getAuthHeaders());
+          const list = Array.isArray(exRes.data) ? exRes.data : [];
+          isExempt = list.some((e) => String(e.employeeID ?? '').trim() === String(employeeNumber).trim());
+        } catch { /* fall through to the normal messages */ }
+        if (isExempt) {
+          setAttendanceData([]);
+          setTardinessOverrides({});
+          setSuspensionByDate({});
+          setLeaveByDate({});
+          setHolidayByDate({});
+          setNoOfficialTimeExempt(true);
+          return;
+        }
+      }
+
       if (deviceRows.length === 0 && rawRows.length === 0) {
         setAttendanceData([]);
         setTardinessOverrides({});
@@ -3316,6 +3387,29 @@ const AttendanceModuleFacultyDesignated = ({
     setHalfDayReviewDialog({ row, mode });
   }, []);
 
+  /** Tick / untick "Half day?" on a row that only might be a half day. */
+  const toggleHalfDayFlag = useCallback(
+    (row, checked) => {
+      const d = normalizeReviewDate(row?.date);
+      if (!d) return;
+      setHalfDayReviewByDate((prev) => {
+        const next = { ...prev };
+        if (checked) next[d] = createManualFlagEntry(row, MODULE_TYPES.DESIGNATED_40HRS);
+        else delete next[d];
+        void persistHalfDayReviewDailyLate({
+          personID: employeeNumber,
+          startDate,
+          endDate,
+          moduleType: MODULE_TYPES.DESIGNATED_40HRS,
+          attendanceData,
+          reviewByDate: next,
+        });
+        return next;
+      });
+    },
+    [employeeNumber, startDate, endDate, attendanceData],
+  );
+
   /** Approve / Deny from the Unresolved Half Days modal — opens the same review dialog as the table row. */
   const reviewUnresolvedHalfDay = useCallback((date, mode) => {
     const row = attendanceData.find((r) => r.date === date);
@@ -3382,6 +3476,21 @@ const AttendanceModuleFacultyDesignated = ({
   }, [embedded, onSavedToSummary, employeeNumber, startDate, endDate, navigate]);
 
   const buildOverallRecordPayload = () => {
+    if (noOfficialTimeExempt && !attendanceData.length) {
+      return {
+        personID: employeeNumber, startDate, endDate,
+        totalRenderedTimeMorning: ZERO_HM, totalRenderedTimeMorningTardiness: ZERO_HM,
+        totalRenderedTimeAfternoon: ZERO_HM, totalRenderedTimeAfternoonTardiness: ZERO_HM,
+        totalRenderedHonorarium: ZERO_HM, totalRenderedHonorariumTardiness: ZERO_HM,
+        totalRenderedServiceCredit: ZERO_HM, totalRenderedServiceCreditTardiness: ZERO_HM,
+        totalRenderedOvertime: ZERO_HM, totalRenderedOvertimeTardiness: ZERO_HM,
+        overallRenderedOfficialTime: ZERO_HM, overallRenderedOfficialTimeTardiness: ZERO_HM,
+        absentDays: 0, halfDays: 0, lateTotalTime: ZERO_HM, absentTime: ZERO_HM, halfDayShortfallTime: ZERO_HM,
+        absentDates: '', halfDayDates: '', half_day_review: [],
+        daily_late_undertime: [],
+        computation_module_type: 'DESIGNATED_40HRS',
+      };
+    }
     const calendarMaps = { suspensionByDate, holidayByDate, leaveByDate, employeeBranch };
     const approvedSet = getApprovedHalfDayDatesSet(halfDayReviewByDate);
     const dailyRows = buildDailyLateUndertimeRows(
@@ -3517,9 +3626,13 @@ const AttendanceModuleFacultyDesignated = ({
       }
     } catch (e) {
       console.error('Duplicate-check failed:', e);
+      const conflictIds = e?.response?.data?.conflictingIds;
+      const serverMsg = e?.response?.data?.message;
       showModal(
         'Verification Failed',
-        'Could not verify existing records. Saving has been aborted.\n\nPlease try again or contact your administrator.',
+        conflictIds?.length
+          ? `Duplicate summary found. This record can't be updated.\n@kv Employee|${employeeNumber}\n@kv Period|${startDate} to ${endDate}\n@kv Conflicting record ID|${conflictIds.join(', ')}\n@fix To fix:|delete the duplicate in Attendance Summary, then save again.`
+          : `Could not verify existing records. Saving has been aborted.${serverMsg ? `\n\nServer says: ${serverMsg}` : ''}\n\nPlease try again or contact your administrator.`,
         'error',
       );
       return;
@@ -4290,6 +4403,15 @@ const AttendanceModuleFacultyDesignated = ({
             {error}
           </Alert>
         </Collapse>
+        <Collapse in={!!officialTimeWarning}>
+          <Alert
+            severity="warning"
+            onClose={() => setOfficialTimeWarning('')}
+            sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}
+          >
+            {officialTimeWarning}
+          </Alert>
+        </Collapse>
 
         {}
         {/* Two-column body: controls + results on the left, roster on the right.
@@ -4778,8 +4900,14 @@ const AttendanceModuleFacultyDesignated = ({
                                             {!statusLabel && rowIsAbsent && (
                                               <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
                                             )}
+                                            {!statusLabel && !rowIsAbsent && isHalfDayCandidateRow(row, halfDayReviewByDate, MODULE_TYPES.DESIGNATED_40HRS, { suspensionByDate, holidayByDate, leaveByDate, employeeBranch }) && (
+                                              <HalfDayFlagCheckbox T={T} checked={false} onChange={(c) => toggleHalfDayFlag(row, c)} />
+                                            )}
                                             {!statusLabel && !rowIsAbsent && halfUi === 'suggested' && (
                                               <>
+                                                {halfDayReviewByDate[String(row.date).slice(0, 10)]?.manualFlag && (
+                                                  <HalfDayFlagCheckbox T={T} checked onChange={(c) => toggleHalfDayFlag(row, c)} />
+                                                )}
                                                 <Chip size="small" label="Half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
                                                 <HalfDayReviewActions
                                                   T={T}
@@ -5314,9 +5442,16 @@ const AttendanceModuleFacultyDesignated = ({
           </Fade>
         )}
 
+        {noOfficialTimeExempt && attendanceData.length === 0 && (
+          <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>
+            <strong>{employeeDisplayName || employeeNumber}</strong> is exempt from biometrics and has no official time,
+            so there are no records for {startDate} → {endDate}. Saving records an all-zero attendance summary
+            (no absences, no late, no undertime) so payroll can proceed. Official time is left unchanged.
+          </Alert>
+        )}
         <FloatingTotalsBar
-          totals={totals}
-          visible={attendanceData.length > 0}
+          totals={noOfficialTimeExempt && attendanceData.length === 0 ? {} : totals}
+          visible={attendanceData.length > 0 || noOfficialTimeExempt}
           onSave={saveOverallAttendance}
           saving={saving}
           startDate={startDate}

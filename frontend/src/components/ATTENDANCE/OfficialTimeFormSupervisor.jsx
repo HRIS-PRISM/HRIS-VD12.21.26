@@ -112,6 +112,7 @@ import useAttendanceRealtimeRefresh from "../../hooks/useAttendanceRealtimeRefre
 import AccessDenied from "../AccessDenied";
 import CircularProgress from "@mui/material/CircularProgress";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
+import { matchesCategoryId, jobOrderFilterItems, jobOrderItemSx } from "../../utils/jobOrderCategoryFilter";
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1980,15 +1981,20 @@ const OfficialTimeFormSupervisor = ({
     const load = (async () => {
       setDeptEmployeesLoading(true);
       try {
-        const r = await axios.get(`${API_BASE_URL}/api/supervisor-dtr/employees/me`, getAuthHeaders());
-        const list = (r.data || []).map((emp) => {
+        const [r, own] = await Promise.all([
+          axios.get(`${API_BASE_URL}/api/supervisor-dtr/employees/me`, getAuthHeaders()),
+          axios.get(`${API_BASE_URL}/officialtime/supervisor-self`, getAuthHeaders()).catch(() => ({data:[]})),
+        ]);
+        const entries = new Map();
+        for (const emp of [...(r.data || []), ...(own.data || [])]) entries.set(String(emp.personID).trim(), emp);
+        const list = [...entries.values()].map((emp) => {
           const name =
             emp.firstName || emp.lastName
               ? `${emp.lastName || ""}${emp.lastName && emp.firstName ? ", " : ""}${emp.firstName || ""}${emp.middleName ? ` ${emp.middleName}` : ""}`.trim()
               : emp.devicePersonName || String(emp.personID);
           return {
             employeeNumber: emp.personID,
-            name,
+            name: emp.isSelf ? `${name} (You)` : name,
             department: emp.departmentCode || "",
           };
         });
@@ -2795,7 +2801,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
 
     // [NEW] Employment Category filter — independent from Department filter above
     if (filterEmploymentCategory) {
-      list = list.filter((u) => String(u.employmentCategoryId || "") === String(filterEmploymentCategory));
+      list = list.filter((u) => matchesCategoryId(u.employmentCategoryId, filterEmploymentCategory, employmentCategoryList));
     }
 
     if (filterStatus) {
@@ -3052,6 +3058,7 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                   <Typography sx={{ fontSize: embedded ? "1.05rem" : "1.2rem", fontWeight: 900, color: T.accent, lineHeight: 1.2, mb: 0.25 }}>
                     Official Time Schedule
                   </Typography>
+<Button component="a" href="/organization-units" size="small">Sub-departments and designations</Button>
                   <Typography sx={{ fontSize: embedded ? "0.72rem" : "0.78rem", color: T.accentMid, fontWeight: 600 }}>
                     {!embedded && supervisorDeptCtx?.departments?.length > 0 && (
                       <>{supervisorDeptCtx.departments.map((d) => d.description || d.code).join(" · ")} · </>
@@ -3704,8 +3711,8 @@ const handleSelectChangedEmployee = useCallback((emp) => {
                         }}
                       >
                         <MenuItem value="">All Employment Categories</MenuItem>
-                        {employmentCategoryList.map((c) => (
-                          <MenuItem key={c.id} value={String(c.id)}>
+                        {jobOrderFilterItems(employmentCategoryList).map((c) => (
+                          <MenuItem key={c.id} value={String(c.id)} sx={jobOrderItemSx(c)}>
                             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                               <Circle sx={{ fontSize: 8, color: c.colorHex || DEFAULT_CATEGORY_COLOR }} />
                               <Typography sx={{ fontSize: "0.875rem" }}>{c.label}</Typography>

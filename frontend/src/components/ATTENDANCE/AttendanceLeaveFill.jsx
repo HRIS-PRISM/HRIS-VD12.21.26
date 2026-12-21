@@ -70,6 +70,16 @@ const toneOf = (code) => CODE_TONES[String(code || '').toUpperCase()] || T.accen
 const authHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
 const errMsg = (e, fallback) => e?.response?.data?.error || e?.message || fallback;
 
+// Same roles as the Leave Requests override: they may fill without the manager step and past a holiday (reason required).
+const isPrivilegedRole = () => {
+  try {
+    const payload = JSON.parse(atob(localStorage.getItem('token').split('.')[1]));
+    return ['admin', 'administrator', 'superadmin', 'technical'].includes(String(payload.role || payload.userRole || '').toLowerCase());
+  } catch {
+    return false;
+  }
+};
+
 const days = (hours) => (Number(hours) || 0) / 8;
 const fmtDays = (hours) => `${days(hours).toFixed(3)} d`;
 const fmtTime = (v) => {
@@ -347,12 +357,12 @@ export const LeaveFillChip = ({ fill, onClick }) => (
 );
 
 // ─── Leave type dropdown ───────────────────────────────────────────────────
-const blockReason = (ctx) => {
+const blockReason = (ctx, canOverride = false) => {
   if (!ctx) return null;
   if (ctx.noLeaveBenefits) return 'Job Order / Contract of Service employees have no leave benefits.';
   if (ctx.alreadyFilled) return 'This day is already filled as leave.';
   if (ctx.payrollLockedMonths?.length) return `${ctx.payrollLockedMonths.join(', ')} is already in payroll.`;
-  if (ctx.holiday) return `Holiday: ${ctx.holiday.reason}. Leave is not counted on holidays.`;
+  if (ctx.holiday && !canOverride) return `Holiday: ${ctx.holiday.reason}. Leave is not counted on holidays.`;
   if (!ctx.officialTime) return 'No official time on this day.';
   if (ctx.existingRequest) {
     return `A ${ctx.existingRequest.leave_description || ctx.existingRequest.leave_code} request already exists for this day. Handle it in Leave Requests.`;
@@ -388,7 +398,8 @@ const LeaveTypeMenu = ({ anchorEl, record, onClose, onPick }) => {
     return () => { alive = false; };
   }, [anchorEl, record]);
 
-  const blocked = blockReason(ctx);
+  const canOverride = useMemo(isPrivilegedRole, []);
+  const blocked = blockReason(ctx, canOverride);
   const types = useMemo(() => {
     if (!ctx) return [];
     const usable = (t) => t.allowed_charge_codes.some((c) => (ctx.balances?.[c]?.remaining_hours || 0) > 0);
@@ -420,9 +431,17 @@ const LeaveTypeMenu = ({ anchorEl, record, onClose, onPick }) => {
           <Typography sx={{ fontSize: '0.74rem', color: T.warnInk, fontFamily: T.font, lineHeight: 1.45 }}>{blocked}</Typography>
         </Box>
       )}
+      {!loading && !blocked && ctx?.holiday && canOverride && (
+        <Box sx={{ mx: 1.5, my: 0.5, px: 1.25, py: 1, borderRadius: 1.5, bgcolor: T.warnBg, display: 'flex', gap: 0.75 }}>
+          <WarningAmber sx={{ fontSize: 15, color: T.warnInk, mt: 0.1 }} />
+          <Typography sx={{ fontSize: '0.74rem', color: T.warnInk, fontFamily: T.font, lineHeight: 1.45 }}>
+            Holiday: {ctx.holiday.reason}. HR override available — a reason is required.
+          </Typography>
+        </Box>
+      )}
       {!loading && ctx && !ctx.noLeaveBenefits &&
         types.map((t) => {
-          const charge = bestChargeFor(t, ctx, ctx.hoursPerDay);
+          const charge = bestChargeFor(t, ctx, Number(t.day_hours) || ctx.hoursPerDay);
           const anyBalance = t.allowed_charge_codes.some((c) => (ctx.balances?.[c]?.remaining_hours || 0) > 0);
           const own = ctx.balances?.[t.code]?.remaining_hours ?? t.remaining_hours;
           return (
@@ -453,10 +472,13 @@ const LeaveTypeMenu = ({ anchorEl, record, onClose, onPick }) => {
 
 // ─── Confirm & deduct dialog ───────────────────────────────────────────────
 const FillLeaveDialog = ({ open, record, leaveType, ctx, onClose, onDone }) => {
-  const hoursPerDay = Number(ctx?.hoursPerDay) || 8;
+  // Fixed-day grants (Wellness etc.) are 8 h a day; VL/SL/FL follow the official time (server decides per type).
+  const hoursPerDay = Number(leaveType?.day_hours) || Number(ctx?.hoursPerDay) || 8;
   const [chargeTo, setChargeTo] = useState('');
   const [hoursInput, setHoursInput] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
+  const [holidayReason, setHolidayReason] = useState('');
+  const [approvalReason, setApprovalReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -465,6 +487,8 @@ const FillLeaveDialog = ({ open, record, leaveType, ctx, onClose, onDone }) => {
     setChargeTo(bestChargeFor(leaveType, ctx, hoursPerDay));
     setHoursInput(String(hoursPerDay));
     setOverrideReason('');
+    setHolidayReason('');
+    setApprovalReason('');
     setError('');
     setSubmitting(false);
   }, [open, leaveType, ctx, hoursPerDay]);
@@ -478,7 +502,8 @@ const FillLeaveDialog = ({ open, record, leaveType, ctx, onClose, onDone }) => {
   const before = selected?.remaining_hours || 0;
   const after = before - hours;
   const insufficient = hours > before + 1e-9;
-  const canSubmit = !submitting && hours > 0 && !insufficient;
+  const holidayOverride = !!ctx.holiday;
+  const canSubmit = !submitting && hours > 0 && !insufficient && approvalReason.trim().length >= 10 && (!holidayOverride || !!holidayReason.trim());
   const ot = ctx.officialTime;
   const week = ctx.officialWeek || { days: [], weeklyHours: 0 };
   const empName = ctx.employeeName || `${record?.firstName || ''} ${record?.lastName || ''}`.trim();
@@ -497,6 +522,8 @@ const FillLeaveDialog = ({ open, record, leaveType, ctx, onClose, onDone }) => {
           deduction_hours: hours,
           rate_decimal: Number((hours / hoursPerDay).toFixed(3)),
           override_reason: changed ? overrideReason.trim() : null,
+          approval_override_reason: approvalReason.trim(),
+          ...(holidayOverride ? { allow_non_working_days: true, non_working_override_reason: holidayReason.trim() } : {}),
         },
         authHeaders(),
       );
@@ -632,6 +659,30 @@ const FillLeaveDialog = ({ open, record, leaveType, ctx, onClose, onDone }) => {
             </Box>
           </StepCard>
         </Box>
+
+        <Box sx={{ mt: 1.5, p: 1.5, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, borderLeft: `3px solid ${T.accent}` }}>
+          <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: T.title, fontFamily: T.font, mb: 0.5 }}>Approval override</Typography>
+          <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontFamily: T.font, mb: 1.25, lineHeight: 1.5 }}>
+            HR approves this leave directly, without the manager / President steps. The reason is recorded.
+          </Typography>
+          <TextField fullWidth size="small" label="Override reason * (min. 10 characters)" value={approvalReason} disabled={submitting}
+            onChange={(e) => setApprovalReason(e.target.value)} sx={fieldSx} />
+        </Box>
+
+        {holidayOverride && (
+          <Box sx={{ mt: 1.5, p: 1.5, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${alpha(T.warnInk, 0.35)}`, borderLeft: `3px solid ${T.warnInk}` }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.5 }}>
+              <WarningAmber sx={{ fontSize: 17, color: T.warnInk }} />
+              <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: T.warnInk, fontFamily: T.font }}>Holiday override</Typography>
+            </Box>
+            <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontFamily: T.font, mb: 1.25, lineHeight: 1.5 }}>
+              {fmtDate(record.date)} is a holiday ({ctx.holiday.reason}). Leave is normally not counted on holidays; filing it
+              here is an HR override and the reason is recorded.
+            </Typography>
+            <TextField fullWidth size="small" label="Override reason *" value={holidayReason} disabled={submitting}
+              onChange={(e) => setHolidayReason(e.target.value)} sx={fieldSx} />
+          </Box>
+        )}
 
         {/* Final check — right above the confirm button */}
         <Box sx={{ mt: 1.5, px: 2, py: 1.25, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, borderLeft: `3px solid ${T.accent}`, display: 'flex', gap: 1.25, alignItems: 'flex-start' }}>

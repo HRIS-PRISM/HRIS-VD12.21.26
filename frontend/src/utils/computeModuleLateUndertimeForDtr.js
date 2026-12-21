@@ -20,6 +20,7 @@ import {
   fetchDailyLateUndertime,
   rowsToByDateMap,
   isDailyLateByDateStale,
+  storedLateMatchesCurrentPunches,
 } from './dtrLateUndertimeFromOverall';
 import {
   computeArrivalLateMinuteSec,
@@ -436,6 +437,7 @@ export async function computeAndApplyModuleLateUndertime({
   startDate,
   endDate,
   moduleType,
+  forceRecompute = false,
 }) {
   if (!personID || !startDate || !endDate) {
     throw new Error('Employee and date range are required.');
@@ -449,14 +451,30 @@ export async function computeAndApplyModuleLateUndertime({
   // DTR does not overwrite that calculation. If nothing is saved yet, fall
   // through and compute from punches so Late/Undertime can appear on search.
   // Rows saved under an older formula version are recomputed instead.
-  if (mod === MODULE_TYPES.NON_TEACHING) {
+  if (mod === MODULE_TYPES.NON_TEACHING && !forceRecompute) {
     const stored = await fetchDailyLateUndertime(personID, startDate, endDate);
     if (
       stored &&
       Object.keys(stored.byDate || {}).length > 0 &&
       !isDailyLateByDateStale(stored.byDate)
     ) {
-      return {
+      // Saved values are only reusable while the punches they were computed
+      // from are unchanged — a Modification (e.g. a missing Time IN added)
+      // must trigger a recompute instead of returning the old Late/Undertime.
+      let punchesUnchanged = true;
+      try {
+        const current = await axios.get(`${API_BASE_URL}/attendance/api/attendance`, {
+          params: { personId: personID, startDate, endDate },
+          ...getAuthHeaders(),
+        });
+        punchesUnchanged = storedLateMatchesCurrentPunches(
+          stored.byDate,
+          Array.isArray(current.data) ? current.data : [],
+        );
+      } catch {
+        punchesUnchanged = true;
+      }
+      if (punchesUnchanged) return {
         byDate: stored.byDate || {},
         halfDayDates: stored.halfDayDates || '',
         half_day_review: stored.half_day_review ?? null,

@@ -11,8 +11,10 @@ import {
   hasNoPunches,
   isHalfDayByPunchPattern,
   isHalfDayByTimeInOutOnly,
+  isHalfDayByRenderedThreshold,
   computeArrivalLateSec,
   computeEarlyLeaveUndertimeSec,
+  getEffectiveArrivalSec,
 } from './officialAttendanceFromDailyRows';
 import { sanitizeDurationHhMmSs } from './dtrLateUndertimeFromOverall';
 
@@ -343,7 +345,7 @@ export const migrateLegacyHalfDayReview = (
       return;
     }
     if (entry?.status !== HALF_DAY_STATUS.SUGGESTED) return;
-    if (!detectSuggestedHalfDay(row, moduleType, calendarMaps)) {
+    if (!detectSuggestedHalfDay(row, moduleType, calendarMaps, entry)) {
       delete map[d];
       return;
     }
@@ -367,7 +369,7 @@ export const migrateLegacyHalfDayReview = (
     // If this date no longer matches half-day detection (punches are now complete),
     // drop legacy "approved w/o confirmation" artifacts so the UI doesn't keep
     // showing "Half day — for review" forever.
-    if (!detectSuggestedHalfDay(row, moduleType, calendarMaps)) {
+    if (!detectSuggestedHalfDay(row, moduleType, calendarMaps, entry)) {
       delete map[d];
       return;
     }
@@ -419,7 +421,7 @@ export const migrateLegacyHalfDayReview = (
   return map;
 };
 
-export function detectSuggestedHalfDay(row, moduleType, calendarMaps) {
+function canReviewHalfDay(row, moduleType, calendarMaps) {
   const d = normalizeReviewDate(row?.date);
   if (calendarMaps && isExcludedAttendanceCalendarDate(d, calendarMaps)) return false;
   if (!isScheduledByOfficialTime(row)) return false;
@@ -430,13 +432,49 @@ export function detectSuggestedHalfDay(row, moduleType, calendarMaps) {
   } else if (hasNoPunchesTimeInOutOnly(row)) {
     return false;
   }
+  return true;
+}
 
+/** Auto-flagged: a lone anchor punch (Time IN only / Time OUT only). */
+function isAutoHalfDay(row, moduleType) {
   // Faculty 30hrs only requires Time IN + Time OUT; break punches are ignored.
-  if (moduleType === MODULE_TYPES.FACULTY_30HRS) {
-    return isHalfDayByTimeInOutOnly(row);
-  }
+  return moduleType === MODULE_TYPES.FACULTY_30HRS
+    ? isHalfDayByTimeInOutOnly(row)
+    : isHalfDayByPunchPattern(row);
+}
 
-  return isHalfDayByPunchPattern(row);
+/**
+ * Ambiguous row: 2+ punches that render about half the official day. Not flagged
+ * automatically — the admin ticks the box to treat it as a half day, otherwise it
+ * stays normal late / undertime.
+ */
+export function isHalfDayCandidate(row, moduleType, calendarMaps) {
+  if (!canReviewHalfDay(row, moduleType, calendarMaps)) return false;
+  if (isAutoHalfDay(row, moduleType)) return false;
+  return isHalfDayByRenderedThreshold(row, {
+    timeInOutOnly: moduleType === MODULE_TYPES.FACULTY_30HRS,
+  });
+}
+
+/** Candidate row still waiting for the admin's tick box decision. */
+export function isHalfDayCandidateRow(row, reviewByDate, moduleType, calendarMaps) {
+  const entry = reviewByDate?.[normalizeReviewDate(row?.date)];
+  if (entry?.status === HALF_DAY_STATUS.APPROVED || entry?.status === HALF_DAY_STATUS.REJECTED) {
+    return false;
+  }
+  if (entry?.manualFlag) return false;
+  return isHalfDayCandidate(row, moduleType, calendarMaps);
+}
+
+/** Entry stored when the admin ticks the box on a candidate row. */
+export function createManualFlagEntry(row, moduleType) {
+  return { ...createSuggestedEntry(row, moduleType), manualFlag: true };
+}
+
+export function detectSuggestedHalfDay(row, moduleType, calendarMaps, entry) {
+  if (!canReviewHalfDay(row, moduleType, calendarMaps)) return false;
+  if (isAutoHalfDay(row, moduleType)) return true;
+  return Boolean(entry?.manualFlag) && isHalfDayCandidate(row, moduleType, calendarMaps);
 }
 
 function hasNoPunchesTimeInOutOnly(row) {
@@ -517,6 +555,38 @@ export function computeApprovedTardinessFromRendered(row, entry, moduleType) {
   };
   if (moduleType === MODULE_TYPES.FACULTY_30HRS) return base;
   return base;
+}
+
+/**
+ * Arrival late on an HR-approved half day, split by the half actually worked:
+ * morning half → measured from official Time IN, afternoon half → from
+ * official Break OUT (PM start). The missing half is charged as the half-day
+ * shortfall (Earnings / leave credits), so there is no undertime here.
+ */
+export function getApprovedHalfDayLateSlotSec(row) {
+  const none = { morning: 0, afternoon: 0 };
+  if (!row) return none;
+  const arrival = getEffectiveArrivalSec(row);
+  const offIn = parseOfficialTimeToSeconds(row?.officialTimeIN);
+  if (arrival == null || offIn == null) return none;
+  const offBrkIn = parseOfficialTimeToSeconds(row?.officialBreaktimeIN);
+  const offBrkOut = parseOfficialTimeToSeconds(row?.officialBreaktimeOUT);
+  if (offBrkIn != null && offBrkOut != null && offBrkOut >= offBrkIn) {
+    if (arrival >= offBrkIn) {
+      return { morning: 0, afternoon: Math.max(0, arrival - offBrkOut) };
+    }
+    return { morning: Math.max(0, arrival - offIn), afternoon: 0 };
+  }
+  // No break on the schedule: only a morning-half arrival can be measured.
+  const offOut = parseOfficialTimeToSeconds(row?.officialTimeOUT);
+  if (offOut != null && arrival >= offIn + (offOut - offIn) / 2) return none;
+  return { morning: Math.max(0, arrival - offIn), afternoon: 0 };
+}
+
+/** Total arrival late (seconds) on an HR-approved half day. */
+export function computeApprovedHalfDayLateSec(row) {
+  const { morning, afternoon } = getApprovedHalfDayLateSlotSec(row);
+  return morning + afternoon;
 }
 
 export function computeApprovedHalfDayShortfallSec(row, entry, moduleType) {
@@ -600,7 +670,7 @@ export const countSuggestedHalfDays = (reviewByDate, rows, moduleType, calendarM
     if (entry?.status === HALF_DAY_STATUS.APPROVED || entry?.status === HALF_DAY_STATUS.REJECTED) {
       return;
     }
-    if (detectSuggestedHalfDay(row, moduleType, calendarMaps)) n += 1;
+    if (detectSuggestedHalfDay(row, moduleType, calendarMaps, entry)) n += 1;
   });
   return n;
 };
@@ -774,12 +844,12 @@ export function shouldZeroAmPmHalfDayColumns(
   const entry = reviewByDate?.[d];
   if (entry?.status === HALF_DAY_STATUS.REJECTED) return false;
   if (entry?.status === HALF_DAY_STATUS.SUGGESTED) {
-    return detectSuggestedHalfDay(row, moduleType, calendarMaps);
+    return detectSuggestedHalfDay(row, moduleType, calendarMaps, entry);
   }
   if (entry?.status === HALF_DAY_STATUS.APPROVED && hasHrHalfDayConfirmation(entry)) {
     return true;
   }
-  return detectSuggestedHalfDay(row, moduleType, calendarMaps);
+  return detectSuggestedHalfDay(row, moduleType, calendarMaps, entry);
 }
 
 /** Half day flagged but HR has not confirmed rendered / rejected yet. */
@@ -792,9 +862,9 @@ export function isHalfDayPendingHrReview(row, reviewByDate, moduleType, calendar
     return false;
   }
   if (entry?.status === HALF_DAY_STATUS.SUGGESTED) {
-    return detectSuggestedHalfDay(row, moduleType, calendarMaps);
+    return detectSuggestedHalfDay(row, moduleType, calendarMaps, entry);
   }
-  return detectSuggestedHalfDay(row, moduleType, calendarMaps);
+  return detectSuggestedHalfDay(row, moduleType, calendarMaps, entry);
 }
 
 /** Total tardiness from official max minus punch-based total rendered (not AM+PM sum). */
@@ -922,10 +992,10 @@ export function getSuggestedHalfDayDatesSet(rows, reviewByDate, moduleType, cale
       return;
     }
     if (entry?.status === HALF_DAY_STATUS.SUGGESTED) {
-      if (detectSuggestedHalfDay(row, moduleType, calendarMaps)) set.add(d);
+      if (detectSuggestedHalfDay(row, moduleType, calendarMaps, entry)) set.add(d);
       return;
     }
-    if (detectSuggestedHalfDay(row, moduleType, calendarMaps)) {
+    if (detectSuggestedHalfDay(row, moduleType, calendarMaps, entry)) {
       set.add(d);
     }
   });
@@ -941,9 +1011,9 @@ export function getRowHalfDayUiStatus(row, reviewByDate, moduleType, calendarMap
   }
   if (entry?.status === HALF_DAY_STATUS.REJECTED) return 'rejected';
   if (entry?.status === HALF_DAY_STATUS.SUGGESTED) {
-    return detectSuggestedHalfDay(row, moduleType, calendarMaps) ? 'suggested' : null;
+    return detectSuggestedHalfDay(row, moduleType, calendarMaps, entry) ? 'suggested' : null;
   }
-  if (detectSuggestedHalfDay(row, moduleType, calendarMaps)) return 'suggested';
+  if (detectSuggestedHalfDay(row, moduleType, calendarMaps, entry)) return 'suggested';
   return null;
 }
 

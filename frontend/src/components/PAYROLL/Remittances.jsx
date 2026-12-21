@@ -60,6 +60,8 @@ import {
 } from '@mui/icons-material';
 
 import ReorderIcon from '@mui/icons-material/Reorder';
+import TableChartIcon from '@mui/icons-material/TableChart';
+import RemittanceSheet from './RemittanceSheet';
 import LoadingOverlay from '../LoadingOverlay';
 import SuccessfulOverlay from '../SuccessfulOverlay';
 import AccessDenied from '../AccessDenied';
@@ -1402,6 +1404,10 @@ const EmployeeRemittance = () => {
     rel: '',
     gsl: '',
     gbk: '',
+    gsisOthers: '',
+    pagibigCalLoan: '',
+    pagibigOthers: '',
+    mtslaSalaryLoan: '',
   });
   const [editRemittance, setEditRemittance] = useState(null);
   const [originalRemittance, setOriginalRemittance] = useState(null);
@@ -1803,6 +1809,10 @@ const EmployeeRemittance = () => {
             rel: '',
             gsl: '',
             gbk: '',
+            gsisOthers: '',
+            pagibigCalLoan: '',
+            pagibigOthers: '',
+            mtslaSalaryLoan: '',
           });
           setSelectedEmployee(null);
           setErrors({});
@@ -2024,6 +2034,10 @@ const EmployeeRemittance = () => {
       'rel',
       'gsl',
       'gbk',
+      'gsisOthers',
+      'pagibigCalLoan',
+      'pagibigOthers',
+      'mtslaSalaryLoan',
     ];
     return fields.some(
       (field) => editRemittance[field] !== originalRemittance[field],
@@ -2053,6 +2067,10 @@ const EmployeeRemittance = () => {
     rel: 'REL',
     gsl: 'GSL',
     gbk: 'GBK',
+    gsisOthers: 'GSIS Others',
+    pagibigCalLoan: 'Pag-IBIG Calamity Loan',
+    pagibigOthers: 'Pag-IBIG Others',
+    mtslaSalaryLoan: 'MTSLA Salary Loan',
   };
 
   // GSIS-related deductions are grouped together in the forms below so they
@@ -2069,6 +2087,7 @@ const EmployeeRemittance = () => {
     'rel',
     'gbk',
     'gsl',
+    'gsisOthers',
   ];
   const OTHER_FIELDS = Object.keys(fieldLabels).filter(
     (field) => !GSIS_FIELDS.includes(field),
@@ -2758,6 +2777,9 @@ const EmployeeRemittance = () => {
                     <ToggleButton value="list">
                       <ViewListIcon sx={{ fontSize: 14 }} />
                     </ToggleButton>
+                    <ToggleButton value="sheet" title="Appendix 33 sheet">
+                      <TableChartIcon sx={{ fontSize: 14 }} />
+                    </ToggleButton>
                   </ToggleButtonGroup>
                 </Box>
 
@@ -2828,6 +2850,13 @@ const EmployeeRemittance = () => {
                         : 'Try a different search term.'}
                     </Typography>
                   </Box>
+                ) : viewMode === 'sheet' ? (
+                  <RemittanceSheet
+                    rows={filteredData}
+                    getName={getEmployeeDisplayName}
+                    onOpen={handleOpenModal}
+                    startSerial={page * rowsPerPage}
+                  />
                 ) : viewMode === 'grid' ? (
                   <Grid container spacing={1.5} alignItems="stretch">
                     {filteredData.map((remittance) => (

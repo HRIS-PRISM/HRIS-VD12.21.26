@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import API_BASE_URL from "./apiConfig";
 import { RichTextView } from "./components/shared/RichTextEditor";
 import { richTextToPlain } from "./utils/richText";
 import {
@@ -87,6 +88,7 @@ import AttendanceModuleFaculty40 from "./components/ATTENDANCE/AttendanceModuleF
 import OverallAttendancePage from "./components/ATTENDANCE/AttendanceSummary";
 import OfficialTimeForm from "./components/ATTENDANCE/OfficialTimeForm";
 import MyAttendance from "./components/MyAttendance";
+import FacialAttendanceAdmin from "./components/ATTENDANCE/FacialAttendanceAdmin";
 import AttendanceAdjustmentReports from "./components/ATTENDANCE/AttendanceAdjustmentReports";
 
 import Remittances from "./components/PAYROLL/Remittances";
@@ -138,17 +140,21 @@ import LeaveRequest from "./components/LEAVE/LeaveRequest";
 import LeaveDatePickerModal from "./components/LEAVE/LeaveDatePicker";
 import LeaveAssignment from "./components/LEAVE/LeaveAssignment";
 import LeaveCredits from "./components/LEAVE/LeaveCredits";
-import Leave from "./components/FORMS/Leave";
+import Leave from "./components/FORMS/LeavePage";
 import LeaveBack from "./components/FORMS/LeaveBack";
 import LeaveCommutation from "./components/LEAVE/LeaveCommutation";
 import ServiceCredits from "./components/LEAVE/ServiceCredits";
 import LeaveRequestSupervisor from "./components/LEAVE/LeaveRequestSupervisor";
+import StaffDevelopmentReview from './components/LEAVE/StaffDevelopmentReview';
+import OrganizationUnits from "./components/LEAVE/OrganizationUnits";
 import SupervisorAssignment from "./components/LEAVE/SupervisorAssignment";
 
 import UsersList from "./components/UsersList";
 import PagesList from "./components/PagesList";
+import MobileAccess from "./components/MobileAccess";
 import AuditLogs from "./components/AuditLogs";
 import AdminActionTrail from "./components/AdminActionTrail";
+import OnlineUsers from "./components/OnlineUsers";
 import Settings from "./components/Settings";
 import AdminSecurity from "./components/AdminManagement";
 import PayrollJO from "./components/PAYROLL/PayrollJO";
@@ -228,6 +234,18 @@ function App() {
   const [selectedItem, setSelectedItem] = useState(null);
   const location = useLocation();
   const navigate = useNavigate();
+
+  // A generated/default password has to be replaced before anything else can be used:
+  // login sets this flag, and it is cleared when the password change signs the user out.
+  const [forceNotice, setForceNotice] = useState(false);
+  useEffect(() => {
+    if (localStorage.getItem("forcePasswordChange") !== "1") return;
+    if (!localStorage.getItem("token")) return;
+    if (location.pathname !== "/settings" && location.pathname !== "/") {
+      navigate("/settings", { replace: true });
+      setForceNotice(true);
+    }
+  }, [location.pathname, navigate]);
   const [open6, setOpen6] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
@@ -608,9 +626,26 @@ function App() {
   const idleWarningOpenRef = useRef(false);
   const logoutDeadlineRef = useRef(null);
 
-  const IDLE_WARNING_TIME = 20 * 60 * 1000;
-  const AUTO_LOGOUT_TIME = 30 * 60 * 1000;
-  const COUNTDOWN_SECONDS = (AUTO_LOGOUT_TIME - IDLE_WARNING_TIME) / 1000;
+  // "Ask again after idle" from Admin Security > Password rules: minutes of inactivity before the
+  // "I'm still here" prompt. Whoever doesn't answer it within COUNTDOWN_SECONDS is signed out.
+  const [idleMinutes, setIdleMinutes] = useState(15);
+  const IDLE_WARNING_TIME = idleMinutes * 60 * 1000;
+  const COUNTDOWN_SECONDS = 10 * 60;
+  const AUTO_LOGOUT_TIME = IDLE_WARNING_TIME + COUNTDOWN_SECONDS * 1000;
+
+  useEffect(() => {
+    if (!localStorage.getItem("token")) return undefined;
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/system-settings/confidential_password_policy`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d?.setting_value) return;
+        const n = parseInt(JSON.parse(d.setting_value).idleMinutes, 10);
+        if (Number.isFinite(n) && n >= 1 && n <= 240) setIdleMinutes(n);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [location.pathname]);
 
   const isAuthenticatedPage = ![
     "/",
@@ -732,7 +767,7 @@ function App() {
       });
       clearTimers();
     };
-  }, [location.pathname]);
+  }, [location.pathname, idleMinutes]);
 
   return (
     <ThemeProvider theme={dynamicTheme}>
@@ -1551,7 +1586,7 @@ function App() {
             />
             <Route
               path="/leave-form"
-              element={adminPage(Leave, 'leave-form', 'You do not have permission to access Leave forms.')}
+              element={<ProtectedRoute allowedRoles={['staff','employee','faculty','administrator','admin','superadmin','technical']}><Leave/></ProtectedRoute>}
             />
             <Route
               path="/leave-back"
@@ -1786,6 +1821,8 @@ function App() {
               path="/earnings-management"
               element={adminPage(EarningsManagement, 'earnings-management', 'You do not have permission to access Earnings Management.')}
             />
+            <Route path="/staff-development-orders" element={<ProtectedRoute allowedRoles={["staff","employee","faculty","administrator","admin","superadmin","technical"]}><StaffDevelopmentReview /></ProtectedRoute>} />
+            <Route path="/organization-units" element={<ProtectedRoute allowedRoles={["staff","employee","faculty","administrator","admin","superadmin","technical"]}><OrganizationUnits /></ProtectedRoute>} />
             <Route
               path="/supervisor-assignment"
               element={
@@ -1826,6 +1863,11 @@ function App() {
               path="/users-list"
               element={superTechPage(UsersList, 'users-list', 'You do not have permission to access User Management.')}
             />
+            <Route path="/facial-attendance" element={
+              <ProtectedRoute allowedRoles={['administrator', 'superadmin', 'technical', 'staff']}>
+                <FacialAttendanceAdmin />
+              </ProtectedRoute>
+            } />
             <Route
               path="/pages-list"
               element={technicalPage(PagesList, 'pages-list', 'You do not have permission to access Page Management.')}
@@ -1837,6 +1879,10 @@ function App() {
             <Route
               path="/admin-action-trail"
               element={adminPage(AdminActionTrail, 'admin-action-trail', 'You do not have permission to access Admin Action Trail.')}
+            />
+            <Route
+              path="/online-users"
+              element={superTechPage(OnlineUsers, 'online-users', 'You do not have permission to access Online Users.')}
             />
             <Route
               path="/reports"
@@ -1855,8 +1901,12 @@ function App() {
               element={superTechPage(PayrollFormulas, 'payroll-formulas', 'You do not have permission to access Payroll Formulas.')}
             />
             <Route
+              path="/mobile-access"
+              element={technicalPage(MobileAccess, 'mobile-access', 'Only the technical team can open Mobile Configuration.')}
+            />
+            <Route
               path="/admin-security"
-              element={superTechPage(AdminSecurity, 'admin-security', 'You do not have permission to access Admin Security.')}
+              element={adminPage(AdminSecurity, 'admin-security', 'You do not have permission to access Admin Security.')}
             />
             <Route
               path="/working-hours"
@@ -2255,6 +2305,16 @@ function App() {
           </Box>
         </Box>
       )}
+      <Snackbar
+        open={forceNotice}
+        autoHideDuration={6000}
+        anchorOrigin={{ vertical: "top", horizontal: "center" }}
+        onClose={(e, r) => { if (r !== "clickaway") setForceNotice(false); }}
+      >
+        <Alert severity="warning" variant="filled" onClose={() => setForceNotice(false)}>
+          Change your password first. You can use the rest of the system once it is updated.
+        </Alert>
+      </Snackbar>
       <Snackbar open={mailCopied} autoHideDuration={4000} onClose={(e, r) => { if (r !== "clickaway") setMailCopied(false); }}>
         <Alert severity="info" variant="filled" onClose={() => setMailCopied(false)}>Admin email copied. Paste it in the To field.</Alert>
       </Snackbar>

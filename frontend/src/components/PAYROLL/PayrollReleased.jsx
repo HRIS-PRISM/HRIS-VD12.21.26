@@ -1,17 +1,12 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
+import { requireConfidential } from '../../utils/confidentialGate';
+import { matchesCategoryLabel, jobOrderFilterItems, jobOrderItemSx } from '../../utils/jobOrderCategoryFilter';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
 import {
   Backdrop,
-  Table,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-  TableContainer,
   TablePagination,
-  Paper,
   Typography,
   Container,
   Box,
@@ -23,7 +18,6 @@ import {
   Select,
   MenuItem,
   InputAdornment,
-  Checkbox,
   Grid,
   Card,
   CardContent,
@@ -42,10 +36,6 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
-import usePinnedColumns, {
-  PINNED_PAYROLL_COLUMNS,
-  PINNED_PAYROLL_HEADER_KEYS,
-} from '../../hooks/usePinnedColumns';
 import {
   Payment,
   Save as SaveIcon,
@@ -58,11 +48,13 @@ import {
   Info,
   CalendarToday,
   Close,
+  Email,
 } from '@mui/icons-material';
 import SearchIcon from '@mui/icons-material/Search';
 import TextField from '@mui/material/TextField';
 import * as XLSX from 'xlsx';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import ReleasedAppendixSheet, { RELEASED_SHEET_VIEWS } from './ReleasedAppendixSheet';
 
 // ─── Unified Design Tokens (mirrored from PayrollProcessing) ─────────────────
 const T = {
@@ -165,9 +157,6 @@ const globalFontSx = {
   '& *': { fontFamily: `${T.font} !important` },
 };
 
-const STICKY_STATUS_WIDTH = 120;
-const STICKY_ACTIONS_WIDTH = 60;
-
 // ─── Main Component ───────────────────────────────────────────────────────────
 const PayrollReleased = () => {
   const { settings } = useSystemSettings();
@@ -177,8 +166,6 @@ const PayrollReleased = () => {
     loading: accessLoading,
     error: accessError,
   } = usePageAccess('payroll-released');
-
-  const pin = usePinnedColumns(PINNED_PAYROLL_COLUMNS);
 
   const [releasedData, setReleasedData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -203,6 +190,7 @@ const PayrollReleased = () => {
   });
   const [empCatMap, setEmpCatMap] = useState({});
   const [selectedEmpCat, setSelectedEmpCat] = useState('');
+  const [activePayrollView, setActivePayrollView] = useState('FULL_VIEW');
 
   const employmentCategoryOptions = useMemo(() => {
     const unique = new Map();
@@ -356,7 +344,7 @@ const PayrollReleased = () => {
     }
     if (selectedEmpCat) {
       base = base.filter(
-        (r) => empCatMap[r.employeeNumber?.toString()]?.label === selectedEmpCat,
+        (r) => matchesCategoryLabel(empCatMap[r.employeeNumber?.toString()]?.label, selectedEmpCat),
       );
     }
 
@@ -531,7 +519,8 @@ const PayrollReleased = () => {
       maximumFractionDigits: dec,
     });
 
-  const handleSaveToExcel = () => {
+  const handleSaveToExcel = async () => {
+    if (!(await requireConfidential('exportPayroll', 'export released payroll data'))) return;
     const ws_data = [
       [
         'No.',
@@ -885,42 +874,66 @@ const PayrollReleased = () => {
         </SectionCard>
 
         {/* ── Stats Strip ── */}
-        <Box sx={{ mb: 2, display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 1.5 }}>
-          {statCards.map((stat) => {
-            const Icon = stat.icon;
-            return (
-              <SectionCard key={stat.label}>
-                <Box sx={{ px: 2.5, py: 2, display: 'flex', alignItems: 'center', gap: 1.75 }}>
+        <SectionCard sx={{ mb: 2 }}>
+          <Box
+            sx={{
+              px: 3.5, py: 1.25,
+              borderBottom: `1px solid ${T.divider}`,
+              bgcolor: T.accentFaint,
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1,
+            }}
+          >
+            <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: T.accent, letterSpacing: '0.06em', textTransform: 'uppercase', fontFamily: T.font }}>
+              Payroll Release Summary
+            </Typography>
+            <Typography sx={{ fontSize: '0.72rem', color: T.muted, fontFamily: T.font }}>
+              {filteredReleasedData.length} of {releasedData.length} records
+              {hasActiveFilters ? ' · filtered' : ' · all released'}
+            </Typography>
+          </Box>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'repeat(2,1fr)', md: 'repeat(5,1fr)' },
+            }}
+          >
+            {(() => {
+              const totalDed = filteredReleasedData.reduce(
+                (s, r) => s + (parseFloat(r.totalDeductions) || 0), 0);
+              const items = [
+                { label: 'Records Released', value: summaryData.totalReleased, color: '#2e7d32', icon: CheckCircleIcon },
+                { label: 'Employees Paid', value: summaryData.totalEmployees, color: T.accent, icon: PeopleIcon },
+                { label: 'Total Gross Pay', value: `₱${fmt(summaryData.totalGrossSalary)}`, color: T.text, icon: TrendingUpIcon },
+                { label: 'Total Deductions', value: `₱${fmt(totalDed)}`, color: '#c62828', icon: TrendingUpIcon },
+                { label: 'Total Net Pay', value: `₱${fmt(summaryData.totalNetSalary)}`, color: '#2e7d32', icon: TrendingUpIcon, strong: true },
+              ];
+              return items.map((s, i) => {
+                const Icon = s.icon;
+                return (
                   <Box
+                    key={s.label}
                     sx={{
-                      width: 38, height: 38, borderRadius: 2,
-                      bgcolor: alpha(stat.color, 0.1),
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                      px: 2.5, py: 2.25, textAlign: 'center',
+                      borderLeft: { md: i === 0 ? 'none' : `1px solid ${T.divider}` },
+                      borderTop: { xs: i > 1 ? `1px solid ${T.divider}` : 'none', md: 'none' },
+                      bgcolor: s.strong ? alpha('#2e7d32', 0.05) : 'transparent',
                     }}
                   >
-                    <Icon sx={{ fontSize: 18, color: stat.color }} />
-                  </Box>
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography
-                      sx={{
-                        fontWeight: 900,
-                        fontSize: typeof stat.value === 'string' ? '1rem' : '1.35rem',
-                        color: T.text, lineHeight: 1, fontFamily: T.font,
-                      }}
-                    >
-                      {stat.value}
-                    </Typography>
-                    <Typography
-                      sx={{ fontSize: '0.7rem', color: T.muted, mt: 0.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: T.font }}
-                    >
-                      {stat.label}
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75, mb: 0.75 }}>
+                      <Icon sx={{ fontSize: 14, color: s.color }} />
+                      <Typography sx={{ fontSize: '0.66rem', fontWeight: 700, color: T.muted, letterSpacing: '0.06em', textTransform: 'uppercase', fontFamily: T.font }}>
+                        {s.label}
+                      </Typography>
+                    </Box>
+                    <Typography sx={{ fontWeight: 900, fontSize: typeof s.value === 'string' ? '1.2rem' : '1.5rem', color: s.color, lineHeight: 1.1, fontFamily: T.font, fontVariantNumeric: 'tabular-nums' }}>
+                      {s.value}
                     </Typography>
                   </Box>
-                </Box>
-              </SectionCard>
-            );
-          })}
-        </Box>
+                );
+              });
+            })()}
+          </Box>
+        </SectionCard>
 
         {/* ── Filters ── */}
         <SectionCard sx={{ mb: 2 }}>
@@ -1017,11 +1030,11 @@ const PayrollReleased = () => {
                       No categories loaded
                     </MenuItem>
                   ) : (
-                    employmentCategoryOptions.map((item) => (
+                    jobOrderFilterItems(employmentCategoryOptions).map((item) => (
                       <MenuItem
                         key={item.label}
                         value={item.label}
-                        sx={{ fontSize: '0.82rem', fontFamily: T.font }}
+                        sx={{ fontSize: '0.82rem', fontFamily: T.font, ...jobOrderItemSx(item) }}
                       >
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Box
@@ -1267,6 +1280,26 @@ const PayrollReleased = () => {
             </Box>
           </Box>
 
+          {/* View toggle tabs (same as Payroll Processed) */}
+          <Box sx={{ px: 3.5, py: 1.25, borderBottom: `1px solid ${T.divider}`, bgcolor: T.surface }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(4, minmax(0, 1fr))' }, gap: 1, width: '100%' }}>
+              {RELEASED_SHEET_VIEWS.map(({ label, key }) => {
+                const isActive = activePayrollView === key;
+                return (
+                  <AccentButton
+                    key={key}
+                    fullWidth
+                    variant={isActive ? 'contained' : 'outlined'}
+                    onClick={() => setActivePayrollView(key)}
+                    sx={{ minHeight: 34, fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.04em', borderColor: isActive ? '#475569' : '#cbd5e1', bgcolor: isActive ? '#475569' : '#fff', color: isActive ? '#fff' : '#334155', boxShadow: isActive ? `0 2px 10px ${alpha('#475569', 0.25)}` : 'none', '&:hover': { bgcolor: isActive ? '#334155' : '#f8fafc', borderColor: '#475569', color: isActive ? '#fff' : '#334155', transform: 'none' } }}
+                  >
+                    {label}
+                  </AccentButton>
+                );
+              })}
+            </Box>
+          </Box>
+
           {loading ? (
             <Box display="flex" justifyContent="center" py={10}>
               <CircularProgress sx={{ color: T.accent }} />
@@ -1296,236 +1329,14 @@ const PayrollReleased = () => {
               </Typography>
             </Box>
           ) : (
-            <Box sx={{ display: 'flex', width: '100%', position: 'relative' }}>
-              {/* Scrollable main table */}
-              <Box
-                sx={{
-                  overflowX: 'auto',
-                  flex: 1,
-                  minWidth: 0,
-                  '&::-webkit-scrollbar': { height: 8 },
-                  '&::-webkit-scrollbar-track': { background: T.accentFaint, borderRadius: 4 },
-                  '&::-webkit-scrollbar-thumb': {
-                    background: alpha(T.accent, 0.35), borderRadius: 4,
-                    '&:hover': { background: alpha(T.accent, 0.55) },
-                  },
-                }}
-              >
-                <TableContainer
-                  component={Paper}
-                  elevation={0}
-                  // overflow visible: the Box above is the scroll container the pinned columns stick to
-                  sx={{ overflow: 'visible', width: 'max-content', minWidth: '100%', borderRadius: 0 }}
-                >
-                  <Table sx={{ minWidth: 'max-content', tableLayout: 'auto', borderCollapse: 'separate', borderSpacing: 0 }}>
-                    <TableHead>
-                      <TableRow sx={{ bgcolor: T.accent }}>
-                        <TableCell
-                          padding="checkbox"
-                          ref={pin.headerRef('checkbox')}
-                          sx={{
-                            borderBottom: `2px solid ${alpha('#fff', 0.25)}`,
-                            bgcolor: T.accent,
-                            py: 1.5,
-                            px: 2,
-                            height: 56,
-                            ...pin.headerSx('checkbox'),
-                          }}
-                        >
-                          <Checkbox
-                            size="small"
-                            sx={{
-                              color: '#fff',
-                              '&.Mui-checked': { color: '#fff' },
-                              '&.MuiCheckbox-indeterminate': { color: '#fff' },
-                              p: 0,
-                            }}
-                            indeterminate={(() => {
-                              const pageRows = filteredReleasedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-                              const ids = pageRows.map((r) => r.id);
-                              const sel = selectedRows.filter((id) => ids.includes(id));
-                              return sel.length > 0 && sel.length < ids.length;
-                            })()}
-                            checked={(() => {
-                              const pageRows = filteredReleasedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-                              const ids = pageRows.map((r) => r.id);
-                              return ids.length > 0 && ids.every((id) => selectedRows.includes(id));
-                            })()}
-                            onChange={(e) => {
-                              const pageRows = filteredReleasedData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-                              const ids = pageRows.map((r) => r.id);
-                              if (e.target.checked) {
-                                setSelectedRows((prev) => [...new Set([...prev, ...ids])]);
-                              } else {
-                                setSelectedRows((prev) => prev.filter((id) => !ids.includes(id)));
-                              }
-                            }}
-                          />
-                        </TableCell>
-                        {[
-                          'No.',
-                          'Department',
-                          'Employee Number',
-                          'Start Date',
-                          'End Date',
-                          'Name',
-                          'Position',
-                          'Gross Salary',
-                          'Net Salary',
-                          'Date Released',
-                        ].map((h) => {
-                          const pinKey = PINNED_PAYROLL_HEADER_KEYS[h];
-                          return (
-                          <TableCell
-                            key={h}
-                            ref={pinKey ? pin.headerRef(pinKey) : undefined}
-                            sx={{
-                              borderBottom: `2px solid ${alpha('#fff', 0.25)}`,
-                              py: 1.5, px: 2,
-                              fontSize: '0.62rem',
-                              fontWeight: 700,
-                              color: '#fff',
-                              textTransform: 'uppercase',
-                              letterSpacing: '0.08em',
-                              whiteSpace: 'nowrap',
-                              bgcolor: T.accent,
-                              fontFamily: T.font,
-                              height: 56,
-                              ...(pinKey && pin.headerSx(pinKey)),
-                            }}
-                          >
-                            {h}
-                          </TableCell>
-                          );
-                        })}
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {filteredReleasedData
-                        .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                        .map((row, index) => {
-                          const pinnedCellSx = (k) => pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
-                          return (
-                          <TableRow
-                            key={row.id}
-                            sx={{
-                              height: 56,
-                              bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd,
-                              '&:hover': { bgcolor: `${T.rowHover} !important` },
-                              transition: 'background-color 0.12s',
-                              borderBottom: `1px solid ${T.divider}`,
-                            }}
-                          >
-                            <TableCell padding="checkbox" sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}>
-                              <Checkbox
-                                size="small"
-                                checked={selectedRows.includes(row.id)}
-                                onChange={(e) => {
-                                  e.stopPropagation();
-                                  if (selectedRows.includes(row.id)) {
-                                    setSelectedRows((prev) => prev.filter((id) => id !== row.id));
-                                  } else {
-                                    setSelectedRows((prev) => [...prev, row.id]);
-                                  }
-                                }}
-                                sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent }, p: 0 }}
-                              />
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', color: T.muted, fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {page * rowsPerPage + index + 1}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2, ...pinnedCellSx('department') }}>
-                              {row.department}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: 'monospace', fontWeight: 600, whiteSpace: 'nowrap', px: 2, ...pinnedCellSx('employeeNumber') }}>
-                              {row.employeeNumber}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {row.startDate ? row.startDate.split('T')[0] : ''}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {row.endDate ? row.endDate.split('T')[0] : ''}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.82rem', fontWeight: 600, color: T.text, fontFamily: T.font, whiteSpace: 'nowrap', px: 2, ...pinnedCellSx('name') }}>
-                              {row.name}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {row.position}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontWeight: 600, fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {row.grossSalary ? fmt(row.grossSalary) : ''}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontWeight: 600, color: '#2e7d32', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {row.netSalary ? fmt(row.netSalary) : ''}
-                            </TableCell>
-                            <TableCell sx={{ borderBottom: 'none', fontSize: '0.78rem', fontFamily: T.font, whiteSpace: 'nowrap', px: 2 }}>
-                              {row.dateReleased ? new Date(row.dateReleased).toLocaleDateString() : ''}
-                            </TableCell>
-                          </TableRow>
-                          );
-                        })}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              </Box>
-
-              {/* Floating right rail — Status column */}
-              <Box
-                sx={{
-                  width: STICKY_STATUS_WIDTH,
-                  minWidth: STICKY_STATUS_WIDTH,
-                  flexShrink: 0,
-                  position: 'sticky',
-                  right: 0,
-                  zIndex: 60,
-                  borderLeft: `2px solid ${T.accentBorder}`,
-                  boxShadow: `-2px 0 10px ${alpha(T.accent, 0.12)}`,
-                  bgcolor: alpha(T.accent, 0.02),
-                }}
-              >
-                <Table sx={{ tableLayout: 'fixed', width: '100%' }}>
-                  <TableHead>
-                    <TableRow sx={{ bgcolor: T.accent }}>
-                      <TableCell
-                        sx={{
-                          borderBottom: `2px solid ${alpha('#fff', 0.25)}`,
-                          py: 1.5, px: 1,
-                          fontSize: '0.62rem', fontWeight: 700,
-                          color: '#fff', textTransform: 'uppercase',
-                          letterSpacing: '0.08em', whiteSpace: 'nowrap',
-                          bgcolor: T.accent, fontFamily: T.font,
-                          height: 56, textAlign: 'center',
-                        }}
-                      >
-                        Status
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {filteredReleasedData
-                      .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                      .map((row, idx) => (
-                        <TableRow
-                          key={`status-${row.id}`}
-                          sx={{ height: 56, bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd, borderBottom: `1px solid ${T.divider}` }}
-                        >
-                          <TableCell sx={{ borderBottom: 'none', p: 0, textAlign: 'center' }}>
-                            <Chip
-                              label="Released"
-                              size="small"
-                              sx={{
-                                fontWeight: 700, fontSize: '0.65rem', fontFamily: T.font,
-                                bgcolor: alpha('#4caf50', 0.12), color: '#2e7d32',
-                                border: `1px solid ${alpha('#4caf50', 0.3)}`,
-                              }}
-                            />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                  </TableBody>
-                </Table>
-              </Box>
-            </Box>
+            <ReleasedAppendixSheet
+              viewKey={activePayrollView}
+              rows={filteredReleasedData}
+              page={page}
+              rowsPerPage={rowsPerPage}
+              selectedRows={selectedRows}
+              onSelectionChange={setSelectedRows}
+            />
           )}
 
           {/* Pagination */}
@@ -1586,6 +1397,30 @@ const PayrollReleased = () => {
             }}
           >
             Save to Excel
+          </AccentButton>
+
+          <AccentButton
+            variant="contained"
+            startIcon={<Email sx={{ fontSize: '16px !important' }} />}
+            onClick={() => {
+              if (selectedRows.length > 0) {
+                const selectedEmployeeNumbers = filteredReleasedData
+                  .filter((row) => selectedRows.includes(row.id))
+                  .map((row) => row.employeeNumber);
+                localStorage.setItem('selectedEmployeeNumbers', JSON.stringify(selectedEmployeeNumbers));
+              }
+              window.location.href = '/distribution-payslip';
+            }}
+            disabled={selectedRows.length === 0}
+            size="large"
+            sx={{
+              bgcolor: T.accent, color: '#fff',
+              boxShadow: `0 4px 14px ${alpha(T.accent, 0.35)}`,
+              '&:hover': { bgcolor: T.accentDark },
+              '&:disabled': { bgcolor: alpha(T.accent, 0.25), color: alpha('#fff', 0.5) },
+            }}
+          >
+            Distribute Payslips via Emails{selectedRows.length > 0 ? ` (${selectedRows.length})` : ''}
           </AccentButton>
         </Box>
 

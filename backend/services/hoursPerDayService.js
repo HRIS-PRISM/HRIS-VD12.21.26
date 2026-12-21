@@ -150,13 +150,193 @@ const resolveHoursPerDay = async (employeeNumber, onDate = null) => {
   }
 };
 
+/**
+ * Two kinds of leave balance, set per leave type in Leave Table (leave_table.balance_type):
+ *  - "hour": an hour-based balance. A day is the employee's official-time length (VL, SL, FL ...),
+ *    so a 6-hour schedule uses 6 hours per day filed.
+ *  - "day": a day-based balance. 1 day filed is always 1 day deducted, counted as 8 ledger hours
+ *    (Wellness, Birthday ...); CSC MC 41 s.1998 counts leave in working days.
+ * CTO and SC are time ledgers, not leave_table rows, so they are always hour-based.
+ * DEFAULT_HOUR_CODES is only the fallback before the balance_type column exists or for a code
+ * that is not in leave_table.
+ */
+const DEFAULT_HOUR_CODES = ["VL", "SL", "FL", "CTO", "SC"];
+const ALWAYS_HOUR_CODES = ["CTO", "SC"];
+const FIXED_DAY_HOURS = DEFAULT_HOURS_PER_DAY;
+const BALANCE_TYPES = ["hour", "day"];
+const BALANCE_TYPE_CACHE_MS = 30 * 1000;
+
+const normCode = (code) => String(code || "").trim().toUpperCase();
+/** Accepts the earlier draft values ("schedule" / "fixed") too. */
+const normBalanceType = (v) => {
+  const x = String(v || "").trim().toLowerCase();
+  if (x === "schedule") return "hour";
+  if (x === "fixed") return "day";
+  return BALANCE_TYPES.includes(x) ? x : null;
+};
+const defaultBalanceType = (code) => (DEFAULT_HOUR_CODES.includes(normCode(code)) ? "hour" : "day");
+
+let balanceTypeCache = { at: 0, map: null, hasColumn: false };
+const invalidateBalanceTypeCache = () => {
+  balanceTypeCache = { at: 0, map: null, hasColumn: false };
+};
+
+/** { hasColumn, map: Map<CODE, "hour"|"day"> }, cached briefly; falls back to the default list on any error. */
+const loadBalanceTypeMap = async () => {
+  if (balanceTypeCache.map && Date.now() - balanceTypeCache.at < BALANCE_TYPE_CACHE_MS) return balanceTypeCache;
+  try {
+    const cols = await query(
+      `SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'leave_table' AND COLUMN_NAME = 'balance_type'`,
+    );
+    let hasColumn = Number(cols?.[0]?.n) > 0;
+    if (!hasColumn) {
+      // Same as migrations/add_leave_table_balance_type.sql, so nobody has to run it by hand.
+      try {
+        await query(
+          "ALTER TABLE leave_table ADD COLUMN balance_type VARCHAR(8) NOT NULL DEFAULT 'day' COMMENT 'hour = official-time day; day = 8-hour day'",
+        );
+        await query("UPDATE leave_table SET balance_type = 'hour' WHERE UPPER(TRIM(leave_code)) IN ('VL', 'SL', 'FL')");
+        hasColumn = true;
+        console.log("[hoursPerDay] added leave_table.balance_type");
+      } catch (e) {
+        console.error("[hoursPerDay] could not add leave_table.balance_type:", e.message);
+      }
+    }
+    const map = new Map();
+    if (hasColumn) {
+      const rows = await query("SELECT leave_code, balance_type FROM leave_table");
+      rows.forEach((r) => {
+        const v = normBalanceType(r.balance_type);
+        if (v) map.set(normCode(r.leave_code), v);
+      });
+    }
+    balanceTypeCache = { at: Date.now(), map, hasColumn };
+  } catch (e) {
+    console.error("[hoursPerDay] balance_type lookup failed, using default list:", e.message);
+    balanceTypeCache = { at: Date.now(), map: new Map(), hasColumn: false };
+  }
+  return balanceTypeCache;
+};
+
+/** "hour" | "day" for a code. Pass a map from loadBalanceTypeMap() to stay synchronous. */
+const balanceTypeFor = (code, map = null) => {
+  const c = normCode(code);
+  if (!c || ALWAYS_HOUR_CODES.includes(c)) return "hour";
+  return map?.get(c) || defaultBalanceType(c);
+};
+const usesScheduleHours = (code, map = null) => balanceTypeFor(code, map) === "hour";
+
+/**
+ * Day length for deducting/restoring a given leave balance.
+ * @returns {Promise<{ hoursPerDay: number, rateSource: string, warning: string|null, fixedDay: boolean, scheduleHoursPerDay: number|null }>}
+ *   rateSource "fixed_day" for fixed grants; scheduleHoursPerDay is the official-time length that was NOT applied.
+ */
+const resolveLeaveDayHours = async (employeeNumber, onDate = null, leaveCode = null) => {
+  const [sched, { map }] = await Promise.all([resolveHoursPerDay(employeeNumber, onDate), loadBalanceTypeMap()]);
+  if (usesScheduleHours(leaveCode, map)) return { ...sched, fixedDay: false, scheduleHoursPerDay: null };
+  return {
+    hoursPerDay: FIXED_DAY_HOURS,
+    rateSource: "fixed_day",
+    warning: null,
+    fixedDay: true,
+    scheduleHoursPerDay: sched.hoursPerDay,
+  };
+};
+
+/** Audit/transaction wording for the basis of a deduction. */
+const describeDayBasis = (code, dayInfo) => {
+  const c = String(code || "").trim().toUpperCase();
+  if (dayInfo?.fixedDay) {
+    const s = Number(dayInfo.scheduleHoursPerDay);
+    return `Day-based balance (${c}): 1 day = ${FIXED_DAY_HOURS} ledger hours${Number.isFinite(s) && s !== FIXED_DAY_HOURS ? `; the ${s}-hour official-time day was not applied` : ""}`;
+  }
+  return dayInfo?.rateSource === "schedule"
+    ? `Hour-based balance (${c}): official time, ${dayInfo.hoursPerDay}-hour day`
+    : `Hour-based balance (${c}): default ${dayInfo?.hoursPerDay ?? FIXED_DAY_HOURS}-hour day (no official time on file)`;
+};
+
 const hoursToDays = (hours, hoursPerDay) => r4((Number(hours) || 0) / (Number(hoursPerDay) > 0 ? Number(hoursPerDay) : DEFAULT_HOURS_PER_DAY));
 const daysToHours = (days, hoursPerDay) => r4((Number(days) || 0) * (Number(hoursPerDay) > 0 ? Number(hoursPerDay) : DEFAULT_HOURS_PER_DAY));
 
+/**
+ * Day length for ABSENCE / TARDINESS / salary-deduction math only (filed leave keeps the schedule rules above).
+ * Comes from the employment classification, never from official time: "Academic - 30 Hours" = 6, everyone else = 8.
+ */
+const DEDUCTION_DAY_HOURS_30HR = 6;
+const deductionDayHoursForClassification = (parentGroup, typeName) => {
+  const group = String(parentGroup || "").trim().toLowerCase();
+  if (group === "academic - 30 hours") return DEDUCTION_DAY_HOURS_30HR;
+  if (group === "academic - 40 hours" || group === "non-academic") return DEFAULT_HOURS_PER_DAY;
+  // Older free-text classifications.
+  const text = `${group} ${String(typeName || "").toLowerCase()}`;
+  if (/non[-\s]*(academic|teaching)/.test(text)) return DEFAULT_HOURS_PER_DAY;
+  return /\b30\b/.test(text) ? DEDUCTION_DAY_HOURS_30HR : DEFAULT_HOURS_PER_DAY;
+};
+
+/** Map<employeeNumber, hours>. Employees without a category are absent from the map (treated as 8). Throws on DB error. */
+const fetchDeductionDayHoursMap = async (employeeNumbers) => {
+  const emps = [...new Set((employeeNumbers || []).map((e) => String(e || "").trim()).filter(Boolean))];
+  const map = new Map();
+  if (!emps.length) return map;
+  const rows = await query(
+    `SELECT TRIM(CAST(u.employeeNumber AS CHAR)) AS emp, etc.parentGroup, etc.typeName
+       FROM users u
+       LEFT JOIN employment_category ec
+         ON CAST(ec.employeeNumber AS CHAR) = CAST(u.employeeNumber AS CHAR)
+       LEFT JOIN employment_type_config etc
+         ON etc.id = COALESCE(ec.employmentCategory, u.employmentCategory)
+      WHERE TRIM(CAST(u.employeeNumber AS CHAR)) IN (?)`,
+    [emps],
+  );
+  rows.forEach((r) => map.set(String(r.emp), deductionDayHoursForClassification(r.parentGroup, r.typeName)));
+  return map;
+};
+
+/** @returns {Promise<{ hoursPerDay: number, failed: boolean }>} failed: lookup error, 8 was used. */
+const resolveDeductionDayHours = async (employeeNumber) => {
+  try {
+    const map = await fetchDeductionDayHoursMap([employeeNumber]);
+    return { hoursPerDay: map.get(String(employeeNumber || "").trim()) || DEFAULT_HOURS_PER_DAY, failed: false };
+  } catch (e) {
+    console.error("[deductionDayHours] lookup failed, using 8h:", e.message);
+    return { hoursPerDay: DEFAULT_HOURS_PER_DAY, failed: true };
+  }
+};
+
+/** Adds deduction_day_hours to each row with an employee_number; on lookup error rows are returned unchanged. */
+const withDeductionDayHours = async (rows) => {
+  try {
+    const map = await fetchDeductionDayHoursMap((rows || []).map((r) => r.employee_number));
+    return (rows || []).map((r) => ({
+      ...r,
+      deduction_day_hours: map.get(String(r.employee_number || "").trim()) || DEFAULT_HOURS_PER_DAY,
+    }));
+  } catch (e) {
+    console.error("[deductionDayHours] row lookup failed:", e.message);
+    return rows;
+  }
+};
+
 module.exports = {
+  deductionDayHoursForClassification,
+  fetchDeductionDayHoursMap,
+  resolveDeductionDayHours,
+  withDeductionDayHours,
   DEFAULT_HOURS_PER_DAY,
   MAX_HOURS_PER_DAY,
   resolveHoursPerDay,
+  DEFAULT_HOUR_CODES,
+  BALANCE_TYPES,
+  FIXED_DAY_HOURS,
+  normBalanceType,
+  defaultBalanceType,
+  loadBalanceTypeMap,
+  invalidateBalanceTypeCache,
+  balanceTypeFor,
+  usesScheduleHours,
+  resolveLeaveDayHours,
+  describeDayBasis,
   hoursToDays,
   daysToHours,
   // pure helpers (unit tested)

@@ -41,10 +41,68 @@ router.use(
     '/api/department-assignment',
     '/api/department-assignment-duplicates',
     '/api/department-assignment-status',
+    '/api/budget-headcount-targets',
   ],
   authenticateToken,
   requireAdmin,
 );
+
+// Target headcount per budget (one Appendix 33 tab), set from Department
+// Assignment so HR can see who is missing or extra. budgetKey matches the
+// frontend's budget filter key: "dept:<CODE>" or "cat:<TYPE NAME>".
+db.query(
+  `CREATE TABLE IF NOT EXISTS budget_headcount_target (
+    budgetKey VARCHAR(191) NOT NULL PRIMARY KEY,
+    targetCount INT UNSIGNED NOT NULL,
+    updatedBy VARCHAR(64) NULL,
+    updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Expected employee count per budget department / category'`,
+  (err) => {
+    if (err) console.error('Failed to ensure budget_headcount_target table exists:', err.message);
+  },
+);
+
+router.get('/api/budget-headcount-targets', (req, res) => {
+  db.query('SELECT budgetKey, targetCount FROM budget_headcount_target', (err, rows) => {
+    if (err) {
+      console.error('budget headcount targets:', err);
+      return res.status(500).json({ error: 'Could not load budget targets.' });
+    }
+    const out = {};
+    (rows || []).forEach((r) => { out[r.budgetKey] = Number(r.targetCount); });
+    res.json(out);
+  });
+});
+
+// Body: { budgetKey: "dept:GENAD", targetCount: 45 } — targetCount null/"" clears it.
+router.put('/api/budget-headcount-targets', (req, res) => {
+  const key = String(req.body?.budgetKey || '').trim();
+  if (!/^(dept|cat):.{1,180}$/.test(key)) {
+    return res.status(400).json({ error: 'Invalid budget.' });
+  }
+  const raw = req.body?.targetCount;
+  const done = (err) => {
+    if (err) {
+      console.error('budget headcount target save:', err);
+      return res.status(500).json({ error: 'Could not save the target.' });
+    }
+    notifyPayrollChanged('updated', { module: 'budget-headcount-target', budgetKey: key });
+    res.json({ budgetKey: key, targetCount: raw === null || raw === '' || raw === undefined ? null : Number(raw) });
+  };
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    return db.query('DELETE FROM budget_headcount_target WHERE budgetKey = ?', [key], done);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 100000) {
+    return res.status(400).json({ error: 'Target must be a whole number of 0 or more.' });
+  }
+  db.query(
+    `INSERT INTO budget_headcount_target (budgetKey, targetCount, updatedBy) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE targetCount = VALUES(targetCount), updatedBy = VALUES(updatedBy)`,
+    [key, n, req.user?.employeeNumber || null],
+    done,
+  );
+});
 
 // Payroll budget target: optional override telling the Appendix 33 export which
 // tab an employee's pay is charged to. Two kinds of target are allowed, chosen in
@@ -57,12 +115,15 @@ router.use(
 // Blank is stored as NULL so the export falls back to the real department.
 const BUDGET_TYPE_DEPARTMENT = 'department';
 const BUDGET_TYPE_EMPLOYMENT = 'employment_category';
+// A tab added by name from Payroll (Appendix 33 layout "custom tabs").
+const BUDGET_TYPE_CUSTOM = 'custom_tab';
 
-const normalizeBudgetType = (value) => (
-  String(value || '').trim().toLowerCase() === BUDGET_TYPE_EMPLOYMENT
-    ? BUDGET_TYPE_EMPLOYMENT
-    : BUDGET_TYPE_DEPARTMENT
-);
+const normalizeBudgetType = (value) => {
+  const kind = String(value || '').trim().toLowerCase();
+  if (kind === BUDGET_TYPE_EMPLOYMENT) return BUDGET_TYPE_EMPLOYMENT;
+  if (kind === BUDGET_TYPE_CUSTOM) return BUDGET_TYPE_CUSTOM;
+  return BUDGET_TYPE_DEPARTMENT;
+};
 
 /** Department targets are stored as the upper-cased layout code. */
 const normalizeBudgetCode = (value) => {
@@ -95,6 +156,14 @@ const validateBudgetDepartment = (budgetCode) => {
 const resolveBudgetTarget = (value, budgetType) => new Promise((resolve) => {
   const trimmed = value === undefined || value === null ? '' : String(value).trim();
   if (!trimmed) return resolve({ code: null, error: null });
+
+  if (budgetType === BUDGET_TYPE_CUSTOM) {
+    // Stored with the tab's own spelling, so the export and the UI match it exactly.
+    const tab = (getResolved().customTabs || []).find((n) => n.toUpperCase() === trimmed.toUpperCase());
+    return resolve(tab
+      ? { code: tab, error: null }
+      : { code: trimmed, error: `The custom tab "${trimmed}" does not exist. Add it in Payroll first.` });
+  }
 
   if (budgetType !== BUDGET_TYPE_EMPLOYMENT) {
     const code = normalizeBudgetCode(trimmed);
@@ -256,8 +325,37 @@ router.put('/api/department-table/:id', async (req, res) => {
   const before = await fetchAuditRow('department_table', id);
 
   const sql = `UPDATE department_table SET code = ?, description = ? WHERE id = ?`;
-  db.query(sql, [code, description, id], (err, result) => {
+  db.query(sql, [code, description, id], async (err, result) => {
     if (err) return res.status(500).send(err);
+
+    // Everything that points at a department does so by its code, so a renamed
+    // code must follow through — otherwise employees keep the old code (e.g. "PE")
+    // and the Users List / filters / supervisor links still show it.
+    const oldCode = String(before?.code ?? '').trim();
+    const newCode = String(code ?? '').trim();
+    if (oldCode && newCode && oldCode !== newCode) {
+      const cascades = [
+        ['department_assignment', 'code'],
+        ['department_assignment', 'designatedOfficeCode'],
+        ['supervisor_assignment', 'departmentCode'],
+        ['organization_subdepartment', 'parent'],
+        ['staff_development_employee', 'department'],
+      ];
+      for (const [table, column] of cascades) {
+        try {
+          await new Promise((resolve, reject) =>
+            db.query(
+              `UPDATE \`${table}\` SET \`${column}\` = ? WHERE \`${column}\` = ?`,
+              [newCode, oldCode],
+              (e) => (e ? reject(e) : resolve()),
+            ),
+          );
+        } catch (e) {
+          // A table/column that does not exist in this deployment is fine to skip.
+          console.warn(`department rename cascade skipped for ${table}.${column}:`, e.message);
+        }
+      }
+    }
 
     try {
       logAudit(req.user, 'Update', 'department_table', id, null,
@@ -384,6 +482,7 @@ router.get('/api/department-assignment-status', (req, res) => {
       END AS surnameFirst,
       da.id AS assignmentId,
       da.code,
+      da.designatedOfficeCode,
       da.budgetCode,
       da.budgetType
     FROM users u
@@ -419,6 +518,9 @@ router.get('/api/department-assignment/:id', (req, res) => {
 router.post('/api/department-assignment', async (req, res) => {
   const { code } = req.body;
   const budgetType = normalizeBudgetType(req.body.budgetType);
+  // undefined = not sent (keep what the employee has); '' = cleared
+  const officeSent = req.body.designatedOfficeCode !== undefined;
+  const officeCode = String(req.body.designatedOfficeCode ?? '').trim() || null;
 
   // Only registered employees, stored with their exact employee number (no "…-M" variants).
   let verified;
@@ -462,7 +564,7 @@ router.post('/api/department-assignment', async (req, res) => {
   // One active assignment per employee: update it when it already exists instead
   // of inserting a second row for the same person.
   db.query(
-    'SELECT id, code, budgetCode, budgetType FROM department_assignment WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
+    'SELECT id, code, designatedOfficeCode, budgetCode, budgetType FROM department_assignment WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
     [employeeNumber],
     (findErr, rows) => {
       if (findErr) {
@@ -477,19 +579,21 @@ router.post('/api/department-assignment', async (req, res) => {
         // The assign form fills in one or both fields; a blank field keeps what the
         // employee already has, so assigning a budget later does not wipe the
         // department (and vice versa). Clearing a field is done from the Edit modal.
+        const designatedOfficeCode = officeSent ? officeCode : existing.designatedOfficeCode || null;
         const saved = budgetCode
-          ? { code: deptCode || existing.code || '', budgetCode, budgetType }
+          ? { code: deptCode || existing.code || '', designatedOfficeCode, budgetCode, budgetType }
           : {
             code: deptCode,
+            designatedOfficeCode,
             budgetCode: existing.budgetCode || null,
             budgetType: normalizeBudgetType(existing.budgetType),
           };
         const updateSql = `
           UPDATE department_assignment
-          SET code = ?, budgetCode = ?, budgetType = ?, name = COALESCE(?, name)
+          SET code = ?, designatedOfficeCode = ?, budgetCode = ?, budgetType = ?, name = COALESCE(?, name)
           WHERE id = ?
         `;
-        db.query(updateSql, [saved.code, saved.budgetCode, saved.budgetType, name ?? null, existingId], (updErr) => {
+        db.query(updateSql, [saved.code, saved.designatedOfficeCode, saved.budgetCode, saved.budgetType, name ?? null, existingId], (updErr) => {
           if (updErr) {
             try {
               logAudit(req.user, 'Update Failed', 'department_assignment', existingId, employeeNumber);
@@ -503,8 +607,8 @@ router.post('/api/department-assignment', async (req, res) => {
         return;
       }
 
-      const insertSql = `INSERT INTO department_assignment (code, budgetCode, budgetType, name, employeeNumber) VALUES (?, ?, ?, ?, ?)`;
-      db.query(insertSql, [deptCode, budgetCode, budgetType, name, employeeNumber], (insErr, result) => {
+      const insertSql = `INSERT INTO department_assignment (code, designatedOfficeCode, budgetCode, budgetType, name, employeeNumber) VALUES (?, ?, ?, ?, ?, ?)`;
+      db.query(insertSql, [deptCode, officeCode, budgetCode, budgetType, name, employeeNumber], (insErr, result) => {
         if (insErr) {
           try {
             logAudit(req.user, 'Insert Failed', 'department_assignment', null, employeeNumber);
@@ -513,7 +617,7 @@ router.post('/api/department-assignment', async (req, res) => {
           }
           return res.status(500).send(insErr);
         }
-        finish(false, result.insertId, 'Insert', { code: deptCode, budgetCode, budgetType });
+        finish(false, result.insertId, 'Insert', { code: deptCode, designatedOfficeCode: officeCode, budgetCode, budgetType });
       });
     },
   );
@@ -524,6 +628,7 @@ router.put('/api/department-assignment/:id', async (req, res) => {
   const { id } = req.params;
   const { code } = req.body;
   const budgetType = normalizeBudgetType(req.body.budgetType);
+  const officeCode = String(req.body.designatedOfficeCode ?? '').trim() || null;
 
   // Registered employee only. When the edit moves the row to a DIFFERENT employee, that
   // employee must not already have an assignment (existing duplicates of the same
@@ -555,8 +660,8 @@ router.put('/api/department-assignment/:id', async (req, res) => {
     return res.status(400).json({ error: 'Choose a Department and/or a Budget Department.' });
   }
 
-  const sql = `UPDATE department_assignment SET code = ?, budgetCode = ?, budgetType = ?, name = ?, employeeNumber = ? WHERE id = ?`;
-  db.query(sql, [deptCode, budgetCode, budgetType, name, employeeNumber, id], async (err, result) => {
+  const sql = `UPDATE department_assignment SET code = ?, designatedOfficeCode = ?, budgetCode = ?, budgetType = ?, name = ?, employeeNumber = ? WHERE id = ?`;
+  db.query(sql, [deptCode, officeCode, budgetCode, budgetType, name, employeeNumber, id], async (err, result) => {
     if (err) {
       try {
         logAudit(req.user, 'Update Failed', 'department_assignment', id, employeeNumber);
@@ -593,7 +698,7 @@ router.put('/api/department-assignment/:id', async (req, res) => {
 
     try {
       logAudit(req.user, 'Update', 'department_assignment', id, employeeNumber,
-        auditDiff('update', before, { code: deptCode, budgetCode, budgetType, name, employeeNumber }));
+        auditDiff('update', before, { code: deptCode, designatedOfficeCode: officeCode, budgetCode, budgetType, name, employeeNumber }));
     } catch (e) {
       console.error('Audit log error:', e);
     }

@@ -1,5 +1,5 @@
 import React from 'react';
-import earistLogo from '../../assets/earistLogo.png';
+import earistLogo from '../../assets/earistlogo.PNG';
 import {
   resolveDtrLateUndertimeDisplay,
   isDtrDateScheduledByOfficialTime,
@@ -11,10 +11,12 @@ import {
   computeMissingBreakMinuteSec,
 } from '../../utils/attendanceDurationHhMm';
 import { personnelScopeFromEmployment } from '../../utils/earningsEmpCatRules';
+import { dtrReasonKeyword } from '../../utils/attendanceReasonPresets';
 import {
   HALF_DAY_STATUS,
   MODULE_TYPES,
   getRowHalfDayUiStatus,
+  hasHrHalfDayConfirmation,
   getDtrHalfDayIndicator,
   getDtrAbsentIndicator,
   isDtrAbsentRow,
@@ -476,6 +478,8 @@ export default function DTRTemplate({
   approvedLeaves = [],
   /** Filed, not yet HR-approved leave (status 0 / 1). Screen preview only — omit for print / PDF. */
   pendingLeaves = [],
+  /** Screen preview only: day-column tags show their full text. Print / PDF omit it (short tags). */
+  screenNotes = false,
   computedLateByDate = {},
   suggestedHalfDayDatesSet = new Set(),
   halfDayReviewByDate = {},
@@ -542,10 +546,16 @@ export default function DTRTemplate({
       ? true
       : calendarAppliesToBranch(entry, employeeBranch);
 
-  const getDateIndicator = (dateString) => {
-    if (!dateString) return null;
+  /**
+   * Every calendar mark on the date, highest priority first (suspension, leave,
+   * holiday). The first one is the row's main indicator; the rest become small tags
+   * in the day column so nothing is hidden behind the winner.
+   */
+  const getDateIndicators = (dateString) => {
+    const list = [];
+    if (!dateString) return list;
     const date = toPhCalendarYmd(dateString);
-    if (!date) return null;
+    if (!date) return list;
     // Suspension before leave so a work-suspension day stays visible after
     // approved leave loads (same order as the hub DTR).
     const matchingSuspensions = suspensions.filter(
@@ -560,27 +570,31 @@ export default function DTRTemplate({
     if (susp) {
       const suspensionType = susp.suspension_type || 'whole_day';
       const isPartial = suspensionType === 'partial_day' && susp.effective_time;
-      return {
+      list.push({
         type: 'suspension',
         suspensionType,
         effectiveTime: susp.effective_time || null,
         label: isPartial
           ? `SUSPENSION FROM ${formatSuspensionEffectiveTime(susp.effective_time)}`
           : 'SUSPENSION',
+        shortLabel: isPartial
+          ? `SUSP ${formatSuspensionEffectiveTime(susp.effective_time)}`
+          : 'SUSP',
         bgColor: 'rgba(211,47,47,0.2)',
         textColor: '#000',
         borderColor: '#d32f2f',
-      };
+      });
     }
     const leaveReq = findApprovedLeaveForDate(date, approvedLeaves);
     if (leaveReq)
-      return {
+      list.push({
         type: 'leave',
         label: formatDtrLeaveLabel(leaveReq),
+        shortLabel: String(leaveReq.leave_code || '').trim().toUpperCase() || 'LEAVE',
         bgColor: 'rgba(46,125,50,0.2)',
         textColor: '#000',
         borderColor: '#2e7d32',
-      };
+      });
     const matchingHolidays = holidays.filter(
       (h) =>
         isDateInRange(date, h.date_start || h.date, h.date_end || h.date) &&
@@ -592,7 +606,7 @@ export default function DTRTemplate({
     const hol =
       matchingHolidays.find((h) => !isPartialHol(h)) || matchingHolidays[0];
     if (hol && isPartialHol(hol))
-      return {
+      list.push({
         type: 'holiday',
         holidayType: 'partial_day',
         // Shares the partial-suspension row handling (punches kept, cutoff
@@ -600,19 +614,94 @@ export default function DTRTemplate({
         suspensionType: 'partial_day',
         effectiveTime: hol.effective_time,
         label: `HOLIDAY FROM ${formatSuspensionEffectiveTime(hol.effective_time)}`,
+        shortLabel: `HOL ${formatSuspensionEffectiveTime(hol.effective_time)}`,
         bgColor: 'rgba(237,108,2,0.25)',
         textColor: '#000',
         borderColor: '#ed6c02',
-      };
-    if (hol)
-      return {
+      });
+    else if (hol)
+      list.push({
         type: 'holiday',
         label: 'HOLIDAY',
+        shortLabel: 'HOL',
         bgColor: 'rgba(237,108,2,0.25)',
         textColor: '#000',
         borderColor: '#ed6c02',
-      };
-    return null;
+      });
+    return list;
+  };
+
+  const getDateIndicator = (dateString) => getDateIndicators(dateString)[0] || null;
+
+  /** Print keeps tags short so the day column never grows the page. */
+  const DTR_PRINT_TAG_MAX = 12;
+  const DTR_SCREEN_TAG_MAX = 60;
+
+  /**
+   * Small tags under the day number for everything the main indicator hides:
+   * other calendar marks, an HR-reviewed half day, and the Fill Sched reason
+   * (e.g. "SO 1234-2026"). Screen shows the full text; print shows a short tag.
+   */
+  const buildExtraDayTags = (fullDate, primary, record) => {
+    const tags = [];
+    const max = screenNotes ? DTR_SCREEN_TAG_MAX : DTR_PRINT_TAG_MAX;
+    const fit = (text) =>
+      text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+    getDateIndicators(fullDate).forEach((ind) => {
+      if (primary && ind.type === primary.type) return;
+      if (!isDtrIndicatorEnabled(indicatorVisibility, ind.type)) return;
+      tags.push({
+        key: ind.type,
+        text: fit(screenNotes ? ind.label : ind.shortLabel),
+        title: ind.label,
+        color: ind.borderColor,
+      });
+    });
+    if (primary && isDtrIndicatorEnabled(indicatorVisibility, 'halfDay')) {
+      const entry = halfDayReviewByDate?.[fullDate];
+      const approved =
+        entry?.status === HALF_DAY_STATUS.APPROVED && hasHrHalfDayConfirmation(entry);
+      if (approved || entry?.status === HALF_DAY_STATUS.SUGGESTED) {
+        tags.push({
+          key: 'halfDay',
+          text: 'HALF DAY',
+          title: approved ? 'Half day — approved' : 'Half day — for review',
+          color: '#6a1b9a',
+        });
+      }
+    }
+    if (isDtrIndicatorEnabled(indicatorVisibility, 'fillSched')) {
+      const fill = String(record?.autofill_remarks ?? '')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(' · ');
+      // One word only (SO / WFH / ATTACHMENT …) — full reason on hover.
+      if (fill) {
+        tags.push({
+          key: 'fillSched',
+          text: dtrReasonKeyword(fill) || fit(fill),
+          title: fill,
+          color: '#1565c0',
+          isReason: true,
+        });
+      } else {
+        // Times typed in by hand and saved with a reason (no Fill Sched).
+        // Screen only — never printed. Full text stays in the hover title.
+        const reason = String(record?.remarks ?? '').replace(/\s+/g, ' ').trim();
+        const isSystemRemark = /^(Returned data from the device|Returned to default|Updated in Attendance State|Corrected in Attendance State)/i.test(reason);
+        if (screenNotes && reason && !isSystemRemark) {
+          tags.push({
+            key: 'manualEdit',
+            text: dtrReasonKeyword(reason) || fit(reason),
+            title: reason,
+            color: '#1565c0',
+            isReason: true,
+          });
+        }
+      }
+    }
+    return tags;
   };
 
   const needsWideDayCol =
@@ -1190,6 +1279,7 @@ export default function DTRTemplate({
     styleObj,
     rowTint,
     partialSuspLabel = null,
+    extraTags = [],
   ) => (
     <td
       style={{
@@ -1197,7 +1287,7 @@ export default function DTRTemplate({
         backgroundColor: rowTint,
         position: 'relative',
         // Let the Days column show the full SUSP label; width comes from colgroup.
-        ...(partialSuspLabel
+        ...(partialSuspLabel || extraTags.length
           ? {
               height: 'auto',
               overflow: 'visible',
@@ -1214,6 +1304,22 @@ export default function DTRTemplate({
         {partialSuspLabel ? (
           <div style={PARTIAL_SUSP_LABEL_STYLE}>{partialSuspLabel}</div>
         ) : null}
+        {extraTags.map((tag) => (
+          <div
+            key={tag.key}
+            title={tag.title}
+            style={{
+              ...PARTIAL_SUSP_LABEL_STYLE,
+              color: tag.color,
+              maxWidth: '100%',
+              ...(screenNotes
+                ? { whiteSpace: 'normal', wordBreak: 'break-word', textAlign: 'center' }
+                : { overflow: 'hidden', textOverflow: 'ellipsis' }),
+            }}
+          >
+            {tag.text}
+          </div>
+        ))}
       </div>
     </td>
   );
@@ -1499,6 +1605,22 @@ export default function DTRTemplate({
         isNonWorkingDayRow || unscheduledWeekdayLabel
           ? 'rgba(128, 128, 128, 0.06)'
           : rowTint;
+      // Marks the main indicator hides (other leave / holiday / suspension, half day,
+      // Fill Sched reason) — small tags under the day number.
+      const allDayTags =
+        outsideRange || isSpecialDtr
+          ? []
+          : buildExtraDayTags(fullDate, dateIndicator, record);
+      // The one-word reason (SO / WFH / ATTACHMENT …) is kept apart: it goes in
+      // the empty Late / U-time cells, or under the day number when those have data.
+      // Screen preview only — never on the printed / PDF DTR.
+      const reasonTag = screenNotes
+        ? allDayTags.find((t) => t.isReason) || null
+        : null;
+      const otherDayTags = allDayTags
+        .filter((t) => !t.isReason)
+        .slice(0, screenNotes ? 4 : 2);
+      const extraTags = reasonTag ? [...otherDayTags, reasonTag] : otherDayTags;
 
       // HOLIDAY / ON LEAVE / SUSPENSION banner only when the day has no punches.
       // If the employee punched that day, keep the time grid and note the mark
@@ -1510,17 +1632,7 @@ export default function DTRTemplate({
       ) {
         return (
           <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
-            <td
-              style={{
-                ...styleObj,
-                backgroundColor: rowTint,
-                position: 'relative',
-                WebkitPrintColorAdjust: 'exact',
-                printColorAdjust: 'exact',
-              }}
-            >
-              <div style={{ fontSize: '10px' }}>{dayLabel}</div>
-            </td>
+            {renderDayNumberCell(dayLabel, styleObj, rowTint, null, extraTags)}
             <td
               colSpan={6}
               style={{
@@ -1600,17 +1712,7 @@ export default function DTRTemplate({
       if (rowIsAbsent && displayAbsent) {
         return (
           <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
-            <td
-              style={{
-                ...styleObj,
-                backgroundColor: rowTint,
-                position: 'relative',
-                WebkitPrintColorAdjust: 'exact',
-                printColorAdjust: 'exact',
-              }}
-            >
-              <div style={{ fontSize: '10px' }}>{dayLabel}</div>
-            </td>
+            {renderDayNumberCell(dayLabel, styleObj, rowTint, null, extraTags)}
             <td
               colSpan={6}
               style={{
@@ -1791,9 +1893,16 @@ export default function DTRTemplate({
           ? cellIndicator.label
           : null;
       const timeCellIndicator = rowNote ? null : cellIndicator;
+      // No Late / U-time on the day → the reason word fills those cells;
+      // otherwise it stays under the day number.
+      const reasonInDeductionCells =
+        Boolean(reasonTag) && !rowNote && !lateCellValue && !undertimeCellValue;
+      const dayColumnTags = reasonInDeductionCells
+        ? extraTags.filter((t) => t !== reasonTag)
+        : extraTags;
       return (
         <tr key={`${rowKeyPrefix}-${i}`} className="dtr-day-row">
-          {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel)}
+          {renderDayNumberCell(dayLabel, styleObj, rowTint, partialSuspLabel, dayColumnTags)}
           {renderDtrAmPmWatermarkCell(
             record?.timeIN,
             formatTime(record?.timeIN || ''),
@@ -1847,6 +1956,21 @@ export default function DTRTemplate({
               {/* ~17 characters fit at the normal size; longer labels shrink to stay on one line. */}
               <span style={{ ...dtrWmSpanStyle, fontSize: `${Math.min(8.5, (8.5 * 17) / rowNote.length)}px` }}>
                 {rowNote}
+              </span>
+            </td>
+          ) : reasonInDeductionCells ? (
+            <td
+              colSpan={2}
+              title={reasonTag.title}
+              style={{
+                ...styleObj,
+                backgroundColor: rowTint,
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
+              }}
+            >
+              <span style={{ ...dtrWmSpanStyle, color: reasonTag.color }}>
+                {reasonTag.text}
               </span>
             </td>
           ) : (

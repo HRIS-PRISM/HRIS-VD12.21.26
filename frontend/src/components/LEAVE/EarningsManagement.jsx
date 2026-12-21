@@ -90,6 +90,7 @@ import EarningsApprovalDialog from "./EARNINGS/EarningsApprovalDialog";
 import { SalaryShortfallRegistry } from "./EARNINGS/SalaryShortfallRegistry";
 import { UndeductedBorrowed } from "./EARNINGS/UndeductedBorrowed";
 import { Abstract } from "./EARNINGS/Abstract";
+import { fetchOverallAttendanceRow } from "./EARNINGS/SalaryShortfallRegistry";
 import { useEarningsRealtimeRefresh } from "./EARNINGS/useEarningsRealtimeRefresh";
 import { useRef } from "react";
 import { logModuleEmployeeSearch } from "../../utils/moduleEmployeeSearchAudit";
@@ -115,7 +116,7 @@ import {
   parseOfficialTimeToSeconds,
 } from "../../utils/officialAttendanceFromDailyRows";
 import { sortEmployeesByLastName } from "../../utils/sortEmployeesByLastName";
-import { fetchOverallAttendanceRow } from "./EARNINGS/SalaryShortfallRegistry";
+import { isJobOrderLabel, withJobOrderRow } from "../../utils/jobOrderCategoryFilter";
 import { aggregateAttendanceResultsForAbstract } from "./EARNINGS/aggregateAttendanceResultsForAbstract";
 import { StepRow, StepProgress, StepPill } from "./EARNINGS/EarningsStepper";
 import { LeaveCreditsPanel } from "./EARNINGS/LeaveCreditsPanel";
@@ -2108,11 +2109,13 @@ const EARN_POOLS = [
 ];
 
 const inferAttendanceModuleType = (empCat) => {
+  // The hours live in the classification (parentGroup, e.g. "Academic - 30 Hours"), not the category name.
   const s = String(
-    empCat?.typeName || empCat?.category || empCat?.empCat || "",
+    `${empCat?.parentGroup || ""} ${empCat?.typeName || empCat?.category || empCat?.empCat || ""}`,
   ).toLowerCase();
+  if (/non[-\s]*(academic|teaching)/.test(s)) return MODULE_TYPES.NON_TEACHING;
   if (/\b30\b|30\s*hr|30\s*hour/.test(s)) return MODULE_TYPES.FACULTY_30HRS;
-  if (s.includes("faculty") || s.includes("designated")) {
+  if (s.includes("academic") || s.includes("faculty") || s.includes("designated")) {
     return MODULE_TYPES.DESIGNATED_40HRS;
   }
   return MODULE_TYPES.NON_TEACHING;
@@ -2130,7 +2133,8 @@ const inferAttendanceModuleType = (empCat) => {
  *   creditSnapshots – from assignment-balances + SC + CTO APIs (remaining_hours / totalRemaining)
  *   creditsLoading – while true, balance chips are indeterminate and confirm stays disabled
  *   suggestedRateDecimal {string|number} – suggested half-day rate decimal (relative to `hoursPerDay`)
- *   hoursPerDay {number}               – normalized clock-hours per day for this policy row
+ *   hoursPerDay {number}               – official-time hours per day for this date (hours missed)
+ *   deductionDayHours {number}         – ruler for turning hours into days: 6 for Academic - 30 Hours, otherwise 8
  *   deductionOptions {Array<{value:string,label:string}>} – from GET /api/deductions/options
  *   chargeTo {string} – selected deduction source code (e.g. VL, CTO, SALARY_DEDUCTION)
  *   onChargeToChange {(code: string) => void} – refetch policy suggestion when source changes
@@ -2146,6 +2150,7 @@ const DeductHalfDayVLModal = ({
   creditsLoading = false,
   suggestedRateDecimal,
   hoursPerDay = 8,
+  deductionDayHours = 8,
   deductionOptions = [],
   chargeTo = "VL",
   onChargeToChange,
@@ -2156,7 +2161,7 @@ const DeductHalfDayVLModal = ({
   const [error, setError] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [confirmDeduction, setConfirmDeduction] = useState(false);
-  const BASE_HOURS_PER_DAY = 8;
+  const BASE_HOURS_PER_DAY = deductionDayHours > 0 ? deductionDayHours : 8;
   const effectiveHoursPerDay =
     Number.isFinite(hoursPerDay) && hoursPerDay > 0
       ? hoursPerDay
@@ -2236,9 +2241,10 @@ const DeductHalfDayVLModal = ({
       assignmentMap: creditSnapshots?.assignmentMap ?? {},
       scRemainingHours: creditSnapshots?.scRemainingHours ?? 0,
       ctoRemainingHours: creditSnapshots?.ctoRemainingHours ?? 0,
+      dayHours: BASE_HOURS_PER_DAY,
       salaryFallbackDays: null,
     }),
-    [creditSnapshots],
+    [creditSnapshots, BASE_HOURS_PER_DAY],
   );
 
   const chargeU = String(chargeTo || "").toUpperCase();
@@ -2264,11 +2270,10 @@ const DeductHalfDayVLModal = ({
 
   const applySystemDeductionAmount = () => {
     const hrs = toNum(attendanceContext?.suggestedDeductionHours);
-    const days = toNum(attendanceContext?.suggestedDeductionDays);
     if (hrs > 0) {
       setDeductHoursRaw(String(Number(hrs.toFixed(3))));
       setDeductDaysRaw(
-        String(Number((days > 0 ? days : hrs / BASE_HOURS_PER_DAY).toFixed(3))),
+        String(Number((hrs / BASE_HOURS_PER_DAY).toFixed(3))),
       );
       return;
     }
@@ -2289,7 +2294,7 @@ const DeductHalfDayVLModal = ({
     setError("");
     setNoteOpen(false);
     setConfirmDeduction(false);
-  }, [open, suggestedRateDecimal, effectiveHoursPerDay, attendanceContext]);
+  }, [open, suggestedRateDecimal, effectiveHoursPerDay, attendanceContext, BASE_HOURS_PER_DAY]);
 
   const sched = attendanceContext?.officialSchedule;
   const showOfficialSchedule =
@@ -2643,6 +2648,8 @@ async function loadEarningsReferenceData(token) {
 
 // ─── Main Component ────────────────────────────────────────────────────────────
 const EarningsManagement = () => {
+  // While the Abstract form is open, the floating tools (conversion calculator, Summary Status tab) are hidden.
+  const [abstractFormOpen, setAbstractFormOpen] = useState(false);
   const { socket, connected } = useSocket();
   const navigate = useNavigate();
   const location = useLocation();
@@ -2726,7 +2733,48 @@ const EarningsManagement = () => {
 
   // ── Add to Abstract — lifted up so it persists across tab switches and can
   // render below the Earnings Records card on the Leave/SC/CTO tabs ─────────
+  // Staged "no deduction" rows live in the database (abstract_manual_entries) so they survive
+  // refreshes and are shared between users. They are loaded per selected period.
   const [manualAbstractRows, setManualAbstractRows] = useState([]);
+  useEffect(() => {
+    const y = parseInt(periodYear, 10);
+    const m = parseInt(periodMonth, 10);
+    if (!Number.isFinite(y) || !Number.isFinite(m)) return undefined;
+    let cancelled = false;
+    axios
+      .get(`${API_BASE_URL}/api/abstract-manual-entries`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        params: { year: y, month: m },
+      })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const fetched = Array.isArray(data?.rows) ? data.rows : [];
+        setManualAbstractRows((prev) => [
+          ...prev.filter((r) => !(r.isManual && r.periodYear === y && r.periodMonth === m)),
+          ...fetched,
+        ]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [periodYear, periodMonth]);
+  const handleRemoveManualAbstract = useCallback(async (row) => {
+    try {
+      await axios.delete(`${API_BASE_URL}/api/abstract-manual-entries`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
+        params: { employeeNumber: row.employeeNumber, year: row.periodYear, month: row.periodMonth },
+      });
+      setManualAbstractRows((prev) => prev.filter((r) => r.key !== row.key));
+      setManualAbstractSnackbar({ open: true, severity: "success", message: "Removed from Abstract." });
+    } catch (e) {
+      setManualAbstractSnackbar({
+        open: true,
+        severity: "error",
+        message: e.response?.data?.error || e.message || "Failed to remove.",
+      });
+    }
+  }, []);
   /** attendance_result rows on file for the selected employee/month — the Abstract lists these on its own. */
   const [abstractPersisted, setAbstractPersisted] = useState({ key: "", count: 0, loading: false });
   const [addingManualAbstract, setAddingManualAbstract] = useState(false);
@@ -3022,15 +3070,6 @@ const EarningsManagement = () => {
       });
       return;
     }
-    if (!approvedEarningsInfo.hasApproved) {
-      setManualAbstractSnackbar({
-        open: true,
-        severity: "warning",
-        message:
-          "This employee needs at least one approved Leave/SC/CTO earning for this period before they can be staged in Abstract.",
-      });
-      return;
-    }
     const emp = String(selectedEmployee.employeeNumber).trim();
     const placeholderKey = `manual-${emp}-${y}-${m}`;
     const existingKeys = new Set(manualAbstractRows.map((r) => r.key));
@@ -3071,7 +3110,8 @@ const EarningsManagement = () => {
           return;
         }
       } else {
-        // No attendance_result rows on file — stage a "no deduction" placeholder instead.
+        // No late/absence on file — stage a "no deduction" row so the employee is still
+        // visible in the Abstract and can be processed to payroll.
         if (existingKeys.has(placeholderKey)) {
           setManualAbstractSnackbar({
             open: true,
@@ -3130,6 +3170,14 @@ const EarningsManagement = () => {
         ];
       }
 
+      // Persist the no-deduction placeholder; real attendance_result rows are already in the DB.
+      for (const r of rowsToAdd.filter((x) => x.isManual)) {
+        await axios.post(
+          `${API_BASE_URL}/api/abstract-manual-entries`,
+          { employeeNumber: emp, year: y, month: m, row: r },
+          { headers },
+        );
+      }
       setManualAbstractRows((prev) => [...prev, ...rowsToAdd]);
       setManualAbstractSnackbar({
         open: true,
@@ -3151,7 +3199,6 @@ const EarningsManagement = () => {
     periodMonth,
     manualAbstractRows,
     getManualAbstractMonthBounds,
-    approvedEarningsInfo.hasApproved,
   ]);
 
   const openVlHalfModalForDate = useCallback(
@@ -3280,6 +3327,7 @@ const EarningsManagement = () => {
               assignmentMap: snapshots?.assignmentMap ?? {},
               scRemainingHours: snapshots?.scRemainingHours ?? 0,
               ctoRemainingHours: snapshots?.ctoRemainingHours ?? 0,
+              dayHours: toNum(snapshots?.deductionDayHours) || 8,
               salaryFallbackDays: null,
             }),
         );
@@ -3806,6 +3854,11 @@ const EarningsManagement = () => {
         const cat = empCatMap[String(emp.employeeNumber)];
         if (!cat) return false;
         if (filterType === "group") return cat.parentGroup === filterValue;
+        if (filterType === "joborder")
+          return (
+            cat.parentGroup === filterValue &&
+            isJobOrderLabel(cat.typeName, cat.label)
+          );
         const [pg, tn] = filterValue.split("|");
         return cat.parentGroup === pg && cat.typeName === tn;
       });
@@ -3914,6 +3967,7 @@ const EarningsManagement = () => {
       assignmentMap: vlHalfCreditSnapshots?.assignmentMap ?? {},
       scRemainingHours: vlHalfCreditSnapshots?.scRemainingHours ?? 0,
       ctoRemainingHours: vlHalfCreditSnapshots?.ctoRemainingHours ?? 0,
+      dayHours: toNum(vlHalfCreditSnapshots?.deductionDayHours) || 8,
       salaryFallbackDays: null,
     }),
   );
@@ -3997,22 +4051,14 @@ const EarningsManagement = () => {
         <Typography
           sx={{
             fontSize: "0.76rem",
-            color: approvedEarningsInfo.checking
-              ? T.faint
-              : approvedEarningsInfo.hasApproved
-                ? T.muted
-                : "#7a4a00",
+            color: T.muted,
             fontFamily: T.poppins,
             lineHeight: 1.3,
           }}
         >
           {inAbstract
             ? `Already in the Abstract for ${monthName(periodMonth)} ${periodYear}${persistedInAbstract && !stagedInAbstract ? " (from this month's attendance records)" : ""}.`
-            : approvedEarningsInfo.checking
-              ? "Checking earnings approval status…"
-              : approvedEarningsInfo.hasApproved
-                ? "Stage this employee/period in the Abstract — required even if they have deductions."
-                : "Needs at least one approved Leave/SC/CTO earning before this can be staged."}
+            : "Stage this employee/period in the Abstract — no earning, late or absence needed."}
         </Typography>
       </Box>
       <Tooltip
@@ -4021,11 +4067,7 @@ const EarningsManagement = () => {
             ? ""
             : inAbstract
               ? "This employee/period is already listed in the Abstract tab."
-              : approvedEarningsInfo.checking
-              ? "Checking approval status…"
-              : !approvedEarningsInfo.hasApproved
-                ? "Approve at least one Leave/SC/CTO earning for this employee/period first — Add to Abstract stays locked until then."
-                : ""
+              : ""
         }
       >
         <span style={{ display: "block" }}>
@@ -4035,7 +4077,6 @@ const EarningsManagement = () => {
             fullWidth
             startIcon={
               addingManualAbstract ||
-              approvedEarningsInfo.checking ||
               checkingAbstract ? (
                 <CircularProgress
                   size={11}
@@ -4052,9 +4093,7 @@ const EarningsManagement = () => {
               inAbstract ||
               checkingAbstract ||
               addingManualAbstract ||
-              !selectedEmployee?.employeeNumber ||
-              approvedEarningsInfo.checking ||
-              !approvedEarningsInfo.hasApproved
+              !selectedEmployee?.employeeNumber
             }
             sx={{
               fontSize: "0.85rem",
@@ -4537,6 +4576,18 @@ const EarningsManagement = () => {
                           </Typography>
                         );
                       const [ft, fv] = val.split("||");
+                      if (ft === "joborder")
+                        return (
+                          <Typography
+                            sx={{
+                              fontSize: "0.76rem",
+                              fontWeight: 700,
+                              color: T.accent,
+                            }}
+                          >
+                            {fv} | Job Order
+                          </Typography>
+                        );
                       if (ft === "group")
                         return (
                           <Typography
@@ -4585,11 +4636,21 @@ const EarningsManagement = () => {
                             {group} (all)
                           </Typography>
                         </MenuItem>,
-                        ...items.map((item) => (
+                        ...withJobOrderRow(items).map((item) => item.__jobOrderRow ? (
+                          <MenuItem
+                            key={`jo-`}
+                            value={`joborder||${group}`}
+                            sx={{ py: 0.4, pl: 3 }}
+                          >
+                            <Typography sx={{ fontSize: "0.76rem", fontWeight: 700, color: T.accent }}>
+                              Job Order (Graduate + Undergraduate)
+                            </Typography>
+                          </MenuItem>
+                        ) : (
                           <MenuItem
                             key={`t-${item.id}`}
                             value={`type||${item.parentGroup}|${item.typeName}`}
-                            sx={{ py: 0.4, pl: 3 }}
+                            sx={{ py: 0.4, pl: isJobOrderLabel(item.typeName) ? 5 : 3 }}
                           >
                             <Box
                               sx={{
@@ -4732,7 +4793,7 @@ const EarningsManagement = () => {
               display: isWorkspace ? "grid" : "none",
               gridTemplateColumns: { xs: "1fr", lg: "minmax(0,1fr) 390px" },
               gap: { xs: 0, lg: 3 },
-              minHeight: 480,
+              minHeight: { xs: 480, lg: 640 },
               alignItems: "stretch",
               overflow: "visible",
               bgcolor: "transparent",
@@ -5008,7 +5069,10 @@ const EarningsManagement = () => {
             </Box>
 
             {/* ── Right: Records | Logs | Monthly | Policy ── */}
-            <Box sx={{ boxSizing: "border-box", minHeight: 0, px: 0, pr: 0, py: 0, height: { xs: 760, lg: "auto" }, display: "flex", flexDirection: "column" }}>
+            {/* The panel does not size the row: it fills the height the left column sets, so its bottom lines up
+                with "Continue to Earnings" and follows it as the deduction steps open and close. Records and logs scroll inside. */}
+            <Box sx={{ boxSizing: "border-box", minHeight: 0, px: 0, pr: 0, py: 0, height: { xs: 760, lg: "auto" }, position: "relative" }}>
+              <Box sx={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, position: { xs: "static", lg: "absolute" }, inset: { lg: 0 } }}>
               <SidePanelTabs
                 footer={selectedEmployee ? addToAbstractBar : null}
                 employeeNumber={selectedEmployee?.employeeNumber}
@@ -5059,6 +5123,7 @@ const EarningsManagement = () => {
                 }
                 policy={<CategoryRulesPanel category={selectedEmployee ? cscCategory : null} empCatLabel={selectedEmployee ? empCat?.label : ""} />}
               />
+              </Box>
             </Box>
           </Box>
 
@@ -5080,6 +5145,8 @@ const EarningsManagement = () => {
                     year={periodYear}
                     month={periodMonth}
                     manualRows={manualAbstractRows}
+                    onRemoveManual={handleRemoveManualAbstract}
+                    onFormOpenChange={setAbstractFormOpen}
                   />
                 ) : (
                   <SalaryShortfallRegistry
@@ -5128,6 +5195,7 @@ const EarningsManagement = () => {
         }
         date={vlHalfSelectedDate}
         creditSnapshots={vlHalfCreditSnapshots}
+        deductionDayHours={toNum(vlHalfCreditSnapshots?.deductionDayHours) || 8}
         creditsLoading={vlHalfModalLoading}
         suggestedRateDecimal={vlHalfRateDecimal}
         hoursPerDay={hoursPerDay}
@@ -5164,6 +5232,7 @@ const EarningsManagement = () => {
       </Portal>
 
       {/* Floating buttons stack — bottom right */}
+      {!abstractFormOpen && (
       <Box
         sx={{
           position: "fixed",
@@ -5179,8 +5248,10 @@ const EarningsManagement = () => {
         {/* Conversion widget trigger */}
         <FloatingConversionWidget />
       </Box>
+      )}
 
       {/* Right-edge "Summary Status" tab — who has a saved Attendance Summary per month */}
+      {!abstractFormOpen && (
       <SummaryStatusDrawer
         employees={employees}
         nameLookup={approverNameLookup}
@@ -5191,6 +5262,7 @@ const EarningsManagement = () => {
         selectedEmployeeNumber={selectedEmployee?.employeeNumber}
         onSelectEmployee={handleSummaryStatusSelect}
       />
+      )}
     </Box>
   );
 };

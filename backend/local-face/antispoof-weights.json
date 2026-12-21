@@ -1,0 +1,15 @@
+{
+  "commit": "b6d5f04ad78778917853b25c778acef6d5626d15",
+  "weights": [
+    {
+      "file": "2.7_80x80_MiniFASNetV2.pth",
+      "sha256": "a5eb02e1843f19b5386b953cc4c9f011c3f985d0ee2bb9819eea9a142099bec0",
+      "bytes": 1849453
+    },
+    {
+      "file": "4_0_0_80x80_MiniFASNetV1SE.pth",
+      "sha256": "84ee1d37d96894d5e82de5a57df044ef80a58be2b218b5ed7cdfd875ec2f5990",
+      "bytes": 1856130
+    }
+  ]
+}

@@ -144,7 +144,7 @@
     if (!row?.isDeduction) return 0;
     if (row.source === "AR" && row.unpaidHours != null) {
       const u = Number(row.unpaidHours);
-      if (Number.isFinite(u) && u > 0) return u / 8;
+      if (Number.isFinite(u) && u > 0) return u / (Number(row.deductionDayHours) || 8);
     }
     if (row.toSalaryDays != null && row.toSalaryDays !== "") {
       const n = Number(row.toSalaryDays);
@@ -152,7 +152,7 @@
     }
     if (row.hours != null && row.hours !== "") {
       const h = Number(row.hours);
-      if (Number.isFinite(h) && h > 0) return h / 8;
+      if (Number.isFinite(h) && h > 0) return h / (Number(row.deductionDayHours) || 8);
     }
     return 0;
   }
@@ -238,7 +238,8 @@
             : "—",
         periodYear,
         periodMonth,
-        toSalaryDays: unpaid > 0 ? Number((unpaid / 8).toFixed(6)) : 0,
+        toSalaryDays: unpaid > 0 ? Number((unpaid / (toNum(r.deduction_day_hours) || 8)).toFixed(6)) : 0,
+        deductionDayHours: toNum(r.deduction_day_hours) || 8,
         hours: isDeduction ? unpaid : toNum(r.leave_hours_used),
         unpaidHours: unpaid,
         originalHours: toNum(r.original_hours),

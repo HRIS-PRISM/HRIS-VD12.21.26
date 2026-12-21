@@ -1850,6 +1850,32 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
   const openDeviceAttendance = () =>
     navigate("/facial_device");
 
+  // Phone test punches: fetched and shown for the technical role only (the server enforces it too).
+  const showMobile = getUserRole() === "technical";
+  const [mobileRecords, setMobileRecords] = useState([]);
+  useEffect(() => {
+    if (!showMobile) return undefined;
+    let alive = true;
+    const load = () =>
+      axios
+        .get(`${API_BASE_URL}/api/mobile-access/punches`, getAuthHeaders())
+        .then((res) => {
+          if (alive && Array.isArray(res.data)) setMobileRecords(res.data);
+        })
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 15000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [showMobile]);
+  const feed = mobileRecords.length
+    ? [...records, ...mobileRecords]
+        .sort((a, b) => Number(b.AttendanceDateTime) - Number(a.AttendanceDateTime))
+        .slice(0, MAX_FR_ROWS)
+    : records;
+
   const flagAsNew = useCallback((keys) => {
     if (!keys.length) return;
     setNewKeys((prev) => {
@@ -2038,7 +2064,7 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
               </Box>
             ))}
           </Box>
-        ) : records.length === 0 ? (
+        ) : feed.length === 0 ? (
           <Box
             sx={{
               display: "flex",
@@ -2056,11 +2082,11 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
             </Typography>
           </Box>
         ) : (
-          records.map((row) => {
-            const key = recordKey(row);
+          feed.map((row) => {
+            const key = `${recordKey(row)}-${row.DeviceName || "device"}`;
             const stateInfo = resolveFrState(row.AttendanceState);
             const StateIcon = stateInfo.icon;
-            const isNew = newKeys.has(key);
+            const isNew = newKeys.has(recordKey(row));
             return (
               <Box
                 key={key}
@@ -2106,6 +2132,9 @@ const FacialRecognitionFeed = ({ stats, statsLoading }) => {
                   </Typography>
                   <Typography sx={{ fontSize: "0.62rem", color: T.faint }}>
                     ID: {row.PersonID} · {formatFrDate(row.AttendanceDateTime)}
+                    {row.DeviceName === "Mobile" && (
+                      <Box component="span" sx={{ color: "#2e7d32", fontWeight: 700 }}> · Mobile</Box>
+                    )}
                   </Typography>
                 </Box>
 
@@ -4204,6 +4233,7 @@ const AdminHome = () => {
                       color: "#fff",
                       lineHeight: 1.2,
                       fontWeight: 800,
+                      textTransform: "uppercase",
                     }}
                   >
                     Hello, <span style={{ color: "#fff" }}>{fullName || username}</span>
@@ -4220,6 +4250,7 @@ const AdminHome = () => {
                       fontSize: "0.74rem",
                       fontWeight: 500,
                       color: "rgba(255,255,255,0.85)",
+                      textTransform: "uppercase",
                     }}
                   >
                     {[
@@ -4473,288 +4504,263 @@ const AdminHome = () => {
                   minHeight: 0,
                 }}
               >
-                  <SectionCard
-                    sx={{
-                      height: "100%",
-                      position: "relative",
-                      overflow: "hidden",
-                    }}
-                  >
-                    <Box sx={{ position: "relative", height: "100%" }}>
-                      {Array.isArray(carouselItems) && carouselItems.length > 0 ? (
-                        <Fade
-                          in={true}
-                          key={currentSlide}
-                          timeout={{ enter: 800, exit: 400 }}
-                        >
-                          <Box
-                            sx={{
-                              position: "relative",
-                              height: "100%",
-                              width: "100%",
-                            }}
-                          >
-                            <Box
-                              component="img"
-                              src={
-                                carouselItems[currentSlide]?.image
-                                  ? buildImageUrl(carouselItems[currentSlide].image)
-                                  : "/api/placeholder/800/400"
-                              }
-                              alt={
-                                carouselItems[currentSlide]?.title || "Announcement"
-                              }
-                              sx={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                              }}
-                            />
-                            <Box
-                              sx={{
-                                position: "absolute",
-                                inset: 0,
-                                pointerEvents: "none",
-                                background: `
-                                  linear-gradient(115deg,
-                                    rgba(55, 8, 8, 0.94) 0%,
-                                    rgba(90, 20, 20, 0.82) 28%,
-                                    rgba(109, 35, 35, 0.45) 52%,
-                                    rgba(109, 35, 35, 0.12) 72%,
-                                    rgba(0, 0, 0, 0) 88%
-                                  ),
-                                  linear-gradient(to top,
-                                    rgba(40, 5, 5, 0.55) 0%,
-                                    rgba(40, 5, 5, 0.15) 35%,
-                                    transparent 60%
-                                  )
-                                `,
-                              }}
-                            />
+              <SectionCard
+  sx={{
+    height: "100%",
+    position: "relative",
+    overflow: "hidden",
+  }}
+>
+  {Array.isArray(carouselItems) && carouselItems.length > 0 ? (
+    <Box sx={{ position: "relative", height: "100%", width: "100%" }}>
+      {/* ── Slide layer: image, gradient, badge, text ── */}
+      <Fade in key={currentSlide} timeout={{ enter: 800, exit: 400 }}>
+        <Box sx={{ position: "absolute", inset: 0 }}>
+          <Box
+            component="img"
+            src={
+              carouselItems[currentSlide]?.image
+                ? buildImageUrl(carouselItems[currentSlide].image)
+                : "/api/placeholder/800/400"
+            }
+            alt={carouselItems[currentSlide]?.title || "Announcement"}
+            sx={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              display: "block",
+            }}
+          />
 
-                            <IconButton
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handlePrevSlide();
-                              }}
-                              sx={{
-                                position: "absolute",
-                                left: 14,
-                                top: "50%",
-                                transform: "translateY(-50%)",
-                                bgcolor: "rgba(255,255,255,0.92)",
-                                boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
-                                "&:hover": {
-                                  bgcolor: "#fff",
-                                  transform: "translateY(-50%) scale(1.05)",
-                                },
-                                color: T.accent,
-                                zIndex: 10,
-                                width: 34,
-                                height: 34,
-                              }}
-                            >
-                              <ArrowBackIosNewIcon sx={{ fontSize: 13 }} />
-                            </IconButton>
-                            <IconButton
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleNextSlide();
-                              }}
-                              sx={{
-                                position: "absolute",
-                                right: 14,
-                                top: "50%",
-                                transform: "translateY(-50%)",
-                                bgcolor: "rgba(255,255,255,0.92)",
-                                boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
-                                "&:hover": {
-                                  bgcolor: "#fff",
-                                  transform: "translateY(-50%) scale(1.05)",
-                                },
-                                color: T.accent,
-                                zIndex: 10,
-                                width: 34,
-                                height: 34,
-                              }}
-                            >
-                              <ArrowForwardIosIcon sx={{ fontSize: 13 }} />
-                            </IconButton>
-                            <IconButton
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                togglePlayPause();
-                              }}
-                              sx={{
-                                position: "absolute",
-                                top: 14,
-                                right: 14,
-                                bgcolor: "rgba(255,255,255,0.88)",
-                                boxShadow: "0 2px 8px rgba(0,0,0,0.14)",
-                                "&:hover": { bgcolor: "#fff" },
-                                color: T.accent,
-                                zIndex: 10,
-                                width: 30,
-                                height: 30,
-                              }}
-                            >
-                              {isPlaying ? (
-                                <Pause sx={{ fontSize: 14 }} />
-                              ) : (
-                                <PlayArrow sx={{ fontSize: 14 }} />
-                              )}
-                            </IconButton>
+          {/* Gradient: dark at the bottom for text and controls */}
+          <Box
+            sx={{
+              position: "absolute",
+              inset: 0,
+              pointerEvents: "none",
+              background: `
+                linear-gradient(to top,
+                  rgba(40, 5, 5, 0.94) 0%,
+                  rgba(60, 10, 10, 0.75) 32%,
+                  rgba(60, 10, 10, 0.2) 62%,
+                  rgba(0, 0, 0, 0.25) 100%
+                )
+              `,
+            }}
+          />
 
-                            <Box
-                              onClick={() =>
-                                handleOpenModal(carouselItems[currentSlide])
-                              }
-                              sx={{
-                                position: "absolute",
-                                bottom: 0,
-                                left: 0,
-                                right: 0,
-                                p: 3,
-                                color: "#fff",
-                                cursor: "pointer",
-                                zIndex: 10,
-                              }}
-                            >
-                              <Box
-                                sx={{
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  px: 1.5,
-                                  py: 0.3,
-                                  borderRadius: "8px",
-                                  bgcolor: "rgba(80,15,15,0.85)",
-                                  border: "0.5px solid rgba(255,255,255,0.18)",
-                                  mb: 1.5,
-                                }}
-                              >
-                                <Typography
-                                  sx={{
-                                    fontSize: "0.62rem",
-                                    fontWeight: 700,
-                                    color: "#fff",
-                                    letterSpacing: "0.08em",
-                                    textTransform: "uppercase",
-                                  }}
-                                >
-                                  {carouselItems[currentSlide]?.id
-                                    ?.toString()
-                                    .startsWith("holiday-")
-                                    ? "Holiday"
-                                    : carouselItems[currentSlide]?.id
-                                          ?.toString()
-                                          .startsWith("suspension-")
-                                      ? "Suspension"
-                                      : "Announcement"}
-                                </Typography>
-                              </Box>
-                              <Typography
-                                variant="h4"
-                                sx={{
-                                  fontWeight: 800,
-                                  mb: 0.75,
-                                  lineHeight: 1.2,
-                                  textShadow: "0 2px 10px rgba(0,0,0,0.35)",
-                                }}
-                              >
-                                {carouselItems[currentSlide]?.title}
-                              </Typography>
-                              <Typography
-                                sx={{
-                                  opacity: 0.9,
-                                  fontSize: "0.85rem",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 0.75,
-                                }}
-                              >
-                                <AccessTimeIcon sx={{ fontSize: 14 }} />
-                                {(() => {
-                                  const raw = carouselItems[currentSlide]?.date;
-                                  if (!raw) return "";
-                                  const d = new Date(raw);
-                                  return isNaN(d)
-                                    ? raw
-                                    : d.toLocaleDateString("en-US", {
-                                        weekday: "long",
-                                        year: "numeric",
-                                        month: "long",
-                                        day: "numeric",
-                                      });
-                                })()}
-                              </Typography>
-                            </Box>
+          {/* Type badge, top-left */}
+          <Box
+            sx={{
+              position: "absolute",
+              top: 14,
+              left: 16,
+              display: "inline-flex",
+              alignItems: "center",
+              px: 1.5,
+              py: 0.35,
+              borderRadius: "8px",
+              bgcolor: "rgba(80,15,15,0.88)",
+              border: "0.5px solid rgba(255,255,255,0.2)",
+              pointerEvents: "none",
+            }}
+          >
+            <Typography
+              sx={{
+                fontSize: "0.62rem",
+                fontWeight: 700,
+                color: "#fff",
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+              }}
+            >
+              {carouselItems[currentSlide]?.id?.toString().startsWith("holiday-")
+                ? "Holiday"
+                : carouselItems[currentSlide]?.id?.toString().startsWith("suspension-")
+                  ? "Suspension"
+                  : "Announcement"}
+            </Typography>
+          </Box>
 
-                            {/* dot indicators */}
-                            <Box
-                              sx={{
-                                position: "absolute",
-                                bottom: 16,
-                                right: 16,
-                                display: "flex",
-                                gap: 0.75,
-                                alignItems: "center",
-                                zIndex: 10,
-                              }}
-                            >
-                              {carouselItems.map((_, idx) => (
-                                <Box
-                                  key={idx}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleSlideSelect(idx);
-                                  }}
-                                  sx={{
-                                    width: currentSlide === idx ? 22 : 8,
-                                    height: 8,
-                                    borderRadius: 4,
-                                    bgcolor:
-                                      currentSlide === idx
-                                        ? "#fff"
-                                        : "transparent",
-                                    border:
-                                      currentSlide === idx
-                                        ? "none"
-                                        : "1.5px solid rgba(255,255,255,0.85)",
-                                    transition: "all 0.3s ease",
-                                    cursor: "pointer",
-                                    "&:hover": {
-                                      bgcolor:
-                                        currentSlide === idx
-                                          ? "#fff"
-                                          : "rgba(255,255,255,0.35)",
-                                    },
-                                  }}
-                                />
-                              ))}
-                            </Box>
-                          </Box>
-                        </Fade>
-                      ) : (
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            height: "100%",
-                            flexDirection: "column",
-                            gap: 2,
-                          }}
-                        >
-                          <CampaignIcon
-                            sx={{ fontSize: 64, color: T.accentBorder }}
-                          />
-                          <Typography sx={{ fontSize: "0.9rem", color: T.muted }}>
-                            No announcements is currently available.
-                          </Typography>
-                        </Box>
-                      )}
-                    </Box>
-                  </SectionCard>
+          {/* Title + date, full width, above the controls row */}
+          <Box
+            sx={{
+              position: "absolute",
+              bottom: 0,
+              left: 0,
+              right: 0,
+              px: 2.5,
+              pt: 3,
+              pb: 7, // room for the controls + dots row
+              color: "#fff",
+              pointerEvents: "none",
+            }}
+          >
+            <Box
+              onClick={() => handleOpenModal(carouselItems[currentSlide])}
+              sx={{ cursor: "pointer", pointerEvents: "auto" }}
+            >
+              <Typography
+                sx={{
+                  fontWeight: 800,
+                  mb: 0.6,
+                  lineHeight: 1.2,
+                  fontSize: { xs: "1.2rem", md: "1.4rem" },
+                  textShadow: "0 2px 10px rgba(0,0,0,0.4)",
+                  display: "-webkit-box",
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: "vertical",
+                  overflow: "hidden",
+                  wordBreak: "break-word",
+                }}
+              >
+                {carouselItems[currentSlide]?.title}
+              </Typography>
+
+              <Typography
+                sx={{
+                  opacity: 0.9,
+                  fontSize: "0.78rem",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 0.75,
+                }}
+              >
+                <AccessTimeIcon sx={{ fontSize: 13 }} />
+                {(() => {
+                  const raw = carouselItems[currentSlide]?.date;
+                  if (!raw) return "";
+                  const d = new Date(raw);
+                  return isNaN(d)
+                    ? raw
+                    : d.toLocaleDateString("en-US", {
+                        weekday: "long",
+                        year: "numeric",
+                        month: "long",
+                        day: "numeric",
+                      });
+                })()}
+              </Typography>
+            </Box>
+          </Box>
+        </Box>
+      </Fade>
+
+      {/* ── Bottom row: slide indicator (left) + controls (right), same line ── */}
+      <Box
+        sx={{
+          position: "absolute",
+          left: 16,
+          right: 16,
+          bottom: 14,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1.5,
+          zIndex: 30,
+        }}
+      >
+        {/* Slide indicator dots */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-start",
+            flexWrap: "wrap",
+            gap: 0.75,
+            minWidth: 0,
+          }}
+        >
+          {carouselItems.map((_, idx) => (
+            <Box
+              key={idx}
+              onClick={() => handleSlideSelect(idx)}
+              sx={{
+                width: currentSlide === idx ? 22 : 8,
+                height: 8,
+                borderRadius: 4,
+                bgcolor: currentSlide === idx ? "#fff" : "transparent",
+                border:
+                  currentSlide === idx
+                    ? "none"
+                    : "1.5px solid rgba(255,255,255,0.85)",
+                transition: "all 0.3s ease",
+                cursor: "pointer",
+                "&:hover": {
+                  bgcolor:
+                    currentSlide === idx ? "#fff" : "rgba(255,255,255,0.35)",
+                },
+              }}
+            />
+          ))}
+        </Box>
+
+        {/* Prev / pause / next */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.6,
+            flexShrink: 0,
+          }}
+        >
+          {[
+            {
+              key: "prev",
+              onClick: handlePrevSlide,
+              icon: <ArrowBackIosNewIcon sx={{ fontSize: 12 }} />,
+            },
+            {
+              key: "play",
+              onClick: togglePlayPause,
+              icon: isPlaying ? (
+                <Pause sx={{ fontSize: 15 }} />
+              ) : (
+                <PlayArrow sx={{ fontSize: 15 }} />
+              ),
+            },
+            {
+              key: "next",
+              onClick: handleNextSlide,
+              icon: <ArrowForwardIosIcon sx={{ fontSize: 12 }} />,
+            },
+          ].map((b) => (
+            <IconButton
+              key={b.key}
+              onClick={b.onClick}
+              sx={{
+                width: 28,
+                height: 28,
+                bgcolor: "rgba(255,255,255,0.92)",
+                color: T.accent,
+                boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
+                "&:hover": { bgcolor: "#fff" },
+              }}
+            >
+              {b.icon}
+            </IconButton>
+          ))}
+        </Box>
+      </Box>
+    </Box>
+  ) : (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        height: "100%",
+        flexDirection: "column",
+        gap: 2,
+      }}
+    >
+      <CampaignIcon sx={{ fontSize: 64, color: T.accentBorder }} />
+      <Typography sx={{ fontSize: "0.9rem", color: T.muted }}>
+        No announcements is currently available.
+      </Typography>
+    </Box>
+  )}
+</SectionCard>
               </Grid>
               <Grid
                 sx={{
@@ -4851,407 +4857,530 @@ const AdminHome = () => {
             </Grid>
           </Grid>
 
-          {/* ── ANNOUNCEMENT DETAIL MODAL ── */}
-          <Modal open={openModal} onClose={handleCloseModal}>
-            <Fade in={openModal}>
+{/* ── ANNOUNCEMENT DETAIL MODAL ── */}
+<Modal open={openModal} onClose={handleCloseModal}>
+  <Fade in={openModal}>
+    <Box
+      sx={{
+        position: "absolute",
+        top: "50%",
+        left: "50%",
+        transform: "translate(-50%, -50%)",
+        width: { xs: "94%", sm: "82%", md: "64%" },
+        maxWidth: 700,
+        height: { xs: "92vh", md: 700 },
+        maxHeight: "94vh",
+        bgcolor: "#fff",
+        borderRadius: "18px",
+        boxShadow: "0 40px 100px rgba(0,0,0,0.38)",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        outline: "none",
+      }}
+    >
+      {selectedAnnouncement &&
+        (() => {
+          const idStr = selectedAnnouncement.id?.toString() || "";
+          const isHoliday = idStr.startsWith("holiday-");
+          const isSuspension = idStr.startsWith("suspension-");
+          const type = isHoliday
+            ? "Holiday"
+            : isSuspension
+              ? "Suspension"
+              : "Announcement";
+          const accentColor = isHoliday
+            ? EVENT_TYPE_COLORS.holiday
+            : isSuspension
+              ? EVENT_TYPE_COLORS.suspension
+              : EVENT_TYPE_COLORS.announcement;
+          const TypeIcon = isHoliday
+            ? CalendarMonth
+            : isSuspension
+              ? Event
+              : CampaignIcon;
+
+          const toDay = (raw) => {
+            if (!raw) return null;
+            const d = new Date(raw);
+            if (isNaN(d.getTime())) return null;
+            d.setHours(0, 0, 0, 0);
+            return d;
+          };
+          const fmtLong = (d) =>
+            d
+              ? d.toLocaleDateString("en-US", {
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                })
+              : "—";
+
+          const start = toDay(
+            selectedAnnouncement.date_start || selectedAnnouncement.date,
+          );
+          const end =
+            toDay(selectedAnnouncement.date_end) ||
+            toDay(selectedAnnouncement.date_start || selectedAnnouncement.date);
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+
+          let status = { label: "Ongoing", color: "#2e7d32" };
+          if (start && today < start)
+            status = { label: "Upcoming", color: "#1565c0" };
+          else if (end && today > end)
+            status = { label: "Ended", color: "#6b7280" };
+
+          const days =
+            start && end ? Math.round((end - start) / 86400000) + 1 : null;
+          const hasImage = !!selectedAnnouncement.image;
+
+          const infoTiles = [
+            {
+              key: "start",
+              label: "Starts",
+              icon: <CalendarMonth sx={{ fontSize: 15, color: accentColor }} />,
+              value: fmtLong(start),
+              sub: null,
+            },
+            {
+              key: "end",
+              label: "Ends",
+              icon: <Event sx={{ fontSize: 15, color: accentColor }} />,
+              value: fmtLong(end),
+              sub: days ? `${days} day${days > 1 ? "s" : ""}` : null,
+            },
+            {
+              key: "status",
+              label: "Status",
+              icon: (
+                <FiberManualRecord sx={{ fontSize: 12, color: status.color }} />
+              ),
+              value: status.label,
+              valueColor: status.color,
+              sub: null,
+            },
+          ];
+
+          const navBtn = {
+            width: 32,
+            height: 32,
+            bgcolor: "#fff",
+            color: accentColor,
+            border: `1px solid ${T.accentBorder}`,
+            transition: "all 0.15s",
+            "&:hover": { bgcolor: accentColor, color: "#fff" },
+          };
+
+          return (
+            <>
+              {/* ── Hero: image fills the whole container ── */}
               <Box
                 sx={{
-                  position: "absolute",
-                  top: "50%",
-                  left: "50%",
-                  transform: "translate(-50%, -50%)",
-                  width: { xs: "96%", sm: "82%", md: "68%" },
-                  maxWidth: 720,
-                  bgcolor: "background.paper",
-                  borderRadius: "16px",
-                  boxShadow: "0 32px 80px rgba(0,0,0,0.32)",
-                  maxHeight: "90vh",
-                  display: "flex",
-                  flexDirection: "column",
+                  position: "relative",
+                  flexShrink: 0,
+                  height: { xs: 230, md: 300 },
                   overflow: "hidden",
-                  border: "0.5px solid rgba(0,0,0,0.09)",
+                  background: `linear-gradient(135deg, ${accentColor} 0%, #2a0a0a 100%)`,
                 }}
               >
-                {selectedAnnouncement &&
-                  (() => {
-                    const isHoliday = selectedAnnouncement.id
-                      ?.toString()
-                      .startsWith("holiday-");
-                    const isSuspension = selectedAnnouncement.id
-                      ?.toString()
-                      .startsWith("suspension-");
-                    const type = isHoliday
-                      ? "HOLIDAY"
-                      : isSuspension
-                        ? "SUSPENSION"
-                        : "ANNOUNCEMENT";
-                    const accentColor = isHoliday
-                      ? EVENT_TYPE_COLORS.holiday
-                      : isSuspension
-                        ? EVENT_TYPE_COLORS.suspension
-                        : EVENT_TYPE_COLORS.announcement;
-                    const fmtDate = (raw) => {
-                      if (!raw) return null;
-                      const d = new Date(raw);
-                      if (isNaN(d)) return null;
-                      return d.toLocaleDateString("en-US", {
-                        weekday: "long",
-                        year: "numeric",
-                        month: "long",
-                        day: "numeric",
-                      });
-                    };
-                    const dateStart = fmtDate(
-                      selectedAnnouncement.date_start ||
-                        selectedAnnouncement.date,
-                    );
-                    const dateEnd = fmtDate(selectedAnnouncement.date_end);
-                    const dateRange =
-                      dateEnd && dateEnd !== dateStart
-                        ? `${dateStart} — ${dateEnd}`
-                        : dateStart;
-                    const shortStart =
-                      selectedAnnouncement.date_start ||
-                      selectedAnnouncement.date
-                        ? new Date(
-                            selectedAnnouncement.date_start ||
-                              selectedAnnouncement.date,
-                          ).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                          })
-                        : null;
-                    const shortEnd = selectedAnnouncement.date_end
-                      ? new Date(
-                          selectedAnnouncement.date_end,
-                        ).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                        })
-                      : null;
-                    const dateChip =
-                      shortEnd && shortEnd !== shortStart
-                        ? `${shortStart} – ${shortEnd}`
-                        : shortStart;
-                    return (
-                      <>
-                        <Box
-                          sx={{
-                            position: "relative",
-                            height: { xs: 220, sm: 290, md: 330 },
-                            flexShrink: 0,
-                            bgcolor: "#0d0d0d",
-                            overflow: "hidden",
-                          }}
-                        >
-                          {selectedAnnouncement.image ? (
-                            <Box
-                              component="img"
-                              src={buildImageUrl(selectedAnnouncement.image)}
-                              alt={selectedAnnouncement.title}
-                              sx={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                                opacity: 0.42,
-                              }}
-                            />
-                          ) : (
-                            <Box
-                              sx={{
-                                width: "100%",
-                                height: "100%",
-                                background: `linear-gradient(135deg, ${accentColor}dd 0%, #050505 100%)`,
-                              }}
-                            />
-                          )}
+                {/* Fallback artwork when there is no (working) image */}
+                <TypeIcon
+                  sx={{
+                    position: "absolute",
+                    left: "50%",
+                    top: "50%",
+                    transform: "translate(-50%, -50%)",
+                    fontSize: 110,
+                    color: "#fff",
+                    opacity: 0.12,
+                    pointerEvents: "none",
+                  }}
+                />
+
+                <Fade in key={selectedAnnouncement.id} timeout={450}>
+                  <Box sx={{ position: "absolute", inset: 0 }}>
+                    {hasImage && (
+                      <Box
+                        component="img"
+                        src={buildImageUrl(selectedAnnouncement.image)}
+                        alt={selectedAnnouncement.title || ""}
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                        }}
+                        sx={{
+                          position: "absolute",
+                          inset: 0,
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "cover",
+                          objectPosition: "center 45%",
+                        }}
+                      />
+                    )}
+                  </Box>
+                </Fade>
+
+                {/* Soft shade at the top so the badge/close stay readable */}
+                <Box
+                  sx={{
+                    position: "absolute",
+                    inset: 0,
+                    pointerEvents: "none",
+                    background:
+                      "linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 35%)",
+                  }}
+                />
+
+                {/* Type badge */}
+                <Box
+                  sx={{
+                    position: "absolute",
+                    top: 14,
+                    left: 16,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.75,
+                    bgcolor: "rgba(0,0,0,0.55)",
+                    border: "0.5px solid rgba(255,255,255,0.25)",
+                    backdropFilter: "blur(10px)",
+                    borderRadius: "20px",
+                    px: 1.4,
+                    py: 0.5,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: "50%",
+                      bgcolor: "#fff",
+                      boxShadow: `0 0 0 2px ${accentColor}`,
+                    }}
+                  />
+                  <Typography
+                    sx={{
+                      fontSize: "0.62rem",
+                      fontWeight: 700,
+                      letterSpacing: "0.12em",
+                      color: "#fff",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    {type}
+                  </Typography>
+                </Box>
+
+                {/* Close */}
+                <Tooltip title="Close (Esc)" arrow>
+                  <IconButton
+                    size="small"
+                    onClick={handleCloseModal}
+                    sx={{
+                      position: "absolute",
+                      top: 12,
+                      right: 14,
+                      bgcolor: "rgba(0,0,0,0.55)",
+                      color: "#fff",
+                      backdropFilter: "blur(8px)",
+                      border: "0.5px solid rgba(255,255,255,0.2)",
+                      width: 30,
+                      height: 30,
+                      transition: "all 0.2s",
+                      "&:hover": {
+                        bgcolor: "rgba(0,0,0,0.8)",
+                        transform: "rotate(90deg)",
+                      },
+                    }}
+                  >
+                    <CloseIcon sx={{ fontSize: 15 }} />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+
+              {/* Accent line */}
+              <Box
+                sx={{
+                  height: "3px",
+                  flexShrink: 0,
+                  background: `linear-gradient(90deg, ${accentColor} 0%, transparent 100%)`,
+                }}
+              />
+
+              {/* ── Title header (below the image) ── */}
+              <Box
+                sx={{
+                  flexShrink: 0,
+                  px: 3,
+                  pt: 1.75,
+                  pb: 1.5,
+                  bgcolor: "#fff",
+                }}
+              >
+                <Typography
+                  sx={{
+                    color: T.text,
+                    fontWeight: 800,
+                    fontSize: { xs: "1.15rem", sm: "1.35rem" },
+                    lineHeight: 1.25,
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                    wordBreak: "break-word",
+                  }}
+                >
+                  {selectedAnnouncement.title}
+                </Typography>
+              </Box>
+
+              {/* ── Info strip ── */}
+              <Box
+                sx={{
+                  flexShrink: 0,
+                  display: "grid",
+                  gridTemplateColumns: "1.3fr 1.3fr 0.9fr",
+                  borderTop: `1px solid ${T.divider}`,
+                  borderBottom: `1px solid ${T.divider}`,
+                  bgcolor: "#fff",
+                }}
+              >
+                {infoTiles.map((tile, i) => (
+                  <Box
+                    key={tile.key}
+                    sx={{
+                      px: { xs: 1.25, sm: 2.25 },
+                      py: 1.25,
+                      minWidth: 0,
+                      borderLeft: i > 0 ? `1px solid ${T.divider}` : "none",
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 0.6,
+                        mb: 0.35,
+                      }}
+                    >
+                      {tile.icon}
+                      <Typography
+                        sx={{
+                          fontSize: "0.58rem",
+                          fontWeight: 700,
+                          letterSpacing: "0.1em",
+                          textTransform: "uppercase",
+                          color: T.faint,
+                        }}
+                      >
+                        {tile.label}
+                      </Typography>
+                    </Box>
+                    <Typography
+                      noWrap
+                      sx={{
+                        fontSize: { xs: "0.74rem", sm: "0.82rem" },
+                        fontWeight: 700,
+                        color: tile.valueColor || T.text,
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      {tile.value}
+                    </Typography>
+                    {tile.sub && (
+                      <Typography sx={{ fontSize: "0.62rem", color: T.muted }}>
+                        {tile.sub}
+                      </Typography>
+                    )}
+                  </Box>
+                ))}
+              </Box>
+
+              {/* ── Body: clipped container + absolutely-sized scroller ── */}
+              <Box
+                sx={{
+                  position: "relative",
+                  flex: 1,
+                  minHeight: 0,
+                  overflow: "hidden",
+                }}
+              >
+                <Fade in key={`body-${selectedAnnouncement.id}`} timeout={350}>
+                  <Box
+                    sx={{
+                      position: "absolute",
+                      inset: 0,
+                      overflow: "auto",
+                      px: 3,
+                      pt: 2.25,
+                      pb: 4,
+                      // Firefox
+                      scrollbarWidth: "auto",
+                      scrollbarColor: `${accentColor} rgba(0,0,0,0.08)`,
+                      // Chrome / Edge / Safari
+                      "&::-webkit-scrollbar": { width: 10 },
+                      "&::-webkit-scrollbar-track": {
+                        background: "rgba(0,0,0,0.06)",
+                        borderLeft: "1px solid rgba(0,0,0,0.05)",
+                      },
+                      "&::-webkit-scrollbar-thumb": {
+                        backgroundColor: accentColor,
+                        borderRadius: 6,
+                        border: "2px solid #f3f0f0",
+                        minHeight: 40,
+                      },
+                      "&::-webkit-scrollbar-thumb:hover": {
+                        filter: "brightness(0.85)",
+                      },
+                    }}
+                  >
+                    <Typography
+                      sx={{
+                        fontSize: "0.62rem",
+                        fontWeight: 700,
+                        letterSpacing: "0.1em",
+                        textTransform: "uppercase",
+                        color: accentColor,
+                        mb: 1,
+                      }}
+                    >
+                      Details
+                    </Typography>
+                    <RichTextView
+                      value={selectedAnnouncement.about}
+                      fallback="No additional details provided."
+                      sx={{
+                        fontSize: "0.9rem",
+                        color: T.text,
+                        lineHeight: 1.85,
+                      }}
+                    />
+                  </Box>
+                </Fade>
+              </Box>
+
+              {/* ── Footer: solid, always above the body ── */}
+              <Box
+                sx={{
+                  position: "relative",
+                  zIndex: 2,
+                  flexShrink: 0,
+                  px: 2.5,
+                  py: 1.4,
+                  borderTop: `1px solid ${T.divider}`,
+                  bgcolor: "#faf7f7",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 2,
+                }}
+              >
+                {canStepModal ? (
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+                    <Tooltip title="Previous (←)" arrow>
+                      <IconButton
+                        aria-label="Previous"
+                        size="small"
+                        onClick={() => stepModal(-1)}
+                        sx={navBtn}
+                      >
+                        <ArrowBackIosNewIcon sx={{ fontSize: 13 }} />
+                      </IconButton>
+                    </Tooltip>
+
+                    <Typography
+                      sx={{
+                        fontSize: "0.78rem",
+                        fontWeight: 700,
+                        color: T.text,
+                        minWidth: 40,
+                        textAlign: "center",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {modalIndex + 1} / {carouselItems.length}
+                    </Typography>
+
+                    <Tooltip title="Next (→)" arrow>
+                      <IconButton
+                        aria-label="Next"
+                        size="small"
+                        onClick={() => stepModal(1)}
+                        sx={navBtn}
+                      >
+                        <ArrowForwardIosIcon sx={{ fontSize: 13 }} />
+                      </IconButton>
+                    </Tooltip>
+
+                    {carouselItems.length <= 10 && (
+                      <Box
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 0.6,
+                          ml: 0.75,
+                        }}
+                      >
+                        {carouselItems.map((item, idx) => (
                           <Box
+                            key={item.id}
+                            onClick={() => setSelectedAnnouncement(item)}
                             sx={{
-                              position: "absolute",
-                              inset: 0,
-                              background:
-                                "linear-gradient(to top, rgba(0,0,0,0.94) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.04) 100%)",
-                            }}
-                          />
-                          {canStepModal && (
-                            <>
-                              <IconButton
-                                aria-label="Previous"
-                                onClick={() => stepModal(-1)}
-                                sx={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", zIndex: 2, width: 36, height: 36, bgcolor: "rgba(255,255,255,0.9)", color: accentColor, boxShadow: "0 2px 10px rgba(0,0,0,0.3)", transition: "all 0.15s", "&:hover": { bgcolor: "#fff", transform: "translateY(-50%) scale(1.06)" } }}
-                              >
-                                <ArrowBackIosNewIcon sx={{ fontSize: 14 }} />
-                              </IconButton>
-                              <IconButton
-                                aria-label="Next"
-                                onClick={() => stepModal(1)}
-                                sx={{ position: "absolute", right: 14, top: "50%", transform: "translateY(-50%)", zIndex: 2, width: 36, height: 36, bgcolor: "rgba(255,255,255,0.9)", color: accentColor, boxShadow: "0 2px 10px rgba(0,0,0,0.3)", transition: "all 0.15s", "&:hover": { bgcolor: "#fff", transform: "translateY(-50%) scale(1.06)" } }}
-                              >
-                                <ArrowForwardIosIcon sx={{ fontSize: 14 }} />
-                              </IconButton>
-                            </>
-                          )}
-                          <Box
-                            sx={{
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              px: 2.5,
-                              pt: 2,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                            }}
-                          >
-                            <Box
-                              sx={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 0.75,
-                                bgcolor: `${accentColor}55`,
-                                border: "0.5px solid rgba(255,255,255,0.2)",
-                                backdropFilter: "blur(10px)",
-                                borderRadius: "20px",
-                                px: 1.4,
-                                py: 0.5,
-                              }}
-                            >
-                              <Box
-                                sx={{
-                                  width: 6,
-                                  height: 6,
-                                  borderRadius: "50%",
-                                  bgcolor: accentColor,
-                                }}
-                              />
-                              <Typography
-                                sx={{
-                                  fontSize: "0.6rem",
-                                  fontWeight: 700,
-                                  letterSpacing: "0.12em",
-                                  color: "#fff",
-                                  textTransform: "uppercase",
-                                }}
-                              >
-                                {type}
-                              </Typography>
-                            </Box>
-                            <IconButton
-                              size="small"
-                              onClick={handleCloseModal}
-                              sx={{
-                                bgcolor: "rgba(0,0,0,0.4)",
-                                color: "#fff",
-                                backdropFilter: "blur(8px)",
-                                border: "0.5px solid rgba(255,255,255,0.15)",
-                                width: 28,
-                                height: 28,
-                                "&:hover": {
-                                  bgcolor: "rgba(0,0,0,0.65)",
-                                  transform: "rotate(90deg)",
-                                },
-                                transition: "all 0.2s",
-                              }}
-                            >
-                              <CloseIcon sx={{ fontSize: 13 }} />
-                            </IconButton>
-                          </Box>
-                          <Box
-                            sx={{
-                              position: "absolute",
-                              bottom: 0,
-                              left: 0,
-                              right: 0,
-                              px: 3,
-                              pb: 2.5,
-                            }}
-                          >
-                            {dateRange && (
-                              <Box
-                                sx={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 0.75,
-                                  mb: 1,
-                                }}
-                              >
-                                <AccessTimeIcon
-                                  sx={{
-                                    fontSize: 12,
-                                    color: "rgba(255,255,255,0.5)",
-                                  }}
-                                />
-                                <Typography
-                                  sx={{
-                                    fontSize: "0.72rem",
-                                    color: "rgba(255,255,255,0.5)",
-                                  }}
-                                >
-                                  {dateRange}
-                                </Typography>
-                              </Box>
-                            )}
-                            <Typography
-                              sx={{
-                                color: "#fff",
-                                fontWeight: 800,
-                                fontSize: {
-                                  xs: "1.2rem",
-                                  sm: "1.5rem",
-                                  md: "1.8rem",
-                                },
-                                lineHeight: 1.2,
-                              }}
-                            >
-                              {selectedAnnouncement.title}
-                            </Typography>
-                          </Box>
-                        </Box>
-                        <Box
-                          sx={{
-                            height: "3px",
-                            flexShrink: 0,
-                            background: `linear-gradient(90deg, ${accentColor} 0%, transparent 100%)`,
-                          }}
-                        />
-                        <Box
-                          sx={{
-                            px: 3,
-                            py: 1.25,
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 1,
-                            flexWrap: "wrap",
-                            borderBottom: `1px solid ${T.divider}`,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {dateChip && (
-                            <Chip
-                              icon={
-                                <Event
-                                  sx={{
-                                    fontSize: "12px !important",
-                                    color: `${accentColor} !important`,
-                                  }}
-                                />
-                              }
-                              label={dateChip}
-                              size="small"
-                              sx={{
-                                fontSize: "0.68rem",
-                                height: 22,
-                                fontWeight: 600,
-                                bgcolor: `${accentColor}0F`,
-                                border: `1px solid ${accentColor}28`,
-                                color: accentColor,
-                              }}
-                            />
-                          )}
-                        </Box>
-                        <Box
-                          sx={{
-                            flex: 1,
-                            overflowY: "auto",
-                            px: 3,
-                            py: 2.25,
-                            "&::-webkit-scrollbar": { width: 3 },
-                            "&::-webkit-scrollbar-thumb": {
-                              bgcolor: T.accentBorder,
-                              borderRadius: 2,
-                            },
-                          }}
-                        >
-                          <RichTextView
-                            value={selectedAnnouncement.about}
-                            fallback="No additional details provided."
-                            sx={{ fontSize: "0.9rem", color: T.text, lineHeight: 1.9 }}
-                          />
-                        </Box>
-                        <Box
-                          sx={{
-                            px: 3,
-                            py: 1.5,
-                            borderTop: `1px solid ${T.divider}`,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            flexShrink: 0,
-                            bgcolor: T.accentFaint,
-                            gap: 2,
-                          }}
-                        >
-                          <Box
-                            sx={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 2,
-                              flexWrap: "wrap",
-                            }}
-                          >
-                            {[
-                              [EVENT_TYPE_COLORS.holiday, "Holiday"],
-                              [EVENT_TYPE_COLORS.suspension, "Suspension"],
-                              [EVENT_TYPE_COLORS.announcement, "Announcement"],
-                            ].map(([color, label]) => (
-                              <Box
-                                key={label}
-                                sx={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 0.5,
-                                }}
-                              >
-                                <Box
-                                  sx={{
-                                    width: 8,
-                                    height: 8,
-                                    borderRadius: "50%",
-                                    bgcolor: color,
-                                  }}
-                                />
-                                <Typography
-                                  sx={{ fontSize: "0.68rem", color: T.muted }}
-                                >
-                                  {label}
-                                </Typography>
-                              </Box>
-                            ))}
-                          </Box>
-                          {canStepModal && (
-                            <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.muted, whiteSpace: "nowrap" }}>
-                              {modalIndex + 1} / {carouselItems.length}
-                            </Typography>
-                          )}
-                          <Button
-                            onClick={handleCloseModal}
-                            size="small"
-                            sx={{
-                              textTransform: "none",
-                              fontWeight: 700,
-                              fontSize: "0.78rem",
-                              color: "#fff",
-                              bgcolor: accentColor,
-                              borderRadius: "8px",
-                              px: 2.5,
-                              py: 0.65,
+                              width: idx === modalIndex ? 18 : 7,
+                              height: 7,
+                              borderRadius: 4,
+                              bgcolor:
+                                idx === modalIndex
+                                  ? accentColor
+                                  : "rgba(0,0,0,0.2)",
+                              cursor: "pointer",
+                              transition: "all 0.25s ease",
                               "&:hover": {
-                                bgcolor: "transparent",
-                                color: accentColor,
-                                border: `1px solid ${accentColor}`,
+                                bgcolor:
+                                  idx === modalIndex
+                                    ? accentColor
+                                    : "rgba(0,0,0,0.38)",
                               },
                             }}
-                          >
-                            Dismiss
-                          </Button>
-                        </Box>
-                      </>
-                    );
-                  })()}
+                          />
+                        ))}
+                      </Box>
+                    )}
+                  </Box>
+                ) : (
+                  <Box />
+                )}
+
+                <Button
+                  onClick={handleCloseModal}
+                  sx={{
+                    textTransform: "none",
+                    fontWeight: 700,
+                    fontSize: "0.8rem",
+                    color: "#fff",
+                    bgcolor: accentColor,
+                    borderRadius: "10px",
+                    px: 3,
+                    py: 0.75,
+                    boxShadow: `0 4px 12px ${accentColor}44`,
+                    transition: "all 0.15s",
+                    "&:hover": {
+                      bgcolor: accentColor,
+                      filter: "brightness(0.9)",
+                      transform: "translateY(-1px)",
+                    },
+                  }}
+                >
+                  Dismiss
+                </Button>
               </Box>
-            </Fade>
-          </Modal>
+            </>
+          );
+        })()}
+    </Box>
+  </Fade>
+</Modal>
 
           {/* ── NOTIFICATIONS MODAL ── */}
           <Modal open={notifModalOpen} onClose={handleCloseNotifModal}>

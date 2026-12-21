@@ -8,6 +8,8 @@ import {
   TableHead, TableRow, CircularProgress, InputAdornment,
   IconButton, Avatar, Chip, TablePagination,
   Fade, Tooltip, alpha, Card, Tabs, Tab,
+  Checkbox, Select, MenuItem,
+  Dialog, DialogTitle, DialogContent, DialogActions,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import {
@@ -17,6 +19,7 @@ import {
   WarningAmberRounded,
   ArrowBack as ArrowBackIcon,
   ViewList as ViewListIcon,
+  Send as SendIcon,
 } from "@mui/icons-material";
 import { getAuthHeaders } from "../utils/auth";
 
@@ -130,7 +133,8 @@ const Wireframe = () => (
 );
 
 // ─── Main Component ────────────────────────────────────────────────────────────
-const ResetPassword = () => {
+// `embedded` renders just the table (no page header or page positioning) so it can sit inside a dialog
+const ResetPassword = ({ embedded = false }) => {
   const [users, setUsers]                 = useState([]);
   const [loading, setLoading]             = useState(false);
   const [resetting, setResetting]         = useState({});
@@ -141,6 +145,11 @@ const ResetPassword = () => {
   const [rowsPerPage, setRowsPerPage]     = useState(10);
   const [searchTerm, setSearchTerm]       = useState('');
   const [activeSection, setSection]       = useState('all');
+  const [level, setLevel]                 = useState('mid');
+  const [senderEnabled, setSenderEnabled] = useState(null); // null = unknown
+  const [credInfo, setCredInfo]           = useState({}); // employeeNumber -> { pending, sendCount }
+  const [selected, setSelected]           = useState(() => new Set());
+  const [sendDlg, setSendDlg]             = useState({ open: false, targets: [], confirm: '', sending: false, results: null });
   const navigate = useNavigate();
 
   const properUsers     = useMemo(() => users.filter((u) => u.fullName?.trim()), [users]);
@@ -164,6 +173,13 @@ const ResetPassword = () => {
 
   useEffect(() => { fetchUsers(); }, []); // eslint-disable-line
 
+  // The sender switch lives on another tab/page: follow it without a reload
+  useEffect(() => {
+    const onChange = (e) => setSenderEnabled(!!e.detail?.enabled);
+    window.addEventListener('hris-credential-sender', onChange);
+    return () => window.removeEventListener('hris-credential-sender', onChange);
+  }, []);
+
   const fetchUsers = async () => {
     setLoading(true); setError('');
     try {
@@ -171,10 +187,38 @@ const ResetPassword = () => {
       if (!res.ok) { const e = await res.json().catch(() => ({})); setError(e.error || 'Failed to fetch users'); setUsers([]); return; }
       const data = await res.json();
       setUsers(Array.isArray(data) ? data : []);
+      await fetchCredentialState();
     } catch { setError('Something went wrong while fetching users.'); setUsers([]); }
     finally { setLoading(false); }
   };
 
+  // Whether the sender is on, and which accounts have a password waiting to be emailed
+  const fetchCredentialState = async () => {
+    try {
+      const headers = getAuthHeaders().headers;
+      const [sRes, rRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/credentials/settings`, { headers }),
+        fetch(`${API_BASE_URL}/credentials/roster`, { headers }),
+      ]);
+      if (sRes.ok) setSenderEnabled((await sRes.json()).enabled === true);
+      if (rRes.ok) {
+        const rows = await rRes.json();
+        const map = {};
+        (Array.isArray(rows) ? rows : []).forEach((r) => {
+          map[r.employeeNumber] = {
+            pending: !!r.pending,
+            sendCount: r.sendCount || 0,
+            passwordSetBy: r.passwordSetBy || null,
+            passwordUpdatedAt: r.passwordUpdatedAt || null,
+            adminLocked: !!r.adminLocked,
+          };
+        });
+        setCredInfo(map);
+      }
+    } catch { /* the page still works without it; the send buttons simply stay disabled */ }
+  };
+
+  // Resetting only changes the password. Nothing is emailed from here.
   const handleReset = async (employeeNumber) => {
     setResetting((p) => ({ ...p, [employeeNumber]: true }));
     setError('');
@@ -182,14 +226,47 @@ const ResetPassword = () => {
       const res = await fetch(`${API_BASE_URL}/users/reset-password`, {
         method: 'POST',
         headers: { ...getAuthHeaders().headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ employeeNumber }),
+        body: JSON.stringify({ employeeNumber, level }),
       });
       const data = await res.json();
-      if (res.ok) { setSuccessAction('reset'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000); }
+      if (res.ok) {
+        setCredInfo((p) => ({ ...p, [employeeNumber]: { ...(p[employeeNumber] || {}), pending: true } }));
+        setSuccessAction('reset'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+      }
       else { setError(data.error || 'Failed to reset password'); }
     } catch { setError('Something went wrong while resetting password.'); }
     finally { setResetting((p) => ({ ...p, [employeeNumber]: false })); }
   };
+
+  const hasValidEmail = (u) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u.email || '');
+  const canSend = (u) => !!credInfo[u.employeeNumber]?.pending && hasValidEmail(u);
+
+  const openSend = (list) => setSendDlg({ open: true, targets: list, confirm: '', sending: false, results: null });
+  const closeSend = () => setSendDlg({ open: false, targets: [], confirm: '', sending: false, results: null });
+
+  const runSend = async () => {
+    setSendDlg((d) => ({ ...d, sending: true }));
+    const nums = sendDlg.targets.map((u) => u.employeeNumber);
+    const results = [];
+    try {
+      for (let i = 0; i < nums.length; i += 25) {
+        const res = await fetch(`${API_BASE_URL}/credentials/send`, {
+          method: 'POST',
+          headers: { ...getAuthHeaders().headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ employeeNumbers: nums.slice(i, i + 25) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { results.push({ employeeNumber: '—', status: 'failed', reason: data.error || 'Request failed' }); break; }
+        results.push(...(data.results || []));
+      }
+    } catch { results.push({ employeeNumber: '—', status: 'failed', reason: 'Something went wrong while sending.' }); }
+    setSendDlg((d) => ({ ...d, sending: false, results }));
+    setSelected(new Set());
+    fetchCredentialState();
+  };
+
+  const toggleOne = (emp) =>
+    setSelected((prev) => { const n = new Set(prev); if (n.has(emp)) n.delete(emp); else n.add(emp); return n; });
 
   const getInitials = (name) => {
     if (!name) return '?';
@@ -210,11 +287,17 @@ const ResetPassword = () => {
 
   const paged = filteredUsers.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
 
-  if (loading && users.length === 0) return <Wireframe />;
+  if (loading && users.length === 0) {
+    return embedded
+      ? <Box sx={{ p: 4, textAlign: 'center' }}><CircularProgress size={22} sx={{ color: T.accent }} /></Box>
+      : <Wireframe />;
+  }
 
   return (
     <Fade in timeout={400}>
-      <Box sx={{
+      <Box sx={embedded ? {
+        height: '100%', display: 'flex', flexDirection: 'column', p: 2,
+      } : {
         py: { xs: 1, md: 2 },
         mt: { xs: 0, md: -2 },
         mb: { xs: 1, md: 2 },
@@ -241,7 +324,7 @@ const ResetPassword = () => {
         )}
 
         {/* ── Page Header ── */}
-        <SectionCard sx={{ mb: 2 }}>
+        <SectionCard sx={{ mb: 2, display: embedded ? 'none' : undefined }}>
           <Box sx={{
             px: 4, py: 3,
             background: 'linear-gradient(135deg, #fdf5f5 0%, #f0dede 100%)',
@@ -258,7 +341,7 @@ const ResetPassword = () => {
                   Password Management
                 </Typography>
                 <Typography sx={{ fontSize: '0.82rem', color: T.accentMid, fontWeight: 700, opacity: 0.9 }}>
-                  Administrative Panel • Resets a user's password to their surname (ALL CAPS)
+                  Administrative Panel • Reset a password first, then email it only when you are ready
                 </Typography>
               </Box>
             </Box>
@@ -285,7 +368,9 @@ const ResetPassword = () => {
         </SectionCard>
 
         {/* ── Table card ── */}
-        <SectionCard sx={{ height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
+        <SectionCard sx={embedded
+          ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }
+          : { height: 'calc(100vh - 280px)', display: 'flex', flexDirection: 'column' }}>
 
           {/* Toolbar */}
           <Box sx={{ px: 3.5, py: 2, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accentFaint }}>
@@ -309,6 +394,37 @@ const ResetPassword = () => {
               <Typography sx={{ fontSize: '0.72rem', color: T.faint }}>
                 {filteredUsers.length} of {sourceUsers.length} shown
               </Typography>
+            </Box>
+
+            {/* Sender status + bulk send */}
+            <Box sx={{
+              mb: 1.5, p: 1.25, borderRadius: 2, display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap',
+              bgcolor: senderEnabled ? 'rgba(245,158,11,0.08)' : 'rgba(46,125,50,0.06)',
+              border: `1px solid ${senderEnabled ? 'rgba(245,158,11,0.35)' : 'rgba(46,125,50,0.25)'}`,
+            }}>
+              <Typography sx={{ flex: 1, minWidth: 220, fontSize: '0.74rem', color: senderEnabled ? '#92400e' : '#1a5e20', lineHeight: 1.5 }}>
+                {senderEnabled === null
+                  ? 'Checking the email sender…'
+                  : senderEnabled
+                    ? <><b>Credential emails are enabled.</b> Resetting still sends nothing; use “Send to email” when you are sure.</>
+                    : <><b>Credential emails are disabled.</b> Resets are safe. Turn the sender on in Admin Security to email them.</>}
+              </Typography>
+              <Typography sx={{ fontSize: '0.7rem', color: T.muted }}>Reset strength</Typography>
+              <Select size="small" value={level} onChange={(e) => setLevel(e.target.value)}
+                sx={{ fontSize: '0.74rem', fontWeight: 600, borderRadius: 2, bgcolor: '#fff', minWidth: 84, '& .MuiSelect-select': { py: 0.55 } }}>
+                <MenuItem value="low" sx={{ fontSize: '0.78rem' }}>Low</MenuItem>
+                <MenuItem value="mid" sx={{ fontSize: '0.78rem' }}>Mid</MenuItem>
+                <MenuItem value="high" sx={{ fontSize: '0.78rem' }}>High</MenuItem>
+              </Select>
+              <AccentButton
+                variant="contained" size="small"
+                disabled={!senderEnabled || users.filter((u) => selected.has(u.employeeNumber) && canSend(u)).length === 0}
+                onClick={() => openSend(users.filter((u) => selected.has(u.employeeNumber) && canSend(u)))}
+                startIcon={<SendIcon sx={{ fontSize: '14px !important' }} />}
+                sx={{ fontSize: '0.72rem', px: 1.5, height: 28, bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: '#ddd !important', color: '#999 !important' } }}
+              >
+                Send selected ({users.filter((u) => selected.has(u.employeeNumber) && canSend(u)).length})
+              </AccentButton>
             </Box>
 
             {/* Filter tabs */}
@@ -397,17 +513,31 @@ const ResetPassword = () => {
                 </Typography>
               </Box>
             ) : (
-              <Table sx={{ minWidth: 680 }}>
+              <Table sx={{ minWidth: 1100 }}>
                 <TableHead sx={{ position: 'sticky', top: 0, zIndex: 2 }}>
                   <TableRow>
-                    {['Emp. No', 'Full Name', 'Email', 'Role', 'Action'].map((h, i) => (
+                    <TableCell padding="checkbox" sx={{ borderBottom: `2px solid ${T.accentBorder}`, bgcolor: alpha(T.accent, 0.03), pl: 1.5 }}>
+                      <Checkbox
+                        size="small"
+                        checked={filteredUsers.length > 0 && filteredUsers.every((u) => selected.has(u.employeeNumber))}
+                        indeterminate={filteredUsers.some((u) => selected.has(u.employeeNumber)) && !filteredUsers.every((u) => selected.has(u.employeeNumber))}
+                        onChange={() => setSelected((prev) => {
+                          const n = new Set(prev);
+                          const all = filteredUsers.every((u) => n.has(u.employeeNumber));
+                          filteredUsers.forEach((u) => (all ? n.delete(u.employeeNumber) : n.add(u.employeeNumber)));
+                          return n;
+                        })}
+                        sx={{ color: T.accentBorder, '&.Mui-checked, &.MuiCheckbox-indeterminate': { color: T.accent } }}
+                      />
+                    </TableCell>
+                    {['Emp. No', 'Full Name', 'Email', 'Role', 'Password', 'Credentials', 'Action'].map((h, i) => (
                       <TableCell key={h} sx={{
                         fontSize: '0.62rem', fontWeight: 700, color: T.accent,
                         textTransform: 'uppercase', letterSpacing: '0.08em',
                         borderBottom: `2px solid ${T.accentBorder}`,
                         bgcolor: alpha(T.accent, 0.03),
                         py: 1.5, px: 2.5, whiteSpace: 'nowrap',
-                        textAlign: i === 4 ? 'center' : 'left',
+                        textAlign: i === 6 ? 'center' : 'left',
                       }}>
                         {h}
                       </TableCell>
@@ -426,6 +556,14 @@ const ResetPassword = () => {
                         '&:hover': { bgcolor: T.rowHover },
                         borderBottom: `1px solid ${T.divider}`,
                       }}>
+                        <TableCell padding="checkbox" sx={{ pl: 1.5 }}>
+                          <Checkbox
+                            size="small"
+                            checked={selected.has(user.employeeNumber)}
+                            onChange={() => toggleOne(user.employeeNumber)}
+                            sx={{ color: T.accentBorder, '&.Mui-checked': { color: T.accent } }}
+                          />
+                        </TableCell>
                         <TableCell sx={{ px: 2.5, py: 1.75 }}>
                           <Typography sx={{ fontSize: '0.72rem', fontWeight: 600, color: T.muted, fontFamily: 'monospace' }}>
                             #{user.employeeNumber}
@@ -476,11 +614,68 @@ const ResetPassword = () => {
                           />
                         </TableCell>
 
-                        <TableCell sx={{ px: 2.5, py: 1.75, textAlign: 'center' }}>
+                        <TableCell sx={{ px: 2.5, py: 1.75 }}>
+                          {(() => {
+                            const info = credInfo[user.employeeNumber] || {};
+                            if (info.adminLocked) {
+                              return <Chip size="small" label="Locked: reset needed" sx={{ height: 20, fontSize: '0.62rem', fontWeight: 700, color: '#C62828', bgcolor: 'rgba(198,40,40,0.07)', border: '1px solid rgba(198,40,40,0.25)' }} />;
+                            }
+                            if (info.passwordSetBy !== 'self' && info.passwordSetBy !== 'admin') {
+                              return <Typography sx={{ fontSize: '0.76rem', color: T.faint }}>—</Typography>;
+                            }
+                            const self = info.passwordSetBy === 'self';
+                            const tone = self
+                              ? { label: 'Changed by employee', color: '#2E7D32', bg: 'rgba(46,125,50,0.08)', border: 'rgba(46,125,50,0.22)' }
+                              : { label: 'Reset by admin', color: T.accent, bg: T.accentFaint, border: T.accentBorder };
+                            return (
+                              <Box>
+                                <Chip size="small" label={tone.label} sx={{ height: 20, fontSize: '0.62rem', fontWeight: 700, color: tone.color, bgcolor: tone.bg, border: `1px solid ${tone.border}` }} />
+                                <Typography sx={{ fontSize: '0.64rem', color: T.faint, mt: 0.25 }}>
+                                  {info.passwordUpdatedAt ? new Date(info.passwordUpdatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
+                                </Typography>
+                              </Box>
+                            );
+                          })()}
+                        </TableCell>
+
+                        <TableCell sx={{ px: 2.5, py: 1.75 }}>
+                          {(() => {
+                            const info = credInfo[user.employeeNumber] || {};
+                            const tone = info.pending
+                              ? { label: 'Ready to send', color: '#b7791f', bg: 'rgba(183,121,31,0.09)', border: 'rgba(183,121,31,0.3)' }
+                              : info.sendCount > 0
+                                ? { label: 'Sent', color: '#2E7D32', bg: 'rgba(46,125,50,0.08)', border: 'rgba(46,125,50,0.22)' }
+                                : { label: '—', color: T.faint, bg: 'transparent', border: 'transparent' };
+                            return (
+                              <Chip size="small" label={tone.label} sx={{ height: 20, fontSize: '0.62rem', fontWeight: 700, color: tone.color, bgcolor: tone.bg, border: `1px solid ${tone.border}` }} />
+                            );
+                          })()}
+                        </TableCell>
+
+                        <TableCell sx={{ px: 2.5, py: 1.75, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                          <Tooltip title={!senderEnabled ? 'Turn the sender on in Admin Security first' : !credInfo[user.employeeNumber]?.pending ? 'Reset the password first' : !hasValidEmail(user) ? 'No valid email address' : ''}>
+                            <span>
+                              <AccentButton
+                                variant="outlined"
+                                size="small"
+                                disabled={!senderEnabled || !canSend(user)}
+                                onClick={() => openSend([user])}
+                                startIcon={<SendIcon sx={{ fontSize: '12px !important' }} />}
+                                sx={{
+                                  fontSize: '0.72rem', px: 1.25, height: 28, mr: 0.75,
+                                  borderColor: T.accentBorder, color: T.accent,
+                                  '&:hover': { borderColor: T.accent, bgcolor: T.accentFaint, transform: 'none' },
+                                  '&:disabled': { borderColor: '#e0e0e0 !important', color: '#bbb !important', transform: 'none !important' },
+                                }}
+                              >
+                                Send to email
+                              </AccentButton>
+                            </span>
+                          </Tooltip>
                           <AccentButton
                             variant="contained"
                             size="small"
-                            disabled={resetting[user.employeeNumber] || !user.email}
+                            disabled={resetting[user.employeeNumber]}
                             onClick={() => handleReset(user.employeeNumber)}
                             startIcon={
                               resetting[user.employeeNumber]
@@ -522,6 +717,71 @@ const ResetPassword = () => {
             </Box>
           )}
         </SectionCard>
+
+        {/* ── Send confirmation ── */}
+        <Dialog open={sendDlg.open} onClose={sendDlg.sending ? undefined : closeSend} maxWidth="sm" fullWidth>
+          <DialogTitle sx={{ fontSize: '1rem', fontWeight: 800 }}>
+            {sendDlg.results ? 'Sending finished' : `Email login credentials to ${sendDlg.targets.length} ${sendDlg.targets.length === 1 ? 'person' : 'people'}?`}
+          </DialogTitle>
+          <DialogContent>
+            {!sendDlg.results ? (
+              <>
+                <Typography sx={{ fontSize: '0.82rem', color: T.muted, mb: 1.25, lineHeight: 1.6 }}>
+                  Each person gets an email with their employee number and the new password. This cannot be undone.
+                </Typography>
+                <Box sx={{ maxHeight: 220, overflow: 'auto', border: `1px solid ${T.divider}`, borderRadius: 2, p: 1, mb: 1.5 }}>
+                  {sendDlg.targets.map((u) => (
+                    <Typography key={u.employeeNumber} sx={{ fontSize: '0.76rem', py: 0.2 }}>
+                      {u.fullName || `#${u.employeeNumber}`} <span style={{ color: T.faint }}>— {u.email}</span>
+                    </Typography>
+                  ))}
+                </Box>
+                {sendDlg.targets.length > 1 && (
+                  <>
+                    <Typography sx={{ fontSize: '0.78rem', color: T.muted, mb: 0.75 }}>
+                      To confirm, type the number of emails (<b>{sendDlg.targets.length}</b>):
+                    </Typography>
+                    <FieldInput
+                      size="small" autoFocus value={sendDlg.confirm}
+                      onChange={(e) => setSendDlg((d) => ({ ...d, confirm: e.target.value }))}
+                      inputProps={{ inputMode: 'numeric' }} sx={{ width: 120 }}
+                    />
+                  </>
+                )}
+              </>
+            ) : (
+              <Box sx={{ maxHeight: 300, overflow: 'auto' }}>
+                <Typography sx={{ fontSize: '0.84rem', mb: 1 }}>
+                  <b>{sendDlg.results.filter((r) => r.status === 'sent').length}</b> sent,{' '}
+                  <b>{sendDlg.results.filter((r) => r.status === 'failed').length}</b> failed,{' '}
+                  <b>{sendDlg.results.filter((r) => r.status === 'skipped').length}</b> skipped.
+                </Typography>
+                {sendDlg.results.filter((r) => r.status !== 'sent').map((r) => (
+                  <Typography key={r.employeeNumber} sx={{ fontSize: '0.74rem', color: r.status === 'failed' ? '#C62828' : T.muted, py: 0.2 }}>
+                    {r.fullName || r.employeeNumber} — {r.reason}
+                  </Typography>
+                ))}
+              </Box>
+            )}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            {!sendDlg.results ? (
+              <>
+                <AccentButton onClick={closeSend} disabled={sendDlg.sending} sx={{ color: T.muted }}>Cancel</AccentButton>
+                <AccentButton
+                  variant="contained" onClick={runSend}
+                  disabled={sendDlg.sending || (sendDlg.targets.length > 1 && sendDlg.confirm.trim() !== String(sendDlg.targets.length))}
+                  startIcon={sendDlg.sending ? <CircularProgress size={13} sx={{ color: '#fff' }} /> : <SendIcon sx={{ fontSize: '15px !important' }} />}
+                  sx={{ bgcolor: T.accent, color: '#fff', '&:hover': { bgcolor: T.accentDark }, '&:disabled': { bgcolor: '#d8d2d2', color: '#8f8686' } }}
+                >
+                  {sendDlg.sending ? 'Sending…' : 'Yes, send'}
+                </AccentButton>
+              </>
+            ) : (
+              <AccentButton variant="contained" onClick={closeSend} sx={{ bgcolor: T.accent, '&:hover': { bgcolor: T.accentDark } }}>Done</AccentButton>
+            )}
+          </DialogActions>
+        </Dialog>
       </Box>
     </Fade>
   );

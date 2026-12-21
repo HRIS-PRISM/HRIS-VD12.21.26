@@ -416,7 +416,10 @@ const DB_FIELD_TO_CONTRACT = {
   increment: 'increment',
 
   withholdingTax: 'withholdingTax',
-  abs: 'lwopDays',
+  // `abs` is NOT mapped: on payroll_processed it is the peso total of the late/absence
+  // deduction (WTAX N), not a day count. Absence time is already carried in h / m, so
+  // Day/s (lwopDays) stays 0 - see UNSOURCED_CONTRACT_FIELDS. Mapping abs here wrote
+  // pesos into Day/s, which the sheet then multiplied by the daily rate.
   h: 'lwopHours',
   m: 'lwopMinutes',
 
@@ -431,24 +434,25 @@ const DB_FIELD_TO_CONTRACT = {
   rel: 'gsisHousingLoan',
   gsl: 'gsl',
   gbk: 'gbk',
+  gsisOthers: 'gsisOthers',
 
   pagibigFundCont: 'pagibigFundCont',
   pagibig2: 'pagibig2',
   multiPurpLoan: 'pagibigMpl',
+  pagibigCalLoan: 'pagibigCalLoan',
+  pagibigOthers: 'pagibigOthers',
 
   landbankSalaryLoan: 'landbankSalaryLoan',
   earistCreditCoop: 'earistCreditCoop',
   feu: 'feu',
+  mtslaSalaryLoan: 'mtslaSalaryLoan',
   // "OTHERS (DISALLOWANCE/UNLIQ. CA/ETC.)" - unliquidated cash advance.
   liquidatingCash: 'otherDeds',
 };
 
 /** Contract fields with no payroll_processed source; always written as 0. */
 const UNSOURCED_CONTRACT_FIELDS = [
-  'gsisOthers',
-  'pagibigCalLoan',
-  'pagibigOthers',
-  'mtslaSalaryLoan',
+  'lwopDays',
 ];
 
 module.exports = {

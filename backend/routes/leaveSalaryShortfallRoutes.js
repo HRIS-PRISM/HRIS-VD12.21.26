@@ -6,7 +6,7 @@ const { mirrorAttendanceSalaryShortfallToAuditTrail } = require("../services/lea
 const attendanceWriter = require("../services/attendanceResultWriter");
 const { notifyEarningsChanged } = require("../socket/socketService");
 const { annotateSafely } = require("../services/attendanceSourceState");
-const { resolveHoursPerDay } = require("../services/hoursPerDayService");
+const { resolveDeductionDayHours, withDeductionDayHours } = require("../services/hoursPerDayService");
 const salaryShortfallVoid = require("../services/salaryShortfallVoidService");
 
 const toNum = (v) => {
@@ -189,7 +189,7 @@ router.get("/", authenticateToken, (req, res) => {
             attendanceResults: [],
           });
         }
-        annotateSafely(arRows || [])
+        annotateSafely(arRows || []).then(withDeductionDayHours)
           .then((annotated) =>
             res.json({
               rows: baseRows,
@@ -264,11 +264,11 @@ router.post("/", authenticateToken, requireAdmin, async (req, res) => {
   }
 
   const shortfallDaysOut = shortfallDays;
-  const { hoursPerDay: dayLen } = await resolveHoursPerDay(
-    emp,
-    referenceDate && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate) ? referenceDate : `${y}-${String(m).padStart(2, "0")}-01`,
-  );
-  const shortfallHours = shortfallDaysOut * dayLen;
+  const { hoursPerDay: dayLen } = await resolveDeductionDayHours(emp);
+  // Callers that already computed hours (Deduct screen, 8h-day basis) send them so the stored
+  // hours match what was shown, instead of re-deriving them from the schedule day length.
+  const bodyHours = toNum(req.body.shortfallHours ?? req.body.shortfall_hours);
+  const shortfallHours = bodyHours > 0 ? bodyHours : shortfallDaysOut * dayLen;
   const negativeBalanceDays = -shortfallDaysOut;
 
   try {

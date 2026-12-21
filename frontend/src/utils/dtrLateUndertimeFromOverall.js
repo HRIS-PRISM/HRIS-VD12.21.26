@@ -11,8 +11,12 @@ import {
   getApprovedHalfDayDatesSet,
   buildHalfDayReviewArray,
   isHalfDayPendingHrReview,
+  computeApprovedHalfDayLateSec,
 } from './halfDayReview';
-import { isScheduledByOfficialTime } from './officialAttendanceFromDailyRows';
+import {
+  isScheduledByOfficialTime,
+  formatOfficialAttendanceSeconds,
+} from './officialAttendanceFromDailyRows';
 import { loadDtrBreakDeductionIncluded } from './dtrFormatHelpers';
 
 const WEEKDAY_NAMES = [
@@ -206,7 +210,7 @@ export const rowsToByDateMap = (rows) => {
  * Bump when late/undertime formula changes so stored values recompute.
  * Values stay sticky when punches + official times are unchanged.
  */
-export const LATE_UNDERTIME_FORMULA_VERSION = 'v8-partial-holiday';
+export const LATE_UNDERTIME_FORMULA_VERSION = 'v11-break-noon-fix';
 
 /**
  * True when any saved day carries an input hash from an older formula
@@ -266,6 +270,33 @@ export const buildLateUndertimeInputHash = (row) =>
     normLateInputClock(row?.officialTimeOUT),
     ...(loadDtrBreakDeductionIncluded() ? [] : [NO_BREAK_DEDUCTION_HASH_TAG]),
   ].join('|');
+
+/**
+ * True when every saved day that carries an input hash was computed from the
+ * same punches (Time IN / Break / Time OUT) the attendance rows have now.
+ * A Modification (e.g. adding a missing Time IN) changes the punches, so the
+ * saved late/undertime for that day is outdated and must be recomputed.
+ */
+export const storedLateMatchesCurrentPunches = (storedByDate, rows) => {
+  const byDate = {};
+  (rows || []).forEach((r) => {
+    const d = String(r?.date || '').slice(0, 10);
+    if (d) byDate[d] = r;
+  });
+  return Object.entries(storedByDate || {}).every(([date, entry]) => {
+    const hash = String(entry?.inputHash || '').trim();
+    const row = byDate[date];
+    if (!hash || !row) return true;
+    const parts = hash.split('|');
+    const current = [
+      normLateInputClock(row.timeIN),
+      normLateInputClock(row.breaktimeIN),
+      normLateInputClock(row.breaktimeOUT),
+      normLateInputClock(row.timeOUT),
+    ];
+    return current.every((v, i) => v === (parts[i + 1] ?? ''));
+  });
+};
 
 /**
  * Keep stored late/undertime when input hash matches; otherwise use freshly computed.
@@ -333,14 +364,33 @@ export const parseHalfDayDatesSet = (halfDayDatesStr) => {
   return set;
 };
 
-/** HR-approved half day → zero late/undertime on DTR (deficiency charged in Earnings only). */
-export const approvedHalfDayToDailyLateRow = (entry) => {
+/** Hash tag: this approved half-day row carries its arrival late (not legacy zeros). */
+const HALF_DAY_LATE_HASH_TAG = 'halfdaylate';
+
+const hasHalfDayLateHashTag = (entry) =>
+  String(entry?.inputHash || '')
+    .split('|')
+    .includes(HALF_DAY_LATE_HASH_TAG);
+
+/**
+ * HR-approved half day on DTR: arrival late (if any) still counts; undertime
+ * is zero (the missing half is charged in Earnings / leave credits).
+ */
+export const approvedHalfDayToDailyLateRow = (entry, row = null) => {
   if (!entry || !hasHrHalfDayConfirmation(entry)) return null;
   const z = '00:00:00';
-  return { lateTotal: z, undertimeTotal: z };
+  const lateSec = computeApprovedHalfDayLateSec(row);
+  return {
+    lateTotal: lateSec > 0 ? formatOfficialAttendanceSeconds(lateSec) : z,
+    undertimeTotal: z,
+  };
 };
 
-/** Overlay approved half-day zeros onto DTR daily map (fixes legacy rows with computed tardiness). */
+/**
+ * Overlay approved half-days onto the DTR daily map. Rows saved with the
+ * half-day late tag keep their late; legacy rows (computed tardiness before
+ * approval) are zeroed until the DTR recomputes them.
+ */
 export const enrichDailyLateByDateFromReview = (
   byDate,
   reviewRaw,
@@ -352,6 +402,11 @@ export const enrichDailyLateByDateFromReview = (
     const d = normalizeReviewDate(entry?.date);
     if (!d || entry?.status !== HALF_DAY_STATUS.APPROVED) return;
     if (!hasHrHalfDayConfirmation(entry)) return;
+    const stored = map[d];
+    if (hasHalfDayLateHashTag(stored)) {
+      map[d] = { ...stored, undertimeTotal: '00:00:00' };
+      return;
+    }
     const patch = approvedHalfDayToDailyLateRow(entry);
     if (patch) map[d] = patch;
   });
@@ -389,13 +444,16 @@ export const buildDailyLateUndertimeRows = (
           hasHrHalfDayConfirmation(entry))) &&
       entry
     ) {
-      const approved = approvedHalfDayToDailyLateRow(entry);
+      const approved = approvedHalfDayToDailyLateRow(entry, r);
       if (approved) {
         return {
           date,
           lateTotal: approved.lateTotal,
           undertimeTotal: approved.undertimeTotal,
-          inputHash,
+          inputHash: inputHash.replace(
+            `${LATE_UNDERTIME_FORMULA_VERSION}|`,
+            `${LATE_UNDERTIME_FORMULA_VERSION}|${HALF_DAY_LATE_HASH_TAG}|`,
+          ),
           skipStorageMerge: true,
         };
       }

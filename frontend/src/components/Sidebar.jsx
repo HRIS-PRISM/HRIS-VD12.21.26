@@ -1,4 +1,5 @@
 import API_BASE_URL from "../apiConfig";
+import { CameraAltOutlined } from '@mui/icons-material';
 import React, { useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import {
@@ -76,6 +77,7 @@ import {
   Assessment,
   Settings,
   AdminPanelSettings,
+  PhoneAndroid,
   Forum as ForumIcon,
   ContactPage,
   PointOfSale,
@@ -264,7 +266,20 @@ const Sidebar = ({
     "/leave-request-user",
   ];
 
+  // Facial Attendance Setup has its own access rule, so the server is asked directly.
+  const [facialAllowed, setFacialAllowed] = useState(false);
+  useEffect(() => {
+    axios
+      .get(`${API_BASE_URL}/api/facial-attendance/admin/me`, getAuthHeaders())
+      .then((res) => setFacialAllowed(res.data.allowed === true))
+      .catch(() => setFacialAllowed(false));
+  }, [resolvedEmployeeNumber]);
+
   const shouldShowMenuItem = (route) => {
+    if (route === "/facial-attendance") {
+      return facialAllowed;
+    }
+
     if (route === "/home" || route === "/admin-home" || route === "/profile") {
       return true;
     }
@@ -313,6 +328,7 @@ const Sidebar = ({
   ];
 
   const attendanceManagementItems = [
+    "facial-attendance",
     "my-attendance",
     "view_attendance",
     "facial_device",
@@ -387,7 +403,9 @@ const Sidebar = ({
     "department-table",
     "department-assignment",
     "payroll-formulas",
+    "online-users",
     "admin-security",
+    "mobile-access",
     "admin-content",
     "pds-templates",
     "system-settings",
@@ -482,6 +500,29 @@ const Sidebar = ({
       fetchProfileData();
     }
   }, [employeeNumber]);
+
+  // The Profile page fires "profilePictureUpdated" after an upload/removal; reload only the photo.
+  // The file URL does not change, so a timestamp keeps the browser from showing the cached image.
+  useEffect(() => {
+    const reloadPicture = async () => {
+      const { employeeNumber: emp } = getUserInfo();
+      if (!emp || !localStorage.getItem("token")) return;
+      try {
+        const res = await axios.get(
+          `${API_BASE_URL}/personalinfo/person_table/${encodeURIComponent(emp)}`,
+          getAuthHeaders(),
+        );
+        const pic = res.data?.profile_picture;
+        setProfilePicture(pic ? `${API_BASE_URL}${pic}?t=${Date.now()}` : "");
+      } catch (error) {
+        console.error("Error refreshing sidebar profile picture:", error);
+      }
+    };
+    window.addEventListener("profilePictureUpdated", reloadPicture);
+    return () => {
+      window.removeEventListener("profilePictureUpdated", reloadPicture);
+    };
+  }, []);
 
   useEffect(() => {
     const handlePageAccessUpdated = () => {
@@ -691,8 +732,12 @@ const Sidebar = ({
       setSelectedItem("payroll-formulas");
     } else if (currentPath === "/admin-content") {
       setSelectedItem("admin-content");
+    } else if (currentPath === "/online-users") {
+      setSelectedItem("online-users");
     } else if (currentPath === "/admin-security") {
       setSelectedItem("admin-security");
+    } else if (currentPath === "/mobile-access") {
+      setSelectedItem("mobile-access");
     } else if (currentPath === "/system-settings") {
       setSelectedItem("system-settings");
     } else if (currentPath === "/profile") {
@@ -811,11 +856,11 @@ const Sidebar = ({
 
   // System Administration group headings only show when at least one item under them is available to this user
   const isTechOrSuper = userRole === "technical" || userRole === "superadmin";
-  const showUsersGroup = shouldShowMenuItem("/users-list") || shouldShowMenuItem("/registration") || shouldShowMenuItem("/reset-password")
+  const showUsersGroup = shouldShowMenuItem("/users-list") || (isTechOrSuper && shouldShowMenuItem("/online-users")) || shouldShowMenuItem("/registration") || shouldShowMenuItem("/reset-password")
     || (userRole !== "staff" && shouldShowMenuItem("/supervisor-assignment"));
   const showOrgGroup = shouldShowMenuItem("/employee-category") || shouldShowMenuItem("/department-table") || shouldShowMenuItem("/department-assignment");
   const showPayrollGroup = shouldShowMenuItem("/payroll-formulas") || (isTechOrSuper && shouldShowMenuItem("/pds-templates"));
-  const showSystemGroup = shouldShowMenuItem("/admin-security") || shouldShowMenuItem("/admin-content") || (isTechOrSuper && shouldShowMenuItem("/system-settings"));
+  const showSystemGroup = userRole === "technical" || shouldShowMenuItem("/admin-security") || shouldShowMenuItem("/admin-content") || (isTechOrSuper && shouldShowMenuItem("/system-settings"));
 
   const showSupervisorPanel =
     showSupervisorDTR ||
@@ -1736,6 +1781,32 @@ const Sidebar = ({
               </ListItem>
             )}
 
+            <ListItem
+              button
+              component={Link}
+              to="/staff-development-orders"
+              onClick={() => handleItemClick("staff-development-orders")}
+              sx={{
+                bgcolor: currentPath === "/staff-development-orders" ? settings.accentColor || "#FEF9E1" : "inherit",
+                color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                "& .MuiListItemIcon-root": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                "& .MuiListItemText-primary": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                "&:hover": {
+                  bgcolor: currentPath === "/staff-development-orders" ? settings.accentColor || "#FEF9E1" : settings.hoverColor || "#6D2323",
+                  color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                  "& .MuiListItemIcon-root": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                  "& .MuiListItemText-primary": { color: currentPath === "/staff-development-orders" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                },
+                borderTopRightRadius: currentPath === "/staff-development-orders" ? "15px" : 0,
+                borderBottomRightRadius: currentPath === "/staff-development-orders" ? "15px" : 0,
+              }}
+            >
+              <ListItemIcon>
+                <DescriptionIcon />
+              </ListItemIcon>
+              <ListItemText primary="SO Request" sx={{ marginLeft: "-10px" }} />
+            </ListItem>
+
             {/* PAYSLIP */}
             {shouldShowMenuItem("/payslip") && (
               <ListItem
@@ -2289,6 +2360,35 @@ const Sidebar = ({
                         </ListItem>
                       )}
 
+                    {/* Online Users */}
+                    {isTechOrSuper && shouldShowMenuItem("/online-users") && (
+                      <ListItem
+                        button
+                        component={Link}
+                        to="/online-users"
+                        onClick={() => handleItemClick("online-users")}
+                        sx={{
+                          bgcolor: selectedItem === "online-users" ? settings.accentColor || "#FEF9E1" : "inherit",
+                          color: selectedItem === "online-users" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                          "& .MuiListItemIcon-root": { color: selectedItem === "online-users" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                          "& .MuiListItemText-primary": { color: selectedItem === "online-users" ? settings.textPrimaryColor : settings.textSecondaryColor },
+                          "&:hover": {
+                            bgcolor: settings.hoverColor || "#6D2323",
+                            color: settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root": { color: settings.textSecondaryColor },
+                            "& .MuiListItemText-primary": { color: settings.textSecondaryColor },
+                          },
+                          borderTopRightRadius: selectedItem === "online-users" ? "15px" : 0,
+                          borderBottomRightRadius: selectedItem === "online-users" ? "15px" : 0,
+                        }}
+                      >
+                        <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                          <DevicesIcon />
+                        </ListItemIcon>
+                        <ListItemText primary="Online Users" sx={{ marginLeft: "-10px" }} />
+                      </ListItem>
+                    )}
+
                     {/* Registration */}
                     {shouldShowMenuItem("/registration") && (
                       <ListItem
@@ -2776,6 +2876,34 @@ const Sidebar = ({
                         </ListItem>
                       )}
 
+                    {userRole === "technical" && (
+                        <ListItem
+                          button
+                          component={Link}
+                          to="/mobile-access"
+                          onClick={() => handleItemClick("mobile-access")}
+                          sx={{
+                            bgcolor: selectedItem === "mobile-access" ? settings.accentColor || "#FEF9E1" : "inherit",
+                            color: selectedItem === "mobile-access" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                            "& .MuiListItemIcon-root, & .MuiListItemText-primary": {
+                              color: selectedItem === "mobile-access" ? settings.textPrimaryColor : settings.textSecondaryColor,
+                            },
+                            "&:hover": {
+                              bgcolor: settings.hoverColor || "#6D2323",
+                              color: settings.textSecondaryColor,
+                              "& .MuiListItemIcon-root, & .MuiListItemText-primary": { color: settings.textSecondaryColor },
+                            },
+                            borderTopRightRadius: selectedItem === "mobile-access" ? "15px" : 0,
+                            borderBottomRightRadius: selectedItem === "mobile-access" ? "15px" : 0,
+                          }}
+                        >
+                          <ListItemIcon sx={{ marginRight: "-1rem" }}>
+                            <PhoneAndroid />
+                          </ListItemIcon>
+                          <ListItemText primary="Mobile Configuration" sx={{ marginLeft: "-10px" }} />
+                        </ListItem>
+                      )}
+
                     {shouldShowMenuItem("/admin-content") && (
                         <ListItem
                           button
@@ -2891,6 +3019,13 @@ const Sidebar = ({
                   </List>
                 </Collapse>
               </>
+            )}
+
+            {userRole === "staff" && facialAllowed && (
+              <ListItem button component={Link} to="/facial-attendance" onClick={() => handleItemClick("facial-attendance")} sx={{ color: settings.textSecondaryColor }}>
+                <ListItemIcon><CameraAltOutlined sx={{ color: settings.textSecondaryColor }} /></ListItemIcon>
+                <ListItemText primary="Facial Attendance Setup" />
+              </ListItem>
             )}
 
             {userRole !== "staff" &&
@@ -3044,6 +3179,48 @@ const Sidebar = ({
                           sx={{ marginLeft: "-10px" }}
                         />
                       </ListItem>
+
+                      {shouldShowMenuItem('/facial-attendance') && <ListItem button component={Link} to="/facial-attendance"
+                        onClick={() => handleItemClick('facial-attendance')}
+                        sx={{
+                          bgcolor:
+                            selectedItem === 'facial-attendance'
+                              ? settings.accentColor || '#FEF9E1'
+                              : 'inherit',
+                          color:
+                            selectedItem === 'facial-attendance'
+                              ? settings.textPrimaryColor
+                              : settings.textSecondaryColor,
+                          '& .MuiListItemIcon-root': {
+                            color:
+                              selectedItem === 'facial-attendance'
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          '& .MuiListItemText-primary': {
+                            color:
+                              selectedItem === 'facial-attendance'
+                                ? settings.textPrimaryColor
+                                : settings.textSecondaryColor,
+                          },
+                          '&:hover': {
+                            bgcolor: settings.hoverColor || '#6D2323',
+                            color: settings.textSecondaryColor,
+                            '& .MuiListItemIcon-root': {
+                              color: settings.textSecondaryColor,
+                            },
+                            '& .MuiListItemText-primary': {
+                              color: settings.textSecondaryColor,
+                            },
+                          },
+                          borderTopRightRadius:
+                            selectedItem === 'facial-attendance' ? '15px' : 0,
+                          borderBottomRightRadius:
+                            selectedItem === 'facial-attendance' ? '15px' : 0,
+                        }}>
+                        <ListItemIcon sx={{ marginRight: '-1rem' }}><CameraAltOutlined/></ListItemIcon>
+                        <ListItemText primary="Facial Attendance Setup" sx={{ marginLeft: '-10px' }}/>
+                      </ListItem>}
 
                       <ListItem sx={{ pl: "19px", pt: 1.75, pb: 0.5, pointerEvents: "none" }}><Typography sx={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.6, color: settings.textSecondaryColor }}>Daily Attendance</Typography></ListItem>
                       {/* OVERALL DAILY TIME RECORD */}

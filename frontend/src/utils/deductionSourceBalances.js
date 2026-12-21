@@ -27,6 +27,7 @@ export function getDeductionSourceBalanceDays(
     scRemainingHours = 0,
     ctoRemainingHours = 0,
     salaryFallbackDays = null,
+    dayHours = 8,
   } = {},
 ) {
   const code = String(sourceValue || "").trim().toUpperCase();
@@ -36,10 +37,10 @@ export function getDeductionSourceBalanceDays(
       ? Number(salaryFallbackDays)
       : null;
   }
-  if (code === "CTO") return toNum(ctoRemainingHours) / 8;
-  if (code === "SC") return toNum(scRemainingHours) / 8;
+  if (code === "CTO") return toNum(ctoRemainingHours) / dayHours;
+  if (code === "SC") return toNum(scRemainingHours) / dayHours;
   const row = assignmentMap[code] ?? assignmentMap[String(code)];
-  return toNum(row?.remaining_hours) / 8;
+  return toNum(row?.remaining_hours) / dayHours;
 }
 
 /**
@@ -79,7 +80,7 @@ export async function fetchDeductionCreditSnapshots(employeeNumber, token) {
   const headers = { Authorization: `Bearer ${token}` };
   const emp = String(employeeNumber || "").trim();
   if (!emp) {
-    return { assignmentMap: {}, scRemainingHours: 0, ctoRemainingHours: 0 };
+    return { assignmentMap: {}, scRemainingHours: 0, ctoRemainingHours: 0, deductionDayHours: null };
   }
 
   // IMPORTANT:
@@ -132,10 +133,11 @@ export async function fetchDeductionCreditSnapshots(employeeNumber, token) {
     return map;
   };
 
-  const [assignRowsRes, scRes, ctoRes] = await Promise.allSettled([
+  const [assignRowsRes, scRes, ctoRes, dayHoursRes] = await Promise.allSettled([
     axios.get(`${API_BASE_URL}/leaveRoute/leave_assignment/employee/${emp}`, { headers }),
     axios.get(`${API_BASE_URL}/api/earnings/sc/${emp}/balance`, { headers }),
     axios.get(`${API_BASE_URL}/api/earnings/cto/${emp}/balance`, { headers }),
+    axios.get(`${API_BASE_URL}/api/earnings/deduction-day-hours/${emp}`, { headers }),
   ]);
 
   const assignmentMap =
@@ -149,5 +151,10 @@ export async function fetchDeductionCreditSnapshots(employeeNumber, token) {
       scRes.status === "fulfilled" ? toNum(scRes.value.data?.totalRemaining) : 0,
     ctoRemainingHours:
       ctoRes.status === "fulfilled" ? toNum(ctoRes.value.data?.totalRemaining) : 0,
+    // null = could not be read; callers must not post a deduction on a guessed day length.
+    deductionDayHours:
+      dayHoursRes.status === "fulfilled" && toNum(dayHoursRes.value.data?.hours_per_day) > 0
+        ? toNum(dayHoursRes.value.data.hours_per_day)
+        : null,
   };
 }

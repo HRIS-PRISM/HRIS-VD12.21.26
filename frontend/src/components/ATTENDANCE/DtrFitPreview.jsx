@@ -1,19 +1,97 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Box, Dialog, IconButton, Tooltip } from '@mui/material';
-import { Close } from '@mui/icons-material';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Box, Dialog, IconButton, Tooltip, Typography } from '@mui/material';
+import { Close, ZoomIn, ZoomOut, RestartAlt } from '@mui/icons-material';
+
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 3;
+const ZOOM_STEP = 0.25;
+const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+
+const zoomBtnSx = {
+  bgcolor: 'rgba(109,35,35,0.12)',
+  color: '#6d2323',
+  '&:hover': { bgcolor: 'rgba(109,35,35,0.22)' },
+  '&.Mui-disabled': { color: 'rgba(109,35,35,0.35)' },
+};
 
 // Full-size view of the page — the panel shrinks it to fit, this is for reading it.
+// Zoom in / out with the buttons, Ctrl + mouse wheel, or Ctrl + / Ctrl -.
 const EnlargedDtr = ({ open, width, onClose, children }) => {
-  const zoom = width ? Math.min(1, (window.innerWidth - 32) / width) : 1;
+  const fitZoom = width ? Math.min(1, (window.innerWidth - 32) / width) : 1;
+  const [userZoom, setUserZoom] = useState(1);
+
+  useEffect(() => {
+    if (open) setUserZoom(1);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setUserZoom((z) => clampZoom(z + ZOOM_STEP));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setUserZoom((z) => clampZoom(z - ZOOM_STEP));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setUserZoom(1);
+      }
+    };
+    // Non-passive so Ctrl + wheel zooms the DTR instead of the whole browser page.
+    const onWheel = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      setUserZoom((z) => clampZoom(z + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP)));
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, [open]);
+
+  const zoom = fitZoom * userZoom;
   return (
     <Dialog open={open} onClose={onClose} scroll="body" maxWidth={false}
       PaperProps={{ sx: { bgcolor: 'transparent', boxShadow: 'none', m: 2, overflow: 'visible', position: 'relative' } }}>
       {open && (
         <>
-          <IconButton onClick={onClose} size="small" aria-label="Close"
-            sx={{ position: 'absolute', top: 8, right: 8, zIndex: 1, bgcolor: 'rgba(109,35,35,0.12)', color: '#6d2323', '&:hover': { bgcolor: 'rgba(109,35,35,0.22)' } }}>
-            <Close sx={{ fontSize: 18 }} />
-          </IconButton>
+          <Box sx={{ position: 'fixed', top: 12, right: 12, zIndex: 2, display: 'flex', alignItems: 'center', gap: 0.5, bgcolor: '#fff', borderRadius: '20px', px: 0.75, py: 0.5, boxShadow: '0 2px 8px rgba(0,0,0,0.25)' }}>
+            <Tooltip title="Zoom out (Ctrl -)">
+              <span>
+                <IconButton size="small" aria-label="Zoom out" sx={zoomBtnSx}
+                  disabled={userZoom <= ZOOM_MIN}
+                  onClick={() => setUserZoom((z) => clampZoom(z - ZOOM_STEP))}>
+                  <ZoomOut sx={{ fontSize: 18 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Typography sx={{ minWidth: 44, textAlign: 'center', fontSize: 12, fontWeight: 600, color: '#6d2323' }}>
+              {Math.round(userZoom * 100)}%
+            </Typography>
+            <Tooltip title="Zoom in (Ctrl +)">
+              <span>
+                <IconButton size="small" aria-label="Zoom in" sx={zoomBtnSx}
+                  disabled={userZoom >= ZOOM_MAX}
+                  onClick={() => setUserZoom((z) => clampZoom(z + ZOOM_STEP))}>
+                  <ZoomIn sx={{ fontSize: 18 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Reset (Ctrl 0)">
+              <IconButton size="small" aria-label="Reset zoom" sx={zoomBtnSx} onClick={() => setUserZoom(1)}>
+                <RestartAlt sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Close">
+              <IconButton onClick={onClose} size="small" aria-label="Close" sx={zoomBtnSx}>
+                <Close sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
           <Box sx={{ zoom, width: width || 'max-content', bgcolor: '#fff', borderRadius: '8px', overflow: 'hidden' }}>
             {children}
           </Box>
@@ -122,6 +200,7 @@ export default function DtrFitPreview({
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
               width: w || 'max-content',
+              willChange: 'transform',
               cursor: enlargeable ? 'zoom-in' : undefined,
             }}
           >

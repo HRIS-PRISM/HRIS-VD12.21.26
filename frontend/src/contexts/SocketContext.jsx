@@ -68,6 +68,15 @@ export function SocketProvider({ children }) {
         setError(err.message || 'Socket error occurred');
       });
 
+      // An administrator ended this login from System Administration > Online Users
+      newSocket.on('forceLogout', () => {
+        try {
+          localStorage.removeItem('token');
+          sessionStorage.removeItem('token');
+        } catch (_) {}
+        window.location.href = '/';
+      });
+
       // Test ping/pong
       newSocket.on('pong', (data) => {
         console.log('Socket pong received:', data);
@@ -103,6 +112,39 @@ export function SocketProvider({ children }) {
     }, 30000);
 
     return () => clearInterval(pingInterval);
+  }, [socket, connected]);
+
+  // Tell the server which page this tab is on (shown in System Administration > Online Users)
+  useEffect(() => {
+    if (!socket || !connected) return;
+    let last = null;
+    const report = () => {
+      const path = window.location.pathname;
+      if (path !== last) {
+        last = path;
+        socket.emit('presence:page', { path });
+      }
+    };
+    report();
+    const id = setInterval(report, 3000);
+    return () => clearInterval(id);
+  }, [socket, connected]);
+
+  // Real user input (not just an open tab), so admins can tell active from idle
+  useEffect(() => {
+    if (!socket || !connected) return undefined;
+    let lastSent = 0;
+    const onInput = () => {
+      const t = Date.now();
+      if (t - lastSent > 20000) {
+        lastSent = t;
+        socket.emit('presence:activity');
+      }
+    };
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll', 'mousemove'];
+    events.forEach((e) => window.addEventListener(e, onInput, { passive: true, capture: true }));
+    onInput();
+    return () => events.forEach((e) => window.removeEventListener(e, onInput, { capture: true }));
   }, [socket, connected]);
 
   const value = useMemo(

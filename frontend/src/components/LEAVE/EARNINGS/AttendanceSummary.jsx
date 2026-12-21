@@ -977,6 +977,7 @@ const AttendanceSummary = ({
   const [compareFormProposal, setCompareFormProposal] = useState(null);
   const [compareTertiary, setCompareTertiary] = useState(null);
   const [summaryUpdateNote, setSummaryUpdateNote] = useState("");
+  const [dayHours, setDayHours] = useState(8);
 
   const ALL_EDIT_KEYS = EDIT_COLUMN_GROUPS.flatMap((g) => g.columns.map((c) => c.key));
 
@@ -985,13 +986,15 @@ const AttendanceSummary = ({
     const token = localStorage.getItem("token");
     try {
       const snaps = await fetchDeductionCreditSnapshots(employee.employeeNumber, token);
+      const ruler = toNum(snaps?.deductionDayHours) || 8;
+      setDayHours(ruler);
       const vlHours = toNum(snaps?.assignmentMap?.VL?.remaining_hours);
       const slHours = toNum(snaps?.assignmentMap?.SL?.remaining_hours);
       setLiveBalances({
-        vl: (vlHours / 8).toFixed(3),
-        sl: (slHours / 8).toFixed(3),
-        sc: (toNum(snaps?.scRemainingHours) / 8).toFixed(3),
-        cto: (toNum(snaps?.ctoRemainingHours) / 8).toFixed(3),
+        vl: (vlHours / ruler).toFixed(3),
+        sl: (slHours / ruler).toFixed(3),
+        sc: (toNum(snaps?.scRemainingHours) / ruler).toFixed(3),
+        cto: (toNum(snaps?.ctoRemainingHours) / ruler).toFixed(3),
       });
     } catch {
       setLiveBalances({ vl: "—", sl: "—", sc: "—", cto: "—" });
@@ -1204,8 +1207,8 @@ const AttendanceSummary = ({
     if (raw?.absentTime != null && String(raw.absentTime).trim() !== "") {
       return parseHHMM(raw.absentTime);
     }
-    return totalAbsentDays * 8;
-  }, [raw, totalAbsentDays]);
+    return totalAbsentDays * dayHours;
+  }, [raw, totalAbsentDays, dayHours]);
 
   const presentDays = toNum(stats.present_days);
 
@@ -1451,11 +1454,11 @@ const AttendanceSummary = ({
                   {/* 5-column stat grid */}
                   <Box sx={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 0.625 }}>
                     {[
-                      { label: "Days rendered", primary: `${(overallHrs / 8).toFixed(3)} d`,    hint: hrsToHMS(overallHrs),                                          bad: false, good: false },
-                      { label: "Tardiness",     primary: `${(tardHrs / 8).toFixed(3)} d`,       hint: tardHrs > 0 ? hrsToHMS(tardHrs) : "—",                         bad: tardHrs > 0, good: false },
+                      { label: "Days rendered", primary: `${(overallHrs / dayHours).toFixed(3)} d`,    hint: hrsToHMS(overallHrs),                                          bad: false, good: false },
+                      { label: "Tardiness",     primary: `${(tardHrs / dayHours).toFixed(3)} d`,       hint: tardHrs > 0 ? hrsToHMS(tardHrs) : "—",                         bad: tardHrs > 0, good: false },
                       { label: "Absences",      primary: `${totalAbsentDays.toFixed(3)} d`,     hint: totalAbsentDays > 0 ? `${totalAbsentHrs.toFixed(3)} hrs` : "—", bad: totalAbsentDays > 0, good: false },
                       { label: "Half days",     primary: `${halfDays.toFixed(3)} d`,            hint: halfDays > 0 ? hrsToHMS(halfDayHrs) : "—",                     bad: false, good: false },
-                      { label: "Days present",  primary: `${presentDays.toFixed(0)} d`,         hint: presentDays > 0 ? hrsToHMS(presentDays * 8) : "—",             bad: false, good: presentDays > 0 },
+                      { label: "Days present",  primary: `${presentDays.toFixed(0)} d`,         hint: presentDays > 0 ? hrsToHMS(presentDays * dayHours) : "—",             bad: false, good: presentDays > 0 },
                     ].map(({ label, primary, hint, bad, good }) => (
                       <Box
                         key={label}
@@ -1590,6 +1593,7 @@ const AttendanceSummary = ({
                 filedLeaveByDate={filedLeaveByDate}
                 metricsTardinessHrs={tardHrs}
                 metricsAbsentDays={absentDays}
+                metricsAbsentHrs={raw?.absentTime != null && String(raw.absentTime).trim() !== "" ? totalAbsentHrs : null}
                 cscCategory={cscCategory}
                 onStatusChange={onDeductStatusChange}
               />

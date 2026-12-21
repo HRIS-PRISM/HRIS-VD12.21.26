@@ -18,6 +18,13 @@ function formatNameSnNMi(row) {
   return sn ? `${sn}, ${right}`.replace(/,\s*$/, "") : right;
 }
 
+/** Older salary-charged tardiness was saved with source_type ABSENT; leave_used still says TARDINESS. */
+function withActualSourceType(r) {
+  return String(r?.leave_used || "").trim().toUpperCase() === "TARDINESS"
+    ? { ...r, source_type: "TARDINESS" }
+    : r;
+}
+
 function maxProcessedAt(rows) {
   let best = null;
   let bestT = -Infinity;
@@ -54,7 +61,7 @@ export function aggregateAttendanceResultsForAbstract(attendanceResults, year, m
     const emp = String(r.employee_number ?? "").trim();
     if (!emp) continue;
     if (!groups.has(emp)) groups.set(emp, []);
-    groups.get(emp).push(r);
+    groups.get(emp).push(withActualSourceType(r));
   }
 
   const merged = [];
@@ -130,7 +137,8 @@ export function aggregateAttendanceResultsForAbstract(attendanceResults, year, m
       period: periodLabel,
       periodYear: y,
       periodMonth: m,
-      toSalaryDays: isDeduction ? Number((sumUnpaid / 8).toFixed(6)) : 0,
+      toSalaryDays: isDeduction ? Number((sumUnpaid / (toNum(first.deduction_day_hours) || 8)).toFixed(6)) : 0,
+      deductionDayHours: toNum(first.deduction_day_hours) || 8,
       hours: isDeduction ? sumUnpaid : sumLeave,
       unpaidHours: sumUnpaid,
       originalHours: sumOrig,

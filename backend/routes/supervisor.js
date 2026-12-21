@@ -1,3 +1,4 @@
+const leaveWorkflow=require('../services/leaveWorkflow');
 const express = require('express');
 const router  = express.Router();
 const db      = require('../db');
@@ -14,6 +15,8 @@ const { auditDiff } = require('../utils/auditChanges');
 const {
   empMatchSql: supervisorEmpMatchSql,
   bindEmpMatchParams,
+  scopeMatchSql,
+  scopeMatchParams,
   resolveCanonicalEmployeeNumber,
   fetchSupervisorDepartments,
   grantSupervisorLeavePageAccess,
@@ -132,6 +135,23 @@ const resolveActorEmployeeNumber = async (req) => {
     }
   }
   return raw && raw !== 'unknown' ? raw : null;
+};
+
+// Records WHICH supervisor acted (home-department vs designated-office) after the workflow applies the decision.
+const recordSupervisorActed = async (ids, supervisorEmployeeNumber, role, departmentCode) => {
+  try {
+    const name = (await getEmployeeFullName(supervisorEmployeeNumber).catch(() => null)) || null;
+    await new Promise((resolve) =>
+      db.query(
+        `UPDATE leave_request
+            SET supervisor_acted_by = ?, supervisor_acted_name = ?,
+                supervisor_acted_role = ?, supervisor_acted_dept = ?, supervisor_acted_at = NOW()
+          WHERE id IN (${ids.map(() => '?').join(',')})`,
+        [String(supervisorEmployeeNumber).trim(), name, role || 'Supervisor', departmentCode || null, ...ids],
+        () => resolve(),
+      ),
+    );
+  } catch (e) { console.error('[supervisor-leave] acted-by record error:', e.message); }
 };
 
 const getEmployeeFullName = (employeeNumber) =>
@@ -532,18 +552,26 @@ const respondSupervisorLeaveRequests = (res, supervisorEmployeeNumber, query = {
           DATE_FORMAT(lr.leave_date, '%Y-%m-%d') AS leave_date,
           lt.leave_description,
           CONCAT_WS(' ', p.firstName, p.middleName, p.lastName, p.nameExtension) AS employeeName,
+          lr.supervisor_acted_by,
+          lr.supervisor_acted_name,
+          lr.supervisor_acted_role,
+          lr.supervisor_acted_dept,
+          lr.supervisor_acted_at,
           da.code AS departmentCode,
-          dt.description AS departmentDescription
+          dt.description AS departmentDescription,
+          da.designatedOfficeCode,
+          ot.description AS designatedOfficeDescription
         FROM leave_request lr
         LEFT JOIN leave_table lt   ON lt.leave_code = lr.leave_code
         LEFT JOIN person_table p   ON p.agencyEmployeeNum = lr.employeeNumber
         INNER JOIN department_assignment da
           ON TRIM(CAST(da.employeeNumber AS CHAR)) = TRIM(CAST(lr.employeeNumber AS CHAR))
-          AND da.code IN (${placeholders})
+          AND ${scopeMatchSql('da', placeholders)}
         LEFT JOIN department_table dt ON dt.code = da.code
-        WHERE da.code IN (${placeholders})
+        LEFT JOIN department_table ot ON ot.code = da.designatedOfficeCode
+        WHERE 1 = 1
       `;
-      const params = [...deptFilter, ...deptFilter];
+      const params = scopeMatchParams(deptFilter);
 
       if (status !== undefined && status !== null && status !== '') {
         sql += ' AND lr.status = ?';
@@ -635,7 +663,7 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
       SELECT sa.departmentCode, sa.role
       FROM supervisor_assignment sa
       INNER JOIN department_assignment da
-        ON da.code = sa.departmentCode
+        ON (da.code = sa.departmentCode OR da.designatedOfficeCode = sa.departmentCode)
         AND CAST(da.employeeNumber AS CHAR) = CAST(? AS CHAR)
       WHERE ${supervisorEmpMatchSql('sa.supervisorEmployeeNumber')}
       LIMIT 1
@@ -651,13 +679,18 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
       const departmentCode = vRows[0].departmentCode;
 
       // Update leave_request status
-      db.query(
-        'UPDATE leave_request SET status = ? WHERE id = ?',
-        [Number(newStatus), leaveRequestId],
-        async (updateErr) => {
+      const finishUpdate=async (updateErr, updateResult) => {
           if (updateErr) {
             logAudit({ employeeNumber: actorEmpNum }, 'Supervisor Action Failed', 'leave_request', leaveRequestId, request.employeeNumber);
-            return res.status(500).json({ error: 'Failed to update leave request status' });
+            return res.status(updateErr.status||500).json({ error: updateErr.status?updateErr.message:'Failed to update leave request status' });
+          }
+
+          if (Number(updateResult?.affectedRows) !== 1) {
+            return res.status(409).json({ error: 'This request changed during review. Refresh before trying again.' });
+          }
+          // The other supervisor (home department / designated office) acted first.
+          if (updateResult && updateResult.affectedRows === 0) {
+            return res.status(409).json({ error: 'This request was already actioned by another supervisor.' });
           }
 
           const actionLabel = Number(newStatus) === 1 ? 'approved' : 'denied';
@@ -718,8 +751,8 @@ router.put('/api/supervisor-leave/action/:leaveRequestId', authenticateToken, re
             id:     leaveRequestId,
             status: Number(newStatus),
           });
-        },
-      );
+        };
+      leaveWorkflow.managerDecision(actorEmpNum,[Number(leaveRequestId)],Number(newStatus)).then(async r=>{await recordSupervisorActed([Number(leaveRequestId)],supervisorEmployeeNumber,supRole,departmentCode);return r;}).then(r=>finishUpdate(null,r)).catch(e=>finishUpdate(e));
     });
   });
 });
@@ -767,7 +800,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
       const verifySql = `
         SELECT DISTINCT da.employeeNumber
         FROM supervisor_assignment sa
-        INNER JOIN department_assignment da ON da.code = sa.departmentCode
+        INNER JOIN department_assignment da
+          ON (da.code = sa.departmentCode OR da.designatedOfficeCode = sa.departmentCode)
         WHERE ${supervisorEmpMatchSql('sa.supervisorEmployeeNumber')}
           AND CAST(da.employeeNumber AS CHAR) IN (${empPlaceholders})
       `;
@@ -781,11 +815,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
 
         const pendingIds = pending.map((r) => r.id);
         const idPH       = pendingIds.map(() => '?').join(',');
-        db.query(
-          `UPDATE leave_request SET status = ? WHERE id IN (${idPH})`,
-          [Number(newStatus), ...pendingIds],
-          async (updateErr) => {
-            if (updateErr) return res.status(500).json({ error: 'Bulk update failed' });
+        const finishBulk=async(updateErr)=>{
+            if (updateErr) return res.status(updateErr.status||500).json({error:updateErr.status?updateErr.message:'Bulk update failed'});
             const actionLabel = Number(newStatus) === 1 ? 'approved' : 'denied';
             try {
               const [supName] = await Promise.all([getEmployeeFullName(actingSupervisor)]);
@@ -832,8 +863,8 @@ router.put('/api/supervisor-leave/bulk-action', authenticateToken, requireSuperv
               );
             } catch (e) { console.error('[supervisor-leave] bulk action log error:', e.message); }
             res.json({ message: `${pendingIds.length} request(s) ${actionLabel} by supervisor.`, updated: pendingIds.length, newStatus: Number(newStatus) });
-          },
-        );
+          };
+        leaveWorkflow.managerDecision(actorEmpNum,pendingIds,Number(newStatus)).then(async()=>{const [a]=await new Promise(rs=>db.query(`SELECT role, departmentCode FROM supervisor_assignment WHERE ${supervisorEmpMatchSql('supervisorEmployeeNumber')} AND status = 0 LIMIT 1`,bindEmpMatchParams(actingSupervisor),(e,r)=>rs([r&&r[0]?r[0]:{}])));await recordSupervisorActed(pendingIds,actingSupervisor,a.role,a.departmentCode);}).then(()=>finishBulk(null)).catch(e=>finishBulk(e));
       });
     },
   );
@@ -862,17 +893,20 @@ router.get('/api/supervisor-leave/employees/:supervisorEmployeeNumber', authenti
         da.employeeNumber,
         da.code AS departmentCode,
         dt.description AS departmentDescription,
+        da.designatedOfficeCode,
+        ot.description AS designatedOfficeDescription,
         CONCAT_WS(' ', p.firstName, p.middleName, p.lastName, p.nameExtension) AS employeeName,
         (SELECT COUNT(*) FROM leave_request lr WHERE CAST(lr.employeeNumber AS CHAR) = CAST(da.employeeNumber AS CHAR) AND lr.status = 0) AS pendingCount,
         (SELECT COUNT(*) FROM leave_request lr WHERE CAST(lr.employeeNumber AS CHAR) = CAST(da.employeeNumber AS CHAR) AND lr.status = 1) AS supervisorApprovedCount,
         (SELECT COUNT(*) FROM leave_request lr WHERE CAST(lr.employeeNumber AS CHAR) = CAST(da.employeeNumber AS CHAR) AND lr.status = 2) AS hrApprovedCount
       FROM department_assignment da
       LEFT JOIN department_table dt ON dt.code = da.code
+      LEFT JOIN department_table ot ON ot.code = da.designatedOfficeCode
       LEFT JOIN person_table p      ON p.agencyEmployeeNum = da.employeeNumber
-      WHERE da.code IN (${placeholders})
+      WHERE ${scopeMatchSql('da', placeholders)}
       ORDER BY da.code, p.lastName, p.firstName
     `;
-    db.query(sql, codes, (err2, rows) => {
+    db.query(sql, scopeMatchParams(codes), (err2, rows) => {
       if (err2) return res.status(500).json({ error: 'Failed to fetch department employees' });
       res.json(Array.isArray(rows) ? rows : []);
     });
@@ -897,11 +931,11 @@ const respondSupervisorTransactions = (res, supervisorEmployeeNumber) => {
         FROM transaction_table tt
         INNER JOIN department_assignment da
           ON TRIM(CAST(da.employeeNumber AS CHAR)) = TRIM(CAST(tt.employee_id AS CHAR))
-          AND da.code IN (${ph})
+          AND ${scopeMatchSql('da', ph)}
         ORDER BY tt.id DESC
         LIMIT 500
       `;
-      db.query(sql, codes, (err2, rows) => {
+      db.query(sql, scopeMatchParams(codes), (err2, rows) => {
         if (err2) return res.status(500).json({ error: 'Failed to fetch transaction logs' });
         res.json(Array.isArray(rows) ? rows : []);
       });
@@ -999,11 +1033,12 @@ router.get('/api/supervisor-dtr/employees/me', authenticateToken, requireSupervi
           WHEN p.agencyEmployeeNum IS NOT NULL THEN 'Registered'
           ELSE 'Not Registered'
         END AS registrationStatus,
-        da.code AS departmentCode
+        da.code AS departmentCode,
+        da.designatedOfficeCode
       FROM department_assignment da
       LEFT JOIN person_table p
         ON da.employeeNumber = p.agencyEmployeeNum
-      WHERE da.code IN (${placeholders})
+      WHERE ${scopeMatchSql('da', placeholders)}
       ORDER BY
         CASE WHEN p.lastName IS NULL THEN 1 ELSE 0 END,
         p.lastName ASC,
@@ -1011,7 +1046,7 @@ router.get('/api/supervisor-dtr/employees/me', authenticateToken, requireSupervi
         da.employeeNumber ASC
     `;
 
-    db.query(sql, codes, (err, rows) => {
+    db.query(sql, scopeMatchParams(codes), (err, rows) => {
       if (err) {
         console.error('[supervisor-dtr] employees/me error:', err.message);
         return res.status(500).json({ error: 'Failed to fetch supervisor DTR employees' });
@@ -1083,7 +1118,7 @@ router.get('/api/supervisor-dtr/approved-leaves/me', authenticateToken, requireS
     let codes = departments.map((d) => d.code);
     if (departmentCode && codes.includes(departmentCode)) codes = [departmentCode];
 
-    const params = [...codes];
+    const params = scopeMatchParams(codes);
     let dateSql = '';
     if (ymd(startDate) && ymd(endDate)) {
       dateSql = 'AND lr.leave_date BETWEEN ? AND ?';
@@ -1099,7 +1134,7 @@ router.get('/api/supervisor-dtr/approved-leaves/me', authenticateToken, requireS
       WHERE lr.status = 2
         AND lr.employeeNumber IN (
           SELECT da.employeeNumber FROM department_assignment da
-          WHERE da.code IN (${codes.map(() => '?').join(',')})
+          WHERE ${scopeMatchSql('da', codes.map(() => '?').join(','))}
         )
         ${dateSql}
       ORDER BY lr.leave_date ASC

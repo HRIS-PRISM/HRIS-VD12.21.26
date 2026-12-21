@@ -1,18 +1,12 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
+import { requireConfidential } from '../../utils/confidentialGate';
 import API_BASE_URL from '../../apiConfig';
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
-  Table,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-  TableContainer,
   TablePagination,
-  Paper,
   Typography,
   Alert,
   Select,
@@ -45,12 +39,7 @@ import { useSystemSettings } from '../../hooks/useSystemSettings';
 import usePageAccess from '../../hooks/usePageAccess';
 import AccessDenied from '../AccessDenied';
 import usePayrollRealtimeRefresh from '../../hooks/usePayrollRealtimeRefresh';
-import usePinnedColumns, {
-  PINNED_PAYROLL_HEADER_KEYS,
-} from '../../hooks/usePinnedColumns';
-
-// JO table order: Employee # and Name come before Department.
-const PINNED_JO_COLUMNS = ['checkbox', 'employeeNumber', 'name', 'department'];
+import JoPayrollSheet, { joSheetRows, resolveJoSheetTab } from './JoPayrollSheet';
 import SearchIcon from '@mui/icons-material/Search';
 import {
   Edit as EditIcon,
@@ -74,6 +63,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import PendingIcon from '@mui/icons-material/Pending';
 import DeleteForever from '@mui/icons-material/DeleteForever';
 import DepartmentAutocomplete from '../shared/DepartmentAutocomplete';
+import BarChartIcon from '@mui/icons-material/BarChart';
 
 // ─── Unified Design Tokens (mirrors PayrollProcess) ───────────────────────────
 const T = {
@@ -94,11 +84,6 @@ const T = {
   divider: 'rgba(0,0,0,0.08)',
   font: "'Poppins', sans-serif",
 };
-
-// ── Row height / sticky widths ────────────────────────────────────────────────
-const FROZEN_ROW_HEIGHT = 56;
-const STICKY_STATUS_WIDTH = 120;
-const STICKY_ACTIONS_WIDTH = 104;
 
 // ─── Styled Primitives ────────────────────────────────────────────────────────
 const SectionCard = styled(Card)({
@@ -137,9 +122,9 @@ const AccentButton = styled(Button)({
 });
 
 const filterSelectSx = {
-  borderRadius: 2,
-  bgcolor: '#fafafa',
-  fontSize: '0.875rem',
+  borderRadius: '10px',
+  bgcolor: '#fff',
+  fontSize: '0.8rem',
   fontFamily: T.font,
   '& .MuiOutlinedInput-notchedOutline': { borderColor: '#e5e7eb' },
   '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: T.accentBorder },
@@ -150,70 +135,6 @@ const filterSelectSx = {
 };
 
 const globalFontSx = { '& *': { fontFamily: `${T.font} !important` } };
-
-// ── Shared sticky header/body cell helpers ─────────────────────────────────────
-const stickyStatusHeaderSx = {
-  borderBottom: `2px solid ${T.accentBorder}`,
-  borderLeft: `2px solid ${T.accentBorder}`,
-  py: 1.2,
-  px: 1.5,
-  fontSize: '0.65rem',
-  fontWeight: 800,
-  color: T.accent,
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-  whiteSpace: 'nowrap',
-  bgcolor: '#fff',
-  fontFamily: T.font,
-  position: 'sticky',
-  right: STICKY_ACTIONS_WIDTH,
-  zIndex: 52,
-  width: STICKY_STATUS_WIDTH,
-  minWidth: STICKY_STATUS_WIDTH,
-};
-
-const stickyActionsHeaderSx = {
-  borderBottom: `2px solid ${T.accentBorder}`,
-  borderLeft: `2px solid ${T.accentBorder}`,
-  py: 1.2,
-  px: 1.5,
-  fontSize: '0.65rem',
-  fontWeight: 800,
-  color: T.accent,
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-  whiteSpace: 'nowrap',
-  bgcolor: '#fff',
-  fontFamily: T.font,
-  position: 'sticky',
-  right: 0,
-  zIndex: 53,
-  boxShadow: `-2px 0 6px ${alpha(T.accent, 0.07)}`,
-};
-
-const getStickyStatusBodySx = (index) => ({
-  borderBottom: 'none',
-  textAlign: 'center',
-  borderLeft: `2px solid ${T.accentBorder}`,
-  position: 'sticky',
-  right: STICKY_ACTIONS_WIDTH,
-  zIndex: 40,
-  width: STICKY_STATUS_WIDTH,
-  minWidth: STICKY_STATUS_WIDTH,
-  bgcolor: index % 2 === 0 ? '#ffffff' : '#f9f4f4',
-});
-
-const getStickyActionsBodySx = (index) => ({
-  borderBottom: 'none',
-  py: 1.05,
-  minWidth: STICKY_ACTIONS_WIDTH,
-  position: 'sticky',
-  right: 0,
-  zIndex: 41,
-  bgcolor: index % 2 === 0 ? '#ffffff' : '#f9f4f4',
-  boxShadow: `-2px 0 6px ${alpha(T.accent, 0.07)}`,
-  borderLeft: `2px solid ${T.accentBorder}`,
-});
 
 // ── Sub-components ─────────────────────────────────────────────────────────────
 const StatusChip = ({ status }) => (
@@ -238,29 +159,15 @@ const StatusChip = ({ status }) => (
   />
 );
 
-const ExcelTableCell = ({ children, ...props }) => (
-  <TableCell
-    {...props}
-    sx={{
-      whiteSpace: 'nowrap',
-      fontSize: '0.82rem',
-      fontFamily: T.font,
-      ...props.sx,
-    }}
-  >
-    {children}
-  </TableCell>
-);
-
 const PayrollJO = () => {
   const { settings } = useSystemSettings();
   const navigate = useNavigate();
-  const pin = usePinnedColumns(PINNED_JO_COLUMNS);
 
   const { hasAccess, loading: accessLoading } = usePageAccess('payroll-jo');
 
   const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [showReport, setShowReport] = useState(true);
+  const [rowsPerPage, setRowsPerPage] = useState(20);
   const [searchTerm, setSearchTerm] = useState('');
   const [payrollData, setPayrollData] = useState([]);
   const [filteredData, setFilteredData] = useState([]);
@@ -294,10 +201,14 @@ const PayrollJO = () => {
   const [editContributions, setEditContributions] = useState({
     sssContribution: '',
     pagibigContribution: '',
+    philhealthContribution: '',
+    department: '',
   });
   const [isUpdatingContributions, setIsUpdatingContributions] = useState(false);
+  const [editConfirmChecked, setEditConfirmChecked] = useState(false);
   const [confirmChecked, setConfirmChecked] = useState(false);
   const [payrollFormulasData, setPayrollFormulasData] = useState([]);
+  const [sheetTab, setSheetTab] = useState('ALL');
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
   const getAuthHeaders = () => {
@@ -353,10 +264,13 @@ const PayrollJO = () => {
   // of it, so e.g. 21:54 rendered is paid as 21.9 h rather than 21 h.
   const renderedHoursOf = (row) =>
     (parseFloat(row?.rh) || 0) + (parseFloat(row?.rm) || 0) / 60 + (parseFloat(row?.rs) || 0) / 3600;
+  // One day in the Period column is the employee's official workday (10 h on a compressed week).
+  const dayHoursOf = (row) => parseFloat(row?.hoursPerDay) || 8;
   const renderedLabel = (row) => {
+    const dayMin = Math.round(dayHoursOf(row) * 60);
     const totalMin = Math.round(renderedHoursOf(row) * 60);
-    const days = Math.floor(totalMin / 480);
-    const hours = Math.floor((totalMin % 480) / 60);
+    const days = Math.floor(totalMin / dayMin);
+    const hours = Math.floor((totalMin % dayMin) / 60);
     const mins = totalMin % 60;
     return `${days}d ${hours}h${mins ? ` ${mins}m` : ''}`;
   };
@@ -368,19 +282,11 @@ const PayrollJO = () => {
   const computeTotalDeduction = (ratePerDay, hours, minutes) =>
     computeHourDeduction(ratePerDay, hours) +
     computeMinuteDeduction(ratePerDay, minutes);
-  const computeNetAmount = (
-    grossAmount,
-    ratePerDay,
-    hours,
-    minutes,
-    sss,
-    pagibig,
-    philhealth,
-  ) => {
-    const totalDeduction = computeTotalDeduction(ratePerDay, hours, minutes);
+  // Gross is paid on rendered hours, which already leave out late and undertime,
+  // so the Hrs/Mins deduction is shown for reference and not subtracted again here.
+  const computeNetAmount = (grossAmount, sss, pagibig, philhealth) => {
     return (
       (parseFloat(grossAmount) || 0) -
-      totalDeduction -
       (parseFloat(sss) || 0) -
       (parseFloat(pagibig) || 0) -
       (parseFloat(philhealth) || 0)
@@ -450,15 +356,17 @@ const PayrollJO = () => {
               );
               renderedDays = `${monthName} ${uniqueDays.join(', ')}`;
             }
-            if (!officialTimeCache[row.employeeNumber]) {
+            // Per period too: the schedule, and so the day length, can change between periods.
+            const officialTimeKey = `${row.employeeNumber}|${row.startDate}`;
+            if (!officialTimeCache[officialTimeKey]) {
               const officialTimeRes = await axios.get(
-                `${API_BASE_URL}/PayrollJORoutes/official-time/${row.employeeNumber}`,
+                `${API_BASE_URL}/PayrollJORoutes/official-time/${row.employeeNumber}?date=${encodeURIComponent(row.startDate)}`,
                 getAuthHeaders(),
               );
-              officialTimeCache[row.employeeNumber] = officialTimeRes.data;
+              officialTimeCache[officialTimeKey] = officialTimeRes.data;
             }
-            const { daysCovered, numberOfDays, timeRange } =
-              officialTimeCache[row.employeeNumber];
+            const { daysCovered, numberOfDays, timeRange, hoursPerDay } =
+              officialTimeCache[officialTimeKey];
             const ratePerDay = row.ratePerDay || 0;
             const grossAmount = (ratePerDay / 8) * renderedHoursOf(row);
             return {
@@ -468,6 +376,7 @@ const PayrollJO = () => {
               days: daysCovered,
               numberOfDays,
               officialTime: timeRange,
+              hoursPerDay,
               status: row.status || 0,
             };
           } catch (err) {
@@ -480,6 +389,8 @@ const PayrollJO = () => {
               officialTime: '—',
               status: row.status || 0,
               pagibigContribution: row.pagibigContribution || 0,
+              // Figures above are placeholders, so this row must not be processed.
+              lookupFailed: true,
             };
           }
         }),
@@ -502,9 +413,6 @@ const PayrollJO = () => {
           parseFloat(
             computeNetAmount(
               item.grossAmount,
-              item.ratePerDay,
-              item.h,
-              item.m,
               item.sssContribution,
               item.pagibigContribution,
               item.philhealthContribution,
@@ -646,6 +554,18 @@ const PayrollJO = () => {
   // ── Actions ───────────────────────────────────────────────────────────────────
   const handleExportToFinalized = async () => {
     if (selectedRows.length === 0) return;
+    // A row can fail its lookup on a refresh after it was already ticked.
+    const failedRows = payrollData.filter(
+      (row) => selectedRows.includes(row.id) && row.lookupFailed,
+    );
+    if (failedRows.length > 0) {
+      alert(
+        `Nothing was processed. Attendance could not be loaded for: ${failedRows
+          .map((row) => row.name || `#${row.employeeNumber}`)
+          .join(', ')}. Refresh the page and try again.`,
+      );
+      return;
+    }
     setProcessing(true);
     setLoadingOverlay(true);
     try {
@@ -660,7 +580,8 @@ const PayrollJO = () => {
         const sssContribution = parseFloat(row.sssContribution) || 0;
         const pagibigContribution = parseFloat(row.pagibigContribution) || 0;
         const philhealthContribution = parseFloat(row.philhealthContribution) || 0;
-        const rh = parseFloat(row.rh) || 0;
+        // Processed payroll has one rendered column, so minutes and seconds go in as decimal hours.
+        const rh = Number(renderedHoursOf(row).toFixed(4));
         const ratePerDay = parseFloat(row.ratePerDay) || 0;
         return {
           employeeNumber: row.employeeNumber,
@@ -676,9 +597,6 @@ const PayrollJO = () => {
           s,
           netSalary: computeNetAmount(
             grossAmount,
-            ratePerDay,
-            h,
-            m,
             sssContribution,
             pagibigContribution,
             philhealthContribution,
@@ -747,14 +665,37 @@ const PayrollJO = () => {
     }
   };
 
+  const closeEditModal = () => {
+    setEditContributionsOpen(false);
+    setEditingRow(null);
+    setEditConfirmChecked(false);
+  };
+
   const handleEditContributionsClick = (row) => {
     if (row.status === 1) return;
     setEditingRow(row);
     setEditContributions({
       sssContribution: row.sssContribution || '',
       pagibigContribution: row.pagibigContribution || '',
+      philhealthContribution: row.philhealthContribution || '',
+      department: row.department || '',
     });
+    setEditConfirmChecked(false);
     setEditContributionsOpen(true);
+  };
+
+  const getEditDiff = () => {
+    if (!editingRow) return { contributionsChanged: false, departmentChanged: false };
+    const changed = (field) =>
+      (parseFloat(editContributions[field]) || 0) !== (parseFloat(editingRow[field]) || 0);
+    const department = String(editContributions.department || '').trim();
+    return {
+      contributionsChanged:
+        changed('sssContribution') ||
+        changed('pagibigContribution') ||
+        changed('philhealthContribution'),
+      departmentChanged: Boolean(department) && department !== String(editingRow.department || ''),
+    };
   };
 
   const handleUpdateContributions = async () => {
@@ -764,46 +705,66 @@ const PayrollJO = () => {
       const updatedSSS = parseFloat(editContributions.sssContribution) || 0;
       const updatedPagibig =
         parseFloat(editContributions.pagibigContribution) || 0;
-      await axios.put(
-        `${API_BASE_URL}/PayrollJORoutes/payroll-jo/${editingRow.id}/contributions`,
-        {
-          employeeNumber: editingRow.employeeNumber,
-          sssContribution: updatedSSS,
-          pagibigContribution: updatedPagibig,
-        },
-        getAuthHeaders(),
-      );
+      const updatedPhilhealth =
+        parseFloat(editContributions.philhealthContribution) || 0;
+      const updatedDepartment = String(editContributions.department || '').trim();
+      // Each save runs only if its value changed: contributions are refused while
+      // the employee has an open processed payroll, which shouldn't block a department fix.
+      const { contributionsChanged, departmentChanged } = getEditDiff();
+      if (contributionsChanged) {
+        await axios.put(
+          `${API_BASE_URL}/PayrollJORoutes/payroll-jo/${editingRow.id}/contributions`,
+          {
+            employeeNumber: editingRow.employeeNumber,
+            philhealthContribution: updatedPhilhealth,
+            sssContribution: updatedSSS,
+            pagibigContribution: updatedPagibig,
+          },
+          getAuthHeaders(),
+        );
+      }
+      if (departmentChanged) {
+        await axios.put(
+          `${API_BASE_URL}/PayrollJORoutes/payroll-jo/${editingRow.id}/department`,
+          { department: updatedDepartment },
+          getAuthHeaders(),
+        );
+      }
       setPayrollData((prev) =>
         prev.map((row) =>
           row.id === editingRow.id
             ? {
                 ...row,
                 sssContribution: updatedSSS,
+                philhealthContribution: updatedPhilhealth,
                 pagibigContribution: updatedPagibig,
+                department: updatedDepartment || row.department,
               }
             : row,
         ),
       );
       setEditContributionsOpen(false);
       setEditingRow(null);
-      setEditContributions({ sssContribution: '', pagibigContribution: '' });
-      setSuccessAction('updating contributions');
+      setEditContributions({ sssContribution: '', pagibigContribution: '', philhealthContribution: '', department: '' });
+      setEditConfirmChecked(false);
+      setSuccessAction('updating payroll record');
       setSuccessOpen(true);
       setTimeout(() => setSuccessOpen(false), 2000);
       fetchPayrollData();
     } catch (err) {
       console.error('Error updating contributions:', err);
-      alert('Failed to update contributions. Please try again.');
+      alert(err.response?.data?.message || 'Failed to save changes. Please try again.');
     } finally {
       setIsUpdatingContributions(false);
     }
   };
 
-  const handleExportToExcel = () => {
+  const handleExportToExcel = async () => {
     if (!filteredData || filteredData.length === 0) {
       alert('No data to export.');
       return;
     }
+    if (!(await requireConfidential('exportPayroll', 'export Job Order payroll data'))) return;
     const excelData = filteredData.map((row, index) => ({
       'No.': index + 1,
       'Employee #': row.employeeNumber || '',
@@ -815,8 +776,8 @@ const PayrollJO = () => {
       'No. of Days': row.numberOfDays || '',
       'Official Time': row.officialTime || '',
       Period: row.renderedDays || '',
-      'No. of Days (Rendered)': renderedHoursOf(row) ? Math.floor(renderedHoursOf(row) / 8) : '',
-      'No. of Hours (Rendered)': renderedHoursOf(row) ? Number((renderedHoursOf(row) % 8).toFixed(2)) : '',
+      'No. of Days (Rendered)': renderedHoursOf(row) ? Math.floor(renderedHoursOf(row) / dayHoursOf(row)) : '',
+      'No. of Hours (Rendered)': renderedHoursOf(row) ? Number((renderedHoursOf(row) % dayHoursOf(row)).toFixed(2)) : '',
       'Gross Amount': row.grossAmount || 0,
       'Deduction (Hrs)': row.h || 0,
       'Deduction (Mins)': row.m || 0,
@@ -826,9 +787,6 @@ const PayrollJO = () => {
       'PhilHealth Contribution': row.philhealthContribution || 0,
       'Net Amount': computeNetAmount(
         row.grossAmount,
-        row.ratePerDay,
-        row.h,
-        row.m,
         row.sssContribution,
         row.pagibigContribution,
         row.philhealthContribution,
@@ -952,7 +910,7 @@ const PayrollJO = () => {
         title={
           row.status === 1
             ? 'Cannot edit processed records'
-            : 'Edit Contributions'
+            : 'Edit Department & Contributions'
         }
       >
         <span>
@@ -1003,7 +961,87 @@ const PayrollJO = () => {
     </Box>
   );
 
+  // ── Sheet columns ─────────────────────────────────────────────────────────────
+  const isRowSelectable = (row) =>
+    row.status !== 1 &&
+    !row.lookupFailed &&
+    !finalizedPayroll.some(
+      (fp) =>
+        fp.employeeNumber === row.employeeNumber &&
+        fp.startDate === row.startDate &&
+        fp.endDate === row.endDate,
+    );
+  // ── Edit modal ───────────────────────────────────────────────────────────────
+  const editDiff = getEditDiff();
+  const editHasChanges = editDiff.contributionsChanged || editDiff.departmentChanged;
+  const editSectionLabelSx = {
+    fontSize: '0.7rem',
+    fontWeight: 700,
+    color: T.accent,
+    textTransform: 'uppercase',
+    letterSpacing: '0.06em',
+    mb: 1.25,
+    fontFamily: T.font,
+  };
+  const editHintSx = { fontSize: '0.7rem', color: T.muted, lineHeight: 1.5, fontFamily: T.font };
+  const editLinkSx = { color: T.accent, fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' };
+
+  const joSheetItems = [
+    { label: 'Department', key: 'department', type: 'text', width: 13, value: (r) => r.department },
+    { label: 'Rate/Day', key: 'ratePerDay', width: 12, noTotal: true, value: (r) => r.ratePerDay },
+    {
+      group: 'OFFICIAL TIME',
+      cols: [
+        { label: 'Days Covered', key: 'days', type: 'text', width: 16, value: (r) => r.days },
+        { label: 'No. of Days', key: 'numberOfDays', type: 'int', width: 8, value: (r) => r.numberOfDays },
+        { label: 'Official Time', key: 'officialTime', type: 'text', width: 20, value: (r) => r.officialTime },
+      ],
+    },
+    {
+      group: 'PERIOD RENDERED',
+      cols: [
+        { label: 'Period', key: 'rendered', type: 'text', width: 12, value: (r) => (renderedHoursOf(r) ? renderedLabel(r) : '') },
+        { label: 'Date/s', key: 'renderedDays', type: 'text', width: 24, value: (r) => r.renderedDays },
+      ],
+    },
+    { label: 'Gross Amount', key: 'grossAmount', width: 13, strong: true, value: (r) => r.grossAmount },
+    {
+      group: 'DEDUCTIONS',
+      cols: [
+        { label: 'Hrs', key: 'h', type: 'int', width: 7, value: (r) => r.h },
+        { label: 'Mins', key: 'm', type: 'int', width: 7, value: (r) => r.m },
+        { label: 'Total Deduction', key: 'totalDeduction', width: 13, strong: true, value: (r) => computeTotalDeduction(r.ratePerDay, r.h, r.m) },
+      ],
+    },
+    { label: 'SSS', key: 'sss', width: 11, input: true, value: (r) => r.sssContribution },
+    { label: 'PAG-IBIG', key: 'pagibig', width: 11, input: true, value: (r) => r.pagibigContribution },
+    { label: 'PHILHEALTH', key: 'philhealth', width: 11, input: true, value: (r) => r.philhealthContribution },
+    {
+      label: 'Net Amount Due',
+      key: 'netAmount',
+      width: 13,
+      strong: true,
+      value: (r) =>
+        computeNetAmount(r.grossAmount, r.sssContribution, r.pagibigContribution, r.philhealthContribution),
+    },
+  ];
+
   // ─────────────────────────────────────────────────────────────────────────────
+  /** Buttons shown at the bottom of the report panel (or under the table when it is hidden). */
+  const renderPayrollActions = (stacked) => (
+    <>
+      <AccentButton
+        variant="outlined"
+        fullWidth={stacked}
+        onClick={() => navigate('/payroll-processed-jo')}
+        startIcon={<CheckCircleIcon sx={{ fontSize: '16px !important' }} />}
+        sx={{ bgcolor: '#fff', borderColor: T.accentBorder, color: T.accent, fontSize: '0.74rem', px: 2, height: 36, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent } }}
+      >
+        View Processed Payroll
+      </AccentButton>
+    </>
+  );
+
   return (
     <Box
       sx={{
@@ -1020,11 +1058,11 @@ const PayrollJO = () => {
       }}
     >
       {/* ── Page Header ── */}
-      <SectionCard sx={{ mb: 2 }}>
+      <SectionCard sx={{ mb: 1.5 }}>
         <Box
           sx={{
-            px: 4,
-            py: 3,
+            px: 3,
+            py: 1.25,
             background: T.headerGrad,
             display: 'flex',
             alignItems: 'center',
@@ -1066,15 +1104,15 @@ const PayrollJO = () => {
               zIndex: 1,
             }}
           >
-            <Payment sx={{ fontSize: 32, color: T.accent }} />
+            <Payment sx={{ fontSize: 26, color: T.accent }} />
             <Box>
               <Typography
                 sx={{
-                  fontSize: '1.25rem',
+                  fontSize: '1.1rem',
                   fontWeight: 900,
                   color: T.accent,
                   lineHeight: 1.2,
-                  mb: 0.3,
+                  mb: 0,
                   fontFamily: T.font,
                 }}
               >
@@ -1089,8 +1127,7 @@ const PayrollJO = () => {
                   fontFamily: T.font,
                 }}
               >
-                Administrative Panel • Manage and process Job Order employee
-                payroll records
+                Administrative Panel • Manage and process Job Order employee payroll records
               </Typography>
             </Box>
           </Box>
@@ -1134,178 +1171,12 @@ const PayrollJO = () => {
         </Box>
       </SectionCard>
 
-      {/* ── Stats Strip ── */}
-      <Box
-        sx={{
-          mb: 2,
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4,1fr)',
-          gap: 1.5,
-        }}
-      >
-        {statCards.map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <SectionCard key={stat.label}>
-              <Box
-                sx={{
-                  px: 2.5,
-                  py: 2,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1.75,
-                }}
-              >
-                <Box
-                  sx={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 2,
-                    bgcolor: alpha(stat.color, 0.1),
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  <Icon sx={{ fontSize: 18, color: stat.color }} />
-                </Box>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography
-                    sx={{
-                      fontWeight: 900,
-                      fontSize:
-                        typeof stat.value === 'string' ? '1rem' : '1.35rem',
-                      color: T.text,
-                      lineHeight: 1,
-                      fontFamily: T.font,
-                    }}
-                  >
-                    {stat.value}
-                  </Typography>
-                  <Typography
-                    sx={{
-                      fontSize: '0.7rem',
-                      color: T.muted,
-                      mt: 0.3,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      fontFamily: T.font,
-                    }}
-                  >
-                    {stat.label}
-                  </Typography>
-                </Box>
-              </Box>
-            </SectionCard>
-          );
-        })}
-      </Box>
 
+      <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'stretch' }}>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
       {/* ── Filters ── */}
-      <SectionCard sx={{ mb: 2 }}>
-        <Box
-          sx={{
-            px: 3.5,
-            py: 1.5,
-            borderBottom: `1px solid ${T.divider}`,
-            bgcolor: T.accentFaint,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-            <FilterList sx={{ fontSize: 14, color: T.accent }} />
-            <Typography
-              sx={{
-                fontSize: '0.82rem',
-                fontWeight: 700,
-                color: T.accent,
-                fontFamily: T.font,
-              }}
-            >
-              Search & Filter
-            </Typography>
-            {hasActiveFilters && (
-              <Box
-                sx={{
-                  px: 1,
-                  py: 0.2,
-                  bgcolor: alpha(T.accent, 0.1),
-                  border: `1px solid ${T.accentBorder}`,
-                  borderRadius: '20px',
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontSize: '0.62rem',
-                    fontWeight: 700,
-                    color: T.accent,
-                    fontFamily: T.font,
-                  }}
-                >
-                  {
-                    [
-                      selectedDepartment,
-                      selectedStatus,
-                      selectedMonth,
-                      selectedYear,
-                    ].filter(Boolean).length
-                  }{' '}
-                  active
-                </Typography>
-              </Box>
-            )}
-          </Box>
-          <Box sx={{ display: 'flex', gap: 1 }}>
-            <AccentButton
-              size="small"
-              variant="outlined"
-              onClick={handleExportToExcel}
-              disabled={filteredData.length === 0}
-              startIcon={<GetApp sx={{ fontSize: 14 }} />}
-              sx={{
-                fontSize: '0.72rem',
-                px: 1.25,
-                py: 0.3,
-                height: 26,
-                borderColor: T.accentBorder,
-                color: T.accent,
-                '&:hover': {
-                  bgcolor: T.accentFaint,
-                  borderColor: T.accent,
-                  transform: 'none',
-                },
-              }}
-            >
-              Export Excel
-            </AccentButton>
-            {hasActiveFilters && (
-              <AccentButton
-                size="small"
-                onClick={clearAllFilters}
-                startIcon={<Close sx={{ fontSize: 13 }} />}
-                sx={{
-                  fontSize: '0.72rem',
-                  color: '#d32f2f',
-                  border: '1px solid rgba(211,47,47,0.3)',
-                  px: 1.25,
-                  py: 0.3,
-                  height: 26,
-                  '&:hover': {
-                    bgcolor: alpha('#d32f2f', 0.06),
-                    transform: 'none',
-                  },
-                }}
-              >
-                Clear all
-              </AccentButton>
-            )}
-          </Box>
-        </Box>
-        <Box sx={{ px: 3.5, py: 2.5 }}>
+      <SectionCard sx={{ mb: 1.5 }}>
+        <Box sx={{ px: 2, py: 1.75 }}>
           <Box
             sx={{
               display: 'flex',
@@ -1406,201 +1277,53 @@ const PayrollJO = () => {
                 </MenuItem>
               </Select>
             </FormControl>
-          </Box>
 
-          {/* ── Payroll Month Quick-Filter ── */}
-          <Box
-            sx={{
-              mt: 2,
-              pt: 2,
-              borderTop: `1px dashed ${alpha(T.accent, 0.15)}`,
-            }}
-          >
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                mb: 1.5,
-                flexWrap: 'wrap',
-                gap: 1,
-              }}
-            >
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <CalendarToday sx={{ fontSize: 13, color: T.accent }} />
-                <Typography
-                  sx={{
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    color: T.accent,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    fontFamily: T.font,
-                  }}
-                >
-                  Quick Month Filter
-                </Typography>
-                {selectedPayrollMonth !== null && (
-                  <Box
-                    sx={{
-                      px: 1,
-                      py: 0.2,
-                      borderRadius: '12px',
-                      bgcolor: T.accentFaint,
-                      border: `1px solid ${T.accentBorder}`,
-                    }}
-                  >
-                    <Typography
-                      sx={{
-                        fontSize: '0.62rem',
-                        fontWeight: 700,
-                        color: T.accent,
-                        fontFamily: T.font,
-                      }}
-                    >
-                      {payrollMonths[selectedPayrollMonth]}{' '}
-                      {selectedPayrollYear}
-                      {selectedMonthDays !== null &&
-                        ` · ${selectedMonthDays} days`}
-                    </Typography>
-                  </Box>
-                )}
-              </Box>
+            <FormControl size="small" sx={{ minWidth: 90, flex: '0 0 auto' }}>
+              <Select
+                value={selectedPayrollYear}
+                onChange={(e) => {
+                  setSelectedPayrollYear(e.target.value);
+                  if (selectedPayrollMonth !== null) {
+                    setTimeout(() => handlePayrollMonthClick(selectedPayrollMonth), 0);
+                  }
+                }}
+                sx={filterSelectSx}
+              >
+                {payrollYearOptions.map((y) => (
+                  <MenuItem key={y} value={y} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>
+                    {y}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
 
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <FormControl size="small" sx={{ minWidth: 90 }}>
-                  <Select
-                    value={selectedPayrollYear}
-                    onChange={(e) => {
-                      const nextYear = e.target.value;
-                      setSelectedPayrollYear(nextYear);
-                      if (selectedPayrollMonth !== null) {
-                        const days = getCalendarDays(
-                          nextYear,
-                          selectedPayrollMonth + 1,
-                        );
-                        setSelectedMonthDays(days);
-                        setSelectedYear(String(nextYear));
-                      }
-                    }}
-                    sx={{
-                      ...filterSelectSx,
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      fontFamily: T.font,
-                    }}
-                  >
-                    {payrollYearOptions.map((y) => (
-                      <MenuItem
-                        key={y}
-                        value={y}
-                        sx={{ fontSize: '0.8rem', fontFamily: T.font }}
-                      >
-                        {y}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-
-                {selectedPayrollMonth !== null && (
-                  <AccentButton
-                    size="small"
-                    onClick={handleClearPayrollMonth}
-                    startIcon={<Close sx={{ fontSize: 12 }} />}
-                    sx={{
-                      fontSize: '0.7rem',
-                      color: '#d32f2f',
-                      border: '1px solid rgba(211,47,47,0.3)',
-                      px: 1,
-                      py: 0.25,
-                      height: 26,
-                      '&:hover': {
-                        bgcolor: alpha('#d32f2f', 0.06),
-                        transform: 'none',
-                      },
-                    }}
-                  >
-                    Clear month
-                  </AccentButton>
-                )}
-              </Box>
-            </Box>
-
-            <Box
-              sx={{
-                p: 1.75,
-                borderRadius: 2,
-                border: `2px dashed ${T.accentBorder}`,
-                bgcolor: T.accentFaint,
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 0.75,
-                justifyContent: 'center',
-              }}
-            >
-              {payrollMonths.map((month, index) => {
-                const isSelected = selectedPayrollMonth === index;
-                const days = getCalendarDays(selectedPayrollYear, index + 1);
-                return (
-                  <Box
-                    key={month}
-                    onClick={() => handlePayrollMonthClick(index)}
-                    title={`${month} ${selectedPayrollYear} — ${days} calendar days`}
-                    sx={{
-                      px: 1.5,
-                      py: 0.85,
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      userSelect: 'none',
-                      bgcolor: isSelected ? T.accent : '#fff',
-                      border: `1px solid ${isSelected ? T.accent : T.accentBorder}`,
-                      color: isSelected ? '#fff' : T.accent,
-                      fontWeight: 700,
-                      fontFamily: T.font,
-                      letterSpacing: '0.04em',
-                      transition: 'all 0.15s ease',
-                      boxShadow: isSelected
-                        ? `0 2px 8px ${alpha(T.accent, 0.28)}`
-                        : 'none',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: 0.2,
-                      minWidth: 46,
-                      '&:hover': {
-                        bgcolor: isSelected ? T.accentDark : T.accentFaint,
-                        borderColor: T.accent,
-                        boxShadow: `0 2px 8px ${alpha(T.accent, 0.15)}`,
-                      },
-                    }}
-                  >
-                    <Typography
-                      sx={{
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        fontFamily: T.font,
-                        lineHeight: 1,
-                        color: 'inherit',
-                      }}
-                    >
-                      {month}
-                    </Typography>
-                    <Typography
-                      sx={{
-                        fontSize: '0.58rem',
-                        fontWeight: 600,
-                        fontFamily: T.font,
-                        lineHeight: 1,
-                        color: 'inherit',
-                        opacity: isSelected ? 0.85 : 0.5,
-                      }}
-                    >
-                      {days}d
-                    </Typography>
-                  </Box>
-                );
-              })}
-            </Box>
+            <FormControl size="small" sx={{ minWidth: 170, flex: '0 0 auto' }}>
+              <Select
+                value={selectedPayrollMonth === null ? '' : selectedPayrollMonth}
+                displayEmpty
+                onChange={(e) =>
+                  e.target.value === '' ? handleClearPayrollMonth() : handlePayrollMonthClick(e.target.value)
+                }
+                renderValue={(v) =>
+                  v === '' ? (
+                    <span style={{ color: T.muted }}>Payroll Month</span>
+                  ) : (
+                    `${payrollMonths[v]} · ${getCalendarDays(selectedPayrollYear, v + 1)}d`
+                  )
+                }
+                sx={filterSelectSx}
+              >
+                <MenuItem value="">
+                  <em style={{ fontSize: '0.82rem', fontFamily: T.font }}>All Months</em>
+                </MenuItem>
+                {payrollMonths.map((month, index) => (
+                  <MenuItem key={month} value={index} sx={{ fontSize: '0.82rem', fontFamily: T.font }}>
+                    {month} · {getCalendarDays(selectedPayrollYear, index + 1)}d
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            {hasActiveFilters && (<AccentButton size="small" onClick={clearAllFilters} startIcon={<Close sx={{ fontSize: 12 }} />} sx={{ ml: 'auto', fontSize: '0.68rem', color: '#d32f2f', border: '1px solid rgba(211,47,47,0.3)', px: 1, height: 34, '&:hover': { bgcolor: alpha('#d32f2f', 0.06), transform: 'none' } }}>Clear all</AccentButton>)}
           </Box>
 
           {/* Active filter chips */}
@@ -1699,6 +1422,7 @@ const PayrollJO = () => {
         </Box>
       </SectionCard>
 
+
       {/* ── Error alert ── */}
       {error && (
         <Alert
@@ -1709,101 +1433,33 @@ const PayrollJO = () => {
           {error}
         </Alert>
       )}
+      {payrollData.some((row) => row.lookupFailed && row.status !== 1) && (
+        <Alert severity="warning" sx={{ mb: 2, borderRadius: 2, fontFamily: T.font }}>
+          Attendance could not be loaded for{' '}
+          {payrollData.filter((row) => row.lookupFailed && row.status !== 1).length} record(s). Their
+          amounts show as zero and they cannot be processed until a Refresh loads them.
+        </Alert>
+      )}
 
       {/* ── Table Card ── */}
-      <SectionCard
-        sx={{
-          mb: 2,
-          overflow: 'hidden',
-          '& .MuiTableHead-root .MuiTableCell-root': {
-            fontSize: '0.65rem !important',
-            fontFamily: `${T.font} !important`,
-          },
-          '& .MuiTableBody-root .MuiTableCell-root': {
-            fontSize: '0.82rem !important',
-            fontFamily: `${T.font} !important`,
-          },
-        }}
-      >
-        {/* Table header bar */}
-        <Box
-          sx={{
-            px: 3.5,
-            py: 2,
-            borderBottom: `1px solid ${T.divider}`,
-            bgcolor: T.accentFaint,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 1.5,
-          }}
-        >
+      <SectionCard sx={{ mb: 0, overflow: 'hidden' }}>
+        {/* Table header bar: title, report toggle, actions */}
+        <Box sx={{ px: 2, py: 1.25, borderBottom: `1px solid ${T.divider}`, bgcolor: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
           <Box>
-            <Typography
-              sx={{
-                fontWeight: 700,
-                fontSize: '0.88rem',
-                color: T.text,
-                fontFamily: T.font,
-              }}
-            >
-              Job Order Payroll Data
-            </Typography>
-            <Typography
-              sx={{
-                fontSize: '0.72rem',
-                color: T.faint,
-                mt: 0.1,
-                fontFamily: T.font,
-              }}
-            >
-              Total {filteredData.length} records · {selectedRows.length}{' '}
-              selected
+            <Typography sx={{ fontWeight: 700, fontSize: '0.88rem', color: T.text, fontFamily: T.font }}>Job Order Payroll Data</Typography>
+            <Typography sx={{ fontSize: '0.68rem', color: T.muted, fontFamily: T.font }}>
+              {selectedPayrollMonth !== null && (<>As of: <Box component="span" sx={{ fontWeight: 700, color: T.accent }}>{new Date(selectedPayrollYear, selectedPayrollMonth, 1).toLocaleString('en-US', { month: 'long' }).toUpperCase()} {selectedPayrollYear}</Box>{' · '}</>)}Total {filteredData.length} records ·{' '}
+              <Box component="span" sx={{ fontWeight: 700, color: T.accent }}>{selectedRows.length} selected</Box>
             </Typography>
           </Box>
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-            {selectedRows.length > 0 && (
-              <Box
-                sx={{
-                  px: 1.5,
-                  py: 0.35,
-                  bgcolor: T.accentFaint,
-                  border: `1px solid ${T.accentBorder}`,
-                  borderRadius: '20px',
-                }}
-              >
-                <Typography
-                  sx={{
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    color: T.accent,
-                    fontFamily: T.font,
-                  }}
-                >
-                  {selectedRows.length} selected
-                </Typography>
-              </Box>
-            )}
-            <AccentButton
-              variant="outlined"
-              size="small"
-              startIcon={<Refresh sx={{ fontSize: 14 }} />}
-              onClick={() => fetchPayrollData()}
-              sx={{
-                fontSize: '0.72rem',
-                px: 1.25,
-                py: 0.35,
-                height: 28,
-                borderColor: T.accentBorder,
-                color: T.accent,
-                '&:hover': {
-                  bgcolor: T.accentFaint,
-                  borderColor: T.accent,
-                  transform: 'none',
-                },
-              }}
-            >
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+            <AccentButton variant="outlined" size="small" startIcon={<BarChartIcon sx={{ fontSize: 14 }} />} onClick={() => setShowReport((v) => !v)} sx={{ fontSize: '0.72rem', px: 1.5, height: 32, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
+              {showReport ? 'Hide report' : 'Show report'}
+            </AccentButton>
+            <AccentButton variant="outlined" size="small" onClick={handleExportToExcel} disabled={filteredData.length === 0} startIcon={<GetApp sx={{ fontSize: 14 }} />} sx={{ fontSize: '0.72rem', px: 1.5, height: 32, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
+              Export Excel
+            </AccentButton>
+            <AccentButton variant="outlined" size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />} onClick={() => { fetchPayrollData() }} sx={{ fontSize: '0.72rem', px: 1.5, height: 32, borderColor: T.accentBorder, color: T.accent, '&:hover': { bgcolor: T.accentFaint, borderColor: T.accent, transform: 'none' } }}>
               Refresh
             </AccentButton>
           </Box>
@@ -1859,554 +1515,173 @@ const PayrollJO = () => {
           </Box>
         )}
 
-        {/* Table */}
-        {(filteredData.length > 0 || loading) && (
-          <TableContainer
-            component={Paper}
-            elevation={0}
-            sx={{ overflowX: 'auto', borderRadius: 0, position: 'relative' }}
-          >
-            <Table
-              sx={{
-                minWidth: 2400,
-                tableLayout: 'auto',
-                borderCollapse: 'separate',
-                borderSpacing: 0,
+        {/* Sheet, laid out like the Appendix 33 views in Payroll Processing */}
+        {loading ? (
+          <Box sx={{ py: 6, textAlign: 'center' }}>
+            <CircularProgress sx={{ color: T.accent }} />
+          </Box>
+        ) : (
+          filteredData.length > 0 && (
+            <JoPayrollSheet
+              pager={
+                <Box sx={{ display: 'flex', justifyContent: 'flex-end', borderTop: `1px solid ${T.divider}`, bgcolor: '#fff', px: 1.5 }}>
+                <TablePagination
+                  component="div"
+                  count={joSheetRows(filteredData, sheetTab).length}
+                  page={page}
+                  onPageChange={handleChangePage}
+                  rowsPerPage={rowsPerPage}
+                  onRowsPerPageChange={handleChangeRowsPerPage}
+                  rowsPerPageOptions={[10, 20, 50, 100]}
+                  sx={{
+                    border: 'none',
+                    minHeight: 0,
+                    '& .MuiToolbar-root': { minHeight: 36, pl: 1 },
+                    '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows, & .MuiTablePagination-select': { fontSize: '0.72rem', fontWeight: 600, color: T.muted, fontFamily: T.font, m: 0 },
+                    '& .MuiTablePagination-input': { mr: 1.5, ml: 0.5, border: `1px solid ${T.accentBorder}`, borderRadius: '8px', bgcolor: '#fff', '&:hover': { borderColor: T.accent } },
+                    '& .MuiTablePagination-select': { py: '4px !important', pl: '10px !important' },
+                    '& .MuiTablePagination-selectIcon': { color: T.accent },
+                  }}
+                />
+              </Box>
+              }
+              items={joSheetItems}
+              rows={filteredData}
+              departments={departments}
+              tab={sheetTab}
+              onTabChange={(next) => {
+                setSheetTab(next);
+                setPage(0);
               }}
-            >
-              <TableHead>
-                {/* Row 1 */}
-                <TableRow sx={{ bgcolor: '#fff' }}>
-                  <TableCell
-                    padding="checkbox"
-                    rowSpan={2}
-                    ref={pin.headerRef('checkbox')}
-                    sx={{
-                      borderBottom: `2px solid ${T.accentBorder}`,
-                      py: 1.5,
-                      px: 2,
-                      bgcolor: alpha(T.accent, 0.03),
-                      ...pin.headerSx('checkbox'),
-                    }}
-                  >
-                    <Checkbox
+              page={page}
+              rowsPerPage={rowsPerPage}
+              selected={selectedRows}
+              setSelected={setSelectedRows}
+              isSelectable={isRowSelectable}
+              renderStatus={(row) =>
+                row.lookupFailed && row.status !== 1 ? (
+                  <Tooltip title="Attendance could not be loaded, so this row cannot be processed yet. Refresh to try again.">
+                    <Chip
+                      label="Not Loaded"
                       size="small"
                       sx={{
-                        color: '#fff',
-                        '&.Mui-checked': { color: '#fff' },
-                        '&.MuiCheckbox-indeterminate': { color: '#fff' },
-                        p: 0,
-                      }}
-                      indeterminate={(() => {
-                        const pageRows = filteredData.slice(
-                          page * rowsPerPage,
-                          page * rowsPerPage + rowsPerPage,
-                        );
-                        const selectable = pageRows.filter(
-                          (row) =>
-                            row.status !== 1 &&
-                            !finalizedPayroll.some(
-                              (fp) =>
-                                fp.employeeNumber === row.employeeNumber &&
-                                fp.startDate === row.startDate &&
-                                fp.endDate === row.endDate,
-                            ),
-                        );
-                        const selectedOnPage = selectedRows.filter((id) =>
-                          selectable.some((row) => row.id === id),
-                        );
-                        return (
-                          selectedOnPage.length > 0 &&
-                          selectedOnPage.length < selectable.length
-                        );
-                      })()}
-                      checked={(() => {
-                        const pageRows = filteredData.slice(
-                          page * rowsPerPage,
-                          page * rowsPerPage + rowsPerPage,
-                        );
-                        const selectable = pageRows.filter(
-                          (row) =>
-                            row.status !== 1 &&
-                            !finalizedPayroll.some(
-                              (fp) =>
-                                fp.employeeNumber === row.employeeNumber &&
-                                fp.startDate === row.startDate &&
-                                fp.endDate === row.endDate,
-                            ),
-                        );
-                        if (selectable.length === 0) return false;
-                        return selectable.every((row) =>
-                          selectedRows.includes(row.id),
-                        );
-                      })()}
-                      onChange={(e) => {
-                        const pageRows = filteredData.slice(
-                          page * rowsPerPage,
-                          page * rowsPerPage + rowsPerPage,
-                        );
-                        const selectable = pageRows.filter(
-                          (row) =>
-                            row.status !== 1 &&
-                            !finalizedPayroll.some(
-                              (fp) =>
-                                fp.employeeNumber === row.employeeNumber &&
-                                fp.startDate === row.startDate &&
-                                fp.endDate === row.endDate,
-                            ),
-                        );
-                        const ids = selectable.map((row) => row.id);
-                        if (e.target.checked)
-                          setSelectedRows((prev) => [
-                            ...new Set([...prev, ...ids]),
-                          ]);
-                        else
-                          setSelectedRows((prev) =>
-                            prev.filter((id) => !ids.includes(id)),
-                          );
+                        fontWeight: 700,
+                        bgcolor: alpha('#d32f2f', 0.12),
+                        color: '#c62828',
+                        border: `1px solid ${alpha('#d32f2f', 0.3)}`,
                       }}
                     />
-                  </TableCell>
-                  {[
-                    ['No.', null],
-                    ['Employee #', null],
-                    ['Name', null],
-                    ['Designation', null],
-                    ['Rate/Day', null],
-                    ['Department', null],
-                    ['Days Covered', null],
-                    ['No. of Days', null],
-                    ['Official Time', null],
-                  ].map(([label]) => {
-                    const pinKey = PINNED_PAYROLL_HEADER_KEYS[label];
-                    return (
-                    <TableCell
-                      key={label}
-                      rowSpan={2}
-                      ref={pinKey ? pin.headerRef(pinKey) : undefined}
-                      sx={{
-                        borderBottom: `2px solid ${T.accentBorder}`,
-                        py: 1.2,
-                        px: 1.5,
-                        fontSize: '0.65rem',
-                        fontWeight: 800,
-                        color: T.accent,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                        whiteSpace: 'nowrap',
-                        bgcolor: alpha(T.accent, 0.03),
-                        fontFamily: T.font,
-                        ...(pinKey && pin.headerSx(pinKey)),
-                      }}
-                    >
-                      {label}
-                    </TableCell>
-                    );
-                  })}
-                  <TableCell
-                    align="center"
-                    colSpan={2}
-                    sx={{
-                      borderBottom: `2px solid ${T.accentBorder}`,
-                      borderLeft: `1px solid ${T.divider}`,
-                      py: 1.2,
-                      px: 1.5,
-                      fontSize: '0.65rem',
-                      fontWeight: 800,
-                      color: T.accent,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.06em',
-                      whiteSpace: 'nowrap',
-                      bgcolor: alpha(T.accent, 0.03),
-                      fontFamily: T.font,
-                    }}
-                  >
-                    Period Rendered
-                  </TableCell>
-                  <TableCell
-                    rowSpan={2}
-                    sx={{
-                      borderBottom: `2px solid ${T.accentBorder}`,
-                      py: 1.2,
-                      px: 1.5,
-                      fontSize: '0.65rem',
-                      fontWeight: 800,
-                      color: T.accent,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.06em',
-                      whiteSpace: 'nowrap',
-                      bgcolor: alpha(T.accent, 0.03),
-                      fontFamily: T.font,
-                    }}
-                  >
-                    Gross Amount
-                  </TableCell>
-                  <TableCell
-                    align="center"
-                    colSpan={3}
-                    sx={{
-                      borderBottom: `2px solid ${T.accentBorder}`,
-                      py: 1.2,
-                      px: 1.5,
-                      fontSize: '0.65rem',
-                      fontWeight: 800,
-                      color: T.accent,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.06em',
-                      whiteSpace: 'nowrap',
-                      bgcolor: alpha(T.accent, 0.03),
-                      fontFamily: T.font,
-                    }}
-                  >
-                    Deductions
-                  </TableCell>
-                  {['SSS', 'PAGIBIG', 'PhilHealth', 'Net Amount'].map((h) => (
-                    <TableCell
-                      key={h}
-                      rowSpan={2}
-                      sx={{
-                        borderBottom: `2px solid ${T.accentBorder}`,
-                        py: 1.2,
-                        px: 1.5,
-                        fontSize: '0.65rem',
-                        fontWeight: 800,
-                        color: T.accent,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                        whiteSpace: 'nowrap',
-                        bgcolor: alpha(T.accent, 0.03),
-                        fontFamily: T.font,
-                      }}
-                    >
-                      {h}
-                    </TableCell>
-                  ))}
-                  <TableCell
-                    rowSpan={2}
-                    align="center"
-                    sx={stickyStatusHeaderSx}
-                  >
-                    Status
-                  </TableCell>
-                  <TableCell
-                    rowSpan={2}
-                    align="center"
-                    sx={stickyActionsHeaderSx}
-                  >
-                    Actions
-                  </TableCell>
-                </TableRow>
-                {/* Row 2 */}
-                <TableRow sx={{ bgcolor: '#fff' }}>
-                  {['Period', 'Date/s'].map((h) => (
-                    <TableCell
-                      key={h}
-                      sx={{
-                        borderBottom: `2px solid ${T.accentBorder}`,
-                        py: 1.1,
-                        px: 1.5,
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        color: '#334155',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                        whiteSpace: 'nowrap',
-                        bgcolor: '#fff',
-                        fontFamily: T.font,
-                      }}
-                    >
-                      {h}
-                    </TableCell>
-                  ))}
-                  {['Hrs', 'Mins', 'Total Deduction'].map((h) => (
-                    <TableCell
-                      key={h}
-                      align="center"
-                      sx={{
-                        borderBottom: `2px solid ${T.accentBorder}`,
-                        py: 1.1,
-                        px: 1.5,
-                        fontSize: '0.62rem',
-                        fontWeight: 800,
-                        color: '#334155',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                        whiteSpace: 'nowrap',
-                        bgcolor: '#fff',
-                        fontFamily: T.font,
-                      }}
-                    >
-                      {h}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {loading ? (
-                  <TableRow>
-                    <TableCell colSpan={25} align="center" sx={{ py: 6 }}>
-                      <CircularProgress sx={{ color: T.accent }} />
-                    </TableCell>
-                  </TableRow>
+                  </Tooltip>
                 ) : (
-                  filteredData
-                    .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                    .map((row, index) => {
-                      const isFinalized = finalizedPayroll.some(
-                        (fp) =>
-                          fp.employeeNumber === row.employeeNumber &&
-                          fp.startDate === row.startDate &&
-                          fp.endDate === row.endDate,
-                      );
-                      const totalDeduction = computeTotalDeduction(
-                        row.ratePerDay,
-                        row.h,
-                        row.m,
-                      );
-                      const netAmount = computeNetAmount(
-                        row.grossAmount,
-                        row.ratePerDay,
-                        row.h,
-                        row.m,
-                        row.sssContribution,
-                        row.pagibigContribution,
-                        row.philhealthContribution,
-                      );
-                      const pinnedCellSx = (k) =>
-                        pin.bodySx(k, index % 2 === 0 ? T.rowEven : T.rowOdd, T.rowHover);
-                      return (
-                        <TableRow
-                          key={row.id}
-                          sx={{
-                            height: FROZEN_ROW_HEIGHT,
-                            bgcolor: index % 2 === 0 ? T.rowEven : T.rowOdd,
-                            '&:hover': { bgcolor: `${T.rowHover} !important` },
-                            transition: 'background-color 0.12s',
-                            borderBottom: `1px solid ${T.divider}`,
-                          }}
-                        >
-                          <TableCell
-                            padding="checkbox"
-                            sx={{ borderBottom: 'none', py: 1.5, px: 2, ...pinnedCellSx('checkbox') }}
-                          >
-                            <Checkbox
-                              size="small"
-                              checked={selectedRows.includes(row.id)}
-                              disabled={isFinalized}
-                              onChange={(e) => {
-                                if (isFinalized) return;
-                                e.stopPropagation();
-                                if (selectedRows.includes(row.id))
-                                  setSelectedRows((prev) =>
-                                    prev.filter((id) => id !== row.id),
-                                  );
-                                else
-                                  setSelectedRows((prev) => [...prev, row.id]);
-                              }}
-                              sx={{
-                                color: T.accentBorder,
-                                '&.Mui-checked': { color: T.accent },
-                                p: 0,
-                              }}
-                            />
-                          </TableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', color: T.muted }}
-                          >
-                            {page * rowsPerPage + index + 1}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{
-                              borderBottom: 'none',
-                              fontFamily: 'monospace',
-                              fontWeight: 600,
-                              ...pinnedCellSx('employeeNumber'),
-                            }}
-                          >
-                            {row.employeeNumber || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', fontWeight: 600, ...pinnedCellSx('name') }}
-                          >
-                            {row.name || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
-                            {row.position || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
-                            {row.ratePerDay
-                              ? formatCurrency(row.ratePerDay)
-                              : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none', ...pinnedCellSx('department') }}>
-                            {row.department || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
-                            {row.days || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', textAlign: 'center' }}
-                          >
-                            {row.numberOfDays || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', minWidth: 160 }}
-                          >
-                            {row.officialTime || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', minWidth: 90 }}
-                          >
-                            {renderedHoursOf(row) ? (
-                              <Box>
-                                <Typography
-                                  sx={{
-                                    fontSize: '0.78rem',
-                                    fontWeight: 700,
-                                    fontFamily: T.font,
-                                    lineHeight: 1.2,
-                                  }}
-                                >
-                                  {renderedLabel(row)}
-                                </Typography>
-                              </Box>
-                            ) : (
-                              '—'
-                            )}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', minWidth: 180 }}
-                          >
-                            {row.renderedDays || '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{
-                              borderBottom: 'none',
-                              fontWeight: 700,
-                              color: T.accent,
-                            }}
-                          >
-                            {row.grossAmount
-                              ? formatCurrency(row.grossAmount)
-                              : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', textAlign: 'center' }}
-                          >
-                            {row.h || 0}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{ borderBottom: 'none', textAlign: 'center' }}
-                          >
-                            {row.m || 0}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{
-                              borderBottom: 'none',
-                              fontWeight: 700,
-                              color: '#d32f2f',
-                            }}
-                          >
-                            {fmt(totalDeduction)}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
-                            {row.sssContribution
-                              ? formatCurrency(row.sssContribution)
-                              : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
-                            {row.pagibigContribution
-                              ? formatCurrency(row.pagibigContribution)
-                              : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell sx={{ borderBottom: 'none' }}>
-                            {parseFloat(row.philhealthContribution)
-                              ? formatCurrency(row.philhealthContribution)
-                              : '—'}
-                          </ExcelTableCell>
-                          <ExcelTableCell
-                            sx={{
-                              borderBottom: 'none',
-                              fontWeight: 800,
-                              color: '#2e7d32',
-                            }}
-                          >
-                            {fmt(netAmount)}
-                          </ExcelTableCell>
-                          {/* Sticky status */}
-                          <ExcelTableCell sx={getStickyStatusBodySx(index)}>
-                            <StatusChip status={row.status} />
-                          </ExcelTableCell>
-                          {/* Sticky actions */}
-                          <ExcelTableCell sx={getStickyActionsBodySx(index)}>
-                            <ActionButtons row={row} />
-                          </ExcelTableCell>
-                        </TableRow>
-                      );
-                    })
-                )}
-              </TableBody>
-            </Table>
-          </TableContainer>
+                  <StatusChip status={row.status} />
+                )
+              }
+              renderActions={(row) => <ActionButtons row={row} />}
+            />
+          )
         )}
 
-        {/* Pagination */}
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderTop: `1px solid ${T.divider}`,
-            px: 3.5,
-            py: 0.5,
-            bgcolor: T.accentFaint,
-          }}
-        >
-          <Box sx={{ display: 'flex', gap: 3 }}>
-            <Typography
-              sx={{
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                color: T.text,
-                fontFamily: T.font,
-              }}
-            >
-              Total: {filteredData.length}
-            </Typography>
-            <Typography
-              sx={{
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                color: T.accent,
-                fontFamily: T.font,
-              }}
-            >
-              Selected: {selectedRows.length}
-            </Typography>
-          </Box>
-          <TablePagination
-            component="div"
-            count={filteredData.length}
-            page={page}
-            onPageChange={handleChangePage}
-            rowsPerPage={rowsPerPage}
-            onRowsPerPageChange={handleChangeRowsPerPage}
-            rowsPerPageOptions={[10, 25, 50, 100]}
-            sx={{
-              '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows':
-                {
-                  fontSize: '0.78rem',
-                  fontWeight: 600,
-                  color: T.muted,
-                  fontFamily: T.font,
-                },
-            }}
-          />
+        {/* Actions live in the report panel; shown here only when the panel is hidden */}
+        <Box sx={{ display: { xs: 'flex', lg: showReport ? 'none' : 'flex' }, justifyContent: 'flex-end', gap: 1, borderTop: `1px solid ${T.divider}`, px: 2, py: 0.75, bgcolor: '#fff' }}>
+          {renderPayrollActions(false)}
         </Box>
       </SectionCard>
 
       {/* ── Bottom spacing ── */}
       <Box sx={{ mb: 12 }} />
+
+
+      </Box>
+
+      {/* ── Payroll report panel (follows the filters) ── */}
+      {showReport && (() => {
+        const reportRows = filteredData;
+        const flat = joSheetItems.flatMap((i) => i.cols || [i]);
+        const num = (v) => parseFloat(String(v ?? '').replace(/,/g, '')) || 0;
+        const sumKey = (key) => {
+          const col = flat.find((x) => x.key === key);
+          return col ? reportRows.reduce((acc, r) => acc + num(col.value(r)), 0) : 0;
+        };
+        const peso = (n) => `₱${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const total = reportRows.length;
+        const countA = reportRows.filter((r) => r.status === 1).length;
+        const countB = total - countA;
+        const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+        const gross = sumKey('grossAmount');
+        const net = sumKey('netAmount');
+        const totals = [{ label: 'Total Deduction', value: sumKey('totalDeduction') }, { label: 'SSS', value: sumKey('sss') }, { label: 'PAG-IBIG', value: sumKey('pagibig') }, { label: 'PhilHealth', value: sumKey('philhealth') }];
+        const first = reportRows[0];
+        const start = first?.startDate ? new Date(first.startDate) : null;
+        const period = start && !Number.isNaN(start.getTime()) ? start.toLocaleString('en-US', { month: 'long', year: 'numeric' }) : null;
+        const miniCard = (label, value, color, Icon, note) => (
+          <Box sx={{ flex: 1, minWidth: 0, p: 1.5, borderRadius: '12px', border: `1px solid ${alpha(color, 0.25)}`, bgcolor: '#fff', display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <Box sx={{ width: 22, height: 22, borderRadius: '6px', bgcolor: alpha(color, 0.12), display: 'grid', placeItems: 'center' }}>
+                <Icon sx={{ fontSize: 14, color }} />
+              </Box>
+              <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: T.muted, fontFamily: T.font }}>{label}</Typography>
+            </Box>
+            <Typography sx={{ fontSize: '1.4rem', fontWeight: 800, color: T.text, lineHeight: 1.1, fontFamily: T.font }}>{value}</Typography>
+            <Box sx={{ height: 4, borderRadius: 2, bgcolor: alpha(color, 0.14), overflow: 'hidden' }}>
+              <Box sx={{ width: `${pct(value)}%`, height: '100%', bgcolor: color, transition: 'width .3s' }} />
+            </Box>
+            <Typography sx={{ fontSize: '0.64rem', color: T.muted, fontFamily: T.font }}>{note}</Typography>
+          </Box>
+        );
+        const bigCard = (label, value, note) => (
+          <Box sx={{ p: 1.75, borderRadius: '12px', color: '#fff', background: `linear-gradient(135deg, ${T.accent} 0%, ${T.accentMid} 100%)`, boxShadow: `0 4px 14px ${alpha(T.accent, 0.3)}` }}>
+            <Typography sx={{ fontSize: '0.68rem', fontWeight: 600, opacity: 0.85, fontFamily: T.font }}>{label}</Typography>
+            <Typography sx={{ fontSize: '1.45rem', fontWeight: 800, lineHeight: 1.2, fontFamily: T.font, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</Typography>
+            {note && <Typography sx={{ fontSize: '0.62rem', opacity: 0.85, fontFamily: T.font }}>{note}</Typography>}
+          </Box>
+        );
+        return (
+          <Box sx={{ width: 275, flexShrink: 0, display: { xs: 'none', lg: 'flex' }, flexDirection: 'column', bgcolor: '#fdf8f8', border: '0.5px solid rgba(0,0,0,0.09)', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.07)', overflow: 'hidden' }}>
+            <Box sx={{ px: 1.75, py: 1.5, bgcolor: '#fdf5f5', borderBottom: `1px solid ${T.divider}` }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography sx={{ fontWeight: 700, fontSize: '0.88rem', color: T.text, lineHeight: 1.25, fontFamily: T.font }}>Payroll<br />Report</Typography>
+                <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <Box sx={{ px: 1, height: 22, display: 'inline-flex', alignItems: 'center', borderRadius: '11px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, fontSize: '0.64rem', fontWeight: 700, color: '#334155', fontFamily: T.font }}>All employees</Box>
+                  {period && (<Box sx={{ px: 1, height: 22, display: 'inline-flex', alignItems: 'center', borderRadius: '11px', bgcolor: T.accent, color: '#fff', fontSize: '0.64rem', fontWeight: 700, fontFamily: T.font }}>{period}</Box>)}
+                </Box>
+              </Box>
+              <Typography sx={{ mt: 0.75, fontSize: '0.64rem', color: T.muted, fontFamily: T.font }}>Updates with the filters</Typography>
+            </Box>
+            <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              <Box sx={{ p: 1.5, borderRadius: '12px', border: `1px solid ${T.divider}`, bgcolor: '#fff' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                  <Box sx={{ width: 34, height: 34, borderRadius: '9px', bgcolor: T.accentFaint, display: 'grid', placeItems: 'center' }}>
+                    {React.createElement(statCards[0].icon, { sx: { fontSize: 18, color: T.accent } })}
+                  </Box>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontSize: '0.68rem', fontWeight: 600, color: T.muted, fontFamily: T.font }}>Total Employees</Typography>
+                    <Typography sx={{ fontSize: '1.45rem', fontWeight: 800, color: T.text, lineHeight: 1.1, fontFamily: T.font }}>{total.toLocaleString('en-US')}</Typography>
+                  </Box>
+                </Box>
+                <Typography sx={{ mt: 0.75, fontSize: '0.64rem', color: T.muted, fontFamily: T.font }}>{selectedRows.length} selected</Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                {miniCard('Processed', countA, '#2E7D32', statCards[1].icon, `${pct(countA)}% of employees`)}
+                {miniCard('Unprocessed', countB, '#E65100', statCards[2].icon, countB > 0 ? `${pct(countB)}% still to process` : 'All processed')}
+              </Box>
+              {bigCard('Gross Amount', peso(gross))}
+              {bigCard('Total Net Salary', peso(net), `Gross ${peso(gross)} − Deductions ${peso(gross - net)}`)}
+              <Box sx={{ borderRadius: '12px', border: `1px solid ${T.divider}`, px: 1.5, py: 0.5 }}>
+                {totals.map((item, i) => (
+                  <Box key={item.label} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, py: 1, borderBottom: i < totals.length - 1 ? `1px dashed ${T.divider}` : 'none' }}>
+                    <Typography sx={{ fontSize: '0.64rem', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: T.muted, fontFamily: T.font }}>{item.label}</Typography>
+                    <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, fontFamily: T.font, whiteSpace: 'nowrap' }}>{peso(item.value)}</Typography>
+                  </Box>
+                ))}
+              </Box>
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {renderPayrollActions(true)}
+              </Box>
+            </Box>
+          </Box>
+        );
+      })()}
+      </Box>
 
       {/* ── Floating Export Bar ── */}
       <Portal>
@@ -2520,12 +1795,11 @@ const PayrollJO = () => {
         </Box>
       </Portal>
 
-      {/* ── Edit Contributions Modal ── */}
+      {/* ── Edit Department & Contributions Modal ── */}
       <Modal
         open={editContributionsOpen}
         onClose={() => {
-          setEditContributionsOpen(false);
-          setEditingRow(null);
+          if (!isUpdatingContributions) closeEditModal();
         }}
       >
         <Box
@@ -2534,8 +1808,11 @@ const PayrollJO = () => {
             top: '50%',
             left: '50%',
             transform: 'translate(-50%, -50%)',
-            width: { xs: '90%', sm: 480 },
-            bgcolor: '#f7f8fa',
+            width: { xs: '92%', sm: 560 },
+            maxHeight: '90vh',
+            display: 'flex',
+            flexDirection: 'column',
+            bgcolor: T.surface,
             borderRadius: 3,
             boxShadow: '0 24px 80px rgba(0,0,0,0.18)',
             overflow: 'hidden',
@@ -2546,13 +1823,15 @@ const PayrollJO = () => {
           <Box
             sx={{
               height: 4,
+              flexShrink: 0,
               background: `linear-gradient(90deg, ${T.accent} 0%, ${T.accentMid} 100%)`,
             }}
           />
           <Box
             sx={{
-              px: 3.5,
-              py: 2.5,
+              px: 3,
+              py: 2,
+              flexShrink: 0,
               background: T.headerGrad,
               display: 'flex',
               alignItems: 'center',
@@ -2560,11 +1839,12 @@ const PayrollJO = () => {
               borderBottom: `1px solid ${T.divider}`,
             }}
           >
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
               <Box
                 sx={{
                   width: 38,
                   height: 38,
+                  flexShrink: 0,
                   borderRadius: 2,
                   bgcolor: T.accentFaint,
                   border: `1px solid ${T.accentBorder}`,
@@ -2575,7 +1855,7 @@ const PayrollJO = () => {
               >
                 <EditIcon sx={{ fontSize: 18, color: T.accent }} />
               </Box>
-              <Box>
+              <Box sx={{ minWidth: 0 }}>
                 <Typography
                   sx={{
                     fontWeight: 700,
@@ -2584,9 +1864,10 @@ const PayrollJO = () => {
                     fontFamily: T.font,
                   }}
                 >
-                  Edit Contributions
+                  Edit Department & Contributions
                 </Typography>
                 <Typography
+                  noWrap
                   sx={{
                     fontSize: '0.72rem',
                     color: T.muted,
@@ -2600,55 +1881,160 @@ const PayrollJO = () => {
             </Box>
             <IconButton
               size="small"
-              onClick={() => {
-                setEditContributionsOpen(false);
-                setEditingRow(null);
-              }}
+              disabled={isUpdatingContributions}
+              onClick={closeEditModal}
               sx={{ color: T.muted }}
             >
               <Close sx={{ fontSize: 17 }} />
             </IconButton>
           </Box>
-          <Box sx={{ p: 3 }}>
-            <Grid container spacing={2}>
-              <Grid item xs={12}>
-                <FieldInput
-                  fullWidth
-                  size="small"
-                  label="SSS Contribution"
-                  type="number"
-                  value={editContributions.sssContribution}
-                  onChange={(e) =>
-                    setEditContributions({
-                      ...editContributions,
-                      sssContribution: e.target.value,
-                    })
-                  }
-                  inputProps={{ step: '0.01', min: '0' }}
-                />
-              </Grid>
-              <Grid item xs={12}>
-                <FieldInput
-                  fullWidth
-                  size="small"
-                  label="PAGIBIG Contribution"
-                  type="number"
-                  value={editContributions.pagibigContribution}
-                  onChange={(e) =>
-                    setEditContributions({
-                      ...editContributions,
-                      pagibigContribution: e.target.value,
-                    })
-                  }
-                  inputProps={{ step: '0.01', min: '0' }}
-                />
-              </Grid>
+
+          <Box sx={{ p: 3, overflowY: 'auto', flex: 1 }}>
+            <Typography sx={editSectionLabelSx}>Payroll Details</Typography>
+            <DepartmentAutocomplete
+              label="Department"
+              value={editContributions.department}
+              onChange={(value) =>
+                setEditContributions({
+                  ...editContributions,
+                  department: value,
+                })
+              }
+              departments={departments}
+              displayField="description"
+              allValue={null}
+              fontSize="0.875rem"
+              TextFieldComponent={FieldInput}
+            />
+            <Typography sx={{ ...editHintSx, mt: 0.6 }}>
+              Applies to this payroll record only.
+            </Typography>
+
+            <Box
+              sx={{
+                mt: 2,
+                px: 2,
+                py: 1.5,
+                borderRadius: 2,
+                bgcolor: T.accentFaint,
+                border: `1px solid ${T.accentBorder}`,
+              }}
+            >
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 2,
+                }}
+              >
+                <Typography
+                  sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, fontFamily: T.font }}
+                >
+                  Rate/Day
+                </Typography>
+                <Typography
+                  sx={{ fontSize: '0.95rem', fontWeight: 800, color: T.accent, fontFamily: T.font }}
+                >
+                  {editingRow?.ratePerDay
+                    ? `₱${formatCurrency(editingRow.ratePerDay)}`
+                    : 'Not set'}
+                </Typography>
+              </Box>
+              <Typography sx={{ ...editHintSx, mt: 0.5 }}>
+                Can't be edited here. Change the grade or step in{' '}
+                <Box
+                  component="span"
+                  role="link"
+                  onClick={() => navigate('/item-table')}
+                  sx={editLinkSx}
+                >
+                  Item Table
+                </Box>
+                , or the amount for that grade in{' '}
+                <Box
+                  component="span"
+                  role="link"
+                  onClick={() => navigate('/salary-grade')}
+                  sx={editLinkSx}
+                >
+                  Salary Grade
+                </Box>
+                .
+              </Typography>
+            </Box>
+
+            <Typography sx={{ ...editSectionLabelSx, mt: 2.5 }}>Contributions</Typography>
+            <Grid container spacing={1.5}>
+              {[
+                ['sssContribution', 'SSS'],
+                ['pagibigContribution', 'Pag-IBIG'],
+                ['philhealthContribution', 'PhilHealth'],
+              ].map(([field, label]) => (
+                <Grid item xs={12} sm={4} key={field}>
+                  <FieldInput
+                    fullWidth
+                    size="small"
+                    label={label}
+                    type="number"
+                    value={editContributions[field]}
+                    onChange={(e) =>
+                      setEditContributions({
+                        ...editContributions,
+                        [field]: e.target.value,
+                      })
+                    }
+                    InputLabelProps={{ shrink: true }}
+                    inputProps={{ step: '0.01', min: '0' }}
+                  />
+                </Grid>
+              ))}
             </Grid>
+
+            <Box
+              onClick={() => setEditConfirmChecked((p) => !p)}
+              sx={{
+                mt: 2.5,
+                p: 1.75,
+                bgcolor: T.accentFaint,
+                borderRadius: 2,
+                border: `2px solid ${editConfirmChecked ? T.accent : T.divider}`,
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 1.5,
+                transition: 'all 0.2s ease',
+                cursor: 'pointer',
+              }}
+            >
+              <Checkbox
+                checked={editConfirmChecked}
+                onChange={(e) => setEditConfirmChecked(e.target.checked)}
+                onClick={(e) => e.stopPropagation()}
+                sx={{
+                  color: T.accentBorder,
+                  '&.Mui-checked': { color: T.accent },
+                  p: 0,
+                }}
+              />
+              <Box>
+                <Typography
+                  sx={{ fontWeight: 600, color: T.text, fontSize: '0.82rem', fontFamily: T.font }}
+                >
+                  I confirm that these details are correct
+                </Typography>
+                <Typography sx={{ ...editHintSx, mt: 0.25 }}>
+                  Contributions are saved to the employee's record, so they also
+                  apply to their later payrolls.
+                </Typography>
+              </Box>
+            </Box>
           </Box>
+
           <Box
             sx={{
               px: 3,
-              py: 2.5,
+              py: 2,
+              flexShrink: 0,
               borderTop: `1px solid ${T.divider}`,
               bgcolor: T.accentFaint,
               display: 'flex',
@@ -2658,10 +2044,8 @@ const PayrollJO = () => {
           >
             <AccentButton
               variant="outlined"
-              onClick={() => {
-                setEditContributionsOpen(false);
-                setEditingRow(null);
-              }}
+              disabled={isUpdatingContributions}
+              onClick={closeEditModal}
               sx={{
                 fontSize: '0.8rem',
                 borderColor: T.accentBorder,
@@ -2678,7 +2062,7 @@ const PayrollJO = () => {
             <AccentButton
               variant="contained"
               onClick={handleUpdateContributions}
-              disabled={isUpdatingContributions}
+              disabled={isUpdatingContributions || !editHasChanges || !editConfirmChecked}
               startIcon={
                 isUpdatingContributions ? (
                   <CircularProgress size={14} color="inherit" />
@@ -2692,6 +2076,7 @@ const PayrollJO = () => {
                 color: '#fff',
                 boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
                 '&:hover': { bgcolor: T.accentDark },
+                '&:disabled': { bgcolor: '#e0e0e0', color: '#9e9e9e' },
               }}
             >
               {isUpdatingContributions ? 'Saving…' : 'Save Changes'}

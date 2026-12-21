@@ -1025,6 +1025,10 @@ const EarningRow = ({
   const amountNum = unit === "hours" ? abs.toFixed(3) : (abs / 8).toFixed(3);
   const amountUnit = unit === "hours" ? "hrs" : abs === 8 ? "day" : "days";
   const sign = earnH < 0 ? "−" : kind === "void" ? "" : "+";
+  // The other way of reading the same amount, shown under the headline figure
+  const amountSub = unit === "hours"
+    ? `${(abs / 8).toFixed(3)} d`
+    : `${Math.floor(Math.round(abs * 60) / 60)} hrs ${Math.round(abs * 60) % 60} mins`;
 
   const addedText =
     tag === "Manual" ? "Entered by HR" : tag === "Automatic" ? "Added automatically by the system" : "Added";
@@ -1140,6 +1144,7 @@ const EarningRow = ({
             </Box>
             <Box component="span" sx={{ fontSize: "0.66rem", fontWeight: 600, color: "#666", ml: "2px" }}>{amountUnit}</Box>
           </Box>
+          <Box sx={{ fontSize: "0.66rem", fontWeight: 500, color: kind === "void" ? T.faint : "#777", fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }}>{amountSub}</Box>
         </Box>
       </Box>
 

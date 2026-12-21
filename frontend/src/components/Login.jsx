@@ -8,6 +8,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import ReCAPTCHA from "react-google-recaptcha";
 import {
   Alert,
+  Collapse,
   Accordion,
   AccordionSummary,
   AccordionDetails,
@@ -57,6 +58,7 @@ import { formatSuspensionEffectiveTime } from "../utils/dtrFormatHelpers";
 import { EVENT_TYPE_COLORS } from "../constants/eventTypeColors";
 import bg from "../assets/EaristBG.PNG";
 import logo from "../assets/logo.PNG";
+import { usePasswordRules, PasswordRulesChecklist } from "./PasswordRules";
 
 // ─── Expiry helpers ───────────────────────────────────────────────────────────
 // Slideshow items stay up for a week after their end date.
@@ -324,6 +326,7 @@ const SlideDetailDialog = ({ item, onClose }) => {
 const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
   const [fpStep, setFpStep] = useState(0);
   const [fpData, setFpData] = useState({ email: "", verificationCode: "", newPassword: "", confirmPassword: "" });
+  const { rules: pwRules, allOk: pwAllOk } = usePasswordRules(fpData.newPassword);
   const [fpError, setFpError] = useState("");
   const [fpLoading, setFpLoading] = useState(false);
   const [showPasswords, setShowPasswords] = useState({ new: false, confirm: false });
@@ -388,7 +391,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
     e.preventDefault();
     if (!fpData.newPassword || !fpData.confirmPassword) { setFpError("Please fill in both password fields."); return; }
     if (fpData.newPassword !== fpData.confirmPassword) { setFpError("Passwords do not match."); return; }
-    if (fpData.newPassword.length < 6) { setFpError("Password must be at least 6 characters long."); return; }
+    if (!pwAllOk) { setFpError("Your new password does not meet all the rules yet."); return; }
     if (!passwordConfirmed) { setFpError("Please confirm that you want to change your password."); return; }
     setFpLoading(true); setFpError("");
     try {
@@ -592,6 +595,7 @@ const ForgotPasswordInline = ({ onBack, crimson, crimsonDark }) => {
             }}
             required
           />
+          <PasswordRulesChecklist rules={pwRules} />
           <TextField
             type={showPasswords.confirm ? "text" : "password"}
             name="confirmPassword"
@@ -784,6 +788,8 @@ const Login = () => {
   const [resolvedEmployeeNumber, setResolvedEmployeeNumber] = useState("");
   const [formData, setFormData] = useState({ password: "" });
   const [errMessage, setErrorMessage] = useState("");
+  // Keeps the text visible while the message slides away
+  const lastLoginMessage = useRef("");
   const [loading, setLoading] = useState(false);
   const [show2FA, setShow2FA] = useState(false);
   const [pinDigits, setPinDigits] = useState(Array(OTP_LENGTH).fill(""));
@@ -844,13 +850,15 @@ const Login = () => {
   }, [openAbout, aboutUs]);
   const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
   const [isDefaultPassword, setIsDefaultPassword] = useState(false);
-  const [showLaterModal, setShowLaterModal] = useState(false);
   const [dashWarning, setDashWarning] = useState("");
-  const [dontRemindToday, setDontRemindToday] = useState(false);
+  // Extra card height while the warning shows, so the Sign In button is never clipped
+  const loginCardExtra = (errMessage || dashWarning) ? 84 : 0;
 
   const [loginAttempts, setLoginAttempts] = useState(0);
   const [isLoginLocked, setIsLoginLocked] = useState(false);
   const [loginLockTimer, setLoginLockTimer] = useState(0);
+  // Employee number the current lock belongs to; '' means the whole computer is limited
+  const [lockedEmployee, setLockedEmployee] = useState("");
 
   const crimson = "#6d2323";
   const crimsonDark = "#4B0000";
@@ -935,27 +943,17 @@ const Login = () => {
   useEffect(() => {
     const lockData = localStorage.getItem("loginLockData");
     if (lockData) {
-      const { lockUntil } = JSON.parse(lockData);
+      const { lockUntil, employee } = JSON.parse(lockData);
       const now = Date.now();
       if (lockUntil > now) {
         setIsLoginLocked(true);
         setLoginLockTimer(Math.ceil((lockUntil - now) / 1000));
+        if (employee) {
+          setLockedEmployee(employee);
+          setEmployeeNumber(employee);
+        }
       } else {
         localStorage.removeItem("loginLockData");
-      }
-    }
-    const reminderData = localStorage.getItem("passwordReminderSkipped");
-    if (reminderData) {
-      try {
-        const { date } = JSON.parse(reminderData);
-        const today = new Date().toDateString();
-        if (date !== today) {
-          localStorage.removeItem("passwordReminderSkipped");
-          sessionStorage.removeItem("passwordReminderSkipped");
-        }
-      } catch {
-        localStorage.removeItem("passwordReminderSkipped");
-        sessionStorage.removeItem("passwordReminderSkipped");
       }
     }
   }, []);
@@ -999,7 +997,7 @@ const Login = () => {
       interval = setInterval(() => {
         setLoginLockTimer((prev) => {
           if (prev <= 1) {
-            setIsLoginLocked(false); setLoginAttempts(0);
+            setIsLoginLocked(false); setLoginAttempts(0); setLockedEmployee("");
             localStorage.removeItem("loginLockData"); setErrorMessage("");
             return 0;
           }
@@ -1031,6 +1029,17 @@ const Login = () => {
     setPinDigits(Array(OTP_LENGTH).fill(""));
     setTimeout(() => pinInputRefs.current[0]?.focus(), 120);
   }, [show2FA]);
+
+  useEffect(() => {
+    if (errMessage) lastLoginMessage.current = errMessage;
+  }, [errMessage]);
+
+  useEffect(() => {
+    if (isLoginLocked && lockedEmployee && employeeNumber.trim() !== lockedEmployee) {
+      setIsLoginLocked(false); setLockedEmployee(""); setLoginLockTimer(0); setErrorMessage("");
+      localStorage.removeItem("loginLockData");
+    }
+  }, [employeeNumber, isLoginLocked, lockedEmployee]);
 
   useEffect(() => {
     if (errMessage && !isLoginLocked) {
@@ -1104,31 +1113,6 @@ const Login = () => {
     }
   };
 
-  const shouldSkipPasswordReminder = (employeeNumber) => {
-    let reminderData = localStorage.getItem("passwordReminderSkipped");
-    if (!reminderData) {
-      reminderData = sessionStorage.getItem("passwordReminderSkipped");
-      if (reminderData) localStorage.setItem("passwordReminderSkipped", reminderData);
-    }
-    if (!reminderData) return false;
-    try {
-      const { date, employeeNumber: skippedEmpNum } = JSON.parse(reminderData);
-      const today = new Date().toDateString();
-      const normalizedCurrent = String(employeeNumber).trim().toUpperCase();
-      const normalizedSkipped = String(skippedEmpNum).trim().toUpperCase();
-      const shouldSkip = date === today && normalizedSkipped === normalizedCurrent;
-      if (date !== today) {
-        localStorage.removeItem("passwordReminderSkipped");
-        sessionStorage.removeItem("passwordReminderSkipped");
-      }
-      return shouldSkip;
-    } catch {
-      localStorage.removeItem("passwordReminderSkipped");
-      sessionStorage.removeItem("passwordReminderSkipped");
-      return false;
-    }
-  };
-
   const navigateToDashboard = (role) => {
     if (role === "superadmin" || role === "administrator" || role === "technical") {
       window.location.href = "/admin-home";
@@ -1142,15 +1126,14 @@ const Login = () => {
     const decoded = JSON.parse(atob(loginData.token.split(".")[1]));
     localStorage.setItem("employeeNumber", decoded.employeeNumber || "");
     localStorage.setItem("role", decoded.role || "");
-    if (loginData.isDefaultPassword) {
-      if (shouldSkipPasswordReminder(decoded.employeeNumber)) {
-        navigateToDashboard(decoded.role);
-      } else {
-        setIsDefaultPassword(true);
-        setShowPasswordPrompt(true);
-        setShow2FA(false);
-      }
+    // The change needs an emailed code, so only accounts with an email can be held here
+    if (loginData.isDefaultPassword && loginData.email) {
+      localStorage.setItem("forcePasswordChange", "1");
+      setIsDefaultPassword(true);
+      setShowPasswordPrompt(true);
+      setShow2FA(false);
     } else {
+      localStorage.removeItem("forcePasswordChange");
       navigateToDashboard(decoded.role);
     }
   };
@@ -1284,6 +1267,13 @@ const Login = () => {
         setIsLoginLocked(true); setLoginLockTimer(data.retryAfter);
         localStorage.setItem("loginLockData", JSON.stringify({ lockUntil: Date.now() + data.retryAfter * 1000 }));
         setErrorMessage(data.message || data.error || "Too many failed login attempts. Please wait and try again.");
+      } else if (response.status === 423 && data.retryAfter && !data.adminLocked) {
+        // This account is locked: disable Sign In and count down, like the server does.
+        // The lock belongs to this employee number, so typing another one lifts it here.
+        const who = employeeNumber.trim();
+        setIsLoginLocked(true); setLockedEmployee(who); setLoginLockTimer(data.retryAfter);
+        localStorage.setItem("loginLockData", JSON.stringify({ lockUntil: Date.now() + data.retryAfter * 1000, employee: who }));
+        setErrorMessage(data.message || "Too many failed login attempts. Please wait and try again.");
       } else {
         setErrorMessage(data.message || data.error || "Invalid employee number or password");
       }
@@ -1570,9 +1560,10 @@ const Login = () => {
                 boxShadow: "0 24px 64px rgba(0,0,0,0.4)",
                 position: "relative",
                 overflow: "hidden",
-                height: { xs: "auto", md: CARD_HEIGHT },
+                height: { xs: "auto", md: CARD_HEIGHT + loginCardExtra },
+                transition: "height 0.22s ease, max-height 0.22s ease",
                 minHeight: { xs: 340, sm: 460, md: "auto" },
-                maxHeight: { xs: "none", md: CARD_HEIGHT },
+                maxHeight: { xs: "none", md: CARD_HEIGHT + loginCardExtra },
                 boxSizing: "border-box",
                 display: "flex",
                 flexDirection: "column",
@@ -1618,7 +1609,7 @@ const Login = () => {
                         placeholder="Enter your employee number"
                         value={employeeNumber}
                         maxLength={20}
-                        disabled={isLoginLocked}
+                        disabled={isLoginLocked && !lockedEmployee}
                         onChange={handleEmployeeNumberChange}
                         sx={{ width: "100%", height: { xs: 42, sm: 50 }, pl: { xs: "38px", sm: "44px" }, pr: "16px", background: "rgba(255,255,255,0.8)", border: "1px solid rgba(109,35,35,0.18)", borderRadius: "12px", color: crimsonDark, fontSize: { xs: "0.82rem", sm: "0.9rem" }, outline: "none", transition: "border-color 0.2s, background 0.2s", fontFamily: "inherit", "&::placeholder": { color: "rgba(75,0,0,0.3)" }, "&:focus": { borderColor: "rgba(109,35,35,0.45)", background: "#fff" }, "&:disabled": { opacity: 0.45, cursor: "not-allowed" }, boxSizing: "border-box" }}
                       />
@@ -1656,7 +1647,7 @@ const Login = () => {
       type="password"
       placeholder="Enter your password"
       name="password"
-      disabled={isLoginLocked}
+      disabled={isLoginLocked && !lockedEmployee}
       onChange={handleChanges}
       sx={{
         width: "100%",
@@ -1703,12 +1694,13 @@ const Login = () => {
                     </Link>
                   </Box>
 
-                  {(errMessage || dashWarning) && (
-                    <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, p: "10px 14px", borderRadius: "10px", bgcolor: "rgba(200,30,30,0.04)", border: "1px solid rgba(200,30,30,0.12)", color: "#8a2020", fontSize: "0.8rem", mb: 2 }}>
-                      <ErrorOutline sx={{ fontSize: 16, flexShrink: 0, mt: "1px" }} />
-                      <Box>{errMessage || dashWarning}</Box>
+                  {/* Slides in and out so the Sign In button glides instead of jumping */}
+                  <Collapse in={!!(errMessage || dashWarning)} timeout={220}>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, p: "11px 14px", borderRadius: "12px", bgcolor: "rgba(200,30,30,0.05)", border: "1px solid rgba(200,30,30,0.14)", color: "#8a2020", fontSize: "0.8rem", lineHeight: 1.45, mt: 0.5, mb: { xs: 1.75, sm: 2.25 } }}>
+                      <ErrorOutline sx={{ fontSize: 17, flexShrink: 0 }} />
+                      <Box sx={{ minWidth: 0 }}>{errMessage || dashWarning || lastLoginMessage.current}</Box>
                     </Box>
-                  )}
+                  </Collapse>
 
                   <Box sx={{ flex: 1 }} />
 
@@ -1902,76 +1894,23 @@ const Login = () => {
               <Typography sx={{ color: "#1a1a1a", fontWeight: 700, fontSize: { xs: "1rem", sm: "1.1rem" } }}>Password Security Notice</Typography>
             </Box>
             <Typography sx={{ color: "#6b6b6b", fontSize: "0.85rem", lineHeight: 1.6, mb: 2.25 }}>
-              Your account is currently using a default password. To protect the security and integrity of your account, you are required to create a new, unique password.
+              Your account is using a password that was generated for you. To protect your account, you must create your own new password before you can use the system.
             </Typography>
-            <Box sx={{ bgcolor: "rgba(109,35,35,0.05)", border: "1px solid rgba(109,35,35,0.12)", borderRadius: "12px", p: 2, mb: 2.5 }}>
-              <Typography sx={{ color: "#6d2323", fontWeight: 700, fontSize: "0.72rem", letterSpacing: "0.06em", textTransform: "uppercase", mb: 1 }}>
-                Password requirements
-              </Typography>
-              <Box component="ul" sx={{ m: 0, pl: 2.25, color: "#4a4a4a", fontSize: "0.82rem", lineHeight: 1.8, "& li::marker": { color: "#6d2323" } }}>
-                <li>At least 8 characters long</li>
-                <li>Both uppercase and lowercase letters</li>
-                <li>At least one number and one special character</li>
-                <li>No common words or personal information</li>
-              </Box>
-            </Box>
+            <Typography sx={{ color: "#4a4a4a", fontSize: "0.82rem", lineHeight: 1.6, mb: 2 }}>
+              The next screen shows the password rules and checks them as you type.
+            </Typography>
             <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1.25, mb: 1.75 }}>
-              <Button fullWidth variant="contained" disableElevation sx={pwdPrimaryBtnSx} onClick={() => { window.location.href = "/settings?tab=security"; }} startIcon={<LockOutlined sx={{ fontSize: "16px !important" }} />}>
+              <Button fullWidth variant="contained" disableElevation sx={pwdPrimaryBtnSx} onClick={() => { window.location.href = "/settings"; }} startIcon={<LockOutlined sx={{ fontSize: "16px !important" }} />}>
                 Update Password Now
-              </Button>
-              <Button fullWidth variant="outlined" sx={pwdSecondaryBtnSx} onClick={() => { setShowPasswordPrompt(false); setShowLaterModal(true); }}>
-                Remind Me Later
               </Button>
             </Box>
             <Typography sx={{ display: "block", color: "#a0a0a0", fontSize: "0.7rem", textAlign: "center" }}>
-              You can update your password any time via Settings → Security → Change Password.
+              This step is required. You will be signed out after changing it and can log in with your new password.
             </Typography>
           </Box>
         </Modal>
 
-        {/* ── Later Modal ─────────────────────────────────────────────────────── */}
-        <Modal open={showLaterModal} onClose={() => {}}>
-          <Box sx={{ ...pwdModalSx, width: 480 }}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2 }}>
-              <Box sx={pwdIconSx}>
-                <LockOutlined sx={{ fontSize: 22 }} />
-              </Box>
-              <Typography sx={{ color: "#1a1a1a", fontWeight: 700, fontSize: { xs: "1rem", sm: "1.1rem" } }}>Password Update Reminder</Typography>
-            </Box>
-            <Typography sx={{ color: "#6b6b6b", fontSize: "0.85rem", lineHeight: 1.6, mb: 2 }}>
-              For security purposes, please update your password as soon as possible.
-            </Typography>
-            <Box sx={{ bgcolor: "rgba(109,35,35,0.05)", border: "1px solid rgba(109,35,35,0.12)", borderRadius: "12px", p: 2, mb: 2 }}>
-              <Typography sx={{ color: "#6b6b6b", fontSize: "0.75rem", mb: 0.25 }}>You can update your password at</Typography>
-              <Typography sx={{ color: "#6d2323", fontWeight: 700, fontSize: "0.85rem" }}>Settings → Security → Change Password</Typography>
-            </Box>
-            <FormControlLabel
-              control={<Checkbox size="small" checked={dontRemindToday} onChange={(e) => setDontRemindToday(e.target.checked)} sx={{ color: "rgba(109,35,35,0.5)", "&.Mui-checked": { color: "#6d2323" } }} />}
-              label="Don't remind me again today"
-              sx={{ mb: 2, ml: 0, "& .MuiFormControlLabel-label": { fontSize: "0.82rem", color: "#4a4a4a", fontWeight: 500 } }}
-            />
-            <Button
-              fullWidth
-              variant="contained"
-              disableElevation
-              sx={pwdPrimaryBtnSx}
-              onClick={() => {
-                const token = localStorage.getItem("token");
-                if (!token) return;
-                const decoded = JSON.parse(atob(token.split(".")[1]));
-                if (dontRemindToday) {
-                  const reminderData = JSON.stringify({ date: new Date().toDateString(), employeeNumber: decoded.employeeNumber, timestamp: Date.now() });
-                  localStorage.setItem("passwordReminderSkipped", reminderData);
-                  sessionStorage.setItem("passwordReminderSkipped", reminderData);
-                }
-                setShowLaterModal(false);
-                setTimeout(() => navigateToDashboard(decoded.role), 300);
-              }}
-            >
-              Continue to Dashboard
-            </Button>
-          </Box>
-        </Modal>
+
       </Box>
     </>
   );

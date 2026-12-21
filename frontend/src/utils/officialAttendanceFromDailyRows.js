@@ -129,6 +129,68 @@ export function isHalfDayByTimeInOutOnly(row) {
   return hasIn !== hasOut;
 }
 
+/**
+ * Seconds inside the official AM / PM windows covered by the span from the effective
+ * arrival to the effective departure (official lunch break never counts).
+ * `timeInOutOnly` ignores break punches (Faculty 30hrs). Null if no schedule or no span.
+ */
+export function computeRenderedSecFromPunchSpan(row, { timeInOutOnly = false } = {}) {
+  const offIn = parseOfficialTimeToSeconds(row?.officialTimeIN);
+  const offOut = parseOfficialTimeToSeconds(row?.officialTimeOUT);
+  if (offIn == null || offOut == null) return null;
+
+  const src = timeInOutOnly
+    ? { ...row, breaktimeIN: null, breaktimeOUT: null }
+    : row;
+  const arrival = getEffectiveArrivalSec(src);
+  const departure = getEffectiveDepartureSec(src);
+  if (arrival == null || departure == null) return null;
+
+  const offBrkIn = parseOfficialTimeToSeconds(row?.officialBreaktimeIN);
+  const offBrkOut = parseOfficialTimeToSeconds(row?.officialBreaktimeOUT);
+  if (offBrkIn != null && offBrkOut != null && offBrkOut >= offBrkIn) {
+    const am = Math.max(0, Math.min(departure, offBrkIn) - Math.max(arrival, offIn));
+    const pm = Math.max(0, Math.min(departure, offOut) - Math.max(arrival, offBrkOut));
+    return am + pm;
+  }
+  return Math.max(0, Math.min(departure, offOut) - Math.max(arrival, offIn));
+}
+
+/** Largest single official block (AM or PM) in seconds — the natural "half" of the day. */
+function getLargestOfficialHalfSec(row) {
+  const schedWorkSec = getOfficialSchedWorkSec(row);
+  if (schedWorkSec == null) return null;
+  const offIn = parseOfficialTimeToSeconds(row?.officialTimeIN);
+  const offOut = parseOfficialTimeToSeconds(row?.officialTimeOUT);
+  const offBrkIn = parseOfficialTimeToSeconds(row?.officialBreaktimeIN);
+  const offBrkOut = parseOfficialTimeToSeconds(row?.officialBreaktimeOUT);
+  if (offBrkIn != null && offBrkOut != null && offBrkOut >= offBrkIn) {
+    return Math.max(schedWorkSec / 2, offBrkIn - offIn, offOut - offBrkOut);
+  }
+  return schedWorkSec / 2;
+}
+
+/**
+ * Half-day by rendered time: two or more punches (any mix of Time IN / Break IN /
+ * Break OUT / Time OUT) whose span, excluding the official break, covers no more than
+ * half of the official day (or one full official AM/PM block). The single-punch case is
+ * handled by {@link isHalfDayByPunchPattern}.
+ * `timeInOutOnly`: Faculty 30hrs — needs Time IN + Time OUT, breaks ignored.
+ */
+export function isHalfDayByRenderedThreshold(row, { timeInOutOnly = false } = {}) {
+  if (!isScheduledByOfficialTime(row)) return false;
+  const punches = timeInOutOnly
+    ? [row?.timeIN, row?.timeOUT]
+    : [row?.timeIN, row?.breaktimeIN, row?.breaktimeOUT, row?.timeOUT];
+  if (punches.filter((p) => !empty(p)).length < 2) return false;
+  if (timeInOutOnly && (empty(row?.timeIN) || empty(row?.timeOUT))) return false;
+
+  const rendered = computeRenderedSecFromPunchSpan(row, { timeInOutOnly });
+  const limit = getLargestOfficialHalfSec(row);
+  if (rendered == null || limit == null || limit <= 0) return false;
+  return rendered <= limit + 60;
+}
+
 /** Morning segment engaged as late: Time IN + Break IN. */
 export function hasMorningLateSegmentByPunches(row) {
   return !empty(row?.timeIN) && !empty(row?.breaktimeIN);

@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require("../db");
 const { authenticateToken, requireAdmin, requireSelfOrAdmin, logAudit } = require("../middleware/auth");
 const svc = require("../services/leaveBorrowService");
-const { resolveHoursPerDay } = require("../services/hoursPerDayService");
+const { resolveDeductionDayHours } = require("../services/hoursPerDayService");
 
 router.use(authenticateToken);
 
@@ -66,13 +66,12 @@ router.get("/employee/:employeeNumber", requireSelfOrAdmin("employeeNumber"), as
     const emp = String(req.params.employeeNumber || "").trim();
     const year = parseInt(req.query.year, 10);
     const month = parseInt(req.query.month, 10);
-    const date = Number.isFinite(year) && month >= 1 && month <= 12 ? `${year}-${String(month).padStart(2, "0")}-01` : null;
     const [summary, borrows, day] = await Promise.all([
       svc.getEmployeeSummary(emp),
       svc.listBorrows({ employeeNumber: emp }),
-      resolveHoursPerDay(emp, date),
+      resolveDeductionDayHours(emp),
     ]);
-    res.json({ employeeNumber: emp, summary, borrows, hours_per_day: day.hoursPerDay, hours_per_day_source: day.rateSource, hours_per_day_warning: day.warning });
+    res.json({ employeeNumber: emp, summary, borrows, hours_per_day: day.hoursPerDay });
   } catch (e) {
     sendError(res, e, "Failed to load borrowed credits");
   }

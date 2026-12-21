@@ -61,7 +61,7 @@ import {
   useAttendanceCompactPage,
 } from "./attendanceFilterLayout";
 import AttendanceEmployeeSearchField from "./AttendanceEmployeeSearchField";
-import AttendanceBranchSource, { punchSourceText } from "./AttendanceBranchSource";
+import AttendanceBranchSource, { punchBranchLabel } from "./AttendanceBranchSource";
 import { Grid } from "@mui/material";
 import usePageAccess from "../../hooks/usePageAccess";
 import AccessDenied from "../AccessDenied";
@@ -189,15 +189,15 @@ const AllAttendanceWireframe = () => (
                 </Box>
               ) : (
                 <Box sx={{ p: 0, display: "flex", flexDirection: "column", gap: 0 }}>
-                  <Box sx={{ px: 2.5, py: 1.1, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accent, display: "grid", gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.3fr 0.9fr", gap: 1 }}>
-                    {Array.from({ length: 5 }).map((_, i) => (
+                  <Box sx={{ px: 2.5, py: 1.1, borderBottom: `1px solid ${T.divider}`, bgcolor: T.accent, display: "grid", gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.1fr 1.3fr 0.9fr", gap: 1 }}>
+                    {Array.from({ length: 6 }).map((_, i) => (
                       <Box key={i} sx={{ height: 9, borderRadius: 4, bgcolor: "rgba(255,255,255,0.36)" }} />
                     ))}
                   </Box>
                   <Box sx={{ px: 2.5, py: 1.2, display: "flex", flexDirection: "column", gap: 0.8 }}>
                     {Array.from({ length: 9 }).map((_, i) => (
-                      <Box key={i} sx={{ display: "grid", gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.3fr 0.9fr", gap: 1, py: 0.45 }}>
-                        {Array.from({ length: 5 }).map((__, j) => <Bone key={j} h={10} />)}
+                      <Box key={i} sx={{ display: "grid", gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.1fr 1.3fr 0.9fr", gap: 1, py: 0.45 }}>
+                        {Array.from({ length: 6 }).map((__, j) => <Bone key={j} h={10} />)}
                       </Box>
                     ))}
                   </Box>
@@ -500,7 +500,8 @@ const ATTENDANCE_REPORT_COLUMNS = [
   { key: "date", label: "Date", width: 42 },
   { key: "time", label: "Time", width: 25 },
   { key: "status", label: "Attendance State", width: 38 },
-  { key: "branch", label: "Branch (Device)", width: 42 },
+  { key: "branch", label: "Branch", width: 25 },
+  { key: "device", label: "Device", width: 35 },
   { key: "punch", label: "Punch Timestamp", width: 55 },
 ];
 
@@ -512,7 +513,8 @@ const buildAttendanceStateReportRows = (records, personID, employeeName) =>
     time: record.Time || "—",
     status: getAttendanceLabel(Number(record.AttendanceState) || 0),
     state: Number(record.AttendanceState) || 0,
-    branch: punchSourceText(record),
+    branch: record.DeviceName === "Mobile" ? "—" : punchBranchLabel(record.Branch),
+    device: record.DeviceName || "—",
     punch: record.AttendanceDateTime || "—",
   }));
 
@@ -688,7 +690,8 @@ const AttendanceStatusChip = ({
 const AttendanceStateDetailsDialog = ({ record, open, onClose, onStatusMenuOpen, savingStatus }) => {
   if (!record) return null;
   const state = record.AttendanceState;
-  const canEditStatus = Boolean(record.AttendanceDateTime);
+  // Phone punches are test records and cannot be re-typed here
+  const canEditStatus = Boolean(record.AttendanceDateTime) && record.DeviceName !== "Mobile";
 
   return (
     <Dialog
@@ -766,7 +769,7 @@ const AttendanceStateDetailsDialog = ({ record, open, onClose, onStatusMenuOpen,
           </Grid>
           <Grid item xs={12} sm={6}>
             <DetailField label="Branch (source)">
-              <AttendanceBranchSource record={record} />
+              <AttendanceBranchSource record={record} part="branch" />
             </DetailField>
           </Grid>
           <Grid item xs={12} sm={6}>
@@ -1092,12 +1095,12 @@ const AttendanceStateRow = React.memo(function AttendanceStateRow({
   savingStatus,
 }) {
   const state = record.AttendanceState;
-  const canEditStatus = Boolean(record.AttendanceDateTime) && typeof onStatusMenuOpen === "function";
+  const canEditStatus = Boolean(record.AttendanceDateTime) && record.DeviceName !== "Mobile" && typeof onStatusMenuOpen === "function";
   return (
     <Box
       sx={{
         display: "grid",
-        gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.3fr 0.9fr",
+        gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.1fr 1.3fr 0.9fr",
         px: 2.5,
         py: 1.5,
         gap: 2,
@@ -1133,7 +1136,8 @@ const AttendanceStateRow = React.memo(function AttendanceStateRow({
           onOpenMenu={(e) => onStatusMenuOpen?.(e, record)}
         />
       </Box>
-      <AttendanceBranchSource record={record} />
+      <AttendanceBranchSource record={record} part="branch" />
+      <AttendanceBranchSource record={record} part="device" />
       <DetailsActionButton
         onClick={(e) => {
           e.stopPropagation();
@@ -1386,6 +1390,7 @@ const AllAttendanceRecord = () => {
           personID: normalizedID,
           startDate: adjustedStart.toISOString().substring(0, 10),
           endDate: adjustedEnd.toISOString().substring(0, 10),
+          includeMobile: true,
         },
         { ...getAuthHeaders(), signal: controller.signal },
       );
@@ -1744,7 +1749,8 @@ const AllAttendanceRecord = () => {
           { key: "date", header: "Date", width: 160 },
           { key: "time", header: "Time", width: 90, kind: "mono" },
           { key: "status", header: "Status", width: 150, kind: "status" },
-          { key: "branch", header: "Branch (device)", width: 170 },
+          { key: "branch", header: "Branch", width: 90 },
+          { key: "device", header: "Device", width: 150 },
           { key: "punch", header: "Punch timestamp", width: 180, kind: "mono" },
         ],
         rows,
@@ -2259,7 +2265,7 @@ const AllAttendanceRecord = () => {
                       <Box
                         sx={{
                           display: "grid",
-                          gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.3fr 0.9fr",
+                          gridTemplateColumns: "1.8fr 0.9fr 1.3fr 1.1fr 1.3fr 0.9fr",
                           px: 2.5,
                           py: 1.25,
                           bgcolor: T.accent,
@@ -2272,6 +2278,7 @@ const AllAttendanceRecord = () => {
                           { label: "TIME" },
                           { label: "STATUS" },
                           { label: "BRANCH" },
+                          { label: "DEVICE" },
                           { label: "DETAILS" },
                         ].map(({ label, sortable }) => (
                           <Typography

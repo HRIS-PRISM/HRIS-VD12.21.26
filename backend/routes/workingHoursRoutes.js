@@ -293,3 +293,4 @@ router.put('/leave-credits/rates', authenticateToken, requireAdmin, async (req, 
 });
 
 module.exports = router;
+module.exports.getWorkingHoursRates = getWorkingHoursRates;

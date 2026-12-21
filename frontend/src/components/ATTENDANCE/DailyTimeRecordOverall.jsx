@@ -137,8 +137,8 @@ import {
   DTR_COMPUTED_LATE_STORAGE_KEY,
 } from '../../utils/dtrLateUndertimeFromOverall';
 import { fetchOfficialTimesBatch } from '../../utils/fetchOfficialTimesBatch';
-import { fetchEmploymentCategoryRow } from '../../utils/regularPayrollFromAttendance';
 import {
+  deductionDayHoursForEmployment,
   personnelScopeFromEmployment,
   resolveAttendanceModuleFromEmployment,
 } from '../../utils/earningsEmpCatRules';
@@ -157,8 +157,8 @@ import {
   loadDtrBreakDeductionIncluded,
   persistDtrBreakDeductionIncluded,
   DTR_DEDUCTION_DAY_HOURS_OPTIONS,
-  loadDtrDeductionDayHours,
-  persistDtrDeductionDayHours,
+  loadDtrDayHoursOverrides,
+  persistDtrDayHoursOverrides,
   formatDtrPdfFileName,
   formatDtrBulkPdfFileName,
 } from '../../utils/dtrFormatHelpers';
@@ -631,6 +631,26 @@ const mapEmploymentCategoryRow = (item) => {
   };
 };
 
+// DTR Print Group: parent-level grouping used by the DTR print filter so that
+// e.g. "Non-Academic | Job Order - Graduate" and "... - Undergraduate" both
+// roll up under "Non-Academic | Job Order". Derived from existing columns.
+const GROUP_FILTER_PREFIX = 'group::';
+const dtrPrintGroupOf = (meta) => {
+  if (!meta?.label) return '';
+  if (/^(job\s*order|jo)\b/i.test(String(meta.typeName || '').trim()) && meta.parentGroup)
+    return `${meta.parentGroup} | Job Order`;
+  return meta.label;
+};
+
+const sameEmpCatMeta = (a, b) =>
+  (!a && !b) ||
+  (Boolean(a && b) &&
+    a.label === b.label &&
+    a.colorHex === b.colorHex &&
+    a.employmentCategory === b.employmentCategory &&
+    a.typeName === b.typeName &&
+    a.parentGroup === b.parentGroup);
+
 /** Bulk print / PDF download — raised with faster chunked capture. */
 const BULK_DTR_LIMIT = 100;
 /** Employees per attendance API request (by employeeNumbers — no SQL re-rank). */
@@ -827,10 +847,12 @@ const DailyTimeRecordFaculty = ({
   const [includeBreakDeduction, setIncludeBreakDeduction] = useState(
     loadDtrBreakDeductionIncluded,
   );
-  /** Hours per work day for the deduction total's day conversion (6, 8 or 10). */
-  const [deductionDayHours, setDeductionDayHours] = useState(
-    loadDtrDeductionDayHours,
+  /** Manual corrections of the category-based hours per day: { employeeNumber: 6 | 8 }. */
+  const [dayHoursOverrides, setDayHoursOverrides] = useState(
+    loadDtrDayHoursOverrides,
   );
+  /** Batch view only: one day length for everyone loaded. Not saved; null = per employee. */
+  const [batchDayHoursOverride, setBatchDayHoursOverride] = useState(null);
   const [computationMenuAnchor, setComputationMenuAnchor] = useState(null);
   /** Batch footer "Select" menu (first N / clear). */
   const [selectMenuAnchor, setSelectMenuAnchor] = useState(null);
@@ -1018,6 +1040,8 @@ const DailyTimeRecordFaculty = ({
   const [hasSearchedSingle, setHasSearchedSingle] = useState(false);
   /** Bumped on each person search so that employee's category is refetched. */
   const [empCatFreshNonce, setEmpCatFreshNonce] = useState(0);
+  const empCatMapRef = useRef(empCatMap);
+  empCatMapRef.current = empCatMap;
   /** Sliding hub drawer: officialTime | modification | computation modules */
   const [moduleDrawer, setModuleDrawer] = useState(null);
   /** Last opened computation module — kept after drawer closes so Save to Summary stays enabled */
@@ -1477,6 +1501,19 @@ const DailyTimeRecordFaculty = ({
     } else stopObserver();
   }, [originalRecords, startObserver, stopObserver]);
 
+  /** Hours in 1 day for an employee: batch override, then their own override, then their category. */
+  const resolveDayHours = (employeeNumber) => {
+    const key = String(employeeNumber ?? '').trim();
+    const meta = empCatMap[key];
+    const auto = deductionDayHoursForEmployment(meta);
+    const override =
+      (viewMode === 'multiple' ? batchDayHoursOverride : null) ??
+      dayHoursOverrides[key] ??
+      null;
+    return { hours: override ?? auto, auto, override, meta };
+  };
+  const activeDayHours = resolveDayHours(personID);
+
   // Pause anti-tamper restore while React intentionally re-renders the DTR
   // (official-time / indicator toggles). Otherwise MutationObserver fights
   // React and punch times flicker on holiday/leave/suspension rows.
@@ -1490,7 +1527,7 @@ const DailyTimeRecordFaculty = ({
       isRestoringRef.current = false;
     }, 350);
     return () => clearTimeout(t);
-  }, [showOfficialTimeOnDtr, showOfficialBreaktimeOnDtr, dtrType, printQuincena, printRangeStart, printRangeEnd, indicatorVisibility, showDeductions, includeBreakDeduction, deductionDayHours]);
+  }, [showOfficialTimeOnDtr, showOfficialBreaktimeOnDtr, dtrType, printQuincena, printRangeStart, printRangeEnd, indicatorVisibility, showDeductions, includeBreakDeduction, activeDayHours.hours, batchDayHoursOverride]);
 
   useEffect(() => () => stopObserver(), [stopObserver]);
 
@@ -1667,6 +1704,8 @@ const DailyTimeRecordFaculty = ({
           startDate,
           endDate,
           moduleType,
+          // After a Modification / drawer change the saved totals are outdated.
+          forceRecompute: force,
         });
         if (!applied?.byDate) return;
         computedLateRef.current = { ...computedLateRef.current, [key]: applied.byDate };
@@ -1743,6 +1782,27 @@ const DailyTimeRecordFaculty = ({
     );
   }, [officialTimes]);
 
+  // Employees flagged "Exempt from biometrics" in Item Table (e.g. the President) have no
+  // official time. They may still open the computation modules and save a blank summary.
+  const [exemptEmployeeIds, setExemptEmployeeIds] = useState(() => new Set());
+  useEffect(() => {
+    if (!personID) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await axios.get(`${API_BASE_URL}/auto-attendance/api/auto-attendance/exempt-employees`, getAuthHeaders());
+        if (cancelled) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        setExemptEmployeeIds(new Set(list.map((e) => String(e.employeeID ?? '').trim())));
+      } catch {
+        /* keep the normal "no official time" behaviour */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [personID]);
+  const isExemptWithoutOfficialTime =
+    !hasOfficialTimeSchedule && !!personID && exemptEmployeeIds.has(String(personID).trim());
+
   const expectedModuleType = useMemo(() => {
     if (!hasSearchedSingle || !personID) return null;
     return resolveAttendanceModuleFromEmployment(empCatMap[String(personID)]) || null;
@@ -1791,7 +1851,7 @@ const DailyTimeRecordFaculty = ({
   const openComputationDrawer = useCallback(
     (drawerKey, { silent = false } = {}) => {
       if (!drawerKey || !COMPUTATION_DRAWER_KEYS.has(drawerKey)) return;
-      if (!hasOfficialTimeSchedule) {
+      if (!hasOfficialTimeSchedule && !isExemptWithoutOfficialTime) {
         setSnackbar({
           open: true,
           message:
@@ -1820,32 +1880,43 @@ const DailyTimeRecordFaculty = ({
       setActiveComputationDrawer(drawerKey);
       setModuleDrawer(drawerKey);
     },
-    [hasOfficialTimeSchedule, expectedModuleType],
+    [hasOfficialTimeSchedule, isExemptWithoutOfficialTime, expectedModuleType],
   );
+
+  /** Category of one employee: null when none is on file, undefined when the lookup failed. */
+  const fetchEmpCatMeta = async (key) => {
+    try {
+      const cfg = getAuthHeaders();
+      const res = await axios.get(
+        `${API_BASE_URL}/EmploymentCategoryRoutes/employment-category/${encodeURIComponent(key)}`,
+        { ...cfg, params: { ...(cfg?.params || {}), quiet: 1 } },
+      );
+      return mapEmploymentCategoryRow(res.data);
+    } catch (err) {
+      return err?.response?.status === 404 ? null : undefined;
+    }
+  };
 
   useEffect(() => {
     if (viewMode !== 'single' || !hasSearchedSingle || !personID) return;
     let cancelled = false;
     const key = String(personID);
     (async () => {
-      const row = await fetchEmploymentCategoryRow(key, getAuthHeaders);
-      if (cancelled) return;
-      const mapped = mapEmploymentCategoryRow(row);
-      let moduleChanged = false;
+      const mapped = await fetchEmpCatMeta(key);
+      // A failed lookup keeps the known category instead of falling back to 8 hours.
+      if (cancelled || mapped === undefined) return;
+      const prevModule = resolveAttendanceModuleFromEmployment(empCatMapRef.current[key]);
+      const nextModule = resolveAttendanceModuleFromEmployment(mapped);
+      const moduleChanged = Boolean(prevModule && nextModule && prevModule !== nextModule);
+      if (moduleChanged) {
+        autoLateAttemptedRef.current.delete(`${key}|${startDate}|${endDate}`);
+      }
       setEmpCatMap((prev) => {
-        const prevModule = resolveAttendanceModuleFromEmployment(prev[key]);
-        const nextModule = resolveAttendanceModuleFromEmployment(mapped);
-        moduleChanged = Boolean(prevModule && nextModule && prevModule !== nextModule);
-        if (moduleChanged) {
-          autoLateAttemptedRef.current.delete(`${key}|${startDate}|${endDate}`);
-        }
-        if (!mapped) {
-          if (!prev[key]) return prev;
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        }
-        return { ...prev, [key]: mapped };
+        if (sameEmpCatMeta(prev[key], mapped)) return prev;
+        const next = { ...prev };
+        if (mapped) next[key] = mapped;
+        else delete next[key];
+        return next;
       });
       if (moduleChanged && mapped) {
         void applyLateFromEmploymentCategoryRef.current?.(key, {
@@ -2217,10 +2288,77 @@ const DailyTimeRecordFaculty = ({
     };
   }, [personID, startDate, endDate]);
 
+  // The employee open in Individual view is refreshed through the effect above,
+  // which also recomputes late / undertime when their formula changes.
+  const openEmpCatKey =
+    viewMode === 'single' && hasSearchedSingle && personID ? String(personID) : '';
+
+  const patchEmpCatRows = useCallback(
+    async (ids) => {
+      const others = ids.filter((id) => id !== openEmpCatKey);
+      if (others.length > 0) {
+        const fetched = await Promise.all(others.map((id) => fetchEmpCatMeta(id)));
+        setEmpCatMap((prev) => {
+          let next = prev;
+          others.forEach((id, i) => {
+            const mapped = fetched[i];
+            if (mapped === undefined || sameEmpCatMeta(prev[id], mapped)) return;
+            if (next === prev) next = { ...prev };
+            if (mapped) next[id] = mapped;
+            else delete next[id];
+          });
+          return next;
+        });
+      }
+      if (openEmpCatKey && ids.includes(openEmpCatKey)) {
+        setEmpCatFreshNonce((n) => n + 1);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openEmpCatKey],
+  );
+
+  const reloadEmpCatMap = useCallback(async () => {
+    let rows;
+    try {
+      const res = await axios.get(
+        `${API_BASE_URL}/EmploymentCategoryRoutes/employment-category`,
+        getAuthHeaders(),
+      );
+      rows = Array.isArray(res.data) ? res.data : [];
+    } catch (err) {
+      console.warn('Could not reload employment categories:', err?.message || err);
+      return;
+    }
+    const map = {};
+    rows.forEach((item) => {
+      if (!item.employeeNumber) return;
+      const mapped = mapEmploymentCategoryRow(item);
+      if (mapped) map[String(item.employeeNumber)] = mapped;
+    });
+    setEmpCatMap((prev) => {
+      if (!openEmpCatKey || !prev[openEmpCatKey]) return map;
+      return { ...map, [openEmpCatKey]: prev[openEmpCatKey] };
+    });
+    if (openEmpCatKey) setEmpCatFreshNonce((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openEmpCatKey]);
+
   // ─── Socket realtime ───────────────────────────────────────────────────
   useEffect(() => {
     if (!socket || !connected) return;
-    let debounceTimer = null;
+    let fullRefreshTimer = null;
+    let lateTimer = null;
+    let empCatTimer = null;
+    // Events arriving inside a debounce window are merged, so none is lost.
+    let pendingLate = null;
+    let pendingEmpCat = null;
+    const mergePending = (pending, ids) => {
+      const merged = pending || { all: false, ids: new Set() };
+      if (ids.length === 0) merged.all = true;
+      ids.forEach((id) => merged.ids.add(id));
+      return merged;
+    };
 
     const matchesCurrentEmployee = (changedIDs) => {
       const currentPersonID =
@@ -2271,8 +2409,13 @@ const DailyTimeRecordFaculty = ({
         action === 'overall-updated' ||
         action === 'overall-created'
       ) {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => refreshComputedLate(changedIDs), 200);
+        pendingLate = mergePending(pendingLate, changedIDs);
+        if (lateTimer) clearTimeout(lateTimer);
+        lateTimer = setTimeout(() => {
+          const { all, ids } = pendingLate;
+          pendingLate = null;
+          refreshComputedLate(all ? [] : [...ids]);
+        }, 200);
         return;
       }
 
@@ -2322,13 +2465,28 @@ const DailyTimeRecordFaculty = ({
       }
       if (!startDate || !endDate || allUsersDTR.length === 0) return;
       if (changedIDs.length === 0 && !isBulk) return;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(
+      if (fullRefreshTimer) clearTimeout(fullRefreshTimer);
+      fullRefreshTimer = setTimeout(
         () => fetchAllUsersDTRRef.current?.({ quiet: true }),
         1500,
       );
     };
     socket.on('attendanceChanged', handleAttendanceChanged);
+
+    const handleEmploymentCategoryChanged = (payload) => {
+      const changedIDs = Array.isArray(payload?.personIDs)
+        ? payload.personIDs.map((id) => String(id))
+        : [];
+      pendingEmpCat = mergePending(pendingEmpCat, changedIDs);
+      if (empCatTimer) clearTimeout(empCatTimer);
+      empCatTimer = setTimeout(() => {
+        const { all, ids } = pendingEmpCat;
+        pendingEmpCat = null;
+        if (all) reloadEmpCatMap();
+        else patchEmpCatRows([...ids]);
+      }, 150);
+    };
+    socket.on('employmentCategoryChanged', handleEmploymentCategoryChanged);
 
     const handleAdminDashboardUpdated = (payload) => {
       const src = payload?.source;
@@ -2339,8 +2497,11 @@ const DailyTimeRecordFaculty = ({
     socket.on('adminDashboardUpdated', handleAdminDashboardUpdated);
 
     return () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
+      if (fullRefreshTimer) clearTimeout(fullRefreshTimer);
+      if (lateTimer) clearTimeout(lateTimer);
+      if (empCatTimer) clearTimeout(empCatTimer);
       socket.off('attendanceChanged', handleAttendanceChanged);
+      socket.off('employmentCategoryChanged', handleEmploymentCategoryChanged);
       socket.off('adminDashboardUpdated', handleAdminDashboardUpdated);
     };
   }, [
@@ -2353,7 +2514,32 @@ const DailyTimeRecordFaculty = ({
     allUsersDTR.length,
     hasSearchedSingle,
     refreshHolidaysAndSuspensions,
+    patchEmpCatRows,
+    reloadEmpCatMap,
   ]);
+
+  // Events sent while the socket was down are gone, so catch up after a reconnect.
+  const socketDroppedRef = useRef(false);
+  useEffect(() => {
+    if (!connected) {
+      socketDroppedRef.current = true;
+      return;
+    }
+    if (!socketDroppedRef.current) return;
+    socketDroppedRef.current = false;
+    reloadEmpCatMap();
+    refreshHolidaysAndSuspensions();
+    if (viewMode === 'single') {
+      if (hasSearchedSingle && personID && startDate && endDate) {
+        fetchRecordsRef.current?.({ quiet: true });
+        loadComputedLateForEmployeeRef.current?.(personID);
+      }
+    } else if (startDate && endDate && allUsersDTR.length > 0) {
+      fetchAllUsersDTRRef.current?.({ quiet: true });
+    }
+    // Runs on connection changes only; the values above are read as of that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
 
   // Soft refresh when returning to this tab — never block UI with Processing overlay.
   // Full reloads on every focus were the "always loading" bug (esp. after abort left flags stuck).
@@ -2905,6 +3091,21 @@ const DailyTimeRecordFaculty = ({
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [empCatMap]);
 
+  // Parent print groups that roll up 2+ distinct categories (e.g. Job Order Graduate + Undergraduate)
+  const printGroupOptions = useMemo(() => {
+    const groups = new Map();
+    Object.values(empCatMap || {}).forEach((c) => {
+      const g = dtrPrintGroupOf(c);
+      if (!g) return;
+      if (!groups.has(g)) groups.set(g, { labels: new Set(), colorHex: c.colorHex || '#757575' });
+      groups.get(g).labels.add(c.label);
+    });
+    return [...groups.entries()]
+      .filter(([, v]) => v.labels.size > 1)
+      .map(([label, v]) => ({ label, colorHex: v.colorHex }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [empCatMap]);
+
   // ─── Month click ────────────────────────────────────────────────────────
   const handleMonthClick = (idx) => {
     const start = new Date(Date.UTC(selectedYear, idx, 1));
@@ -3179,10 +3380,15 @@ const DailyTimeRecordFaculty = ({
     // Employment Category module label ("Group | Type"), not the old numeric id
     if (employmentCategoryFilter !== '')
       filtered = filtered.filter((u) => {
-        const label = empCatMap[String(u.employeeNumber)]?.label || '';
-        return employmentCategoryFilter === '__UNASSIGNED__'
-          ? !label
-          : label === employmentCategoryFilter;
+        const meta = empCatMap[String(u.employeeNumber)];
+        const label = meta?.label || '';
+        if (employmentCategoryFilter === '__UNASSIGNED__') return !label;
+        if (employmentCategoryFilter.startsWith(GROUP_FILTER_PREFIX))
+          return (
+            dtrPrintGroupOf(meta) ===
+            employmentCategoryFilter.slice(GROUP_FILTER_PREFIX.length)
+          );
+        return label === employmentCategoryFilter;
       });
     if (registrationStatusFilter)
       filtered = filtered.filter(
@@ -3354,7 +3560,9 @@ const DailyTimeRecordFaculty = ({
     employmentCategory:
       employmentCategoryFilter === '__UNASSIGNED__'
         ? 'No category'
-        : employmentCategoryFilter || '',
+        : employmentCategoryFilter.startsWith(GROUP_FILTER_PREFIX)
+          ? `${employmentCategoryFilter.slice(GROUP_FILTER_PREFIX.length)} (All)`
+          : employmentCategoryFilter || '',
   });
 
   const resolvePdfFileName = (users) => {
@@ -3891,7 +4099,15 @@ const DailyTimeRecordFaculty = ({
               ? `shown (missing-break 1:00 charge ${includeBreakDeduction ? 'on' : 'off'})`
               : 'hidden'
           }`,
-          `Hours in 1 day: ${deductionDayHours}`,
+          `Hours in 1 day: ${
+            viewMode === 'multiple'
+              ? batchDayHoursOverride
+                ? `${batchDayHoursOverride} (set by hand for the batch)`
+                : 'per employee, from Employment Category'
+              : activeDayHours.override
+                ? `${activeDayHours.hours} (set by hand; Employment Category says ${activeDayHours.auto})`
+                : `${activeDayHours.hours} (from Employment Category)`
+          }`,
         ].join(' · '),
       });
     } catch (e) {
@@ -4254,7 +4470,7 @@ const DailyTimeRecordFaculty = ({
       showOfficialBreaktimeOnDtr,
       showDeductions,
       includeBreakDeduction,
-      deductionDayHours,
+      deductionDayHours: resolveDayHours(empKey).hours,
       indicatorVisibility,
       startDate: displayPeriod.startDate || startDate,
       endDate: displayPeriod.endDate || endDate,
@@ -4310,6 +4526,7 @@ const DailyTimeRecordFaculty = ({
         employeeBranch,
       )}
       // On-screen only: print / PDF build their pages through buildDtrPrintPages, which never sets this.
+      screenNotes
       pendingLeaves={
         String(employeeNumber ?? personID) === String(personID)
           ? pendingLeaves
@@ -4338,6 +4555,7 @@ const DailyTimeRecordFaculty = ({
               approvedLeaves,
               null,
             )}
+            screenNotes
           />
         </DtrFitPreview>
       </div>
@@ -4625,7 +4843,7 @@ const DailyTimeRecordFaculty = ({
                   Hours in 1 day
                 </Typography>
                 <Typography sx={{ fontSize: '0.68rem', color: T.muted, lineHeight: 1.4, mt: 0.25 }}>
-                  Turns the deduction total into days.
+                  {dayHoursHint()}
                 </Typography>
               </Box>
               {renderDeductionDayHoursButton()}
@@ -4665,15 +4883,67 @@ const DailyTimeRecordFaculty = ({
     </Tooltip>
   );
 
+  const isBatchDayHours = viewMode === 'multiple';
+  const hasDayHoursEmployee = Boolean(String(personID ?? '').trim());
+  const selectedDayHoursOverride = isBatchDayHours
+    ? batchDayHoursOverride
+    : activeDayHours.override;
+
+  /** null returns to Auto. */
   const changeDeductionDayHours = (hours) => {
-    setDeductionDayHours(hours);
-    persistDtrDeductionDayHours(hours);
+    if (isBatchDayHours) {
+      setBatchDayHoursOverride(hours);
+      return;
+    }
+    const key = String(personID ?? '').trim();
+    if (!key) return;
+    const next = { ...dayHoursOverrides };
+    if (hours == null) delete next[key];
+    else next[key] = hours;
+    setDayHoursOverrides(next);
+    persistDtrDayHoursOverrides(next);
   };
 
-  /** 6 / 8 / 10 hrs — day length used to convert the deduction total into days. */
+  /** Batch: how many selected (else all loaded) employees get each auto hour value. */
+  const batchAutoHoursCounts = (() => {
+    if (!isBatchDayHours) return [];
+    const pool = selectedUsers?.size
+      ? allUsersDTR.filter((u) => selectedUsers.has(u.employeeNumber))
+      : allUsersDTR;
+    const counts = new Map();
+    pool.forEach((u) => {
+      const h = resolveDayHours(u.employeeNumber).auto;
+      counts.set(h, (counts.get(h) || 0) + 1);
+    });
+    return [...counts.entries()].sort((a, b) => a[0] - b[0]);
+  })();
+  // One value: show it. Mixed: stay "Auto"; each row in the table shows its own hours.
+  const batchAutoLabel =
+    batchAutoHoursCounts.length === 1 ? ` (${batchAutoHoursCounts[0][0]})` : '';
+
+  const dayHoursHint = () => {
+    if (isBatchDayHours) {
+      if (batchDayHoursOverride)
+        return `Set by hand: ${batchDayHoursOverride} hrs for everyone in this batch.`;
+      return batchAutoHoursCounts.length
+        ? `Each employee follows their Employment Category: ${batchAutoHoursCounts
+            .map(([h, n]) => `${h} hrs × ${n}`)
+            .join(', ')}.`
+        : 'Each employee follows their Employment Category.';
+    }
+    if (!hasDayHoursEmployee) return 'Follows the Employment Category.';
+    if (activeDayHours.override) {
+      return `Set by hand for this employee. Employment Category says ${activeDayHours.auto} hrs.`;
+    }
+    return activeDayHours.meta
+      ? `From Employment Category: ${activeDayHours.meta.label || activeDayHours.meta.parentGroup}.`
+      : 'No Employment Category on file, so 8 hrs is used. Pick the right hours if needed.';
+  };
+
+  /** Auto / 6 / 8 hrs — day length used to convert the deduction total into days. */
   const renderDeductionDayHoursButton = () => (
     <Tooltip
-      title={`The deduction total counts 1 day as ${deductionDayHours} hours. Print and PDF use the same choice.`}
+      title="Auto follows the Employment Category. Pick 6 or 8 hrs if the category is wrong. Print and PDF use the same choice."
       placement="top"
     >
       <Box
@@ -4689,19 +4959,27 @@ const DailyTimeRecordFaculty = ({
           flexShrink: 0,
         }}
       >
-        {DTR_DEDUCTION_DAY_HOURS_OPTIONS.map((hours) => {
-          const active = deductionDayHours === hours;
+        {[null, ...DTR_DEDUCTION_DAY_HOURS_OPTIONS].map((hours) => {
+          const active = selectedDayHoursOverride === hours;
+          const autoHours = isBatchDayHours
+            ? batchAutoLabel
+            : hasDayHoursEmployee
+              ? ` (${activeDayHours.auto})`
+              : '';
           return (
             <Box
-              key={hours}
+              key={hours ?? 'auto'}
               component="button"
               type="button"
               aria-pressed={active}
+              disabled={!isBatchDayHours && !hasDayHoursEmployee}
               onClick={() => changeDeductionDayHours(hours)}
               sx={{
                 border: 0,
                 px: 1.25,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                '&:disabled': { cursor: 'not-allowed', opacity: 0.6 },
                 fontSize: '0.75rem',
                 fontWeight: 700,
                 fontFamily: 'inherit',
@@ -4712,7 +4990,7 @@ const DailyTimeRecordFaculty = ({
                 },
               }}
             >
-              {hours} hrs
+              {hours == null ? `Auto${autoHours}` : `${hours} hrs`}
             </Box>
           );
         })}
@@ -6535,6 +6813,8 @@ const DailyTimeRecordFaculty = ({
                                     renderValue={(v) => {
                                       if (v === '') return 'All Categories';
                                       if (v === '__UNASSIGNED__') return 'No category';
+                                      if (String(v).startsWith(GROUP_FILTER_PREFIX))
+                                        return `${String(v).slice(GROUP_FILTER_PREFIX.length)} (All)`;
                                       const c = batchScopeCatOptions.find((o) => o.label === v);
                                       return (
                                         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, maxWidth: '100%' }}>
@@ -6556,6 +6836,17 @@ const DailyTimeRecordFaculty = ({
                                     >
                                       No category
                                     </MenuItem>
+                                    {/* Parent-level print groups (include all subcategories) */}
+                                    {printGroupOptions.map((g) => (
+                                      <MenuItem
+                                        key={`${GROUP_FILTER_PREFIX}${g.label}`}
+                                        value={`${GROUP_FILTER_PREFIX}${g.label}`}
+                                        sx={{ fontSize: '0.82rem', gap: 0.75, fontWeight: 700 }}
+                                      >
+                                        <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: safeCategoryColor(g.colorHex), flexShrink: 0, display: 'inline-block' }} />
+                                        {g.label} (All)
+                                      </MenuItem>
+                                    ))}
                                     {/* Employment Category module labels */}
                                     {batchScopeCatOptions.map((option) => (
                                       <MenuItem
@@ -6873,22 +7164,38 @@ const DailyTimeRecordFaculty = ({
                                               );
                                             }
                                             const color = safeCategoryColor(cat.colorHex);
+                                            const dayHrs = resolveDayHours(user.employeeNumber);
                                             return (
-                                              <Tooltip title={cat.label}>
-                                                <Chip
-                                                  label={cat.label}
-                                                  size="small"
-                                                  sx={{
-                                                    bgcolor: alpha(color, 0.1),
-                                                    color,
-                                                    border: `1px solid ${alpha(color, 0.5)}`,
-                                                    fontWeight: 600,
-                                                    fontSize: '0.68rem',
-                                                    height: 20,
-                                                    maxWidth: '100%',
-                                                  }}
-                                                />
-                                              </Tooltip>
+                                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                                                <Tooltip title={cat.label}>
+                                                  <Chip
+                                                    label={cat.label}
+                                                    size="small"
+                                                    sx={{
+                                                      bgcolor: alpha(color, 0.1),
+                                                      color,
+                                                      border: `1px solid ${alpha(color, 0.5)}`,
+                                                      fontWeight: 600,
+                                                      fontSize: '0.68rem',
+                                                      height: 20,
+                                                      minWidth: 0,
+                                                    }}
+                                                  />
+                                                </Tooltip>
+                                                <Tooltip
+                                                  title={
+                                                    dayHrs.override
+                                                      ? `Set by hand: ${dayHrs.hours} hrs per day`
+                                                      : `Auto: ${dayHrs.hours} hrs per day`
+                                                  }
+                                                >
+                                                  <Typography
+                                                    sx={{ fontSize: '0.68rem', fontWeight: 700, color: T.muted, whiteSpace: 'nowrap' }}
+                                                  >
+                                                    {dayHrs.hours} hrs
+                                                  </Typography>
+                                                </Tooltip>
+                                              </Box>
                                             );
                                           })()}
                                         </TableCell>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Box, Typography, MenuItem, TextField, CircularProgress } from "@mui/material";
+import { ErrorOutline } from "@mui/icons-material";
 import { BORROW_LABEL, fetchBorrowSummary, r3, toNum } from "./borrowApi";
 import { D } from "./DeductionDialogKit";
 
@@ -35,12 +36,12 @@ const Seg = ({ on, onClick, disabled, children, desc }) => (
       alignItems: "center",
       gap: 1.25,
       px: 1.5,
-      py: 1.25,
+      py: 0.8,
       cursor: disabled ? "not-allowed" : "pointer",
       fontFamily: D.font,
       borderRadius: "12px",
       border: `1.5px solid ${on ? D.brand : D.line}`,
-      bgcolor: on ? `${D.brand}0f` : "#fff",
+      bgcolor: on ? "#fbeff0" : "#fff",
       opacity: disabled ? 0.55 : 1,
       transition: "border-color .15s, background-color .15s",
       "&:hover": disabled || on ? {} : { borderColor: D.brand2 },
@@ -96,7 +97,7 @@ const UnitSwitch = ({ unit, onChange, disabled }) => (
  * Reports its choice through onChange: null (salary) or
  *   { code, hours, hoursPerDay, days }   — hours the employee borrows (rest goes to salary).
  */
-export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false }) => {
+export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled = false, onChange, stacked = false, hoursPerDay: hoursPerDayProp, heading = null, hideSalaryNote = false }) => {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [mode, setMode] = useState("salary");
   const [code, setCode] = useState("");
@@ -115,7 +116,8 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
     };
   }, [employeeNumber, year, month]);
 
-  const hoursPerDay = toNum(state.data?.hours_per_day) > 0 ? toNum(state.data.hours_per_day) : 8;
+  // the caller's day length wins so the hours shown match the days it passes in
+  const hoursPerDay = toNum(hoursPerDayProp) > 0 ? toNum(hoursPerDayProp) : toNum(state.data?.hours_per_day) > 0 ? toNum(state.data.hours_per_day) : 8;
   const totalHours = r3(toNum(totalDays) * hoursPerDay);
   const summary = useMemo(() => state.data?.summary || [], [state.data]);
   const options = useMemo(
@@ -158,9 +160,12 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
   if (state.loading) {
     return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+        {heading}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
         <CircularProgress size={12} sx={{ color: D.brand }} />
         <Typography sx={{ fontSize: "0.74rem", color: D.mute, fontFamily: D.font }}>Checking settlement options…</Typography>
+      </Box>
       </Box>
     );
   }
@@ -172,7 +177,8 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
-      <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", flexDirection: stacked ? "column" : "row", gap: 1 }}>
+        {heading}
+      <Box role="radiogroup" aria-label="Charge to salary or pending credits settlement" sx={{ display: "flex", flexDirection: stacked ? "column" : { xs: "column", sm: "row" }, gap: 1 }}>
         <Seg on={mode === "salary"} disabled={disabled} onClick={() => setMode("salary")} desc="Deducted from Payroll">Salary</Seg>
         <Seg on={mode === "borrow"} disabled={disabled || !options.length} onClick={() => setMode("borrow")} desc="Settled from Next Earnings">Pending Credits Settlement</Seg>
       </Box>
@@ -183,17 +189,13 @@ export const BorrowChoice = ({ employeeNumber, year, month, totalDays, disabled 
         </Typography>
       )}
 
-      {mode === "salary" && options.length > 0 && (
-        <Box sx={{ border: `1px solid ${D.line}`, bgcolor: D.soft, borderRadius: "12px", p: 1.5, minHeight: PANEL_MIN_H, display: "flex", flexDirection: "column", gap: 1.25 }}>
-          <Typography sx={{ fontSize: stacked ? "0.66rem" : "0.78rem", fontWeight: 600, color: D.mute, fontFamily: D.font, ...(stacked ? { letterSpacing: "0.08em", textTransform: "uppercase" } : {}) }}>Salary Deduction</Typography>
-          <Box sx={{ display: "flex", flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 1 : 2 }}>
-            <Typography sx={{ fontSize: stacked ? "2.1rem" : "1.5rem", fontWeight: 800, color: D.bad, fontFamily: D.font, fontVariantNumeric: "tabular-nums", lineHeight: 1.1, whiteSpace: "nowrap" }}>
-              {r3(toNum(totalDays)).toFixed(3)} <Box component="span" sx={{ fontSize: "0.85rem", fontWeight: 500, color: D.mute }}>days</Box>
-            </Typography>
-            <Typography sx={{ fontSize: "0.78rem", color: D.ink, fontFamily: D.font, lineHeight: 1.5 }}>
-              will be deducted from the employee&apos;s salary for this period once you confirm.
-            </Typography>
-          </Box>
+      {mode === "salary" && options.length > 0 && !hideSalaryNote && (
+        <Box sx={{ border: `1px solid ${D.line}`, bgcolor: "#fff", borderRadius: "12px", px: 1.5, py: 1.25, display: "flex", alignItems: "center", gap: 1 }}>
+          <ErrorOutline sx={{ fontSize: 18, color: D.bad, flex: "none" }} />
+          <Typography sx={{ fontSize: "0.86rem", color: D.ink, fontFamily: D.font, lineHeight: 1.5 }}>
+            <b style={{ color: D.bad }}>{`${Math.floor(Math.round(totalHours * 60) / 60)} hrs ${Math.round(totalHours * 60) % 60} mins`}</b>
+            <span style={{ color: D.mute }}> ({r3(toNum(totalDays)).toFixed(3)} d)</span> will be deducted from salary.
+          </Typography>
         </Box>
       )}
 

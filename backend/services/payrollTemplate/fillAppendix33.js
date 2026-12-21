@@ -241,7 +241,7 @@ function applyDedsLayout(map, pkg, dedsSheetName) {
   return map;
 }
 
-function fillDepartment(pkg, dept, employees, layout, map, daysInPeriod, shape, blueprintSheets, titles) {
+function fillDepartment(pkg, dept, employees, layout, map, daysInPeriod, shape, blueprintSheets, titles, trimEmptyRows = true) {
   const names = M.sheetNames(dept.key, shape, blueprintSheets);
   const geometry = dept.geometry || layout.departments[dept.key];
   const sheets = {
@@ -302,6 +302,16 @@ function fillDepartment(pkg, dept, employees, layout, map, daysInPeriod, shape, 
   // Each block has one spare row inside its SUM range beyond the aligned capacity.
   clearRow(sheets.pay, 'pay', firstRow.pay, geometry.capacity, map.owned);
   clearRow(sheets.deds, 'deds', firstRow.deds, geometry.capacity, map.owned);
+
+  // Cut the empty rows: only the employees' rows, then the totals row, stay visible.
+  // The rows are hidden rather than deleted, so every SUM range and the SUMMARY links
+  // still point at the same cells and the totals simply cover fewer visible rows.
+  if (trimEmptyRows) {
+    const used = employees.length;
+    sheets.wtax.hideRows(firstRow.wtax + used, firstRow.wtax + geometry.capacity - 1);
+    sheets.pay.hideRows(firstRow.pay + used, firstRow.pay + geometry.capacity);
+    sheets.deds.hideRows(firstRow.deds + used, firstRow.deds + geometry.capacity);
+  }
 }
 
 function writePeriodCells(pkg, run, activeDepts, shape, blueprintSheets) {
@@ -343,47 +353,102 @@ const SUMMARY_AMOUNT_COLS = (() => {
   return cols;
 })();
 
+/** Cell references (optionally sheet-qualified) inside a formula, kept apart from the rest. */
+const QUALIFIED_REF = /(?:'[^']+'|[A-Za-z0-9_.]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?/g;
+
 /**
- * Other-department SUMMARY rows would otherwise keep live sheet refs (or #REF!
- * if those sheets were removed). Replace every amount cell with "-" so empty
- * lines match the printed payroll style.
+ * Moves a SUMMARY line's own-row references (SUM(H8:K8), L8+V8) down by dRow while
+ * leaving references to other sheets (the block's PAY / DEDS totals) untouched.
  */
-function blankInactiveSummaryRows(pkg, onlyDepartmentKey) {
-  const summary = pkg.sheet('SUMMARY');
-  for (const dept of M.DEPARTMENTS) {
-    if (dept.key === onlyDepartmentKey) continue;
-    const row = dept.summaryRow;
-    for (const col of SUMMARY_AMOUNT_COLS) {
-      const ref = col + row;
-      summary.setText(ref, '-', ref);
-    }
+function shiftOwnRowRefs(formula, dRow) {
+  if (!dRow) return formula;
+  let out = '';
+  let last = 0;
+  for (const m of formula.matchAll(QUALIFIED_REF)) {
+    out += translateFormula(formula.slice(last, m.index), dRow, 0) + m[0];
+    last = m.index + m[0].length;
   }
+  return out + translateFormula(formula.slice(last), dRow, 0);
 }
 
 /**
- * Gives a generated department a SUMMARY line by taking over its blueprint's row.
+ * Lays out the SUMMARY sheet for the blocks this download lists.
  *
- * SUMMARY has exactly 13 hand-drawn department rows, so a generated block cannot
- * get one of its own. On a single-department download every other row is blanked
- * anyway, which frees the blueprint's row to be repointed at the generated tabs.
+ * SUMMARY has one hand-drawn line per template block. The lines of blocks that are
+ * not listed (not selected, or with no employees) are cut: blanked to "-" and hidden,
+ * so the totals row follows the last listed block. The total still adds the whole
+ * range, so it stays correct. A generated block (a custom tab, a new category) has no
+ * line of its own, so it takes over one of the freed rows, rebuilt from its
+ * blueprint's line and re-pointed at the generated sheets.
+ *
+ * @param {string[]} listedKeys block keys to show, in the order given
+ * @param {Object.<string,string>} blueprintOf generated block key -> blueprint key
  */
-function pointSummaryRowAt(pkg, dept, title) {
+function arrangeSummary(pkg, listedKeys, blueprintOf, titles, trim) {
   const summary = pkg.sheet('SUMMARY');
-  const blueprint = M.DEPARTMENTS.find((d) => d.key === dept.blueprintKey);
-  if (!blueprint) return;
+  const rowOf = Object.fromEntries(M.DEPARTMENTS.map((d) => [d.key, d.summaryRow]));
+  const listed = new Set(listedKeys);
+  const ownKeys = listedKeys.filter((k) => rowOf[k]);
+  const generatedKeys = listedKeys.filter((k) => !rowOf[k] && blueprintOf[k] && rowOf[blueprintOf[k]]);
 
-  const row = blueprint.summaryRow;
+  // Capture each blueprint line before anything is blanked.
   const captured = {};
-  for (const col of SUMMARY_AMOUNT_COLS) captured[col] = summary.formulaAt(col + row);
-
-  blankInactiveSummaryRows(pkg, null);
-
-  const renames = sheetRenameMap(dept.blueprintKey, dept.key);
-  for (const [col, formula] of Object.entries(captured)) {
-    if (formula === null) continue;
-    summary.setFormula(col + row, renameSheetRefs(formula, renames));
+  for (const key of generatedKeys) {
+    const row = rowOf[blueprintOf[key]];
+    captured[key] = {};
+    for (const col of SUMMARY_AMOUNT_COLS) captured[key][col] = summary.formulaAt(col + row);
   }
-  summary.setText(`C${row}`, title || dept.key);
+
+  const free = M.DEPARTMENTS.filter((d) => !listed.has(d.key)).map((d) => d.summaryRow).sort((a, b) => a - b);
+  for (const row of free) {
+    for (const col of SUMMARY_AMOUNT_COLS) summary.setText(col + row, '-', col + row);
+  }
+
+  const used = new Set(ownKeys.map((k) => rowOf[k]));
+  const taken = new Set();
+  const assigned = {};
+  for (const key of generatedKeys) {
+    const preferred = rowOf[blueprintOf[key]];
+    const row = free.includes(preferred) && !taken.has(preferred)
+      ? preferred
+      : free.find((r) => !taken.has(r));
+    if (!row) continue; // more blocks than SUMMARY lines: this one has no summary line
+    taken.add(row);
+    assigned[key] = row;
+    used.add(row);
+    const renames = sheetRenameMap(blueprintOf[key], key);
+    const delta = row - rowOf[blueprintOf[key]];
+    for (const [col, formula] of Object.entries(captured[key])) {
+      if (formula === null) continue;
+      summary.setFormula(col + row, shiftOwnRowRefs(renameSheetRefs(formula, renames), delta));
+    }
+  }
+
+  for (const key of listedKeys) {
+    const row = rowOf[key] || assigned[key];
+    if (key && row && (titles?.[key] || !rowOf[key])) {
+      summary.setText('C' + row, departmentTitle(key, titles));
+    }
+  }
+
+  const visible = [...used].sort((a, b) => a - b);
+  if (trim) {
+    for (const row of M.DEPARTMENTS.map((d) => d.summaryRow)) {
+      if (!used.has(row)) summary.hideRows(row, row);
+    }
+  }
+
+  // Payroll numbers run on from line to line (B8 seeds them); keep them in step
+  // across the lines that are left, so cutting a line does not leave a gap.
+  const seedRow = M.DEPARTMENTS.find((d) => d.key === 'GEN.AD').summaryRow;
+  visible.forEach((row, i) => {
+    if (i === 0) {
+      if (row !== seedRow) summary.setFormula('B' + row, 'B' + seedRow, 'B' + seedRow);
+    } else {
+      const prev = visible[i - 1];
+      summary.setFormula('B' + row, 'LEFT(B' + prev + ',8) & TEXT(RIGHT(B' + prev + ',3) + 1,"000")', 'B' + seedRow);
+    }
+  });
 }
 
 function flattenEmployees(departments) {
@@ -404,9 +469,15 @@ function flattenEmployees(departments) {
  */
 function fillAppendix33(run, options = {}) {
   const templatePath = options.templatePath || getActiveTemplatePath();
-  const onlyDepartmentKey = options.onlyDepartmentKey
-    ? String(options.onlyDepartmentKey).trim()
-    : '';
+  // One block, or several chosen together (onlyDepartmentKeys); none means every block.
+  const onlyKeys = [...new Set(
+    (options.onlyDepartmentKeys && options.onlyDepartmentKeys.length
+      ? options.onlyDepartmentKeys
+      : [options.onlyDepartmentKey])
+      .map((k) => String(k ?? '').trim())
+      .filter(Boolean),
+  )];
+  const onlyDepartmentKey = onlyKeys.length === 1 ? onlyKeys[0] : '';
   const departments = run.departments || {};
   const map = getResolved();
   const pkg = XlsmPackage.load(fs.readFileSync(templatePath));
@@ -418,7 +489,7 @@ function fillAppendix33(run, options = {}) {
   if (shape === M.TEMPLATE_SHAPE_GENERIC) {
     const genericSheets = blueprint?.sheets || layout.genericSheets || M.GENERIC_SHEETS;
     applyDedsLayout(map, pkg, genericSheets.deds);
-    return fillGenericAppendix33(run, options, layout, map, pkg, genericSheets);
+    return fillGenericAppendix33(run, { ...options, onlyDepartmentKeys: onlyKeys }, layout, map, pkg, genericSheets);
   }
 
   applyDedsLayout(map, pkg, M.sheetNames('GEN.AD').deds);
@@ -429,12 +500,13 @@ function fillAppendix33(run, options = {}) {
   }
 
   const allDepts = describeDepartments(layout, blueprints);
-  const activeDepts = onlyDepartmentKey
-    ? allDepts.filter((dept) => dept.key === onlyDepartmentKey)
+  const activeDepts = onlyKeys.length
+    ? allDepts.filter((dept) => onlyKeys.includes(dept.key))
     : allDepts;
 
-  if (onlyDepartmentKey && !activeDepts.length) {
-    throw new Appendix33MappingError([{ department: onlyDepartmentKey, count: 0 }]);
+  const missing = onlyKeys.filter((key) => !allDepts.some((dept) => dept.key === key));
+  if (missing.length) {
+    throw new Appendix33MappingError(missing.map((key) => ({ department: key, count: 0 })));
   }
 
   const unmapped = Object.keys(departments)
@@ -469,21 +541,36 @@ function fillAppendix33(run, options = {}) {
     const isActive = activeDepts.some((d) => d.key === dept.key);
     if (!isActive && dept.blueprintKey) continue; // its tabs were never created
     const employees = isActive ? (departments[dept.key] || []) : [];
-    fillDepartment(pkg, dept, employees, layout, map, run.daysInPeriod, shape, undefined, titles);
+    fillDepartment(
+      pkg, dept, employees, layout, map, run.daysInPeriod, shape, undefined, titles,
+      options.trimEmptyRows !== false,
+    );
   }
   writePeriodCells(pkg, run, activeDepts, shape);
+  blankSignOffNumbers(pkg);
 
-  // Single-department downloads: only four tabs visible, and other SUMMARY rows
-  // show "-" instead of live cross-sheet formulas / #REF!.
-  if (onlyDepartmentKey) {
-    const dept = activeDepts[0];
-    if (dept.blueprintKey) pointSummaryRowAt(pkg, dept, titles[onlyDepartmentKey] || options.onlyDepartmentTitle);
-    else blankInactiveSummaryRows(pkg, onlyDepartmentKey);
-    const names = M.sheetNames(onlyDepartmentKey, shape);
-    pkg.showOnlySheets(['SUMMARY', names.wtax, names.pay, names.deds]);
+  // SUMMARY lists the selected blocks (or, for a full download, the blocks that have
+  // employees). Lines for the others are cut so the totals follow the last block.
+  const listedKeys = (onlyKeys.length
+    ? activeDepts.map((d) => d.key)
+    : allDepts.filter((d) => (departments[d.key] || []).length > 0).map((d) => d.key));
+  const blueprintOf = Object.fromEntries(
+    allDepts.filter((d) => d.blueprintKey).map((d) => [d.key, d.blueprintKey]),
+  );
+  arrangeSummary(pkg, listedKeys, blueprintOf, titles, options.trimEmptyRows !== false);
+
+  // A download of chosen blocks shows only those blocks' tabs.
+  if (onlyKeys.length) {
+    const visibleSheets = ['SUMMARY'];
+    for (const key of onlyKeys) {
+      const names = M.sheetNames(key, shape);
+      visibleSheets.push(names.wtax, names.pay, names.deds);
+    }
+    pkg.showOnlySheets(visibleSheets);
   }
 
   pkg.setFullCalcOnLoad();
+  fitNumberColumns(pkg);
 
   return pkg.toBuffer();
 }
@@ -616,7 +703,7 @@ function includeWideGsisLoansOnSummaryRow(summary, row, dedsSubtotal) {
  * departments insert rows above the existing SUM total so that total still adds
  * every department.
  */
-function expandGenericSummary(pkg, keys, geometry, titles, sourceSheets) {
+function expandGenericSummary(pkg, keys, geometry, titles, sourceSheets, trim = true) {
   const summary = pkg.sheet('SUMMARY');
   const firstRow = geometry.summaryRow || 8;
   if (!summary.row(firstRow)) return;
@@ -668,6 +755,8 @@ function expandGenericSummary(pkg, keys, geometry, titles, sourceSheets) {
       }
     }
     retargetSummaryTotals(summary, firstRow, lastNeeded, totalRow);
+    // Cut the leftover "-" lines so the total follows the last block.
+    if (trim && totalRow - 1 > lastNeeded) summary.hideRows(lastNeeded + 1, totalRow - 1);
   }
 }
 
@@ -680,7 +769,7 @@ function fillGenericAppendix33(run, options, layout, map, pkg, blueprintSheets) 
   const geometry = genericGeometry(pkg, layout, sheets);
   const onlyDepartmentKey = options.onlyDepartmentKey
     ? String(options.onlyDepartmentKey).trim()
-    : '';
+    : (options.onlyDepartmentKeys && options.onlyDepartmentKeys.length === 1 ? options.onlyDepartmentKeys[0] : '');
 
   // Always clone named tabs (WTAX-CCJE, …) so a department download is not left
   // sitting on the blueprint's GEN.AD / WTAX names.
@@ -689,7 +778,10 @@ function fillGenericAppendix33(run, options, layout, map, pkg, blueprintSheets) 
 
 function fillGenericAllDepartments(run, options, layout, map, pkg, geometry, sheets, onlyDepartmentKey) {
   let keys = genericBlocksWithData(run);
-  if (onlyDepartmentKey) {
+  const chosen = (options.onlyDepartmentKeys || []).filter(Boolean);
+  if (chosen.length > 1) {
+    keys = chosen;
+  } else if (onlyDepartmentKey) {
     keys = [onlyDepartmentKey];
     if (!(run.departments[onlyDepartmentKey] || []).length) {
       run.departments[onlyDepartmentKey] = flattenEmployees(run.departments);
@@ -725,10 +817,12 @@ function fillGenericAllDepartments(run, options, layout, map, pkg, geometry, she
       M.TEMPLATE_SHAPE_MULTI,
       undefined,
       titles,
+      options.trimEmptyRows !== false,
     );
   }
   writePeriodCells(pkg, run, activeDepts, M.TEMPLATE_SHAPE_MULTI);
-  expandGenericSummary(pkg, keys, geometry, titles, sheets);
+  expandGenericSummary(pkg, keys, geometry, titles, sheets, options.trimEmptyRows !== false);
+  blankSignOffNumbers(pkg);
 
   const visible = ['SUMMARY'];
   for (const key of keys) {
@@ -737,6 +831,7 @@ function fillGenericAllDepartments(run, options, layout, map, pkg, geometry, she
   }
   pkg.showOnlySheets(visible);
   pkg.setFullCalcOnLoad();
+  fitNumberColumns(pkg);
   return pkg.toBuffer();
 }
 
@@ -751,8 +846,208 @@ function periodLabels(month, year) {
   };
 }
 
+/**
+ * Blanks one block (WTAX, PAY, DEDS) without losing any calculation:
+ *  - input cells (name, position, amounts the export writes) are emptied;
+ *  - every formula is kept but wrapped as IF(<no name on this row>, "", formula), and
+ *    the serial numbers and fixed per-row numbers (EC 100, Pag-IBIG 200) get the same
+ *    wrap, so an empty row shows nothing and fills itself in once a name is typed;
+ *  - the spare row inside the PAY / DEDS SUM range is emptied, as an export does.
+ * Subtotal and SUMMARY formulas are untouched.
+ */
+const SERIAL_COL = 'B';
+
+function blankEmployeeRows(pkg, names, geometry, map) {
+  const firstRows = { wtax: M.WTAX_FIRST_ROW, pay: M.PAY_FIRST_ROW, deds: M.DEDS_FIRST_ROW };
+  const nameCol = map.wtax.name;
+  const inputs = {
+    wtax: new Set(Object.values(map.wtax).filter((col) => col !== M.WTAX_DAILY_RATE_COL)),
+    pay: new Set(Object.values(map.pay)),
+    deds: new Set(Object.values(map.deds)),
+  };
+  const quotedWtax = `'${names.wtax.replace(/'/g, "''")}'`;
+
+  for (const kind of ['wtax', 'pay', 'deds']) {
+    const sheet = pkg.sheet(names[kind]);
+    const first = firstRows[kind];
+    const rows = kind === 'wtax' ? geometry.capacity : geometry.capacity + 1;
+    for (let i = 0; i < rows; i++) {
+      const row = sheet.row(first + i);
+      if (!row) continue;
+      if (i >= geometry.capacity) {
+        for (const cell of row.cells) cell.clear();
+        continue;
+      }
+      // Column-absolute, row-relative, so the export can still copy rows 1–2 down.
+      const wtaxRow = M.WTAX_FIRST_ROW + i;
+      const empty = kind === 'wtax'
+        ? `$${nameCol}${wtaxRow}=""`
+        : `${quotedWtax}!$${nameCol}${wtaxRow}=""`;
+      for (const cell of row.cells) {
+        const letter = /^([A-Za-z]+)/.exec(cell.ref)[1];
+        if (inputs[kind].has(letter)) { cell.clear(); continue; }
+        // Serial numbers are rebuilt, not wrapped: some blocks in the master have a chain
+        // that points at the wrong rows (=+#REF!+1, =+B12+1).
+        if (letter === SERIAL_COL) {
+          const serial = i === 0 ? '1' : `+${SERIAL_COL}${first + i - 1}+1`;
+          cell.setFormula(`IF(${empty},"",${serial})`);
+          continue;
+        }
+        const formula = cell.formula;
+        if (formula !== null) {
+          if (formula && !formula.startsWith(`IF(${empty},""`)) {
+            cell.setFormula(`IF(${empty},"",${formula})`);
+          }
+          continue;
+        }
+        const literal = /<v>([^<]*)<\/v>/.exec(cell.inner);
+        const isNumber = literal && !/\bt="(s|str|inlineStr|e|b)"/.test(cell.attrs)
+          && literal[1] !== '' && Number.isFinite(Number(literal[1]));
+        if (isNumber) cell.setFormula(`IF(${empty},"",${Number(literal[1])})`);
+        else cell.clear();
+      }
+    }
+  }
+}
+
+// Advance widths of the template's font (Times New Roman), in em. A column's width is
+// counted in digits, and a digit is half an em, so a string's width in columns is
+// its total advance divided by 0.5.
+const GLYPH_EM = { '.': 0.25, ',': 0.25, ' ': 0.25, '(': 0.333, ')': 0.333, '-': 0.333 };
+const DIGIT_EM = 0.5;
+// The accounting format's "_(" and "_)" spacers (about 0.67 column each), the cell margins,
+// and a little room so Excel's own rounding never tips a number into "####".
+const NUMBER_PADDING = 2.5;
+const MAX_FITTED_WIDTH = 40;
+// Amounts only: digits, separators and brackets. Dates and other formatted numbers
+// ("11-Nov-26") are left to the template.
+const AMOUNT_TEXT = /^[\d.,()\-\s]+$/;
+
+function numberWidth(text, sizeRatio) {
+  let em = 0;
+  for (const ch of text) em += /\d/.test(ch) ? DIGIT_EM : GLYPH_EM[ch] ?? 0.6;
+  return (em / DIGIT_EM) * sizeRatio + NUMBER_PADDING;
+}
+
+/**
+ * Widens every column whose numbers would print as "####" in Excel. The workbook is
+ * calculated once to see what each cell will show, then only the columns that are too
+ * narrow grow, by just enough. Columns that already fit keep the template's width, so
+ * the printed layout is unchanged unless an amount needs the room.
+ *
+ * Never fails an export: a problem here only means the columns keep the template widths.
+ */
+function fitNumberColumns(pkg) {
+  try {
+    const { buildAppendix33Preview } = require('./previewAppendix33');
+    const preview = buildAppendix33Preview(pkg.toBuffer(), { pictures: false });
+    const defaultSize = preview.defaultFont?.size || 12;
+
+    for (const sheet of preview.sheets) {
+      // A number in a merged range spreads over several columns, so it says nothing about one.
+      const spanning = new Set(sheet.merges.filter((m) => m.c2 > m.c1).map((m) => `${m.r1},${m.c1}`));
+      const needed = new Map();
+      for (const [row, col, styleIndex, text, kind] of sheet.cells) {
+        const style = sheet.styles[styleIndex] || {};
+        if (kind !== 'n' || typeof text !== 'string') continue;
+        const amount = text.trim();
+        if (style.shrink || !AMOUNT_TEXT.test(amount) || spanning.has(`${row},${col}`)) continue;
+        const width = Math.min(
+          MAX_FITTED_WIDTH,
+          Math.ceil(numberWidth(amount, (style.size || defaultSize) / defaultSize) * 2) / 2,
+        );
+        if (width > (needed.get(col) || 0)) needed.set(col, width);
+      }
+      pkg.sheet(sheet.name).widenColumns(needed);
+    }
+  } catch (err) {
+    console.error('Appendix 33 export: could not fit number columns', err);
+  }
+}
+
+const SIGN_OFF_FIRST_LABEL = /^ORS\/BURS No\.\s*:?\s*$/i;
+const SIGN_OFF_ROWS = 4; // ORS/BURS No., Date, JEV No., Date
+
+function readSharedStrings(pkg) {
+  const xml = pkg.text('xl/sharedStrings.xml') || '';
+  return [...xml.matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map((m) =>
+    [...(m[1] || '').matchAll(/<t\b[^>]*>([^<]*)<\/t>/g)].map((t) => t[1]).join(''));
+}
+
+function cellText(cell, strings) {
+  if (/\bt="s"/.test(cell.attrs)) {
+    const index = /<v>(\d+)<\/v>/.exec(cell.inner);
+    return index ? strings[Number(index[1])] || '' : '';
+  }
+  const inline = /<t\b[^>]*>([^<]*)<\/t>/.exec(cell.inner);
+  return inline ? inline[1] : '';
+}
+
+/**
+ * Empties the ORS/BURS and JEV numbers and dates at the foot of each PAY sheet. Accounting
+ * assigns them per payroll, so the sample ones in the master must never be printed. The
+ * cells are found by their label, because a template can move them. Tabs that copy these
+ * values from another tab keep the link but show nothing while the source is empty.
+ */
+function blankSignOffNumbers(pkg) {
+  const strings = readSharedStrings(pkg);
+  for (const name of pkg.sheetNames()) {
+    if (!/\bPAY$/.test(name)) continue;
+    const sheet = pkg.sheet(name);
+    const labelRow = sheet.rows.find((row) => row.cells.some((c) => SIGN_OFF_FIRST_LABEL.test(cellText(c, strings))));
+    if (!labelRow) continue;
+    const label = labelRow.cells.find((c) => SIGN_OFF_FIRST_LABEL.test(cellText(c, strings)));
+    for (let i = 0; i < SIGN_OFF_ROWS; i++) {
+      const cell = sheet.row(labelRow.num + i)?.cell(label.col + 1);
+      if (!cell) continue;
+      const formula = cell.formula;
+      if (!formula) cell.clear();
+      else if (!formula.startsWith('IF(')) cell.setFormula(`IF(${formula}="","",${formula})`);
+    }
+  }
+}
+
+/**
+ * The stored template file with every employee row blank but every calculation kept,
+ * so a download is a clean form rather than the sample payroll the workbook shipped
+ * with. Geometry is read from this workbook itself, so it works for inactive templates
+ * too and never touches layout.json.
+ * @param {Buffer} buffer the stored .xlsm
+ * @returns {Buffer}
+ */
+function blankAppendix33(buffer) {
+  // Lazy require avoids a load-time cycle with scripts/inspectAppendix33.
+  const { buildLayout } = require('../../scripts/inspectAppendix33');
+  const pkg = XlsmPackage.load(buffer);
+  const map = getResolved();
+  const { shape, sheets, departments } = buildLayout(pkg, []);
+
+  // Expand shared formulas first, so each row owns its formula text before it is
+  // wrapped. This also drops cached results from the sample data.
+  for (const name of pkg.sheetNames()) pkg.sheet(name).normalizeFormulas();
+
+  if (shape === M.TEMPLATE_SHAPE_GENERIC) {
+    const names = sheets || M.GENERIC_SHEETS;
+    const geometry = departments[M.GENERIC_KEY]
+      || genericGeometry(pkg, { departments: {} }, names);
+    applyDedsLayout(map, pkg, names.deds);
+    blankEmployeeRows(pkg, names, geometry, map);
+  } else {
+    for (const [key, geometry] of Object.entries(departments)) {
+      const names = M.sheetNames(key, M.TEMPLATE_SHAPE_MULTI);
+      applyDedsLayout(map, pkg, names.deds);
+      blankEmployeeRows(pkg, names, geometry, map);
+    }
+  }
+
+  blankSignOffNumbers(pkg);
+  pkg.setFullCalcOnLoad();
+  return pkg.toBuffer();
+}
+
 module.exports = {
   fillAppendix33,
+  blankAppendix33,
   periodLabels,
   Appendix33CapacityError,
   Appendix33MappingError,

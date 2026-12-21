@@ -1,4 +1,5 @@
 import { logDownloadAudit } from '../../utils/auditOutput';
+import { requireConfidential } from '../../utils/confidentialGate';
 import API_BASE_URL from '../../apiConfig';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
@@ -263,6 +264,7 @@ const SalaryGradeTable = () => {
   // ── CRUD ─────────────────────────────────────────────────────────────────
   const addSalaryGrade = async () => {
     if (!newRecord.sg_number) { showSnackbar('Please select a salary grade number.', 'error'); return; }
+    if (!(await requireConfidential('editSalary', 'add a salary grade'))) return;
     setLoading(true);
     try {
       await axios.post(`${API_BASE_URL}/SalaryGradeTable/salary-grade`, newRecord, getAuthHeaders());
@@ -282,6 +284,7 @@ const SalaryGradeTable = () => {
 
   const updateSalaryGrade = async () => {
     if (!editRecord) return;
+    if (!(await requireConfidential('editSalary', 'update this salary grade'))) return;
     try {
       await axios.put(`${API_BASE_URL}/SalaryGradeTable/salary-grade/${editRecord.id}`, editRecord, getAuthHeaders());
       setEditRecord(null); setOriginalRecord(null); setIsEditing(false);
@@ -294,6 +297,7 @@ const SalaryGradeTable = () => {
   };
 
   const deleteSalaryGrade = async (id) => {
+    if (!(await requireConfidential('editSalary', 'delete this salary grade'))) return;
     try {
       await axios.delete(`${API_BASE_URL}/SalaryGradeTable/salary-grade/${id}`, getAuthHeaders());
       setEditRecord(null); setOriginalRecord(null); setIsEditing(false); setDeleteConfirmId(null);
@@ -348,6 +352,7 @@ const SalaryGradeTable = () => {
   const handleFileChange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    if (!(await requireConfidential('editSalary', 'import salary grade rates'))) return;
     setImporting(true);
     setImportResult(null);
 

@@ -13,6 +13,7 @@ const {
 } = require('../utils/verificationCodes');
 const { revokeAllSessions } = require('../utils/sessions');
 const { limitByIp } = require('../utils/rateLimiter');
+const passwordPolicy = require('../utils/passwordPolicy');
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
 // Wrong codes allowed per requested code before it is thrown away
@@ -227,8 +228,11 @@ router.post('/reset-password', async (req, res) => {
     return res.status(400).json({ error: 'Passwords do not match' });
   }
 
-  if (String(newPassword).length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters' });
+  // The rules set in Admin Security (length, case, number, symbol, common words)
+  const policy = await passwordPolicy.getPolicy();
+  const policyProblem = passwordPolicy.validate(policy, newPassword);
+  if (policyProblem) {
+    return res.status(400).json({ error: policyProblem });
   }
 
   const storedData = verificationCodes.get(email);
@@ -249,9 +253,15 @@ router.post('/reset-password', async (req, res) => {
   }
 
   try {
+    let previousHash = null;
+    if (storedData.employeeNumber) {
+      const reuse = await passwordPolicy.checkReuse(storedData.employeeNumber, newPassword, policy);
+      if (reuse.reused) return res.status(400).json({ error: passwordPolicy.reuseMessage(policy) });
+      previousHash = reuse.currentHash;
+    }
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     // The account the code was sent for — not every account sharing the email
-    const query = 'UPDATE users SET password = ?, failed_login_count = 0, locked_until = NULL WHERE id = ?';
+    const query = "UPDATE users SET password = ?, isDefaultPassword = 0, password_set_by = 'self', password_updated_at = NOW(), failed_login_count = 0, locked_until = NULL WHERE id = ?";
     db.query(query, [hashedPassword, storedData.userId], async (err, result) => {
       if (err) {
         console.error('Database error:', err);
@@ -264,6 +274,7 @@ router.post('/reset-password', async (req, res) => {
 
       verificationCodes.delete(email);
       if (storedData.employeeNumber) {
+        await passwordPolicy.recordHistory(storedData.employeeNumber, previousHash);
         // Anyone signed in with the old password is signed out
         await revokeAllSessions(storedData.employeeNumber);
         securityAudit(storedData.employeeNumber, 'Password reset completed', AUTH_MODULE, {
@@ -310,10 +321,14 @@ router.post('/verify-recaptcha', async (req, res) => {
 router.post('/verify-current-password', authenticateToken, async (req, res) => {
   try {
     const { email, employeeNumber, currentPassword } = req.body;
+    // "Ask for current password" in Admin Security; when it is off, the emailed code is the check
+    const { requireCurrent } = await passwordPolicy.getPolicy();
 
-    if (!email || !employeeNumber || !currentPassword) {
+    if (!email || !employeeNumber || (requireCurrent && !currentPassword)) {
       return res.status(400).json({
-        error: 'Email, employee number, and current password are required',
+        error: requireCurrent
+          ? 'Email, employee number, and current password are required'
+          : 'Email and employee number are required',
       });
     }
 
@@ -329,7 +344,7 @@ router.post('/verify-current-password', authenticateToken, async (req, res) => {
       }
 
       const user = results[0];
-      const isMatch = await bcrypt.compare(currentPassword, user.password);
+      const isMatch = requireCurrent ? await bcrypt.compare(currentPassword, user.password) : true;
 
       if (!isMatch) {
         securityAudit(req.user, 'Password change failed: wrong current password', ACCOUNT_MODULE, {
@@ -487,8 +502,10 @@ router.post('/complete-password-change', authenticateToken, async (req, res) => 
       return res.status(400).json({ error: 'Passwords do not match' });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const policy = await passwordPolicy.getPolicy();
+    const policyProblem = passwordPolicy.validate(policy, newPassword);
+    if (policyProblem) {
+      return res.status(400).json({ error: policyProblem });
     }
 
     if (!isOwnAccount(req, employeeNumber)) {
@@ -510,8 +527,12 @@ router.post('/complete-password-change', authenticateToken, async (req, res) => 
       return res.status(400).json({ error: 'Invalid or expired session. Please start over.' });
     }
 
+    const reuse = await passwordPolicy.checkReuse(String(employeeNumber), newPassword, policy);
+    if (reuse.reused) {
+      return res.status(400).json({ error: passwordPolicy.reuseMessage(policy) });
+    }
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    const query = 'UPDATE users SET password = ?, isDefaultPassword = 0 WHERE email = ? AND employeeNumber = ?';
+    const query = "UPDATE users SET password = ?, isDefaultPassword = 0, password_set_by = 'self', password_updated_at = NOW() WHERE email = ? AND employeeNumber = ?";
     db.query(query, [hashedPassword, email, employeeNumber], async (err, result) => {
       if (err) {
         console.error('Database error:', err);
@@ -523,6 +544,7 @@ router.post('/complete-password-change', authenticateToken, async (req, res) => 
       }
 
       verificationCodes.delete(`${email}:${employeeNumber}`);
+      await passwordPolicy.recordHistory(String(employeeNumber), reuse.currentHash);
       // Other devices signed in with the old password are signed out; this one stays
       const currentToken = String(req.headers.authorization || '').split(' ')[1] || null;
       await revokeAllSessions(req.user.employeeNumber, { exceptToken: currentToken });

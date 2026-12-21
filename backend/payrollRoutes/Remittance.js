@@ -18,6 +18,7 @@ const REMITTANCE_FIELDS = [
   'cpl', 'mpl', 'mplLite', 'emergencyLoan', 'nbc594', 'increment', 'sss',
   'pagibig', 'pagibigFundCont', 'pagibig2', 'multiPurpLoan',
   'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'gsl', 'rel', 'gbk',
+  'gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan',
 ];
 const remittanceAuditRow = (body) => ({
   employeeNumber: body.employeeNumber,
@@ -49,6 +50,10 @@ const REMITTANCE_LABELS = {
   gsl: 'GSL',
   rel: 'REL',
   gbk: 'GBK',
+  gsisOthers: 'GSIS others',
+  pagibigCalLoan: 'Pag-IBIG calamity loan',
+  pagibigOthers: 'Pag-IBIG others',
+  mtslaSalaryLoan: 'MTSLA salary loan',
 };
 
 /** 'a' · 'a and b' · 'a, b and c' */
@@ -225,20 +230,23 @@ router.get(
           ) AS surnameFirst` : ''}
         FROM users u
         LEFT JOIN person_table p ON u.employeeNumber = p.agencyEmployeeNum
-        LEFT JOIN department_assignment da ON da.employeeNumber = u.employeeNumber
         WHERE p.firstName IS NOT NULL
       `;
 
       const queryParams = [];
 
-      // Supervisor can only see employees in their department
+      // Supervisor can only see employees in their department.
+      // EXISTS (not a JOIN) so several assignment rows can't duplicate an employee.
       if (!isPrivileged) {
         if (!departmentCode) {
           return res.json([]);
         }
 
         sql += `
-          AND da.code = ?
+          AND EXISTS (
+            SELECT 1 FROM department_assignment da
+            WHERE da.employeeNumber = u.employeeNumber AND da.code = ?
+          )
         `;
 
         queryParams.push(departmentCode);
@@ -365,6 +373,7 @@ router.get('/employee-remittance', authenticateToken, requireAdmin, (req, res) =
            r.cpl, r.mpl, r.mplLite, r.emergencyLoan, r.nbc594, r.increment, r.sss,
            r.pagibig, r.pagibigFundCont, r.pagibig2, r.multiPurpLoan,
            r.landbankSalaryLoan, r.earistCreditCoop, r.feu, r.created_at, r.rel, r.gsl, r.gbk,
+           r.gsisOthers, r.pagibigCalLoan, r.pagibigOthers, r.mtslaSalaryLoan,
            ${LOCK_COLUMNS_SQL},
            ${LAST_PROCESSED_COLUMNS_SQL}
     FROM remittance_table r
@@ -449,6 +458,10 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
     rel,
     gsl,
     gbk,
+    gsisOthers,
+    pagibigCalLoan,
+    pagibigOthers,
+    mtslaSalaryLoan,
   } = req.body;
 
   const validateEmployeeSql = `
@@ -492,9 +505,10 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
           employeeNumber, liquidatingCash, gsisSalaryLoan, gsisPolicyLoan, gfal, gsisArrears,
           cpl, mpl, mplLite, emergencyLoan, nbc594, increment, sss,
           pagibig, pagibigFundCont, pagibig2, multiPurpLoan,
-          landbankSalaryLoan, earistCreditCoop, feu, gsl, rel, gbk
+          landbankSalaryLoan, earistCreditCoop, feu, gsl, rel, gbk,
+          gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
 
       const values = [
@@ -521,6 +535,10 @@ router.post('/employee-remittance', authenticateToken, requireAdmin, (req, res) 
         rel || 0,
         gsl || 0,
         gbk || 0,
+        gsisOthers || 0,
+        pagibigCalLoan || 0,
+        pagibigOthers || 0,
+        mtslaSalaryLoan || 0,
       ];
 
       db.query(sql, values, (err, result) => {
@@ -595,6 +613,10 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (r
     rel,
     gsl,
     gbk,
+    gsisOthers,
+    pagibigCalLoan,
+    pagibigOthers,
+    mtslaSalaryLoan,
   } = req.body;
 
   const validateEmployeeSql = `
@@ -657,7 +679,11 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (r
             feu = ?,
             rel = ?,
             gsl = ?,
-            gbk = ?
+            gbk = ?,
+            gsisOthers = ?,
+            pagibigCalLoan = ?,
+            pagibigOthers = ?,
+            mtslaSalaryLoan = ?
         WHERE id = ?
       `;
 
@@ -685,6 +711,10 @@ router.put('/employee-remittance/:id', authenticateToken, requireAdmin, async (r
         rel || 0,
         gsl || 0,
         gbk || 0,
+        gsisOthers || 0,
+        pagibigCalLoan || 0,
+        pagibigOthers || 0,
+        mtslaSalaryLoan || 0,
         id,
       ];
 

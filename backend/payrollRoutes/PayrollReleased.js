@@ -2,7 +2,7 @@ const db = require("../db");
 const express = require('express');
 const router = express.Router();
 const { notifyPayrollChanged, notifyMultipleUsers } = require('../socket/socketService');
-const { authenticateToken, logAudit, requireAdmin, isAdminRole } = require('../middleware/auth');
+const { authenticateToken, logAudit, requireAdmin, requireSuperAdmin, isAdminRole } = require('../middleware/auth');
 const { insertNotificationsBulk } = require('../utils/bulkNotifications');
 const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
@@ -174,9 +174,8 @@ router.get('/released-payroll-detailed', authenticateToken, (req, res) => {
 
 // POST - Release payroll records (move from finalized to released)
 // POST - Release payroll records (copy from finalized to released, don't delete)
-router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
-  const { payrollIds, releasedBy } = req.body;
-
+router.post('/release-payroll', authenticateToken, requireAdmin, async (req, res) => {
+  const { payrollIds } = req.body || {};
 
   if (!payrollIds || !Array.isArray(payrollIds) || payrollIds.length === 0) {
     return res
@@ -184,241 +183,212 @@ router.post('/release-payroll', authenticateToken, requireAdmin, (req, res) => {
       .json({ error: 'No payroll IDs provided for release.' });
   }
 
+  // Who released it comes from the login token, not from the request body.
+  const releasedBy =
+    String(req.user?.username || '').trim() ||
+    String(req.user?.employeeNumber || '').trim() ||
+    'System';
 
-  // Get the payroll data from payroll_processed (both regular and JO records are in the same table)
-  const getPayrollQuery = 'SELECT * FROM payroll_processed WHERE id IN (?)';
+  let connection;
+  let recordsToRelease = [];
+  let payrollData = [];
+  try {
+    connection = await db.promise().getConnection();
+    await connection.beginTransaction();
 
-  db.query(getPayrollQuery, [payrollIds], (err, payrollData) => {
-    if (err) {
-      console.error('Error fetching payroll data:', err);
-      console.error('Error details:', {
-        message: err.message,
-        code: err.code,
-        sqlState: err.sqlState,
-        payrollIds: payrollIds
-      });
-      return res.status(500).json({ 
-        error: 'Internal server error',
-        details: process.env.NODE_ENV === 'development' ? err.message : undefined
-      });
-    }
+    // FOR UPDATE: a second release of the same rows waits here, then finds
+    // them already released below instead of inserting them twice.
+    [payrollData] = await connection.query(
+      'SELECT * FROM payroll_processed WHERE id IN (?) ORDER BY id DESC FOR UPDATE',
+      [payrollIds],
+    );
 
     if (payrollData.length === 0) {
+      await connection.rollback();
       return res
         .status(404)
         .json({ error: 'No payroll records found to release.' });
     }
 
-    // Check if any of these records are already released
-    // Build query with OR conditions to check for specific combinations
-    const placeholders = payrollData.map(() => '(employeeNumber = ? AND startDate = ? AND endDate = ?)').join(' OR ');
-    const checkReleasedQuery = `
-      SELECT employeeNumber, startDate, endDate 
-      FROM payroll_released 
-      WHERE ${placeholders}
-    `;
-    
-    // Flatten the parameters for the query
-    const checkParams = payrollData.flatMap((record) => [
+    const keyOf = (r) =>
+      `${String(r.employeeNumber).trim()}|${String(r.startDate).slice(0, 10)}|${String(r.endDate).slice(0, 10)}`;
+
+    const placeholders = payrollData
+      .map(() => '(employeeNumber = ? AND LEFT(CAST(startDate AS CHAR), 10) = ? AND LEFT(CAST(endDate AS CHAR), 10) = ?)')
+      .join(' OR ');
+    const [existingReleased] = await connection.query(
+      `SELECT employeeNumber, startDate, endDate FROM payroll_released WHERE ${placeholders} FOR UPDATE`,
+      payrollData.flatMap((r) => [r.employeeNumber, String(r.startDate).slice(0, 10), String(r.endDate).slice(0, 10)]),
+    );
+    const alreadyReleasedKeys = new Set(existingReleased.map(keyOf));
+
+    // One release per employee + period: duplicates in Payroll Processed (or
+    // in the selection) release only the newest copy.
+    const takenKeys = new Set();
+    recordsToRelease = payrollData.filter((record) => {
+      const key = keyOf(record);
+      if (alreadyReleasedKeys.has(key) || takenKeys.has(key)) return false;
+      takenKeys.add(key);
+      return true;
+    });
+
+    if (recordsToRelease.length === 0) {
+      await connection.rollback();
+      return res
+        .status(400)
+        .json({ error: 'All selected records are already released.' });
+    }
+
+    const values = recordsToRelease.map((record) => [
       record.employeeNumber,
       record.startDate,
       record.endDate,
+      record.name,
+      record.rateNbc584,
+      record.nbc594,
+      record.rateNbc594,
+      record.nbcDiffl597,
+      record.grossSalary,
+      record.abs,
+      record.h,
+      record.m,
+      record.s,
+      record.netSalary,
+      record.netAmountDue ?? null,
+      record.withholdingTax,
+      record.personalLifeRetIns,
+      record.totalGsisDeds,
+      record.totalPagibigDeds,
+      record.totalOtherDeds,
+      record.totalDeductions,
+      record.pay1st,
+      record.pay2nd,
+      record.pay1stCompute,
+      record.pay2ndCompute,
+      record.rtIns,
+      record.ec,
+      record.increment,
+      record.gsisSalaryLoan,
+      record.gsisPolicyLoan,
+      record.gfal ?? 0,
+      record.gsisArrears,
+      record.cpl,
+      record.mpl,
+      record.eal,
+      record.mplLite,
+      record.emergencyLoan,
+      record.pagibigFundCont,
+      record.pagibig2,
+      record.multiPurpLoan,
+      record.position,
+      record.liquidatingCash,
+      record.landbankSalaryLoan,
+      record.earistCreditCoop,
+      record.feu,
+      record.rel ?? 0,
+      record.gsl ?? 0,
+      record.gbk ?? 0,
+      record.gsisOthers ?? 0,
+      record.pagibigCalLoan ?? 0,
+      record.pagibigOthers ?? 0,
+      record.mtslaSalaryLoan ?? 0,
+      record.PhilHealthContribution,
+      record.department,
+      record.rh,
+      record.sss,
+      releasedBy,
     ]);
 
+    const insertQuery = `
+      INSERT INTO payroll_released (
+        employeeNumber, startDate, endDate, name, rateNbc584, nbc594, rateNbc594, nbcDiffl597, grossSalary,
+        abs, h, m, s, netSalary, netAmountDue, withholdingTax, personalLifeRetIns, totalGsisDeds,
+        totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
+        pay1stCompute, pay2ndCompute, rtIns, ec, increment, gsisSalaryLoan,
+        gsisPolicyLoan, gfal, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
+        pagibigFundCont, pagibig2, multiPurpLoan, position, liquidatingCash,
+        landbankSalaryLoan, earistCreditCoop, feu, rel, gsl, gbk,
+        gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan,
+        PhilHealthContribution, department, rh, sss, releasedBy
+      ) VALUES ?
+    `;
+    const [result] = await connection.query(insertQuery, [values]);
+    await connection.commit();
 
-    db.query(
-      checkReleasedQuery,
-      checkParams,
-      (checkErr, existingReleased) => {
-        if (checkErr) {
-          console.error('Error checking existing released records:', checkErr);
-          console.error('Error details:', {
-            message: checkErr.message,
-            code: checkErr.code,
-            sqlState: checkErr.sqlState,
-            sqlMessage: checkErr.sqlMessage,
-            payrollIds: payrollIds
-          });
-          return res.status(500).json({ 
-            error: 'Internal server error',
-            details: process.env.NODE_ENV === 'development' ? checkErr.message : undefined
-          });
-        }
+    // One entry per released employee. Releasing moves the finished payroll
+    // to Released / payslips — no amount changes, so no changes list.
+    for (const record of recordsToRelease) {
+      const who = String(record.name || '').trim() || `#${record.employeeNumber}`;
+      logAudit(
+        req.user,
+        'Created released payroll',
+        'payroll_released',
+        record.id,
+        record.employeeNumber,
+        {
+          operation: 'create',
+          description:
+            `Released ${who}'s payroll for ${formatPayPeriod(auditYmd(record.startDate), auditYmd(record.endDate))} ` +
+            '— payslip sent to the employee',
+          period_start: auditYmd(record.startDate),
+          period_end: auditYmd(record.endDate),
+          changes: [],
+        },
+      );
+    }
 
+    notifyPayrollChanged('released', {
+      module: 'payroll-released',
+      releasedCount: result.affectedRows,
+      payrollIds,
+    });
 
-        // Filter out already released records
-        const alreadyReleasedKeys = new Set(
-          existingReleased.map(
-            (record) =>
-              `${record.employeeNumber}-${record.startDate}-${record.endDate}`
-          )
-        );
+    notifyPayslipsReleased(recordsToRelease);
 
-
-        const recordsToRelease = payrollData.filter(
-          (record) =>
-            !alreadyReleasedKeys.has(
-              `${record.employeeNumber}-${record.startDate}-${record.endDate}`
-            )
-        );
-
-
-        if (recordsToRelease.length === 0) {
-          return res
-            .status(400)
-            .json({ error: 'All selected records are already released.' });
-        }
-
-
-        // Prepare data for insertion into payroll_released
-        const values = recordsToRelease.map((record) => [
-          record.employeeNumber,
-          record.startDate,
-          record.endDate,
-          record.name,
-          record.rateNbc584,
-          record.nbc594,
-          record.rateNbc594,
-          record.nbcDiffl597,
-          record.grossSalary,
-          record.abs,
-          record.h,
-          record.m,
-          record.s,
-          record.netSalary,
-          record.withholdingTax,
-          record.personalLifeRetIns,
-          record.totalGsisDeds,
-          record.totalPagibigDeds,
-          record.totalOtherDeds,
-          record.totalDeductions,
-          record.pay1st,
-          record.pay2nd,
-          record.pay1stCompute,
-          record.pay2ndCompute,
-          record.rtIns,
-          record.ec,
-          record.increment,
-          record.gsisSalaryLoan,
-          record.gsisPolicyLoan,
-          record.gfal,
-          record.gsisArrears,
-          record.cpl,
-          record.mpl,
-          record.eal,
-          record.mplLite,
-          record.emergencyLoan,
-          record.pagibigFundCont,
-          record.pagibig2,
-          record.multiPurpLoan,
-          record.position,
-          record.liquidatingCash,
-          record.landbankSalaryLoan,
-          record.earistCreditCoop,
-          record.feu,
-          record.rel,
-          record.gsl,
-          record.gbk,
-          record.PhilHealthContribution,
-          record.department,
-          record.rh,
-          record.sss,
-          releasedBy || req.user.employeeNumber,
-        ]);
-
-
-        const insertQuery = `
-        INSERT INTO payroll_released (
-          employeeNumber, startDate, endDate, name, rateNbc584, nbc594, rateNbc594, nbcDiffl597, grossSalary,
-          abs, h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
-          totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
-          pay1stCompute, pay2ndCompute, rtIns, ec, increment, gsisSalaryLoan,
-          gsisPolicyLoan, gfal, gsisArrears, cpl, mpl, eal, mplLite, emergencyLoan,
-          pagibigFundCont, pagibig2, multiPurpLoan, position, liquidatingCash,
-          landbankSalaryLoan, earistCreditCoop, feu, rel, gsl, gbk, PhilHealthContribution, department, rh, sss, releasedBy
-        ) VALUES ?
-      `;
-
-
-        db.query(insertQuery, [values], (err, result) => {
-          if (err) {
-            console.error('Error inserting released payroll:', err);
-            console.error('Error details:', {
-              message: err.message,
-              code: err.code,
-              sqlState: err.sqlState,
-              sqlMessage: err.sqlMessage,
-              payrollIds: payrollIds,
-              recordsCount: recordsToRelease.length
-            });
-            logAudit(
-              req.user,
-              'Created released payroll',
-              'payroll_released',
-              null,
-              recordsToRelease.length === 1 ? recordsToRelease[0].employeeNumber : null,
-              {
-                operation: 'create',
-                outcome: 'failed',
-                error_message: 'Database error — nothing was released',
-                description:
-                  `Tried to release the payroll of ${recordsToRelease.length} ` +
-                  `employee${recordsToRelease.length === 1 ? '' : 's'}, but it failed — nothing was released`,
-                employee_numbers: recordsToRelease.map((r) => r.employeeNumber),
-                changes: [],
-              },
-            );
-            return res.status(500).json({ 
-              error: 'Internal server error',
-              details: process.env.NODE_ENV === 'development' ? err.message : undefined
-            });
-          }
-
-
-          // One entry per released employee. Releasing moves the finished payroll
-          // to Released / payslips — no amount changes, so no changes list.
-          for (const record of recordsToRelease) {
-            const who = String(record.name || '').trim() || `#${record.employeeNumber}`;
-            logAudit(
-              req.user,
-              'Created released payroll',
-              'payroll_released',
-              record.id,
-              record.employeeNumber,
-              {
-                operation: 'create',
-                description:
-                  `Released ${who}'s payroll for ${formatPayPeriod(auditYmd(record.startDate), auditYmd(record.endDate))} ` +
-                  '— payslip sent to the employee',
-                period_start: auditYmd(record.startDate),
-                period_end: auditYmd(record.endDate),
-                changes: [],
-              },
-            );
-          }
-
-          notifyPayrollChanged('released', {
-            module: 'payroll-released',
-            releasedCount: result.affectedRows,
-            payrollIds,
-          });
-
-          notifyPayslipsReleased(recordsToRelease);
-
-
-          // IMPORTANT: Don't delete from payroll_processed - just copy to payroll_released
-          // The records should remain in payroll_processed for the PayrollProcessed view
-
-
-          res.json({
-            message: 'Payroll records released successfully.',
-            released: result.affectedRows,
-            alreadyReleased: payrollData.length - recordsToRelease.length,
-          });
-        });
-      }
-    );
-  });
+    // Records stay in payroll_processed for the PayrollProcessed view.
+    res.json({
+      message: 'Payroll records released successfully.',
+      released: result.affectedRows,
+      alreadyReleased: payrollData.length - recordsToRelease.length,
+    });
+  } catch (err) {
+    if (connection) {
+      try { await connection.rollback(); } catch (rbErr) { console.error('Rollback error:', rbErr); }
+    }
+    console.error('Error releasing payroll:', {
+      message: err.message,
+      code: err.code,
+      sqlState: err.sqlState,
+      sqlMessage: err.sqlMessage,
+      payrollIds,
+    });
+    try {
+      const count = recordsToRelease.length || payrollIds.length;
+      logAudit(
+        req.user,
+        'Created released payroll',
+        'payroll_released',
+        null,
+        recordsToRelease.length === 1 ? recordsToRelease[0].employeeNumber : null,
+        {
+          operation: 'create',
+          outcome: 'failed',
+          error_message: 'Database error — nothing was released',
+          description:
+            `Tried to release the payroll of ${count} ` +
+            `employee${count === 1 ? '' : 's'}, but it failed — nothing was released`,
+          employee_numbers: recordsToRelease.map((r) => r.employeeNumber),
+          changes: [],
+        },
+      );
+    } catch (e) { console.error('Audit log error:', e); }
+    res.status(500).json({
+      error: 'Internal server error',
+      details: process.env.NODE_ENV === 'development' ? err.message : undefined,
+    });
+  } finally {
+    if (connection) connection.release();
+  }
 });
 
 
@@ -452,7 +422,8 @@ router.get('/released-payroll/:id', authenticateToken, requireAdmin, (req, res) 
 
 
 // DELETE released payroll record (if needed for admin purposes)
-router.delete('/released-payroll/:id', authenticateToken, requireAdmin, async (req, res) => {
+// Superadmin / technical only: the employee already has this payslip.
+router.delete('/released-payroll/:id', authenticateToken, requireSuperAdmin, async (req, res) => {
   const { id } = req.params;
   const before = await fetchAuditRow('payroll_released', id);
   const query = 'DELETE FROM payroll_released WHERE id = ?';

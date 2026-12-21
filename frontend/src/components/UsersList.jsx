@@ -1,3 +1,5 @@
+import { requireConfidential } from "../utils/confidentialGate";
+import { isJobOrderLabel, withJobOrderRow } from "../utils/jobOrderCategoryFilter";
 import API_BASE_URL from "../apiConfig";
 import React, {
   useState,
@@ -128,6 +130,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import WifiOffIcon from "@mui/icons-material/WifiOff";
 import axios from "axios";
 import SuccessfulOverlay from "./SuccessfulOverlay";
+import ResetPassword from "./ResetPassword";
 import FacialUserComparePanel, {
   prefetchFacialUsers,
 } from "./FacialUserCompareDialog";
@@ -674,6 +677,260 @@ const ModalHeader = ({ icon: Icon, title, subtitle, onClose }) => (
 
 const fmtCount = (n) => Number(n || 0).toLocaleString();
 
+// ─── Compact stat card (same look as the Home admin dashboard stats) ───────────
+const UsersStatCard = ({ icon: Icon, value, label, sideMeta, sections }) => {
+  const hasSideMeta = Array.isArray(sideMeta) && sideMeta.length > 0;
+  const isSplit = Array.isArray(sections) && sections.length > 1;
+  return (
+    <SectionCard
+      sx={{
+        height: { xs: 70, sm: 80, md: 90 },
+        width: "100%",
+        transition: "all 0.2s ease",
+        "&:hover": { transform: "translateY(-3px)" },
+      }}
+    >
+      {isSplit ? (
+        <CardContent
+          sx={{
+            p: { xs: 0.75, md: 0.9 },
+            height: "100%",
+            display: "flex",
+            alignItems: "stretch",
+            position: "relative",
+            boxSizing: "border-box",
+            overflow: "hidden",
+            "&:last-child": { pb: { xs: 0.75, md: 0.9 } },
+          }}
+        >
+          <Box
+            sx={{
+              position: "absolute",
+              top: { xs: 5, md: 7 },
+              left: { xs: 5, md: 7 },
+              width: 18,
+              height: 18,
+              borderRadius: "6px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: T.accentFaint,
+              color: T.accent,
+              zIndex: 1,
+            }}
+          >
+            <Icon sx={{ fontSize: 11 }} />
+          </Box>
+          {sections.map((s, i) => (
+            <React.Fragment key={s.label}>
+              {i > 0 && (
+                <Box
+                  sx={{
+                    width: "1.5px",
+                    alignSelf: "stretch",
+                    my: 0.35,
+                    bgcolor: T.accent,
+                    borderRadius: 1,
+                    flexShrink: 0,
+                    opacity: 0.85,
+                  }}
+                />
+              )}
+              <Box
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  textAlign: "center",
+                  px: 0.35,
+                }}
+              >
+                <Typography
+                  sx={{
+                    fontWeight: 800,
+                    color: T.text,
+                    lineHeight: 1,
+                    fontSize: { xs: "0.95rem", sm: "1.05rem", md: "1.2rem" },
+                    mb: 0.25,
+                  }}
+                >
+                  {fmtCount(s.value)}
+                </Typography>
+                <Typography
+                  sx={{
+                    color: T.text,
+                    fontSize: { xs: "0.48rem", sm: "0.52rem", md: "0.58rem" },
+                    fontWeight: 700,
+                    lineHeight: 1.15,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    maxWidth: "100%",
+                  }}
+                >
+                  {s.label}
+                </Typography>
+              </Box>
+            </React.Fragment>
+          ))}
+        </CardContent>
+      ) : (
+        <CardContent
+          sx={{
+            p: { xs: 1, md: 1.25 },
+            height: "100%",
+            display: "flex",
+            flexDirection: hasSideMeta ? "row" : "column",
+            alignItems: "stretch",
+            gap: hasSideMeta ? 0.75 : 0.5,
+            boxSizing: "border-box",
+            overflow: "hidden",
+            "&:last-child": { pb: { xs: 1, md: 1.25 } },
+          }}
+        >
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              minWidth: 0,
+              flex: 1,
+              gap: hasSideMeta ? 0.4 : 0.5,
+            }}
+          >
+            <Box
+              sx={{
+                width: hasSideMeta ? 22 : 28,
+                height: hasSideMeta ? 22 : 28,
+                borderRadius: "7px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                bgcolor: T.accentFaint,
+                color: T.accent,
+                flexShrink: 0,
+              }}
+            >
+              <Icon sx={{ fontSize: hasSideMeta ? 13 : 15 }} />
+            </Box>
+            <Box sx={{ minWidth: 0, mt: "auto", overflow: "hidden" }}>
+              <Typography
+                sx={{
+                  fontWeight: 700,
+                  color: T.text,
+                  lineHeight: 1,
+                  fontSize: hasSideMeta
+                    ? { xs: "0.95rem", sm: "1.1rem", md: "1.25rem" }
+                    : { xs: "1.05rem", sm: "1.25rem", md: "1.45rem" },
+                  mb: 0.2,
+                }}
+              >
+                {fmtCount(value)}
+              </Typography>
+              <Typography
+                sx={{
+                  color: T.muted,
+                  fontSize: hasSideMeta ? "0.62rem" : "0.7rem",
+                  fontWeight: 600,
+                  lineHeight: 1.2,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {label}
+              </Typography>
+            </Box>
+          </Box>
+          {hasSideMeta && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "stretch",
+                gap: 0.4,
+                flexShrink: 0,
+                pl: 0.6,
+                ml: 0.1,
+                borderLeft: `1px solid ${T.divider}`,
+                alignSelf: "stretch",
+              }}
+            >
+              {[...new Set(sideMeta.map((m) => m.group))].map((group, gi) => (
+                <Box
+                  key={group}
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignSelf: "stretch",
+                    minWidth: 0,
+                    ml: gi > 0 ? 0.5 : 0,
+                    pl: gi > 0 ? 0.75 : 0,
+                    borderLeft: gi > 0 ? `1px solid ${T.divider}` : "none",
+                  }}
+                >
+                  <Typography
+                    sx={{
+                      fontSize: "0.46rem",
+                      fontWeight: 800,
+                      letterSpacing: "0.1em",
+                      textTransform: "uppercase",
+                      color: T.faint,
+                      lineHeight: 1,
+                      mb: 0.35,
+                    }}
+                  >
+                    {group}
+                  </Typography>
+                  <Box sx={{ display: "flex", gap: 0.4, flex: 1, minHeight: 0 }}>
+                    {sideMeta
+                      .filter((m) => m.group === group)
+                      .map((m) => (
+                        <Box
+                          key={m.label}
+                          sx={{
+                            width: { xs: 42, sm: 48, md: 52 },
+                            px: 0.35,
+                            borderRadius: "8px",
+                            border: `1px solid ${T.accentBorder}`,
+                            bgcolor: T.accentFaint,
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            textAlign: "center",
+                          }}
+                        >
+                          <Typography
+                            sx={{
+                              fontWeight: 800,
+                              color: T.text,
+                              fontSize: { xs: "0.78rem", sm: "0.88rem", md: "0.95rem" },
+                              lineHeight: 1,
+                              mb: 0.25,
+                            }}
+                          >
+                            {fmtCount(m.value)}
+                          </Typography>
+                          <Typography
+                            sx={{ fontSize: "0.48rem", fontWeight: 600, color: T.muted, lineHeight: 1.1 }}
+                          >
+                            {m.label}
+                          </Typography>
+                        </Box>
+                      ))}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </CardContent>
+      )}
+    </SectionCard>
+  );
+};
+
 const DialogAccentBar = () => (
   <Box
     sx={{
@@ -777,17 +1034,6 @@ const UsersList = () => {
   const [departmentFilter, setDepartmentFilter] = useState("");
   const [tableTab, setTableTab] = useState(0);
   const [pwMgmtOpen, setPwMgmtOpen] = useState(false);
-  const [pwUsers, setPwUsers] = useState([]);
-  const [pwFilteredUsers, setPwFilteredUsers] = useState([]);
-  const [pwLoading, setPwLoading] = useState(false);
-  const [pwSearchTerm, setPwSearchTerm] = useState("");
-  const [pwResetting, setPwResetting] = useState({});
-  const [pwErrMessage, setPwErrMessage] = useState("");
-  const [pwSuccessOpen, setPwSuccessOpen] = useState(false);
-  const [pwSuccessAction, setPwSuccessAction] = useState("");
-  const [pwPage, setPwPage] = useState(0);
-  const [pwRowsPerPage, setPwRowsPerPage] = useState(10);
-  const [pwNavSection, setPwNavSection] = useState("all");
 
   const [branchChangeDialog, setBranchChangeDialog] = useState(false);
   const [pendingBranchChange, setPendingBranchChange] = useState(null);
@@ -962,136 +1208,8 @@ const UsersList = () => {
     [users],
   );
 
-  // ─── PW modal derived ──────────────────────────────────────────────────────
-  const pwProperUsers = useMemo(
-    () => pwUsers.filter((u) => u.fullName && u.fullName.trim() !== ""),
-    [pwUsers],
-  );
-  const pwIncompleteUsers = useMemo(
-    () => pwUsers.filter((u) => !u.fullName || u.fullName.trim() === ""),
-    [pwUsers],
-  );
-  const pwSourceUsers = useMemo(() => {
-    if (pwNavSection === "accounts") return pwProperUsers;
-    if (pwNavSection === "incomplete") return pwIncompleteUsers;
-    return pwUsers;
-  }, [pwNavSection, pwUsers, pwProperUsers, pwIncompleteUsers]);
-
-  useEffect(() => {
-    const term = pwSearchTerm.toLowerCase().trim();
-    const result = !term
-      ? pwSourceUsers
-      : pwSourceUsers.filter(
-          (u) =>
-            (u.fullName || "").toLowerCase().includes(term) ||
-            (u.email || "").toLowerCase().includes(term) ||
-            String(u.employeeNumber || "").includes(term),
-        );
-    setPwFilteredUsers(
-      sortEmployeesByLastName(result, (u) => {
-        if (u?.lastName) return u;
-        return u?.fullName || u;
-      }),
-    );
-    setPwPage(0);
-  }, [pwSearchTerm, pwSourceUsers]);
-
-  const fetchPwUsers = useCallback(async () => {
-    setPwLoading(true);
-    setPwErrMessage("");
-    try {
-      const res = await fetch(`${API_BASE_URL}/users/search`, {
-        method: "GET",
-        headers: getAuthHeaders().headers,
-      });
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({}));
-        setPwErrMessage(e.error || "Failed to fetch users");
-        setPwUsers([]);
-        return;
-      }
-      const data = await res.json();
-      const list = Array.isArray(data) ? data : [];
-      setPwUsers(
-        list.map((u) => ({
-          ...u,
-          fullName: formatSurnameFirstName(u) || u.fullName || "",
-        })),
-      );
-    } catch {
-      setPwErrMessage("Something went wrong while fetching users.");
-      setPwUsers([]);
-    } finally {
-      setPwLoading(false);
-    }
-  }, []);
-
-  const handleResetPassword = async (employeeNumber) => {
-    setPwResetting((prev) => ({ ...prev, [employeeNumber]: true }));
-    setPwErrMessage("");
-    try {
-      const res = await fetch(`${API_BASE_URL}/users/reset-password`, {
-        method: "POST",
-        headers: {
-          ...getAuthHeaders().headers,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ employeeNumber }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setPwSuccessAction("reset");
-        setPwSuccessOpen(true);
-      } else {
-        setPwErrMessage(data.error || "Failed to reset password");
-      }
-    } catch {
-      setPwErrMessage("Something went wrong while resetting password.");
-    } finally {
-      setPwResetting((prev) => ({ ...prev, [employeeNumber]: false }));
-    }
-  };
-
-  const openPwMgmt = useCallback(() => {
-    setPwMgmtOpen(true);
-    setPwSearchTerm("");
-    setPwNavSection("all");
-    setPwPage(0);
-    setPwErrMessage("");
-    setPwSuccessOpen(false);
-    fetchPwUsers();
-  }, [fetchPwUsers]);
-  const closePwMgmt = useCallback(() => {
-    setPwMgmtOpen(false);
-    setPwErrMessage("");
-    setPwSuccessOpen(false);
-  }, []);
-
-  const pwPaginatedUsers = pwFilteredUsers.slice(
-    pwPage * pwRowsPerPage,
-    pwPage * pwRowsPerPage + pwRowsPerPage,
-  );
-  const pwNavCount = (key) => {
-    if (key === "all") return pwUsers.length;
-    if (key === "accounts") return pwProperUsers.length;
-    if (key === "incomplete") return pwIncompleteUsers.length;
-    return 0;
-  };
-
-  const getPwRoleStyle = (role = "") => {
-    switch ((role || "").toLowerCase()) {
-      case "superadmin":
-        return { color: T.accent, bg: T.accentFaint };
-      case "administrator":
-        return { color: T.accentMid, bg: "rgba(139,69,69,0.08)" };
-      case "technical":
-        return { color: "#1565C0", bg: "#E3F2FD" };
-      case "staff":
-        return { color: "#2E7D32", bg: "#E8F5E9" };
-      default:
-        return { color: T.muted, bg: "rgba(0,0,0,0.05)" };
-    }
-  };
+  const openPwMgmt = useCallback(() => setPwMgmtOpen(true), []);
+  const closePwMgmt = useCallback(() => setPwMgmtOpen(false), []);
 
   const fetchTemporaryPassword = useCallback(async () => {
     setTempPasswordLoading(true);
@@ -1394,6 +1512,18 @@ const UsersList = () => {
   const categoryFilterLabels = useMemo(() => {
     if (!categoryFilter) return null;
     const [filterType, filterValue] = categoryFilter.split("||");
+    if (filterType === "joborder") {
+      const labels = new Set();
+      typeConfigs.forEach((t) => {
+        if (t.parentGroup !== filterValue || !isJobOrderLabel(t.typeName)) return;
+        labels.add(
+          t.parentGroup && t.typeName
+            ? `${t.parentGroup} | ${t.typeName}`
+            : t.typeName || "",
+        );
+      });
+      return labels;
+    }
     if (filterType === "group") {
       const labels = new Set();
       typeConfigs.forEach((t) => {
@@ -1915,6 +2045,7 @@ const UsersList = () => {
 
   const confirmRoleChange = async () => {
     if (!pendingRoleChange) return;
+    if (!(await requireConfidential('changeRoles', 'change a user role'))) return;
     setRoleChangeLoading(true);
     try {
       const authHeaders = getAuthHeaders();
@@ -2816,146 +2947,46 @@ html, body { overflow: hidden !important; }
           flexShrink: 0,
           display: "grid",
           gridTemplateColumns: {
-            xs: "1fr 1fr",
-            md: "repeat(5,1fr)",
+            xs: "1fr",
+            md: "1.7fr 1.2fr 1.5fr 0.7fr",
           },
           gap: 1.25,
         }}
       >
-        {[
-          {
-            icon: AccountCircle,
-            value: userStats.total,
-            label: "Total Employees",
-            accent: T.accent,
-            sub: `Manila ${fmtCount(userStats.manila)}  ·  Cavite ${fmtCount(userStats.cavite)}`,
-          },
-          {
-            icon: SupervisorAccount,
-            value: userStats.superadmin,
-            label: "Superadmins",
-            accent: T.accent,
-          },
-          {
-            icon: AdminPanelSettings,
-            value: userStats.administrator,
-            label: "Admins",
-            accent: T.accentMid,
-          },
-          {
-            icon: Work,
-            value: userStats.staff,
-            label: "Staff Members",
-            accent: T.muted,
-          },
-          {
-            icon: Visibility,
-            value: filteredUsers.length,
-            label: "Filtered Results",
-            accent: T.muted,
-          },
-        ].map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <SectionCard key={i}>
-              <Box
-                sx={{
-                  px: 2.25,
-                  py: 1.6,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.5,
-                }}
-              >
-                <Box
-                  sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 2,
-                    bgcolor: alpha(stat.accent, 0.1),
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  <Icon sx={{ fontSize: 17, color: stat.accent }} />
-                </Box>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography
-                    sx={{
-                      fontWeight: 900,
-                      fontSize: "1.25rem",
-                      color: T.text,
-                      lineHeight: 1,
-                    }}
-                  >
-                    {fmtCount(stat.value)}
-                  </Typography>
-                  <Typography
-                    sx={{
-                      fontSize: "0.7rem",
-                      color: T.muted,
-                      mt: 0.25,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {stat.label}
-                  </Typography>
-                  {stat.sub && (
-                    <Typography
-                      sx={{
-                        fontSize: "0.62rem",
-                        color: T.faint,
-                        mt: 0.2,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {stat.sub}
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
-            </SectionCard>
-          );
-        })}
+        <UsersStatCard
+          icon={AccountCircle}
+          value={userStats.total}
+          label="Total Employees"
+          sideMeta={[
+            { group: "Branch", label: "Manila", value: userStats.manila },
+            { group: "Branch", label: "Cavite", value: userStats.cavite },
+            { group: "Status", label: "Active", value: userStats.Active },
+            { group: "Status", label: "Inactive", value: userStats.Inactive },
+          ]}
+        />
+        <UsersStatCard
+          icon={SupervisorAccount}
+          sections={[
+            { label: "Superadmin", value: userStats.superadmin },
+            { label: "Admin", value: userStats.administrator },
+            { label: "Staff", value: userStats.staff },
+          ]}
+        />
+        <UsersStatCard
+          icon={Work}
+          sections={[
+            { label: "Default", value: userStats.Default },
+            { label: "Resigned", value: userStats.Resigned },
+            { label: "Terminated", value: userStats.Terminated },
+            { label: "Retired", value: userStats.Retired },
+          ]}
+        />
+        <UsersStatCard
+          icon={Visibility}
+          value={filteredUsers.length}
+          label="Filtered"
+        />
       </Box>
-      <Typography
-        sx={{
-          mt: -0.5,
-          mb: 1.25,
-          px: 0.25,
-          fontSize: "0.7rem",
-          color: T.muted,
-          flexShrink: 0,
-        }}
-      >
-        Active {fmtCount(userStats.Active)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Inactive {fmtCount(userStats.Inactive)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Default {fmtCount(userStats.Default)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Resigned {fmtCount(userStats.Resigned)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Terminated {fmtCount(userStats.Terminated)}
-        <Box component="span" sx={{ color: T.faint, mx: 0.9 }}>
-          ·
-        </Box>
-        Retired {fmtCount(userStats.Retired)}
-      </Typography>
 
       {/* ── Registered Users — filters + table share one card ── */}
       <SectionCard
@@ -3065,7 +3096,9 @@ html, body { overflow: hidden !important; }
       (() => {
         const [filterType, filterValue] = categoryFilter.split("||");
         let label = "";
-        if (filterType === "group") {
+        if (filterType === "joborder") {
+          label = `${filterValue} | Job Order`;
+        } else if (filterType === "group") {
           label = `All: ${filterValue}`;
         } else {
           const cfg = typeConfigs.find(
@@ -3204,6 +3237,17 @@ html, body { overflow: hidden !important; }
                   </Box>
                 );
               const [filterType, filterValue] = val.split("||");
+              if (filterType === "joborder")
+                return (
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                    <Circle sx={{ fontSize: 9, color: T.accent }} />
+                    <Typography
+                      sx={{ fontSize: "0.8rem", color: T.accent, fontWeight: 700 }}
+                    >
+                      {filterValue} | Job Order
+                    </Typography>
+                  </Box>
+                );
               if (filterType === "group")
                 return (
                   <Box
@@ -3263,7 +3307,6 @@ html, body { overflow: hidden !important; }
                 </Typography>
               </Box>
             </MenuItem>
-
             {Object.entries(groupedTypeConfigs).flatMap(
               ([group, items]) => [
                 <ListSubheader
@@ -3314,11 +3357,24 @@ html, body { overflow: hidden !important; }
                   </Box>
                 </MenuItem>,
 
-                ...items.map((item) => (
+                ...withJobOrderRow(items).map((item) => item.__jobOrderRow ? (
+                  <MenuItem
+                    key={`jo-${group}`}
+                    value={`joborder||${group}`}
+                    sx={{ py: 0.75, pl: 3.5 }}
+                  >
+                    <ListItemIcon sx={{ minWidth: 26 }}>
+                      <Circle sx={{ fontSize: 8, color: T.accent }} />
+                    </ListItemIcon>
+                    <Typography sx={{ fontSize: "0.875rem", fontWeight: 700, color: T.accent }}>
+                      Job Order (Graduate + Undergraduate)
+                    </Typography>
+                  </MenuItem>
+                ) : (
                   <MenuItem
                     key={item.id}
                     value={`type||${String(item.id)}`}
-                    sx={{ py: 0.75, pl: 3.5 }}
+                    sx={{ py: 0.75, pl: isJobOrderLabel(item.typeName) ? 5.5 : 3.5 }}
                   >
                     <ListItemIcon sx={{ minWidth: 26 }}>
                       <Circle
@@ -4259,644 +4315,12 @@ html, body { overflow: hidden !important; }
         <ModalHeader
           icon={LockResetIcon}
           title="Password Management"
-          subtitle={`${pwUsers.length} users registered • Resets password to surname (ALL CAPS)`}
+          subtitle="Reset a password first, then email it only when you are ready"
           onClose={closePwMgmt}
         />
 
-        <Box
-          sx={{
-            flex: 1,
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            p: 2.5,
-            gap: 2,
-            minHeight: 0,
-          }}
-        >
-          <Box sx={{ display: "flex", gap: 1.25, flexShrink: 0 }}>
-            {[
-              { label: `${pwUsers.length} total`, color: T.accent },
-              { label: `${pwProperUsers.length} complete`, color: "#2E7D32" },
-              {
-                label: `${pwIncompleteUsers.length} missing`,
-                color: "#F57C00",
-              },
-            ].map(({ label, color }) => (
-              <Box
-                key={label}
-                sx={{
-                  px: 2,
-                  py: 0.6,
-                  borderRadius: 6,
-                  bgcolor: alpha(color, 0.1),
-                  border: `1px solid ${alpha(color, 0.22)}`,
-                }}
-              >
-                <Typography
-                  sx={{ fontSize: "0.75rem", color, fontWeight: 700 }}
-                >
-                  {label}
-                </Typography>
-              </Box>
-            ))}
-            <Box sx={{ flex: 1 }} />
-            <Tooltip title="Refresh Users">
-              <IconButton
-                onClick={fetchPwUsers}
-                disabled={pwLoading}
-                sx={{
-                  width: 32,
-                  height: 32,
-                  border: `1px solid ${T.accentBorder}`,
-                  borderRadius: 2,
-                  bgcolor: "#fff",
-                  "&:hover": { borderColor: T.accent, color: T.accent },
-                }}
-              >
-                {pwLoading ? (
-                  <CircularProgress size={13} sx={{ color: T.accent }} />
-                ) : (
-                  <RefreshIcon sx={{ fontSize: 15 }} />
-                )}
-              </IconButton>
-            </Tooltip>
-          </Box>
-
-          {pwErrMessage && (
-            <Fade in>
-              <Alert
-                severity="error"
-                icon={<Cancel />}
-                onClose={() => setPwErrMessage("")}
-                sx={{ borderRadius: 2, flexShrink: 0 }}
-              >
-                {pwErrMessage}
-              </Alert>
-            </Fade>
-          )}
-          {pwSuccessOpen && (
-            <Fade in>
-              <Alert
-                severity="success"
-                icon={<CheckCircle />}
-                onClose={() => setPwSuccessOpen(false)}
-                sx={{ borderRadius: 2, flexShrink: 0 }}
-              >
-                Password has been reset successfully.
-              </Alert>
-            </Fade>
-          )}
-
-          <SectionCard
-            sx={{
-              flex: 1,
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
-            <Box
-              sx={{
-                px: 3,
-                py: 2,
-                borderBottom: `1px solid ${T.divider}`,
-                bgcolor: T.accentFaint,
-                flexShrink: 0,
-              }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  mb: 1.5,
-                }}
-              >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-                  <LockResetIcon sx={{ fontSize: 14, color: T.accent }} />
-                  <Typography
-                    sx={{ fontSize: "0.85rem", fontWeight: 700, color: T.text }}
-                  >
-                    Account Records
-                  </Typography>
-                  {pwNavSection === "incomplete" &&
-                    pwIncompleteUsers.length > 0 && (
-                      <Box
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 0.5,
-                          px: 1.25,
-                          py: 0.25,
-                          bgcolor: "#FFF3E0",
-                          border: "1px solid rgba(245,124,0,0.3)",
-                          borderRadius: 20,
-                        }}
-                      >
-                        <WarningAmberRounded
-                          sx={{ fontSize: 10, color: "#F57C00" }}
-                        />
-                        <Typography
-                          sx={{
-                            fontSize: "0.62rem",
-                            fontWeight: 700,
-                            color: "#F57C00",
-                          }}
-                        >
-                          {pwIncompleteUsers.length} missing
-                        </Typography>
-                      </Box>
-                    )}
-                </Box>
-                <Typography sx={{ fontSize: "0.7rem", color: T.faint }}>
-                  {pwFilteredUsers.length} of {pwSourceUsers.length} shown
-                </Typography>
-              </Box>
-
-              <Tabs
-                value={pwNavSection}
-                onChange={(_, v) => {
-                  setPwNavSection(v);
-                  setPwSearchTerm("");
-                  setPwPage(0);
-                }}
-                sx={{
-                  mb: 1.5,
-                  minHeight: 30,
-                  "& .MuiTabs-indicator": {
-                    backgroundColor: T.accent,
-                    height: 2.5,
-                    borderRadius: "2px 2px 0 0",
-                  },
-                }}
-              >
-                {[
-                  { key: "all", label: "All", count: pwUsers.length },
-                  {
-                    key: "accounts",
-                    label: "Complete",
-                    count: pwProperUsers.length,
-                  },
-                  {
-                    key: "incomplete",
-                    label: "Incomplete",
-                    count: pwIncompleteUsers.length,
-                  },
-                ].map((t) => (
-                  <Tab
-                    key={t.key}
-                    value={t.key}
-                    label={
-                      <Box
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 0.75,
-                        }}
-                      >
-                        <span>{t.label}</span>
-                        <Box
-                          sx={{
-                            px: 0.8,
-                            py: 0.1,
-                            borderRadius: "20px",
-                            bgcolor:
-                              pwNavSection === t.key
-                                ? alpha(T.accent, 0.12)
-                                : "rgba(0,0,0,0.06)",
-                          }}
-                        >
-                          <Typography
-                            sx={{
-                              fontSize: "0.58rem",
-                              fontWeight: 900,
-                              color:
-                                pwNavSection === t.key ? T.accent : T.faint,
-                            }}
-                          >
-                            {t.count}
-                          </Typography>
-                        </Box>
-                      </Box>
-                    }
-                    sx={{
-                      minHeight: 30,
-                      py: 0.4,
-                      px: 1.25,
-                      fontSize: "0.72rem",
-                      fontWeight: 600,
-                      textTransform: "none",
-                      color: T.muted,
-                      "&.Mui-selected": { color: T.accent, fontWeight: 700 },
-                      "&:hover": { color: T.accent, bgcolor: T.accentFaint },
-                      transition: "all 0.15s",
-                    }}
-                  />
-                ))}
-              </Tabs>
-
-              <FieldInput
-                fullWidth
-                size="small"
-                placeholder="Search by name, email, or employee number…"
-                value={pwSearchTerm}
-                onChange={(e) => setPwSearchTerm(e.target.value)}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <Search sx={{ fontSize: 15, color: T.muted }} />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            </Box>
-
-            {pwNavSection === "incomplete" && pwIncompleteUsers.length > 0 && (
-              <Box
-                sx={{
-                  px: 3,
-                  py: 1.1,
-                  bgcolor: "#FFF8E1",
-                  borderBottom: `1px solid rgba(245,124,0,0.18)`,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  flexShrink: 0,
-                }}
-              >
-                <WarningAmberRounded
-                  sx={{ fontSize: 13, color: "#F57C00", flexShrink: 0 }}
-                />
-                <Typography
-                  sx={{
-                    fontSize: "0.7rem",
-                    color: "#7c4300",
-                    fontStyle: "italic",
-                  }}
-                >
-                  These accounts are missing a full name. They can still have
-                  their password reset, but should be updated in employee
-                  records.
-                </Typography>
-              </Box>
-            )}
-
-            <Box
-              sx={{
-                flex: 1,
-                overflowY: "auto",
-                "&::-webkit-scrollbar": { width: 4 },
-                "&::-webkit-scrollbar-thumb": {
-                  bgcolor: T.accentBorder,
-                  borderRadius: 2,
-                },
-              }}
-            >
-              <Table sx={{ minWidth: 600 }} stickyHeader>
-                <TableHead>
-                  <TableRow>
-                    {["Emp. No", "Full Name", "Email", "Role", "Action"].map(
-                      (h, i) => (
-                        <TableCell
-                          key={h}
-                          sx={{
-                            fontSize: "0.62rem",
-                            fontWeight: 700,
-                            color: T.accent,
-                            textTransform: "uppercase",
-                            letterSpacing: "0.08em",
-                            borderBottom: `2px solid ${T.accentBorder}`,
-                            bgcolor: alpha(T.accent, 0.03),
-                            py: 1.5,
-                            px: 2.5,
-                            whiteSpace: "nowrap",
-                            textAlign: i === 4 ? "center" : "left",
-                          }}
-                        >
-                          {h}
-                        </TableCell>
-                      ),
-                    )}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {pwLoading && pwUsers.length === 0 ? (
-                    Array.from({ length: 6 }).map((_, idx) => (
-                      <TableRow
-                        key={idx}
-                        sx={{
-                          bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd,
-                          borderBottom: `1px solid ${T.divider}`,
-                        }}
-                      >
-                        <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                          <Bone w={64} h={13} r={4} />
-                        </TableCell>
-                        <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                          <Box
-                            sx={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 1.5,
-                            }}
-                          >
-                            <Bone w={36} h={36} r="50%" />
-                            <Box
-                              sx={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 0.75,
-                              }}
-                            >
-                              <Bone w={110 + (idx % 3) * 20} h={13} r={4} />
-                              <Bone w={60} h={10} r={10} />
-                            </Box>
-                          </Box>
-                        </TableCell>
-                        <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                          <Bone w={140} h={13} r={4} />
-                        </TableCell>
-                        <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                          <Bone w={72} h={22} r={11} />
-                        </TableCell>
-                        <TableCell
-                          sx={{ px: 2.5, py: 1.75, textAlign: "center" }}
-                        >
-                          <Box
-                            sx={{ display: "flex", justifyContent: "center" }}
-                          >
-                            <Bone w={72} h={28} r={6} />
-                          </Box>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : pwPaginatedUsers.length > 0 ? (
-                    pwPaginatedUsers.map((user, idx) => {
-                      const isIncomplete = !user.fullName?.trim();
-                      const roleStyle = getPwRoleStyle(user.role);
-                      return (
-                        <TableRow
-                          key={user.employeeNumber}
-                          sx={{
-                            bgcolor: idx % 2 === 0 ? T.rowEven : T.rowOdd,
-                            "&:hover": { bgcolor: T.rowHover },
-                            transition: "background-color 0.12s",
-                            borderBottom: `1px solid ${T.divider}`,
-                          }}
-                        >
-                          <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                            <Typography
-                              sx={{
-                                fontSize: "0.72rem",
-                                fontWeight: 600,
-                                color: T.muted,
-                                fontFamily: "monospace",
-                              }}
-                            >
-                              #{user.employeeNumber}
-                            </Typography>
-                          </TableCell>
-                          <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 1.5,
-                              }}
-                            >
-                              <Avatar
-                                sx={{
-                                  width: 34,
-                                  height: 34,
-                                  fontSize: "0.75rem",
-                                  fontWeight: 700,
-                                  bgcolor: isIncomplete
-                                    ? alpha("#F57C00", 0.15)
-                                    : alpha(T.accent, 0.12),
-                                  color: isIncomplete ? "#F57C00" : T.accent,
-                                  border: `2px solid ${isIncomplete ? alpha("#F57C00", 0.2) : T.accentBorder}`,
-                                }}
-                              >
-                                {isIncomplete
-                                  ? "?"
-                                  : getInitials(user.fullName)}
-                              </Avatar>
-                              {isIncomplete ? (
-                                <Box>
-                                  <Typography
-                                    sx={{
-                                      fontSize: "0.8rem",
-                                      fontStyle: "italic",
-                                      color: T.faint,
-                                    }}
-                                  >
-                                    No name on record
-                                  </Typography>
-                                  <Box
-                                    sx={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      mt: 0.25,
-                                      px: 1,
-                                      py: 0.15,
-                                      bgcolor: "#FFF3E0",
-                                      border: "1px solid rgba(245,124,0,0.25)",
-                                      borderRadius: 10,
-                                    }}
-                                  >
-                                    <Typography
-                                      sx={{
-                                        fontSize: "0.58rem",
-                                        fontWeight: 900,
-                                        color: "#F57C00",
-                                      }}
-                                    >
-                                      MISSING
-                                    </Typography>
-                                  </Box>
-                                </Box>
-                              ) : (
-                                <Typography
-                                  sx={{
-                                    fontSize: "0.82rem",
-                                    fontWeight: 700,
-                                    color: T.text,
-                                  }}
-                                >
-                                  {user.fullName}
-                                </Typography>
-                              )}
-                            </Box>
-                          </TableCell>
-                          <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                            <Box
-                              sx={{
-                                px: 1.25,
-                                py: 0.35,
-                                bgcolor: T.accentFaint,
-                                borderRadius: 1.5,
-                                border: `1px solid ${T.accentBorder}`,
-                                display: "inline-block",
-                                maxWidth: 200,
-                              }}
-                            >
-                              <Typography
-                                sx={{
-                                  fontSize: "0.72rem",
-                                  color: T.muted,
-                                  fontFamily: "monospace",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {user.email || "N/A"}
-                              </Typography>
-                            </Box>
-                          </TableCell>
-                          <TableCell sx={{ px: 2.5, py: 1.75 }}>
-                            <Chip
-                              label={(user.role || "N/A").toUpperCase()}
-                              size="small"
-                              sx={{
-                                height: 20,
-                                fontSize: "0.62rem",
-                                fontWeight: 700,
-                                bgcolor: roleStyle.bg,
-                                color: roleStyle.color,
-                                border: `1px solid ${alpha(roleStyle.color, 0.25)}`,
-                                borderRadius: "4px",
-                              }}
-                            />
-                          </TableCell>
-                          <TableCell
-                            sx={{ px: 2.5, py: 1.75, textAlign: "center" }}
-                          >
-                            <AccentButton
-                              variant="contained"
-                              size="small"
-                              disabled={
-                                pwResetting[user.employeeNumber] || !user.email
-                              }
-                              onClick={() =>
-                                handleResetPassword(user.employeeNumber)
-                              }
-                              startIcon={
-                                pwResetting[user.employeeNumber] ? (
-                                  <CircularProgress
-                                    size={11}
-                                    sx={{ color: "#fff" }}
-                                  />
-                                ) : (
-                                  <LockResetIcon
-                                    sx={{ fontSize: "13px !important" }}
-                                  />
-                                )
-                              }
-                              sx={{
-                                fontSize: "0.72rem",
-                                px: 1.5,
-                                height: 28,
-                                bgcolor: T.accent,
-                                color: "#fff",
-                                boxShadow: `0 2px 8px ${alpha(T.accent, 0.28)}`,
-                                "&:hover": { bgcolor: T.accentDark },
-                                "&:disabled": {
-                                  bgcolor: "#ddd !important",
-                                  color: "#999 !important",
-                                  boxShadow: "none !important",
-                                  transform: "none !important",
-                                },
-                              }}
-                            >
-                              {pwResetting[user.employeeNumber]
-                                ? "Resetting…"
-                                : "Reset"}
-                            </AccentButton>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  ) : (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        sx={{ textAlign: "center", py: 8, border: "none" }}
-                      >
-                        <Box
-                          sx={{
-                            width: 60,
-                            height: 60,
-                            borderRadius: "50%",
-                            bgcolor: T.accentFaint,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            mx: "auto",
-                            mb: 2,
-                          }}
-                        >
-                          <LockResetIcon
-                            sx={{ fontSize: 28, color: alpha(T.accent, 0.3) }}
-                          />
-                        </Box>
-                        <Typography
-                          sx={{
-                            fontWeight: 700,
-                            color: T.muted,
-                            fontSize: "0.88rem",
-                            mb: 0.5,
-                          }}
-                        >
-                          {pwNavSection === "incomplete"
-                            ? "No Incomplete Accounts"
-                            : "No Users Found"}
-                        </Typography>
-                        <Typography
-                          sx={{ color: T.faint, fontSize: "0.78rem" }}
-                        >
-                          {pwSearchTerm
-                            ? "Try adjusting your search"
-                            : pwNavSection === "incomplete"
-                              ? "All accounts have a full name on record"
-                              : "No users available"}
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </Box>
-
-            {pwFilteredUsers.length > 0 && (
-              <Box
-                sx={{
-                  px: 2,
-                  py: 0.5,
-                  borderTop: `1px solid ${T.divider}`,
-                  flexShrink: 0,
-                }}
-              >
-                <TablePagination
-                  component="div"
-                  count={pwFilteredUsers.length}
-                  page={pwPage}
-                  onPageChange={(_, np) => setPwPage(np)}
-                  rowsPerPage={pwRowsPerPage}
-                  onRowsPerPageChange={(e) => {
-                    setPwRowsPerPage(parseInt(e.target.value, 10));
-                    setPwPage(0);
-                  }}
-                  rowsPerPageOptions={[5, 10, 25, 50]}
-                  sx={{
-                    "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":
-                      { fontSize: "0.78rem", fontWeight: 600 },
-                  }}
-                />
-              </Box>
-            )}
-          </SectionCard>
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <ResetPassword embedded />
         </Box>
       </Dialog>
 

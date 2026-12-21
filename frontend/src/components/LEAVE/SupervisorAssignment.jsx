@@ -46,6 +46,16 @@ import {
   Badge as BadgeIcon,
   AccessTime as AccessTimeIcon,
   Archive as ArchiveIcon,
+  Check as CheckIcon,
+  Apartment as ApartmentIcon,
+  PersonOutline as PersonOutlineIcon,
+  PeopleOutline as PeopleIcon,
+  GridView as GridViewIcon,
+  Menu as MenuIcon,
+  EditOutlined as EditOutlinedIcon,
+  DeleteOutline as DeleteOutlineIcon,
+  ChevronLeft as ChevronLeftIcon,
+  ChevronRight as ChevronRightIcon,
 } from "@mui/icons-material";
 import { styled, alpha } from "@mui/material/styles";
 import AccessDenied from "../AccessDenied";
@@ -78,11 +88,11 @@ const getUserRole = () => {
 
 // ── Theme ──────────────────────────────────────────────────────────────────────
 const T = {
-  accent: "#6d2323",
-  accentDark: "#5a1d1d",
+  accent: "#7f1d2d",
+  accentDark: "#6a1624",
   accentMid: "#8B4545",
-  accentFaint: "rgba(109,35,35,0.06)",
-  accentBorder: "rgba(109,35,35,0.14)",
+  accentFaint: "rgba(127,29,45,0.07)",
+  accentBorder: "#e9dcdf",
   accentHover: "rgba(109,35,35,0.10)",
   headerGrad: "linear-gradient(180deg,#6d2323 0%,#7e2c2c 100%)",
   rowEven: "#ffffff",
@@ -570,9 +580,9 @@ const TitleBadge = ({ title }) => {
         border: `1px solid ${cfg.border}`,
       }}
     >
-      <BadgeIcon sx={{ fontSize: 11, color: cfg.color }} />
+      <CheckIcon sx={{ fontSize: 11, color: cfg.color }} />
       <Typography
-        sx={{ fontSize: "0.7rem", fontWeight: 700, color: cfg.color }}
+        sx={{ fontSize: "0.68rem", fontWeight: 700, color: cfg.color }}
       >
         {label}
       </Typography>
@@ -581,9 +591,9 @@ const TitleBadge = ({ title }) => {
 };
 
 const SectionCard = styled(Card)({
-  borderRadius: 12,
-  boxShadow: "0 1px 4px rgba(0,0,0,0.07), 0 4px 24px rgba(0,0,0,0.04)",
-  border: "0.5px solid rgba(0,0,0,0.09)",
+  borderRadius: 16,
+  boxShadow: "none",
+  border: `1px solid ${T.accentBorder}`,
   overflow: "hidden",
   background: T.surface,
 });
@@ -591,14 +601,40 @@ const SectionCard = styled(Card)({
 const FieldInput = styled(TextField)({
   "& .MuiOutlinedInput-root": {
     borderRadius: 8,
-    fontSize: "0.875rem",
+    fontSize: "0.8rem",
     backgroundColor: "#fff",
     "& fieldset": { borderColor: T.accentBorder },
     "&:hover fieldset": { borderColor: T.accent },
     "&.Mui-focused fieldset": { borderColor: T.accent, borderWidth: 1.5 },
   },
+  "& .MuiOutlinedInput-input": {
+    paddingTop: 8,
+    paddingBottom: 8,
+    "&::placeholder": { color: T.faint, opacity: 1 },
+  },
   "& .MuiInputLabel-root.Mui-focused": { color: T.accent },
 });
+
+const FieldLabel = ({ children, required, optional }) => (
+  <Typography
+    sx={{ fontSize: "0.72rem", fontWeight: 700, color: T.text, mb: 0.75 }}
+  >
+    {children}
+    {required && (
+      <Box component="span" sx={{ color: "#c62828", ml: 0.5 }}>
+        *
+      </Box>
+    )}
+    {optional && (
+      <Box
+        component="span"
+        sx={{ color: T.muted, fontWeight: 500, fontSize: "0.68rem", ml: 0.75 }}
+      >
+        · optional
+      </Box>
+    )}
+  </Typography>
+);
 
 const AccentButton = styled(Button)({
   borderRadius: 8,
@@ -675,21 +711,7 @@ const DeptCodeAutocomplete = ({
         size="small"
         InputProps={{
           startAdornment: (
-            <DomainIcon sx={{ color: T.muted, mr: 1, fontSize: 15 }} />
-          ),
-          endAdornment: (
-            <IconButton
-              size="small"
-              sx={{ color: T.muted }}
-              onClick={() => setOpen((p) => !p)}
-              disabled={disabled}
-            >
-              {open ? (
-                <ExpandLessIcon sx={{ fontSize: 15 }} />
-              ) : (
-                <ExpandMoreIcon sx={{ fontSize: 15 }} />
-              )}
-            </IconButton>
+            <ApartmentIcon sx={{ color: T.muted, mr: 1, fontSize: 16 }} />
           ),
         }}
       />
@@ -869,25 +891,7 @@ const EmployeeAutocomplete = ({
         size="small"
         InputProps={{
           startAdornment: (
-            <PersonIcon sx={{ color: T.muted, mr: 1, fontSize: 15 }} />
-          ),
-          endAdornment: (
-            <IconButton
-              size="small"
-              sx={{ color: T.muted }}
-              onClick={() => {
-                if (!open) {
-                  setOpen(true);
-                  if (!employees.length && !loading) fetchAll();
-                } else setOpen(false);
-              }}
-            >
-              {open ? (
-                <ExpandLessIcon sx={{ fontSize: 15 }} />
-              ) : (
-                <ExpandMoreIcon sx={{ fontSize: 15 }} />
-              )}
-            </IconButton>
+            <PersonOutlineIcon sx={{ color: T.muted, mr: 1, fontSize: 16 }} />
           ),
         }}
       />
@@ -1128,6 +1132,8 @@ const SupervisorAssignment = () => {
   const [formStartDate, setFormStartDate] = useState("");
   const [formEndDate, setFormEndDate] = useState("");
   const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -1373,6 +1379,47 @@ const SupervisorAssignment = () => {
   });
 
   const deptObj = departmentList.find((d) => d.code === formDepartmentCode);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * rowsPerPage;
+  const pageRows = filtered.slice(pageStart, pageStart + rowsPerPage);
+  const showingFrom = filtered.length === 0 ? 0 : pageStart + 1;
+  const showingTo = pageStart + pageRows.length;
+  const pageWindowStart = Math.max(
+    1,
+    Math.min(safePage - 2, totalPages - 4),
+  );
+  const pageNumbers = Array.from(
+    { length: Math.min(5, totalPages) },
+    (_, i) => pageWindowStart + i,
+  );
+
+  const fmtDate = (v) => {
+    if (!v) return "-";
+    const d = new Date(v);
+    return isNaN(d)
+      ? String(v)
+      : d.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        });
+  };
+  const fmtTime = (v) => {
+    if (!v) return "";
+    const d = new Date(v);
+    return isNaN(d)
+      ? ""
+      : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  };
+
+  const squareBtnSx = {
+    width: 34,
+    height: 34,
+    borderRadius: "8px",
+    border: `1px solid ${T.accentBorder}`,
+    bgcolor: "#fff",
+  };
 
   return (
     <Fade in timeout={400}>
@@ -1449,6 +1496,7 @@ const SupervisorAssignment = () => {
                 >
                   Supervisor Assignment Management
                 </Typography>
+<Button component="a" href="/organization-units" size="small">Sub-departments and designations</Button>
                 <Typography
                   sx={{
                     fontSize: "0.82rem",
@@ -1522,651 +1570,529 @@ const SupervisorAssignment = () => {
           </Box>
         </SectionCard>
 
-        <Grid container spacing={2}>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", lg: "315px minmax(0, 1fr)" },
+            gap: 2,
+            alignItems: "stretch",
+          }}
+        >
           {/* LEFT: Assign Form */}
-          <Grid item xs={12} lg={4}>
-            <SectionCard sx={{ display: "flex", flexDirection: "column" }}>
+          <SectionCard sx={{ display: "flex", flexDirection: "column" }}>
+            <Box
+              sx={{
+                px: 2.5,
+                py: 1.75,
+                borderBottom: `1px solid ${T.divider}`,
+                display: "flex",
+                alignItems: "center",
+                gap: 1.25,
+              }}
+            >
               <Box
                 sx={{
-                  px: 3,
-                  py: 1.25,
-                  borderBottom: `1px solid ${T.divider}`,
+                  width: 24,
+                  height: 24,
+                  borderRadius: "7px",
+                  bgcolor: T.accent,
+                  color: "#fff",
                   display: "flex",
                   alignItems: "center",
-                  gap: 1.5,
-                  bgcolor: T.accentFaint,
+                  justifyContent: "center",
                 }}
               >
-                <AddIcon sx={{ fontSize: 15, color: T.accent }} />
-                <Typography
-                  sx={{ fontSize: "0.82rem", fontWeight: 700, color: T.accent }}
-                >
-                  Assign Department Supervisor
-                </Typography>
+                <AddIcon sx={{ fontSize: 15 }} />
               </Box>
-              <Box
-                sx={{
-                  px: 3,
-                  py: 2.5,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                }}
+              <Typography
+                sx={{ fontSize: "0.85rem", fontWeight: 700, color: T.text }}
               >
-                {/* Title (display only — not login role) */}
-                <Box>
-                  <Typography
+                Assign Department Supervisor
+              </Typography>
+            </Box>
+
+            <Box
+              sx={{
+                px: 2.75,
+                pt: 2.5,
+                pb: 3,
+                display: "flex",
+                flexDirection: "column",
+                gap: 2,
+              }}
+            >
+              {/* Employee */}
+              <Box>
+                <FieldLabel required>Employee</FieldLabel>
+                <EmployeeAutocomplete
+                  value={formEmployeeNum}
+                  onChange={setFormEmployeeNum}
+                  selectedEmployee={formEmployee}
+                  onEmployeeSelect={setFormEmployee}
+                  placeholder="Type an employee name or ID"
+                />
+                {formEmployee && (
+                  <Box
                     sx={{
-                      fontSize: "0.75rem",
-                      fontWeight: 600,
-                      color: T.accent,
-                      mb: 0.75,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1.5,
+                      mt: 1,
+                      p: "8px 12px",
+                      borderRadius: "8px",
+                      border: `1px solid ${T.accentBorder}`,
+                      bgcolor: T.accentFaint,
                     }}
                   >
-                    Title{" "}
-                    <Typography
-                      component="span"
+                    <Avatar
                       sx={{
-                        fontSize: "0.68rem",
-                        color: T.muted,
-                        fontWeight: 500,
+                        width: 28,
+                        height: 28,
+                        bgcolor: T.accentFaint,
+                        color: T.accent,
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
                       }}
                     >
-                      (optional label)
-                    </Typography>
-                  </Typography>
+                      {formEmployee.name?.charAt(0)?.toUpperCase() || "?"}
+                    </Avatar>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography
+                        noWrap
+                        sx={{
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          color: T.text,
+                        }}
+                      >
+                        {formEmployee.name}
+                      </Typography>
+                      <Typography sx={{ fontSize: "0.68rem", color: T.muted }}>
+                        #{formEmployee.employeeNumber}
+                      </Typography>
+                    </Box>
+                    <IconButton
+                      size="small"
+                      onClick={() => {
+                        setFormEmployee(null);
+                        setFormEmployeeNum("");
+                      }}
+                      sx={{ color: "#c62828", width: 22, height: 22 }}
+                    >
+                      <Close sx={{ fontSize: 12 }} />
+                    </IconButton>
+                  </Box>
+                )}
+              </Box>
+
+              {/* Display title (display only — not login role) */}
+              <Box>
+                <FieldLabel optional>Display title</FieldLabel>
+                <FormControl fullWidth size="small">
+                  <Select
+                    displayEmpty
+                    value={isOtherTitle ? "Other" : formTitle}
+                    onChange={(e) => handleTitleSuggestionSelect(e.target.value)}
+                    renderValue={(v) =>
+                      v ? (
+                        v
+                      ) : (
+                        <Box component="span" sx={{ color: T.faint }}>
+                          Select a title
+                        </Box>
+                      )
+                    }
+                    IconComponent={ExpandMoreIcon}
+                    sx={{
+                      borderRadius: "8px",
+                      fontSize: "0.8rem",
+                      bgcolor: "#fff",
+                      "& .MuiSelect-select": { py: "8px" },
+                      "& .MuiSelect-icon": { color: T.muted, fontSize: 18 },
+                      "& fieldset": { borderColor: T.accentBorder },
+                      "&:hover fieldset": { borderColor: T.accent },
+                      "&.Mui-focused fieldset": {
+                        borderColor: T.accent,
+                        borderWidth: 1.5,
+                      },
+                    }}
+                  >
+                    {TITLE_SUGGESTIONS.map((s) => (
+                      <MenuItem key={s} value={s} sx={{ fontSize: "0.8rem" }}>
+                        {s}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                {isOtherTitle && (
                   <FieldInput
                     size="small"
                     fullWidth
-                    placeholder={
-                      isOtherTitle
-                        ? "Enter a custom title…"
-                        : "Select 'Other' below to type a custom title"
-                    }
+                    placeholder="Enter a custom title…"
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
-                    disabled={!isOtherTitle}
+                    sx={{ mt: 1 }}
                   />
+                )}
+              </Box>
+
+              {/* Department */}
+              <Box>
+                <FieldLabel required>Department</FieldLabel>
+                <DeptCodeAutocomplete
+                  value={formDepartmentCode}
+                  onChange={setFormDepartmentCode}
+                  departmentList={departmentList}
+                  placeholder="Type a department code or name"
+                />
+                {deptObj?.description && (
+                  <Typography
+                    sx={{
+                      fontSize: "0.7rem",
+                      color: T.muted,
+                      mt: 0.5,
+                      ml: 0.5,
+                    }}
+                  >
+                    {deptObj.description}
+                  </Typography>
+                )}
+              </Box>
+
+              {/* Official time period */}
+              <Box>
+                <FieldLabel required>Official time period</FieldLabel>
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  onClick={() => setPeriodPickerOpen(true)}
+                  startIcon={<AccessTimeIcon sx={{ fontSize: "16px !important" }} />}
+                  sx={{
+                    justifyContent: "flex-start",
+                    textTransform: "none",
+                    borderRadius: "8px",
+                    borderColor: T.accentBorder,
+                    bgcolor: "#fff",
+                    fontSize: "0.8rem",
+                    fontWeight: 400,
+                    color: formStartDate && formEndDate ? T.text : T.faint,
+                    height: 34,
+                    "& .MuiButton-startIcon": { color: T.muted },
+                    "&:hover": { borderColor: T.accent, bgcolor: "#fff" },
+                  }}
+                >
                   <Box
-                    sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 1 }}
-                  >
-                    {TITLE_SUGGESTIONS.map((suggestion) => {
-                      const isSelected =
-                        suggestion === "Other"
-                          ? isOtherTitle
-                          : !isOtherTitle && formTitle === suggestion;
-                      return (
-                        <Chip
-                          key={suggestion}
-                          label={suggestion}
-                          size="small"
-                          onClick={() =>
-                            handleTitleSuggestionSelect(suggestion)
-                          }
-                          sx={{
-                            height: 24,
-                            fontSize: "0.68rem",
-                            fontWeight: 600,
-                            cursor: "pointer",
-                            bgcolor: isSelected ? T.accentFaint : "#fafafa",
-                            border: `1px solid ${isSelected ? T.accentBorder : T.divider}`,
-                            color: isSelected ? T.accent : T.muted,
-                          }}
-                        />
-                      );
-                    })}
-                  </Box>
-                </Box>
-
-                {/* Department */}
-                <Box>
-                  <Typography
+                    component="span"
                     sx={{
-                      fontSize: "0.75rem",
-                      fontWeight: 600,
-                      color: T.accent,
-                      mb: 0.75,
-                    }}
-                  >
-                    Department{" "}
-                    <Box component="span" sx={{ color: "#c62828" }}>
-                      *
-                    </Box>
-                  </Typography>
-                  <DeptCodeAutocomplete
-                    value={formDepartmentCode}
-                    onChange={setFormDepartmentCode}
-                    departmentList={departmentList}
-                  />
-                  {deptObj?.description && (
-                    <Typography
-                      sx={{
-                        fontSize: "0.72rem",
-                        color: T.muted,
-                        mt: 0.5,
-                        ml: 0.5,
-                      }}
-                    >
-                      {deptObj.description}
-                    </Typography>
-                  )}
-                </Box>
-
-                {/* Employee */}
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: "0.75rem",
-                      fontWeight: 600,
-                      color: T.accent,
-                      mb: 0.75,
-                    }}
-                  >
-                    Employee{" "}
-                    <Box component="span" sx={{ color: "#c62828" }}>
-                      *
-                    </Box>
-                  </Typography>
-                  <EmployeeAutocomplete
-                    value={formEmployeeNum}
-                    onChange={setFormEmployeeNum}
-                    selectedEmployee={formEmployee}
-                    onEmployeeSelect={setFormEmployee}
-                    placeholder="Search employee to assign…"
-                  />
-                  {formEmployee && (
-                    <Box
-                      sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1.5,
-                        mt: 1,
-                        p: "10px 12px",
-                        borderRadius: 2,
-                        border: `1px solid ${alpha(T.accent, 0.25)}`,
-                        bgcolor: T.accentFaint,
-                      }}
-                    >
-                      <Avatar
-                        sx={{
-                          width: 32,
-                          height: 32,
-                          bgcolor: T.accent,
-                          color: "#fff",
-                          fontSize: "0.75rem",
-                          fontWeight: 700,
-                        }}
-                      >
-                        {formEmployee.name?.charAt(0)?.toUpperCase() || "?"}
-                      </Avatar>
-                      <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography
-                          noWrap
-                          sx={{
-                            fontSize: "0.83rem",
-                            fontWeight: 700,
-                            color: T.text,
-                          }}
-                        >
-                          {formEmployee.name}
-                        </Typography>
-                        <Typography sx={{ fontSize: "0.7rem", color: T.muted }}>
-                          #{formEmployee.employeeNumber}
-                        </Typography>
-                      </Box>
-                      <IconButton
-                        size="small"
-                        onClick={() => {
-                          setFormEmployee(null);
-                          setFormEmployeeNum("");
-                        }}
-                        sx={{ color: "#c62828", width: 22, height: 22 }}
-                      >
-                        <Close sx={{ fontSize: 12 }} />
-                      </IconButton>
-                    </Box>
-                  )}
-                </Box>
-
-                <Box>
-                  <Typography
-                    sx={{
-                      fontSize: "0.75rem",
-                      fontWeight: 600,
-                      color: T.accent,
-                      mb: 0.75,
-                    }}
-                  >
-                    Official Time Period
-                    <Box component="span" sx={{ color: "#c62828" }}>
-                      *
-                    </Box>
-                  </Typography>
-
-                  <Button
-                    fullWidth
-                    variant="outlined"
-                    onClick={() => setPeriodPickerOpen(true)}
-                    startIcon={<AccessTimeIcon />}
-                    sx={{
-                      justifyContent: "flex-start",
-                      textTransform: "none",
-                      borderRadius: 2,
-                      borderColor: T.accentBorder,
-                      color: formStartDate && formEndDate ? T.text : T.muted,
-                      minHeight: 42,
-                      "&:hover": {
-                        borderColor: T.accent,
-                      },
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
                     }}
                   >
                     {formStartDate && formEndDate
                       ? `${new Date(formStartDate).toLocaleString()} — ${new Date(formEndDate).toLocaleString()}`
                       : "Select official time period"}
-                  </Button>
-
-                  <OfficialTimePeriodPicker
-                    open={periodPickerOpen}
-                    onClose={() => setPeriodPickerOpen(false)}
-                    startValue={formStartDate}
-                    endValue={formEndDate}
-                    onConfirm={({ start, end }) => {
-                      setFormStartDate(start);
-                      setFormEndDate(end);
-                      setPeriodPickerOpen(false);
-                    }}
-                  />
-                </Box>
-                {snackMsg && (
-                  <Box
-                    sx={{
-                      px: 2,
-                      py: 1.25,
-                      borderRadius: 2,
-                      bgcolor: "#FFEBEE",
-                      border: "1px solid rgba(198,40,40,0.25)",
-                    }}
-                  >
-                    <Typography sx={{ fontSize: "0.78rem", color: "#C62828" }}>
-                      {snackMsg}
-                    </Typography>
                   </Box>
-                )}
+                </Button>
 
-                <AccentButton
-                  onClick={handleAssign}
-                  variant="contained"
-                  startIcon={
-                    loading ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <AddIcon sx={{ fontSize: "16px !important" }} />
-                    )
-                  }
-                  fullWidth
-                  disabled={loading || !formEmployee || !formDepartmentCode}
-                  sx={{
-                    height: 38,
-                    bgcolor: T.accent,
-                    color: "#fff",
-                    boxShadow: `0 2px 10px ${alpha(T.accent, 0.32)}`,
-                    "&:hover": { bgcolor: T.accentDark },
-                    "&:disabled": {
-                      bgcolor: `${alpha(T.accent, 0.35)} !important`,
-                      color: "#fff !important",
-                    },
-                  }}
-                >
-                  {loading ? "Assigning…" : "Assign"}
-                </AccentButton>
-
-                <Typography
-                  sx={{ fontSize: "0.72rem", color: T.muted, lineHeight: 1.5 }}
-                >
-                  Assigned employees can approve leave requests for staff in the
-                  selected department. Title is for display only and does not
-                  change login role.
-                </Typography>
-              </Box>
-            </SectionCard>
-          </Grid>
-
-          {/* RIGHT: Assignment Records */}
-          <Grid item xs={12} lg={8}>
-            <SectionCard
-              sx={{
-                height: "calc(100vh - 280px)",
-                display: "flex",
-                flexDirection: "column",
-              }}
-            >
-              <Box
-                sx={{
-                  px: 3.5,
-                  py: 2,
-                  borderBottom: `1px solid ${T.divider}`,
-                  bgcolor: T.accentFaint,
-                }}
-              >
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    mb: 1.5,
-                  }}
-                >
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                    <SupervisorIcon sx={{ fontSize: 17, color: T.accent }} />
-                    <Typography
-                      sx={{
-                        fontSize: "0.88rem",
-                        fontWeight: 700,
-                        color: T.text,
-                      }}
-                    >
-                      Supervisor Records
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-                    <Box
-                      sx={{
-                        px: 1.5,
-                        py: 0.4,
-                        borderRadius: 6,
-                        bgcolor: alpha(T.accent, 0.08),
-                        border: `1px solid ${alpha(T.accent, 0.15)}`,
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: "0.72rem",
-                          color: T.accent,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {filtered.length} record
-                        {filtered.length !== 1 ? "s" : ""}
-                      </Typography>
-                    </Box>
-                    <ToggleButtonGroup
-                      value={viewMode}
-                      exclusive
-                      onChange={(_, v) => v && setViewMode(v)}
-                      size="small"
-                      sx={{
-                        "& .MuiToggleButton-root": {
-                          px: 1,
-                          py: 0.35,
-                          border: `1px solid ${T.accentBorder}`,
-                          color: T.muted,
-                          "&.Mui-selected": {
-                            bgcolor: T.accentFaint,
-                            color: T.accent,
-                          },
-                        },
-                      }}
-                    >
-                      <ToggleButton value="grid">
-                        <ViewModuleIcon sx={{ fontSize: 14 }} />
-                      </ToggleButton>
-                      <ToggleButton value="list">
-                        <ViewListIcon sx={{ fontSize: 14 }} />
-                      </ToggleButton>
-                    </ToggleButtonGroup>
-                  </Box>
-                </Box>
-                <FieldInput
-                  size="small"
-                  placeholder="Search by name, employee ID, department, or title…"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  fullWidth
-                  InputProps={{
-                    startAdornment: (
-                      <SearchIcon
-                        sx={{ fontSize: 15, color: T.muted, mr: 0.5 }}
-                      />
-                    ),
+                <OfficialTimePeriodPicker
+                  open={periodPickerOpen}
+                  onClose={() => setPeriodPickerOpen(false)}
+                  startValue={formStartDate}
+                  endValue={formEndDate}
+                  onConfirm={({ start, end }) => {
+                    setFormStartDate(start);
+                    setFormEndDate(end);
+                    setPeriodPickerOpen(false);
                   }}
                 />
               </Box>
 
-              <Box
-                sx={{ flexGrow: 1, overflowY: "auto", p: 2, ...scrollbarSx }}
+              {snackMsg && (
+                <Box
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    borderRadius: "8px",
+                    bgcolor: "#FFEBEE",
+                    border: "1px solid rgba(198,40,40,0.25)",
+                  }}
+                >
+                  <Typography sx={{ fontSize: "0.76rem", color: "#C62828" }}>
+                    {snackMsg}
+                  </Typography>
+                </Box>
+              )}
+
+              <AccentButton
+                onClick={handleAssign}
+                variant="contained"
+                startIcon={
+                  loading ? (
+                    <CircularProgress size={14} color="inherit" />
+                  ) : (
+                    <AddIcon sx={{ fontSize: "16px !important" }} />
+                  )
+                }
+                fullWidth
+                disabled={loading || !formEmployee || !formDepartmentCode}
+                sx={{
+                  height: 38,
+                  mt: 0.5,
+                  fontSize: "0.8rem",
+                  bgcolor: T.accent,
+                  color: "#fff",
+                  boxShadow: "none",
+                  "&:hover": { bgcolor: T.accentDark, boxShadow: "none" },
+                  "&:disabled": {
+                    bgcolor: "#ead9dc !important",
+                    color: "#6b5a5d !important",
+                  },
+                }}
               >
-                {filtered.length === 0 ? (
-                  <Box sx={{ py: 10, textAlign: "center" }}>
-                    <Box
-                      sx={{
-                        width: 72,
-                        height: 72,
-                        borderRadius: "50%",
-                        bgcolor: T.accentFaint,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        mx: "auto",
-                        mb: 2,
-                      }}
-                    >
-                      <SupervisorIcon
-                        sx={{ fontSize: 32, color: alpha(T.accent, 0.3) }}
-                      />
-                    </Box>
+                {loading ? "Assigning…" : "Assign supervisor"}
+              </AccentButton>
+
+              <Box
+                sx={{
+                  px: 1.75,
+                  py: 1.5,
+                  borderRadius: "10px",
+                  bgcolor: "#f8f3f3",
+                }}
+              >
+                <Typography
+                  sx={{ fontSize: "0.68rem", color: T.muted, lineHeight: 1.6 }}
+                >
+                  Assigned employees can approve leave requests for staff in the
+                  selected department. The title is for display only and does
+                  not change the login role.
+                </Typography>
+              </Box>
+            </Box>
+          </SectionCard>
+
+          {/* RIGHT: Assignment Records */}
+          <SectionCard
+            sx={{
+              height: "calc(100vh - 280px)",
+              minHeight: 480,
+              display: "flex",
+              flexDirection: "column",
+              bgcolor: "#fbf8f8",
+            }}
+          >
+            <Box sx={{ px: 2.5, pt: 2.25, pb: 1.75, bgcolor: "#fff" }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  mb: 2,
+                }}
+              >
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                  <Box
+                    sx={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: "9px",
+                      bgcolor: T.accentFaint,
+                      color: T.accent,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <PeopleIcon sx={{ fontSize: 17 }} />
+                  </Box>
+                  <Typography
+                    sx={{ fontSize: "0.9rem", fontWeight: 700, color: T.text }}
+                  >
+                    Supervisor records
+                  </Typography>
+                </Box>
+                <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+                  <Box
+                    sx={{
+                      px: 1.25,
+                      py: 0.35,
+                      borderRadius: 6,
+                      bgcolor: T.accentFaint,
+                    }}
+                  >
                     <Typography
                       sx={{
-                        fontSize: "0.9rem",
+                        fontSize: "0.68rem",
+                        color: T.accent,
                         fontWeight: 600,
-                        color: T.muted,
-                        mb: 0.5,
                       }}
                     >
-                      {assignments.length === 0
-                        ? "No supervisors assigned yet"
-                        : "No records match your search"}
-                    </Typography>
-                    <Typography sx={{ fontSize: "0.78rem", color: T.faint }}>
-                      {assignments.length === 0
-                        ? "Use the form on the left to assign."
-                        : "Try a different search term."}
+                      {filtered.length} record{filtered.length !== 1 ? "s" : ""}
                     </Typography>
                   </Box>
-                ) : viewMode === "grid" ? (
-                  <Grid container spacing={1.5}>
-                    {filtered.map((a) => {
-                      const roleCfg =
-                        titleStylePresets[normalizeTitle(a.role)] ||
-                        defaultTitleStyle;
-                      return (
-                        <Grid item xs={6} sm={4} md={3} key={a.id}>
-                          <Box
-                            onClick={() => handleOpenModal(a)}
-                            sx={{
-                              p: "12px 14px",
-                              borderRadius: 2,
-                              cursor: "pointer",
-                              bgcolor: "#fff",
-                              border: `1px solid ${T.accentBorder}`,
-                              transition: "all 0.15s ease",
-                              "&:hover": {
-                                bgcolor: T.rowHover,
-                                borderColor: T.accent,
-                                transform: "translateY(-2px)",
-                                boxShadow: `0 4px 16px ${alpha(T.accent, 0.12)}`,
-                              },
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 0.75,
-                            }}
-                          >
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                              }}
-                            >
-                              <Avatar
-                                sx={{
-                                  width: 30,
-                                  height: 30,
-                                  bgcolor: roleCfg.bg,
-                                  color: roleCfg.color,
-                                  border: `1px solid ${roleCfg.border}`,
-                                  fontSize: "0.78rem",
-                                  fontWeight: 700,
-                                }}
-                              >
-                                {(a.supervisorName || "?")
-                                  .charAt(0)
-                                  .toUpperCase()}
-                              </Avatar>
-                              <TitleBadge title={a.role} />
-                            </Box>
-                            <Box>
-                              <Typography
-                                sx={{
-                                  fontSize: "0.8rem",
-                                  fontWeight: 700,
-                                  color: T.text,
-                                  lineHeight: 1.2,
-                                }}
-                                noWrap
-                              >
-                                {a.supervisorName ||
-                                  `#${a.supervisorEmployeeNumber}`}
-                              </Typography>
-                              <Typography
-                                sx={{ fontSize: "0.7rem", color: T.muted }}
-                              >
-                                #{a.supervisorEmployeeNumber}
-                              </Typography>
-                            </Box>
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 0.5,
-                                px: 1,
-                                py: 0.35,
-                                borderRadius: 1,
-                                bgcolor: T.accentFaint,
-                                border: `0.5px solid ${T.accentBorder}`,
-                              }}
-                            >
-                              <DomainIcon
-                                sx={{ fontSize: 11, color: T.accent }}
-                              />
-                              <Typography
-                                sx={{
-                                  fontSize: "0.7rem",
-                                  fontWeight: 700,
-                                  color: T.accent,
-                                }}
-                              >
-                                {a.departmentCode}
-                              </Typography>
-                              {a.departmentDescription && (
-                                <Typography
-                                  sx={{ fontSize: "0.68rem", color: T.muted }}
-                                  noWrap
-                                >
-                                  · {a.departmentDescription}
-                                </Typography>
-                              )}
-                            </Box>
-                          </Box>
-                        </Grid>
-                      );
-                    })}
-                  </Grid>
-                ) : (
-                  <>
-                    <Box
-                      sx={{
-                        px: 2,
-                        py: 1,
-                        display: "grid",
-                        gridTemplateColumns: "1fr 1fr 130px 140px 120px 120px",
-                        gap: 1,
-                        alignItems: "center",
-                        bgcolor: alpha(T.accent, 0.04),
-                        borderRadius: 1.5,
-                        mb: 1,
-                      }}
-                    >
-                      {[
-                        "Supervisor",
-                        "Department",
-                        "Role",
-                        "Period Start",
-                        "Period End",
-                        "Actions",
-                      ].map((col) => (
-                        <Typography
-                          key={col}
-                          sx={{
-                            fontSize: "0.65rem",
-                            fontWeight: 700,
-                            color: T.accent,
-                            textTransform: "uppercase",
-                            letterSpacing: "0.07em",
-                          }}
-                        >
-                          {col}
-                        </Typography>
-                      ))}
-                    </Box>
-                    {filtered.map((a, i) => (
-                      <Box
-                        key={a.id}
-                        sx={{
-                          px: 2,
-                          py: 1.25,
-                          display: "grid",
-                          gridTemplateColumns:
-                            "1fr 1fr 130px 140px 120px 120px",
-                          gap: 1,
-                          alignItems: "center",
-                          borderRadius: 1.5,
-                          bgcolor: i % 2 === 0 ? T.rowEven : T.rowOdd,
-                          border: "1px solid transparent",
-                          "&:hover": { bgcolor: T.rowHover },
-                        }}
-                      >
+                  <ToggleButtonGroup
+                    value={viewMode}
+                    exclusive
+                    onChange={(_, v) => v && setViewMode(v)}
+                    size="small"
+                    sx={{
+                      bgcolor: T.accentFaint,
+                      borderRadius: "8px",
+                      p: "2px",
+                      gap: "2px",
+                      "& .MuiToggleButton-root": {
+                        px: 0.9,
+                        py: 0.3,
+                        border: "none",
+                        borderRadius: "6px !important",
+                        color: T.muted,
+                        "&.Mui-selected": {
+                          bgcolor: "#fff",
+                          color: T.accent,
+                          boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
+                          "&:hover": { bgcolor: "#fff" },
+                        },
+                      },
+                    }}
+                  >
+                    <ToggleButton value="grid">
+                      <GridViewIcon sx={{ fontSize: 14 }} />
+                    </ToggleButton>
+                    <ToggleButton value="list">
+                      <MenuIcon sx={{ fontSize: 14 }} />
+                    </ToggleButton>
+                  </ToggleButtonGroup>
+                </Box>
+              </Box>
+              <FieldInput
+                size="small"
+                placeholder="Search by name, employee ID, department, or title"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setPage(1);
+                }}
+                fullWidth
+                InputProps={{
+                  startAdornment: (
+                    <SearchIcon
+                      sx={{ fontSize: 16, color: T.muted, mr: 1 }}
+                    />
+                  ),
+                }}
+              />
+            </Box>
+
+            <Box
+              sx={{
+                flexGrow: 1,
+                overflowY: "auto",
+                borderTop: `1px solid ${T.divider}`,
+                ...scrollbarSx,
+              }}
+            >
+              {filtered.length === 0 ? (
+                <Box sx={{ py: 10, textAlign: "center" }}>
+                  <Box
+                    sx={{
+                      width: 64,
+                      height: 64,
+                      borderRadius: "50%",
+                      bgcolor: T.accentFaint,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      mx: "auto",
+                      mb: 2,
+                    }}
+                  >
+                    <SupervisorIcon
+                      sx={{ fontSize: 28, color: alpha(T.accent, 0.3) }}
+                    />
+                  </Box>
+                  <Typography
+                    sx={{
+                      fontSize: "0.88rem",
+                      fontWeight: 600,
+                      color: T.muted,
+                      mb: 0.5,
+                    }}
+                  >
+                    {assignments.length === 0
+                      ? "No supervisors assigned yet"
+                      : "No records match your search"}
+                  </Typography>
+                  <Typography sx={{ fontSize: "0.76rem", color: T.faint }}>
+                    {assignments.length === 0
+                      ? "Use the form on the left to assign."
+                      : "Try a different search term."}
+                  </Typography>
+                </Box>
+              ) : viewMode === "grid" ? (
+                <Grid container spacing={1.5} sx={{ p: 2, m: 0, width: "100%" }}>
+                  {pageRows.map((a) => {
+                    const roleCfg =
+                      titleStylePresets[normalizeTitle(a.role)] ||
+                      defaultTitleStyle;
+                    return (
+                      <Grid item xs={6} sm={4} md={3} key={a.id}>
                         <Box
+                          onClick={() => handleOpenModal(a)}
                           sx={{
+                            p: "12px 14px",
+                            borderRadius: "10px",
+                            cursor: "pointer",
+                            bgcolor: "#fff",
+                            border: `1px solid ${T.accentBorder}`,
+                            transition: "all 0.15s ease",
+                            "&:hover": {
+                              bgcolor: T.rowHover,
+                              borderColor: T.accent,
+                              transform: "translateY(-2px)",
+                              boxShadow: `0 4px 16px ${alpha(T.accent, 0.12)}`,
+                            },
                             display: "flex",
-                            alignItems: "center",
-                            gap: 1.25,
-                            minWidth: 0,
+                            flexDirection: "column",
+                            gap: 0.75,
                           }}
                         >
-                          <Avatar
+                          <Box
                             sx={{
-                              width: 26,
-                              height: 26,
-                              bgcolor: alpha(T.accent, 0.12),
-                              color: T.accent,
-                              fontSize: "0.68rem",
-                              fontWeight: 700,
-                              flexShrink: 0,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
                             }}
                           >
-                            {(a.supervisorName || "?").charAt(0).toUpperCase()}
-                          </Avatar>
-                          <Box sx={{ minWidth: 0 }}>
+                            <Avatar
+                              sx={{
+                                width: 30,
+                                height: 30,
+                                bgcolor: roleCfg.bg,
+                                color: roleCfg.color,
+                                border: `1px solid ${roleCfg.border}`,
+                                fontSize: "0.78rem",
+                                fontWeight: 700,
+                              }}
+                            >
+                              {(a.supervisorName || "?")
+                                .charAt(0)
+                                .toUpperCase()}
+                            </Avatar>
+                            <TitleBadge title={a.role} />
+                          </Box>
+                          <Box>
                             <Typography
                               sx={{
-                                fontSize: "0.82rem",
-                                fontWeight: 600,
+                                fontSize: "0.8rem",
+                                fontWeight: 700,
                                 color: T.text,
+                                lineHeight: 1.2,
                               }}
                               noWrap
                             >
                               {a.supervisorName ||
-                                `Employee #${a.supervisorEmployeeNumber}`}
+                                `#${a.supervisorEmployeeNumber}`}
                             </Typography>
                             <Typography
                               sx={{ fontSize: "0.7rem", color: T.muted }}
@@ -2174,26 +2100,26 @@ const SupervisorAssignment = () => {
                               #{a.supervisorEmployeeNumber}
                             </Typography>
                           </Box>
-                        </Box>
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 0.5,
-                            minWidth: 0,
-                          }}
-                        >
-                          <DomainIcon
-                            sx={{ fontSize: 13, color: T.muted, flexShrink: 0 }}
-                          />
-                          <Box sx={{ minWidth: 0 }}>
+                          <Box
+                            sx={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 0.5,
+                              px: 1,
+                              py: 0.35,
+                              borderRadius: 1,
+                              bgcolor: T.accentFaint,
+                            }}
+                          >
+                            <ApartmentIcon
+                              sx={{ fontSize: 11, color: T.accent }}
+                            />
                             <Typography
                               sx={{
-                                fontSize: "0.78rem",
-                                fontWeight: 600,
-                                color: T.text,
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                color: T.accent,
                               }}
-                              noWrap
                             >
                               {a.departmentCode}
                             </Typography>
@@ -2202,96 +2128,304 @@ const SupervisorAssignment = () => {
                                 sx={{ fontSize: "0.68rem", color: T.muted }}
                                 noWrap
                               >
-                                {a.departmentDescription}
+                                · {a.departmentDescription}
                               </Typography>
                             )}
                           </Box>
                         </Box>
-                        <TitleBadge title={a.role} />
-                        <Box
+                      </Grid>
+                    );
+                  })}
+                </Grid>
+              ) : (
+                <Box sx={{ minWidth: 760 }}>
+                  <Box
+                    sx={{
+                      px: 2.5,
+                      py: 1.25,
+                      display: "grid",
+                      gridTemplateColumns:
+                        "minmax(0,2.2fr) minmax(0,1.7fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) 84px",
+                      gap: 2,
+                      alignItems: "center",
+                      bgcolor: "#f6eeee",
+                    }}
+                  >
+                    {[
+                      "Supervisor",
+                      "Department",
+                      "Role",
+                      "Period Start",
+                      "Period End",
+                      "Actions",
+                    ].map((col) => (
+                      <Typography
+                        key={col}
+                        sx={{
+                          fontSize: "0.6rem",
+                          fontWeight: 700,
+                          color: T.muted,
+                          textTransform: "uppercase",
+                          letterSpacing: "0.08em",
+                          textAlign: col === "Actions" ? "right" : "left",
+                        }}
+                      >
+                        {col}
+                      </Typography>
+                    ))}
+                  </Box>
+                  {pageRows.map((a) => (
+                    <Box
+                      key={a.id}
+                      sx={{
+                        px: 2.5,
+                        py: 1.5,
+                        display: "grid",
+                        gridTemplateColumns:
+                          "minmax(0,2.2fr) minmax(0,1.7fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) 84px",
+                        gap: 2,
+                        alignItems: "center",
+                        bgcolor: "#fff",
+                        borderBottom: `1px solid ${T.divider}`,
+                        "&:hover": { bgcolor: T.rowHover },
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 1.5,
+                          minWidth: 0,
+                        }}
+                      >
+                        <Avatar
                           sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 1.25,
-                            minWidth: 0,
+                            width: 30,
+                            height: 30,
+                            bgcolor: alpha(T.accent, 0.12),
+                            color: T.accent,
+                            fontSize: "0.72rem",
+                            fontWeight: 700,
+                            flexShrink: 0,
                           }}
                         >
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography
-                              sx={{
-                                fontSize: "0.82rem",
-                                fontWeight: 600,
-                                color: T.text,
-                                textAlign: "center",
-                              }}
-                              noWrap
-                            >
-                              {a.start || `-`}
-                            </Typography>
-                          </Box>
-                        </Box>
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 1.25,
-                            minWidth: 0,
-                          }}
-                        >
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography
-                              sx={{
-                                fontSize: "0.82rem",
-                                fontWeight: 600,
-                                color: T.text,
-                                textAlign: "center",
-                              }}
-                              noWrap
-                            >
-                              {a.end || `-`}
-                            </Typography>
-                          </Box>
-                        </Box>
-                        <Box sx={{ display: "flex", gap: 0.75 }}>
-                          <Tooltip title="View / Edit">
-                            <IconButton
-                              size="small"
-                              onClick={() => handleOpenModal(a)}
-                              sx={{
-                                width: 28,
-                                height: 28,
-                                color: T.accent,
-                                border: `1px solid ${T.accentBorder}`,
-                                "&:hover": { bgcolor: T.accentFaint },
-                              }}
-                            >
-                              <EditIcon sx={{ fontSize: 13 }} />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Remove">
-                            <IconButton
-                              size="small"
-                              onClick={() => setDeleteConfirmId(a.id)}
-                              sx={{
-                                width: 28,
-                                height: 28,
-                                color: "#c62828",
-                                border: "1px solid rgba(198,40,40,0.2)",
-                                "&:hover": { bgcolor: "rgba(198,40,40,0.06)" },
-                              }}
-                            >
-                              <DeleteIcon sx={{ fontSize: 13 }} />
-                            </IconButton>
-                          </Tooltip>
+                          {(a.supervisorName || "?").charAt(0).toUpperCase()}
+                        </Avatar>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography
+                            sx={{
+                              fontSize: "0.74rem",
+                              fontWeight: 700,
+                              color: T.text,
+                            }}
+                            noWrap
+                          >
+                            {a.supervisorName ||
+                              `Employee #${a.supervisorEmployeeNumber}`}
+                          </Typography>
+                          <Typography
+                            sx={{ fontSize: "0.68rem", color: T.muted }}
+                          >
+                            #{a.supervisorEmployeeNumber}
+                          </Typography>
                         </Box>
                       </Box>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography
+                          sx={{
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            color: T.text,
+                          }}
+                          noWrap
+                        >
+                          {a.departmentCode}
+                        </Typography>
+                        {a.departmentDescription && (
+                          <Typography
+                            sx={{ fontSize: "0.68rem", color: T.muted }}
+                            noWrap
+                          >
+                            {a.departmentDescription}
+                          </Typography>
+                        )}
+                      </Box>
+                      <Box>
+                        <TitleBadge title={a.role} />
+                      </Box>
+                      <Box>
+                        <Typography
+                          sx={{
+                            fontSize: "0.74rem",
+                            fontWeight: 600,
+                            color: T.text,
+                          }}
+                          noWrap
+                        >
+                          {fmtDate(a.start)}
+                        </Typography>
+                        <Typography
+                          sx={{ fontSize: "0.68rem", color: T.muted }}
+                        >
+                          {fmtTime(a.start)}
+                        </Typography>
+                      </Box>
+                      <Box>
+                        <Typography
+                          sx={{
+                            fontSize: "0.74rem",
+                            fontWeight: 600,
+                            color: T.text,
+                          }}
+                          noWrap
+                        >
+                          {fmtDate(a.end)}
+                        </Typography>
+                        <Typography
+                          sx={{ fontSize: "0.68rem", color: T.muted }}
+                        >
+                          {fmtTime(a.end)}
+                        </Typography>
+                      </Box>
+                      <Box
+                        sx={{
+                          display: "flex",
+                          gap: 0.75,
+                          justifyContent: "flex-end",
+                        }}
+                      >
+                        <Tooltip title="View / Edit">
+                          <IconButton
+                            size="small"
+                            onClick={() => handleOpenModal(a)}
+                            sx={{
+                              ...squareBtnSx,
+                              width: 30,
+                              height: 30,
+                              color: T.text,
+                              "&:hover": { bgcolor: T.accentFaint },
+                            }}
+                          >
+                            <EditOutlinedIcon sx={{ fontSize: 14 }} />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="Remove">
+                          <IconButton
+                            size="small"
+                            onClick={() => setDeleteConfirmId(a.id)}
+                            sx={{
+                              ...squareBtnSx,
+                              width: 30,
+                              height: 30,
+                              color: "#c62828",
+                              bgcolor: "#fdeeee",
+                              border: "1px solid rgba(198,40,40,0.2)",
+                              "&:hover": { bgcolor: "rgba(198,40,40,0.12)" },
+                            }}
+                          >
+                            <DeleteOutlineIcon sx={{ fontSize: 14 }} />
+                          </IconButton>
+                        </Tooltip>
+                      </Box>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Box>
+
+            {/* Footer: count + pagination */}
+            <Box
+              sx={{
+                px: 2.5,
+                py: 1.75,
+                borderTop: `1px solid ${T.divider}`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 1.5,
+              }}
+            >
+              <Typography sx={{ fontSize: "0.7rem", color: T.accentMid }}>
+                Showing{" "}
+                <Box component="b" sx={{ color: T.text }}>
+                  {showingFrom}–{showingTo}
+                </Box>{" "}
+                of{" "}
+                <Box component="b" sx={{ color: T.text }}>
+                  {filtered.length}
+                </Box>{" "}
+                record{filtered.length !== 1 ? "s" : ""}
+              </Typography>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <Typography sx={{ fontSize: "0.7rem", color: T.accentMid }}>
+                    Rows per page
+                  </Typography>
+                  <Select
+                    size="small"
+                    value={rowsPerPage}
+                    onChange={(e) => {
+                      setRowsPerPage(Number(e.target.value));
+                      setPage(1);
+                    }}
+                    sx={{
+                      height: 32,
+                      borderRadius: "8px",
+                      fontSize: "0.75rem",
+                      bgcolor: "#fff",
+                      "& fieldset": { borderColor: T.accentBorder },
+                    }}
+                  >
+                    {[10, 25, 50, 100].map((n) => (
+                      <MenuItem key={n} value={n} sx={{ fontSize: "0.75rem" }}>
+                        {n}
+                      </MenuItem>
                     ))}
-                  </>
-                )}
+                  </Select>
+                </Box>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                  <IconButton
+                    size="small"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage(safePage - 1)}
+                    sx={{ ...squareBtnSx, color: T.muted }}
+                  >
+                    <ChevronLeftIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                  {pageNumbers.map((n) => (
+                    <IconButton
+                      key={n}
+                      size="small"
+                      onClick={() => setPage(n)}
+                      sx={{
+                        ...squareBtnSx,
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        color: n === safePage ? "#fff" : T.text,
+                        bgcolor: n === safePage ? T.accent : "#fff",
+                        borderColor: n === safePage ? T.accent : T.accentBorder,
+                        "&:hover": {
+                          bgcolor: n === safePage ? T.accentDark : T.accentFaint,
+                        },
+                      }}
+                    >
+                      {n}
+                    </IconButton>
+                  ))}
+                  <IconButton
+                    size="small"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage(safePage + 1)}
+                    sx={{ ...squareBtnSx, color: T.muted }}
+                  >
+                    <ChevronRightIcon sx={{ fontSize: 16 }} />
+                  </IconButton>
+                </Box>
               </Box>
-            </SectionCard>
-          </Grid>
-        </Grid>
+            </Box>
+          </SectionCard>
+        </Box>
 
         {/* Detail Modal */}
         <Modal

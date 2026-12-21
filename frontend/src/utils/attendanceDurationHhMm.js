@@ -60,7 +60,9 @@ export const parseClockToMinuteSec = (timeStr) => {
   const mm = Number(m[2]);
   const mer = (m[4] || '').toUpperCase();
   if ([hh, mm].some(Number.isNaN)) return null;
-  if (mer) { if (hh === 12) hh = 0; if (mer === 'PM') hh += 12; }
+  // A 24-hour value that still carries a stray AM/PM ("13:00:00 PM") is
+  // already on the 24h clock — adding 12 again made the lunch break 13 hours.
+  if (mer && hh <= 12) { if (hh === 12) hh = 0; if (mer === 'PM') hh += 12; }
   return hh * 3600 + mm * 60;
 };
 
@@ -143,9 +145,13 @@ const isEmptyPunchClock = (t) => {
 
 /** Official lunch window length (minute precision). */
 const getOfficialBreakDurationMinuteSec = (row) => {
-  const breakIn = parseClockToMinuteSec(row?.officialBreaktimeIN);
+  let breakIn = parseClockToMinuteSec(row?.officialBreaktimeIN);
   const breakOut = parseClockToMinuteSec(row?.officialBreaktimeOUT);
   if (breakIn == null || breakOut == null) return 0;
+  // Some schedules store the lunch start as "12:00:00 AM" (midnight) when it
+  // means noon, which made the break 13 hours long. A break never starts
+  // before 6 AM, so read it as the PM time.
+  if (breakIn < 6 * 3600) breakIn += 12 * 3600;
   let end = breakOut;
   while (end <= breakIn) end += 12 * 3600;
   return Math.max(0, end - breakIn);
@@ -184,12 +190,7 @@ export const getOfficialSchedWorkMinuteSec = (row) => {
   const offOutSec = parseClockToMinuteSec(row?.officialTimeOUT);
   if (offInSec == null || offOutSec == null) return null;
   const schedTotal = Math.max(0, offOutSec - offInSec);
-  const offBreakInSec = parseClockToMinuteSec(row?.officialBreaktimeIN);
-  const offBreakOutSec = parseClockToMinuteSec(row?.officialBreaktimeOUT);
-  const breakSec =
-    offBreakInSec != null && offBreakOutSec != null
-      ? Math.max(0, offBreakOutSec - offBreakInSec)
-      : 0;
+  const breakSec = getOfficialBreakDurationMinuteSec(row);
   return Math.max(0, schedTotal - breakSec);
 };
 

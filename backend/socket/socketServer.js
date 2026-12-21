@@ -1,9 +1,23 @@
 const socketIO = require('socket.io');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET, VERIFY_OPTIONS } = require('../config/jwt');
-const { isSessionActive } = require('../utils/sessions');
+const { isSessionActive, hashToken } = require('../utils/sessions');
+
+const presence = require('../utils/presence');
 
 let io;
+
+// Tells admins' open Online Users pages to refresh (coalesced: at most one per second)
+let presenceTimer = null;
+function notifyPresenceChanged() {
+  if (presenceTimer || !io) return;
+  presenceTimer = setTimeout(() => {
+    presenceTimer = null;
+    ['superadmin', 'technical'].forEach((r) =>
+      io.to(`role:${r}`).emit('presence:changed'),
+    );
+  }, 1000);
+}
 
 /**
  * Initialize Socket.IO server with authentication
@@ -16,7 +30,7 @@ function initializeSocket(server) {
     'http://192.168.10.36:5137',
     'http://192.168.10.55:5137',
     'http://136.239.248.42:5137',
-    'http://192.168.50.49:5137',
+    'http://192.168.50.63:5137',
   ];
 
   function isOriginAllowed(origin) {
@@ -65,6 +79,7 @@ function initializeSocket(server) {
     isSessionActive(token)
       .then((active) => {
         if (!active) return next(new Error('Session expired'));
+        socket.tokenHash = hashToken(token);
         socket.userId = decoded.employeeNumber;
         socket.userRole = decoded.role;
         socket.username = decoded.username;
@@ -95,8 +110,19 @@ function initializeSocket(server) {
       );
     }
 
+    // Live presence (feeds System Administration > Online Users)
+    presence.addConnection(socket);
+    notifyPresenceChanged();
+    socket.on('presence:activity', () => {
+      presence.markActive(socket.id);
+    });
+    socket.on('presence:page', (data) => {
+      if (presence.setPage(socket.id, data?.path)) notifyPresenceChanged();
+    });
+
     // Handle client ping for testing
     socket.on('ping', () => {
+      presence.touch(socket.id);
       socket.emit('pong', { timestamp: new Date(), userId: socket.userId });
     });
 
@@ -140,6 +166,7 @@ function initializeSocket(server) {
 
     // Disconnect handler
     socket.on('disconnect', (reason) => {
+      if (presence.removeConnection(socket.id)) notifyPresenceChanged();
       console.log(
         `✗ User disconnected: ${socket.userId} [${socket.id}] - Reason: ${reason}`,
       );

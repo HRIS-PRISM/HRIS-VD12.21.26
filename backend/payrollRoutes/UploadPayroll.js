@@ -2,6 +2,7 @@ let express,
   router,
   db,
   authenticateToken,
+  requireAdmin,
   logAudit,
   upload,
   xlsx,
@@ -13,7 +14,7 @@ try {
   express = require('express');
   router = express.Router();
   db = require('../db');
-  ({ authenticateToken, logAudit } = require('../middleware/auth'));
+  ({ authenticateToken, requireAdmin, logAudit } = require('../middleware/auth'));
   ({ upload } = require('../middleware/upload'));
   ({ fillExemptAttendance } = require('../services/autoAttendanceService'));
   xlsx = require('xlsx');
@@ -186,6 +187,7 @@ function extractRowsFromWorkbook(filePath) {
 router.post(
   '/import-payroll',
   authenticateToken,
+  requireAdmin,
   upload.single('file'),
   async (req, res) => {
     if (!req.file) {
@@ -246,6 +248,15 @@ router.post(
           continue;
         }
 
+        // Two people with the same first + last name: we cannot tell which one
+        // this row belongs to, so skip it rather than change the wrong employee.
+        if (personRows.length > 1) {
+          insertWarnings.push(
+            `Row ${rowNum}: ${row.firstname} ${row.lastname} skipped — ${personRows.length} employees have this name. Update their deductions in Remittances instead.`,
+          );
+          continue;
+        }
+
         const employeeNumber = personRows[0].agencyEmployeeNum;
 
         const lock = await getRemittanceLock(employeeNumber, conn);
@@ -259,7 +270,7 @@ router.post(
         // Audit snapshot of the deductions this row is about to overwrite
         const [remBefore] = await queryAsync(
           conn,
-          'SELECT * FROM remittance_table WHERE employeeNumber = ? LIMIT 1',
+          'SELECT * FROM remittance_table WHERE employeeNumber = ? ORDER BY id DESC LIMIT 1',
           [employeeNumber],
         );
         const [payBefore] = await queryAsync(
@@ -283,9 +294,11 @@ router.post(
           UPDATE remittance_table
           SET gsisSalaryLoan = ?, gsisPolicyLoan = ?, gfal = ?, mpl = ?,
               mplLite = ?, emergencyLoan = ?, rel = ?, gsl = ?, gbk = ?
-          WHERE employeeNumber = ?
+          WHERE id = ?
         `;
-        const remResult = await queryAsync(conn, remittanceQuery, [
+        // Only the latest remittance row — the one payroll reads.
+        const remResult = remBefore
+          ? await queryAsync(conn, remittanceQuery, [
           row.consoloan,
           row.plreg,
           row.gfal,
@@ -295,8 +308,9 @@ router.post(
           row.rel,
           row.gsl,
           row.gbk,
-          employeeNumber,
-        ]);
+          remBefore.id,
+        ])
+          : null;
 
         let action = 'updated';
         if (!remResult || remResult.affectedRows === 0) {

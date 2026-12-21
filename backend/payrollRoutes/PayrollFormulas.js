@@ -2,6 +2,7 @@ const db = require('../db');
 const express = require('express');
 const router = express.Router();
 const { validateFormula } = require('../services/PayrollCalculator');
+const { checkFormulasAgainstTemplate, buildTemplateView } = require('../services/payrollTemplate/templateFormulaCheck');
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, logAudit, requireAdmin, requireSuperAdmin } = require('../middleware/auth');
 const { auditDiff } = require('../utils/auditChanges');
@@ -36,6 +37,43 @@ router.get('/api/payroll-formulas', authenticateToken, requireAdmin, (req, res) 
     res.json(formulas);
   });
 });
+
+const sendTemplateReport = (build) => (req, res) => {
+  db.query('SELECT * FROM payroll_formulas ORDER BY id ASC', (err, rows) => {
+    if (err) {
+      console.error('Error loading formulas for template check:', err);
+      return res.status(500).json({ error: 'Failed to load payroll formulas' });
+    }
+    try {
+      res.json(build(rows));
+    } catch (checkErr) {
+      console.error('Template check failed:', checkErr);
+      res.status(500).json({ error: 'Could not read the active template', details: checkErr.message });
+    }
+  });
+};
+
+/**
+ * GET /api/payroll-formulas/template-check
+ * Compare the saved formulas with the active Appendix 33 template
+ */
+router.get(
+  '/api/payroll-formulas/template-check',
+  authenticateToken,
+  requireSuperAdmin,
+  sendTemplateReport((rows) => checkFormulasAgainstTemplate(rows)),
+);
+
+/**
+ * GET /api/payroll-formulas/template-view
+ * The same comparison, plus the template's sheets drawn for the screen
+ */
+router.get(
+  '/api/payroll-formulas/template-view',
+  authenticateToken,
+  requireSuperAdmin,
+  sendTemplateReport(buildTemplateView),
+);
 
 /**
  * GET /api/payroll-formulas/:key

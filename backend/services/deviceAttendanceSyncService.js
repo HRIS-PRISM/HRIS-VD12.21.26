@@ -6,6 +6,24 @@
  */
 
 const db = require('../db');
+const {ensureMobileClockSchema}=require('./mobileClockSaving');
+const {lockAttendanceDay,unlockAttendanceDay}=require('./attendanceDayLock');
+
+// Recheck under the mobile writer's day lock, not the earlier batched snapshot.
+async function insertDeviceDayIfMissing(row) {
+  const connection=await db.promise().getConnection();let lock;
+  try {
+    lock=await lockAttendanceDay(connection,row[0],row[1]);
+    await connection.beginTransaction();
+    const [existing]=await connection.query('SELECT id FROM attendancerecord WHERE personID=? AND date=? FOR UPDATE',[row[0],row[1]]);
+    if(existing.length){await connection.commit();return false;}
+    await connection.query(`INSERT INTO attendancerecord
+      (personID,date,day,timeIN,breaktimeIN,breaktimeOUT,timeOUT,specialType,specialTimeIN,specialTimeOUT)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`,row);
+    await connection.commit();return true;
+  }catch(error){await connection.rollback();throw error;}
+  finally{try{await unlockAttendanceDay(connection,lock);connection.release();}catch(_){connection.destroy();}}
+}
 
 function queryAsync(sql, params = []) {
   return new Promise((resolve, reject) => {
@@ -68,6 +86,7 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
 
   const stats = { saved: 0, updated: 0, failed: 0, skipped: 0, errors: [] };
   if (!Array.isArray(dayRows) || dayRows.length === 0) return stats;
+  await ensureMobileClockSchema();
 
   const normalized = [];
   const personIds = new Set();
@@ -92,7 +111,7 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
   const [existingRows, officialRows] = await Promise.all([
     queryAsync(
       `SELECT id, personID, date, timeIN, breaktimeIN, breaktimeOUT, timeOUT,
-              specialType, specialTimeIN, specialTimeOUT, day, manually_modified
+              specialType, specialTimeIN, specialTimeOUT, day, manually_modified, mobile_clock_managed
        FROM attendancerecord
        WHERE personID IN (${placeholders})
          AND date BETWEEN ? AND ?`,
@@ -170,7 +189,7 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
         continue;
       }
 
-      if (Number(existing.manually_modified) === 1) {
+      if (Number(existing.manually_modified) === 1 || Number(existing.mobile_clock_managed) === 1) {
         stats.skipped++;
         continue;
       }
@@ -216,42 +235,13 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
     }
   }
 
-  const INSERT_CHUNK = 100;
-  for (let i = 0; i < toInsert.length; i += INSERT_CHUNK) {
-    const chunk = toInsert.slice(i, i + INSERT_CHUNK);
-    try {
-      await queryAsync(
-        `INSERT INTO attendancerecord
-           (personID, date, day, timeIN, breaktimeIN, breaktimeOUT, timeOUT,
-            specialType, specialTimeIN, specialTimeOUT)
-         VALUES ?`,
-        [chunk],
-      );
-      stats.saved += chunk.length;
-    } catch (err) {
-      // Fall back to row inserts so one bad row does not abort the batch
-      for (const row of chunk) {
-        try {
-          await queryAsync(
-            `INSERT INTO attendancerecord
-               (personID, date, day, timeIN, breaktimeIN, breaktimeOUT, timeOUT,
-                specialType, specialTimeIN, specialTimeOUT)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            row,
-          );
-          stats.saved++;
-        } catch (rowErr) {
-          stats.failed++;
-          if (stats.errors.length < 5) {
-            stats.errors.push({
-              personID: row[0],
-              date: row[1],
-              error: rowErr?.message || String(rowErr),
-            });
-          }
-        }
-      }
-    }
+  for(let i=0;i<toInsert.length;i+=10){
+    const chunk=toInsert.slice(i,i+10);
+    const results=await Promise.allSettled(chunk.map(insertDeviceDayIfMissing));
+    results.forEach((result,j)=>{
+      if(result.status==='fulfilled'){if(result.value)stats.saved++;else stats.skipped++;}
+      else{stats.failed++;if(stats.errors.length<5)stats.errors.push({personID:chunk[j][0],date:chunk[j][1],error:result.reason?.message||String(result.reason)});}
+    });
   }
 
   const UPDATE_CONCURRENCY = 10;
@@ -259,7 +249,8 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
     UPDATE attendancerecord
     SET timeIN = ?, breaktimeIN = ?, breaktimeOUT = ?, timeOUT = ?,
         specialType = ?, specialTimeIN = ?, specialTimeOUT = ?, day = ?
-    WHERE personID = ? AND date = ?`;
+    WHERE personID = ? AND date = ?
+      AND COALESCE(manually_modified,0)=0 AND mobile_clock_managed=0`;
 
   for (let i = 0; i < toUpdate.length; i += UPDATE_CONCURRENCY) {
     const chunk = toUpdate.slice(i, i + UPDATE_CONCURRENCY);
@@ -268,7 +259,7 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
     );
     for (let j = 0; j < results.length; j++) {
       if (results[j].status === 'fulfilled') {
-        stats.updated++;
+        if(results[j].value.affectedRows)stats.updated++;else stats.skipped++;
       } else {
         stats.failed++;
         if (stats.errors.length < 5) {
@@ -288,4 +279,5 @@ async function syncAggregatedDeviceDays(dayRows, helpers) {
 module.exports = {
   syncAggregatedDeviceDays,
   queryAsync,
+  insertDeviceDayIfMissing,
 };

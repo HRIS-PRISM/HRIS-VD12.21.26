@@ -155,6 +155,10 @@ const SKIP_PATH_RE = [
   /^\/(login|send-2fa-code|verify-2fa-code|complete-2fa-login|logout)$/i,
   /\/api\/notifications\/[^/]+\/read(-all)?$/i,
   /attendance-computation-view-state/i,
+  // Abstract deduction auto-save / forward / revert: run in the background whenever the Abstract opens or
+  // payroll changes. Real changes are written to abstract_deduction_audit (who, old → new, why).
+  // Add to Abstract / Remove from Abstract (user clicks) are still captured here.
+  /^\/api\/abstract-manual-entries\/records\/(sync|forward|revert)$/i,
   // Late/undertime save: the route logs each save that changed something (with
   // computation type and totals); the modules re-save on every load otherwise
   /^\/attendance\/api\/overall_attendance_record\/daily-late-undertime$/i,
@@ -170,6 +174,11 @@ const SKIP_PATH_RE = [
  * POST only — e.g. PUT /attendance/api/view-attendance is a real edit.
  */
 const READ_ONLY_POST_RE = [
+  /^\/api\/me\/clock\/records$/i,
+  /^\/api\/me\/clock\/liveness-test\/(challenge|sequence|video)$/i,
+  /^\/api\/me\/clock\/face-match-test$/i,
+  // Diagnostic GPS evaluation writes no attendance or stored location payload.
+  /^\/api\/me\/clock\/location-check$/i,
   // Password check before a protected action — a correct entry is not an action;
   // the route itself logs wrong-password attempts
   /^\/api\/confidential-password\/verify$/i,
@@ -272,7 +281,7 @@ const createAuditTrailMiddleware = (logAudit) => (req, res, next) => {
             error_message: errorMessage,
             file: req.file?.originalname || null,
             files: Array.isArray(req.files) ? req.files.map((f) => f.originalname) : undefined,
-            changes: method === 'DELETE' || denied ? [] : redactPayload(req.body),
+            changes: method === 'DELETE' || denied || /^\/api\/me\/clock\/attendance\/(challenge|video)$/i.test(path) ? [] : redactPayload(req.body),
           },
         ));
       } catch (e) {

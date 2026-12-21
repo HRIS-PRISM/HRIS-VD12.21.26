@@ -13,7 +13,7 @@ export function halfDayTotalColumnVariant(colKey) {
 
 const HEADER_NOTES = {
   rendered: 'Half day approved → HR rendered hours (earnings shortfall)',
-  tardiness: 'Half day approved → shortfall in Overall & row total, not in Late Total',
+  tardiness: 'Half day approved → shortfall in Overall & row total; arrival late also in Late Total',
 };
 
 const CELL_NOTES = {
@@ -23,7 +23,7 @@ const CELL_NOTES = {
     rejected: 'From punches / schedule',
   },
   tardiness: {
-    approved: 'Half day shortfall · in Overall, not Late Total',
+    approved: 'Half day shortfall + late · late in Late Total',
     suggested: 'Punch tardiness · not in Late Total until confirmed',
     rejected: 'Included in Late Total',
   },

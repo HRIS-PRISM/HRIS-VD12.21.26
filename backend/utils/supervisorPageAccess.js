@@ -626,7 +626,26 @@ async function hasSupervisorAssignment(employeeNumber) {
   return false;
 }
 
+/**
+ * An employee belongs to a supervisor's scope through their home department
+ * (department_assignment.code) OR their designated office
+ * (department_assignment.designatedOfficeCode). Both supervisors can see them.
+ *
+ * scopeMatchSql(alias, placeholders) → SQL fragment for `alias`.
+ * scopeMatchParams(codes)            → its bound params (the list twice).
+ * `alias` and `placeholders` are code-built ("?,?,?"), never request input.
+ */
+function scopeMatchSql(alias, placeholders) {
+  return `(${alias}.code IN (${placeholders}) OR ${alias}.designatedOfficeCode IN (${placeholders}))`;
+}
+
+function scopeMatchParams(codes) {
+  return [...codes, ...codes];
+}
+
 module.exports = {
+  scopeMatchSql,
+  scopeMatchParams,
   LEAVE_SUPERVISOR_IDENTIFIER,
 
   DTR_SUPERVISOR_IDENTIFIER,

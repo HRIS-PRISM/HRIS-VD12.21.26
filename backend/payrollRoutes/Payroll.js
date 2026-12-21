@@ -4,7 +4,10 @@ const router = express.Router();
 const { notifyPayrollChanged } = require('../socket/socketService');
 const { authenticateToken, requireAdmin, logAudit } = require('../middleware/auth');
 const { auditDiff, diffRows, fetchAuditRow, fetchAuditRowWhere } = require('../utils/auditChanges');
-const { resolveHoursPerDay } = require('../services/hoursPerDayService');
+const { resolveDeductionDayHours } = require('../services/hoursPerDayService');
+const { getWorkingHoursRates } = require('../routes/workingHoursRoutes');
+const { hoursToConverterDecimal } = require('../utils/workingHoursConvert');
+const { getPayrollStage, stageLockMessage } = require('../utils/payrollStage');
 // ─────────────────────────────────────────────
 // UTILITY: time helpers
 // ─────────────────────────────────────────────
@@ -12,7 +15,9 @@ const { resolveHoursPerDay } = require('../services/hoursPerDayService');
 /** Decimal hours (unpaid / salary-charged time) → HH, MM, SS strings for payroll_processing. */
 function decimalHoursToClockParts(totalHours) {
   const t = Math.max(0, Number(totalHours) || 0);
-  const totalSeconds = Math.round(t * 3600);
+  // Whole minutes: abs arrives rounded to 3 decimals (0.933d × 8 = 7.464h), which would otherwise
+  // land at 7:27:50 and show as 7h 27m instead of 7h 28m.
+  const totalSeconds = Math.round(t * 60) * 60;
   const hNum = Math.floor(totalSeconds / 3600);
   const mNum = Math.floor((totalSeconds % 3600) / 60);
   const sNum = totalSeconds % 60;
@@ -29,6 +34,7 @@ const SNAPSHOT_DEDUCTION_FIELDS = [
   'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan', 'pagibigFundCont', 'pagibig2',
   'multiPurpLoan', 'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl',
   'gbk', 'liquidatingCash',
+  'gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan',
 ];
 
 const deductionSelectSQL = SNAPSHOT_DEDUCTION_FIELDS.map(
@@ -411,6 +417,10 @@ const PAYROLL_FIELD_LABELS = {
   rel: 'REL',
   gsl: 'GSL',
   gbk: 'GBK',
+  gsisOthers: 'GSIS others',
+  pagibigCalLoan: 'Pag-IBIG calamity loan',
+  pagibigOthers: 'Pag-IBIG others',
+  mtslaSalaryLoan: 'MTSLA salary loan',
   PhilHealthContribution: 'PhilHealth contribution',
 };
 
@@ -499,6 +509,17 @@ router.put(
   requireAdmin,
   async (req, res) => {
     const { employeeNumber, startDate, endDate } = req.params;
+    // Only Pending payroll can change. A Processed / Released payroll keeps its
+    // snapshot, and re-saving it would also overwrite the employee's remittance.
+    try {
+      const stage = await getPayrollStage(employeeNumber, startDate, endDate);
+      if (stage.processed) {
+        return res.status(409).json({ error: stageLockMessage(stage, 'edit this payroll', startDate) });
+      }
+    } catch (e) {
+      console.error('Error checking payroll stage:', e);
+      return res.status(500).json({ error: 'Error checking payroll status' });
+    }
     // Audit snapshot: payroll row + remittance deductions as they were before this save
     const [beforePayroll, beforeRemittance] = await Promise.all([
       fetchAuditRowWhere(
@@ -555,6 +576,10 @@ router.put(
       rel,
       gsl,
       gbk,
+      gsisOthers,
+      pagibigCalLoan,
+      pagibigOthers,
+      mtslaSalaryLoan,
       PhilHealthContribution,
       department,
     } = req.body;
@@ -587,41 +612,43 @@ router.put(
       console.error('Invalid name input:', name);
     }
 
+    // Write the name back to the personal record only when it parsed as
+    // "Last, First Middle" — anything else would blank the employee's name.
+    const nameParsed = Boolean(lastName && firstName);
+    const hasText = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+
     const payrollQuery = `
-      UPDATE payroll_processing p
-      LEFT JOIN item_table itt ON p.employeeNumber = itt.employeeID
+      UPDATE payroll_processing
       SET
-        p.department = ?,
-        p.name = ?,
-        itt.item_description = ?,
-        p.rateNbc584 = ?,
-        p.rateNbc594 = ?,
-        p.nbcDiffl597 = ?,
-        p.grossSalary = ?,
-        p.abs = ?,
-        p.h = ?,
-        p.m = ?,
-        p.s = ?,
-        p.netSalary = ?,
-        p.withholdingTax = ?,
-        p.personalLifeRetIns = ?,
-        p.totalGsisDeds = ?,
-        p.totalPagibigDeds = ?,
-        p.totalOtherDeds = ?,
-        p.totalDeductions = ?,
-        p.pay1st = ?,
-        p.pay2nd = ?,
-        p.pay1stCompute = ?,
-        p.pay2ndCompute = ?,
-        p.rtIns = ?,
-        p.ec = ?
-      WHERE p.employeeNumber = ? AND p.startDate = ? AND p.endDate = ?
+        department = ?,
+        name = ?,
+        rateNbc584 = ?,
+        rateNbc594 = ?,
+        nbcDiffl597 = ?,
+        grossSalary = ?,
+        abs = ?,
+        h = ?,
+        m = ?,
+        s = ?,
+        netSalary = ?,
+        withholdingTax = ?,
+        personalLifeRetIns = ?,
+        totalGsisDeds = ?,
+        totalPagibigDeds = ?,
+        totalOtherDeds = ?,
+        totalDeductions = ?,
+        pay1st = ?,
+        pay2nd = ?,
+        pay1stCompute = ?,
+        pay2ndCompute = ?,
+        rtIns = ?,
+        ec = ?
+      WHERE employeeNumber = ? AND startDate = ? AND endDate = ?
     `;
 
     const payrollValues = [
       department,
       name,
-      position,
       rateNbc584,
       rateNbc594,
       nbcDiffl597,
@@ -648,199 +675,169 @@ router.put(
       endDate,
     ];
 
-    db.query(payrollQuery, payrollValues, (err, result) => {
-      if (err) {
-        console.error('Error updating payroll data:', err);
-        return res.status(500).json({ error: 'Internal server error' });
-      }
+    const remittanceValues = [
+      nbc594 || 0,
+      increment || 0,
+      gsisSalaryLoan || 0,
+      gsisPolicyLoan || 0,
+      gfal || 0,
+      gsisArrears || 0,
+      cpl || 0,
+      mpl || 0,
+      eal || 0,
+      mplLite || 0,
+      emergencyLoan || 0,
+      pagibigFundCont || 0,
+      pagibig2 || 0,
+      multiPurpLoan || 0,
+      liquidatingCash || 0,
+      landbankSalaryLoan || 0,
+      earistCreditCoop || 0,
+      feu || 0,
+      rel || 0,
+      gsl || 0,
+      gbk || 0,
+      gsisOthers || 0,
+      pagibigCalLoan || 0,
+      pagibigOthers || 0,
+      mtslaSalaryLoan || 0,
+    ];
 
-      if (result.affectedRows === 0) {
+    let connection;
+    let payrollId = null;
+    try {
+      connection = await db.promise().getConnection();
+      await connection.beginTransaction();
+
+      const [payrollResult] = await connection.query(payrollQuery, payrollValues);
+      if (payrollResult.affectedRows === 0) {
+        await connection.rollback();
         return res.status(404).json({ error: 'Employee not found' });
       }
 
-      const getIdQuery =
-        'SELECT id FROM payroll_processing WHERE employeeNumber = ? AND startDate = ? AND endDate = ? LIMIT 1';
-      db.query(
-        getIdQuery,
+      const [idRows] = await connection.query(
+        'SELECT id FROM payroll_processing WHERE employeeNumber = ? AND startDate = ? AND endDate = ? LIMIT 1',
         [employeeNumber, startDate, endDate],
-        (idErr, idResult) => {
-          const checkRemittanceQuery = `
-          SELECT id FROM remittance_table
-          WHERE employeeNumber = ?
-          ORDER BY id DESC LIMIT 1
-        `;
-
-          db.query(
-            checkRemittanceQuery,
-            [employeeNumber],
-            (err2, checkResult) => {
-              if (err2) {
-                console.error('Error checking existing remittance:', err2);
-                return res.status(500).json({ error: 'Internal server error' });
-              }
-
-              const remittanceValues = [
-                nbc594 || 0,
-                increment || 0,
-                gsisSalaryLoan || 0,
-                gsisPolicyLoan || 0,
-                gfal || 0,
-                gsisArrears || 0,
-                cpl || 0,
-                mpl || 0,
-                eal || 0,
-                mplLite || 0,
-                emergencyLoan || 0,
-                pagibigFundCont || 0,
-                pagibig2 || 0,
-                multiPurpLoan || 0,
-                liquidatingCash || 0,
-                landbankSalaryLoan || 0,
-                earistCreditCoop || 0,
-                feu || 0,
-                rel || 0,
-                gsl || 0,
-                gbk || 0,
-              ];
-
-              if (checkResult.length > 0) {
-                const updateRemittanceQuery = `
-              UPDATE remittance_table SET
-                nbc594 = ?, increment = ?,
-                gsisSalaryLoan = ?, gsisPolicyLoan = ?, gfal = ?, gsisArrears = ?,
-                cpl = ?, mpl = ?, eal = ?, mplLite = ?, emergencyLoan = ?,
-                pagibigFundCont = ?, pagibig2 = ?, multiPurpLoan = ?,
-                liquidatingCash = ?, landbankSalaryLoan = ?,
-                earistCreditCoop = ?, feu = ?, rel = ?, gsl = ?, gbk = ?
-              WHERE employeeNumber = ?
-            `;
-                db.query(
-                  updateRemittanceQuery,
-                  [...remittanceValues, employeeNumber],
-                  (err3) => {
-                    if (err3) {
-                      console.error('Error updating remittance data:', err3);
-                      return res
-                        .status(500)
-                        .json({ error: 'Internal server error' });
-                    }
-                    proceedWithPersonUpdate();
-                  },
-                );
-              } else {
-                const insertRemittanceQuery = `
-              INSERT INTO remittance_table (
-                employeeNumber, nbc594, increment,
-                gsisSalaryLoan, gsisPolicyLoan, gfal, gsisArrears,
-                cpl, mpl, eal, mplLite, emergencyLoan,
-                pagibigFundCont, pagibig2, multiPurpLoan,
-                liquidatingCash, landbankSalaryLoan,
-                earistCreditCoop, feu, rel, gsl, gbk
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `;
-                db.query(
-                  insertRemittanceQuery,
-                  [employeeNumber, ...remittanceValues],
-                  (err3) => {
-                    if (err3) {
-                      console.error('Error inserting remittance data:', err3);
-                      return res
-                        .status(500)
-                        .json({ error: 'Internal server error' });
-                    }
-                    proceedWithPersonUpdate();
-                  },
-                );
-              }
-
-              function proceedWithPersonUpdate() {
-                const personQuery = `
-              UPDATE person_table
-              SET firstName = ?, middleName = ?, lastName = ?, nameExtension = ?
-              WHERE agencyEmployeeNum = ?
-            `;
-                db.query(
-                  personQuery,
-                  [
-                    firstName,
-                    middleName,
-                    lastName,
-                    nameExtension,
-                    employeeNumber,
-                  ],
-                  (err3) => {
-                    if (err3) {
-                      console.error('Error updating person name:', err3);
-                      return res
-                        .status(500)
-                        .json({ error: 'Internal server error' });
-                    }
-
-                    db.query(
-                      'UPDATE philhealth SET PhilHealthContribution = ? WHERE employeeNumber = ?',
-                      [PhilHealthContribution, employeeNumber],
-                      (err4) => {
-                        if (err4) {
-                          console.error('Error updating PhilHealth:', err4);
-                          return res
-                            .status(500)
-                            .json({ error: 'Internal server error' });
-                        }
-
-                        db.query(
-                          'UPDATE department_assignment SET code = ? WHERE employeeNumber = ?',
-                          [department, employeeNumber],
-                          (err5) => {
-                            if (err5) {
-                              console.error('Error updating department:', err5);
-                              return res
-                                .status(500)
-                                .json({ error: 'Internal server error' });
-                            }
-
-                            notifyPayrollChanged('updated', {
-                              module: 'payroll-processing',
-                              employeeNumber,
-                            });
-                            try {
-                              const payrollAfter = {
-                                department, name, rateNbc584, rateNbc594, nbcDiffl597, grossSalary, abs,
-                                h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
-                                totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
-                                pay1stCompute, pay2ndCompute, rtIns, ec,
-                              };
-                              const remittanceFields = [
-                                'nbc594', 'increment', 'gsisSalaryLoan', 'gsisPolicyLoan', 'gfal',
-                                'gsisArrears', 'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan',
-                                'pagibigFundCont', 'pagibig2', 'multiPurpLoan', 'liquidatingCash',
-                                'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl', 'gbk',
-                              ];
-                              const remittanceAfter = Object.fromEntries(
-                                remittanceFields.map((f) => [f, req.body[f] || 0]),
-                              );
-                              logPayrollRecordUpdate(req, {
-                                id: idResult?.[0]?.id ?? null,
-                                employeeNumber,
-                                startDate,
-                                endDate,
-                                before: { ...(beforeRemittance || {}), ...(beforePayroll || {}) },
-                                after: { ...remittanceAfter, ...payrollAfter },
-                              });
-                            } catch (e) { console.error('Audit log error:', e); }
-                            res.json({
-                              message: 'Payroll record updated successfully',
-                            });
-                          },
-                        );
-                      },
-                    );
-                  },
-                );
-              }
-            },
-          );
-        },
       );
+      payrollId = idRows?.[0]?.id ?? null;
+
+      // Related records: only the latest row of each — the one payroll reads.
+      const latestId = async (table, column) => {
+        const [rows] = await connection.query(
+          `SELECT id FROM ${table} WHERE ${column} = ? ORDER BY id DESC LIMIT 1`,
+          [employeeNumber],
+        );
+        return rows?.[0]?.id ?? null;
+      };
+
+      if (hasText(position)) {
+        const itemId = await latestId('item_table', 'employeeID');
+        if (itemId != null) {
+          await connection.query('UPDATE item_table SET item_description = ? WHERE id = ?', [position, itemId]);
+        }
+      }
+
+      const remittanceId = await latestId('remittance_table', 'employeeNumber');
+      if (remittanceId != null) {
+        await connection.query(
+          `UPDATE remittance_table SET
+             nbc594 = ?, increment = ?,
+             gsisSalaryLoan = ?, gsisPolicyLoan = ?, gfal = ?, gsisArrears = ?,
+             cpl = ?, mpl = ?, eal = ?, mplLite = ?, emergencyLoan = ?,
+             pagibigFundCont = ?, pagibig2 = ?, multiPurpLoan = ?,
+             liquidatingCash = ?, landbankSalaryLoan = ?,
+             earistCreditCoop = ?, feu = ?, rel = ?, gsl = ?, gbk = ?,
+             gsisOthers = ?, pagibigCalLoan = ?, pagibigOthers = ?, mtslaSalaryLoan = ?
+           WHERE id = ?`,
+          [...remittanceValues, remittanceId],
+        );
+      } else {
+        await connection.query(
+          `INSERT INTO remittance_table (
+             employeeNumber, nbc594, increment,
+             gsisSalaryLoan, gsisPolicyLoan, gfal, gsisArrears,
+             cpl, mpl, eal, mplLite, emergencyLoan,
+             pagibigFundCont, pagibig2, multiPurpLoan,
+             liquidatingCash, landbankSalaryLoan,
+             earistCreditCoop, feu, rel, gsl, gbk,
+             gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [employeeNumber, ...remittanceValues],
+        );
+      }
+
+      if (nameParsed) {
+        await connection.query(
+          `UPDATE person_table
+           SET firstName = ?, middleName = ?, lastName = ?, nameExtension = ?
+           WHERE agencyEmployeeNum = ?`,
+          [firstName, middleName, lastName, nameExtension, employeeNumber],
+        );
+      }
+
+      if (hasText(PhilHealthContribution)) {
+        const philhealthId = await latestId('philhealth', 'employeeNumber');
+        if (philhealthId != null) {
+          await connection.query(
+            'UPDATE philhealth SET PhilHealthContribution = ? WHERE id = ?',
+            [PhilHealthContribution, philhealthId],
+          );
+        }
+      }
+
+      if (hasText(department)) {
+        const assignmentId = await latestId('department_assignment', 'employeeNumber');
+        if (assignmentId != null) {
+          await connection.query(
+            'UPDATE department_assignment SET code = ? WHERE id = ?',
+            [department, assignmentId],
+          );
+        }
+      }
+
+      await connection.commit();
+    } catch (err) {
+      if (connection) {
+        try { await connection.rollback(); } catch (rbErr) { console.error('Rollback error:', rbErr); }
+      }
+      console.error('Error updating payroll data:', err);
+      return res.status(500).json({ error: 'Internal server error' });
+    } finally {
+      if (connection) connection.release();
+    }
+
+    notifyPayrollChanged('updated', {
+      module: 'payroll-processing',
+      employeeNumber,
+    });
+    try {
+      const payrollAfter = {
+        department, name, rateNbc584, rateNbc594, nbcDiffl597, grossSalary, abs,
+        h, m, s, netSalary, withholdingTax, personalLifeRetIns, totalGsisDeds,
+        totalPagibigDeds, totalOtherDeds, totalDeductions, pay1st, pay2nd,
+        pay1stCompute, pay2ndCompute, rtIns, ec,
+      };
+      const remittanceFields = [
+        'nbc594', 'increment', 'gsisSalaryLoan', 'gsisPolicyLoan', 'gfal',
+        'gsisArrears', 'cpl', 'mpl', 'eal', 'mplLite', 'emergencyLoan',
+        'pagibigFundCont', 'pagibig2', 'multiPurpLoan', 'liquidatingCash',
+        'landbankSalaryLoan', 'earistCreditCoop', 'feu', 'rel', 'gsl', 'gbk',
+        'gsisOthers', 'pagibigCalLoan', 'pagibigOthers', 'mtslaSalaryLoan',
+      ];
+      const remittanceAfter = Object.fromEntries(
+        remittanceFields.map((f) => [f, req.body[f] || 0]),
+      );
+      logPayrollRecordUpdate(req, {
+        id: payrollId,
+        employeeNumber,
+        startDate,
+        endDate,
+        before: { ...(beforeRemittance || {}), ...(beforePayroll || {}) },
+        after: { ...remittanceAfter, ...payrollAfter },
+      });
+    } catch (e) { console.error('Audit log error:', e); }
+    res.json({
+      message: 'Payroll record updated successfully',
     });
   },
 );
@@ -852,6 +849,21 @@ router.delete(
   async (req, res) => {
     const { id, employeeNumber } = req.params;
     const before = await fetchAuditRow('payroll_processing', id);
+    // Deleting a Processed / Released row would orphan that payroll and unlock
+    // the month's attendance and leave, which payroll already used.
+    if (before) {
+      try {
+        const stage = await getPayrollStage(before.employeeNumber, before.startDate, before.endDate);
+        if (stage.processed || Number(before.status) === 1) {
+          return res.status(409).json({
+            error: stageLockMessage(stage, 'delete this payroll', before.startDate),
+          });
+        }
+      } catch (e) {
+        console.error('Error checking payroll stage:', e);
+        return res.status(500).json({ error: 'Error checking payroll status' });
+      }
+    }
 
     const query = `
       DELETE FROM payroll_processing
@@ -885,7 +897,7 @@ router.delete(
 );
 
 // ── Payroll submission audit ─────────────────────────────────────────────────
-// Payroll counts 8 hours as one day (abs = unpaid hours / 8).
+// Default day for audit wording; the real ruler per employee is resolveDeductionDayHours (6 or 8).
 const PAYROLL_HOURS_PER_DAY = 8;
 
 /** 5.5 → "5:30 hrs" */
@@ -949,20 +961,20 @@ const fetchPayrollCoverage = async (employeeNumber, startDate, endDate) => {
 };
 
 /** "SL 18:00 hrs = 2.25 days, VL 2:00 hrs = 0.25 days" */
-const describeLeaveCoverage = (coverage) =>
+const describeLeaveCoverage = (coverage, dayHours = PAYROLL_HOURS_PER_DAY) =>
   Object.entries(coverage?.leaveByCode || {})
-    .map(([code, h]) => `${code} ${hoursAsClock(h)} = ${daysText(h / PAYROLL_HOURS_PER_DAY)}`)
+    .map(([code, h]) => `${code} ${hoursAsClock(h)} = ${daysText(h / dayHours)}`)
     .join(', ');
 
 /**
  * The sentence for one employee sent to payroll: what will be deducted from
  * salary, or why nothing is (covered by leave / nothing to deduct).
  */
-const describePayrollSend = ({ name, employeeNumber, startDate, absDays, coverage }) => {
+const describePayrollSend = ({ name, employeeNumber, startDate, absDays, coverage, dayHours = PAYROLL_HOURS_PER_DAY }) => {
   const who = name || `#${employeeNumber}`;
   const period = payrollPeriodText(startDate);
-  const deductHours = Math.max(0, Number(absDays) || 0) * PAYROLL_HOURS_PER_DAY;
-  const covered = describeLeaveCoverage(coverage);
+  const deductHours = Math.max(0, Number(absDays) || 0) * dayHours;
+  const covered = describeLeaveCoverage(coverage, dayHours);
   if (deductHours > 0) {
     return {
       deduction: true,
@@ -998,6 +1010,48 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
   let withoutDeduction = 0;
 
   try {
+    // Check the whole batch before writing anything, so one bad record can't
+    // leave the batch half-sent.
+    const missingDepartment = [];
+    const lockedPeriods = [];
+    for (const record of attendanceData) {
+      const { employeeNumber, startDate, endDate } = record || {};
+      const [deptRows] = await db
+        .promise()
+        .query('SELECT id FROM department_assignment WHERE employeeNumber = ? LIMIT 1', [employeeNumber]);
+      if (deptRows.length === 0) missingDepartment.push(employeeNumber);
+
+      // A Processed / Released payroll must not get a new row or extra absences.
+      const [regularRows] = await db
+        .promise()
+        .query(
+          `SELECT id FROM payroll_processing
+            WHERE employeeNumber = ? AND startDate = ? AND endDate = ?
+              AND (rh IS NULL OR rh = '' OR rh = 0) LIMIT 1`,
+          [employeeNumber, startDate, endDate],
+        );
+      const absRaw = record?.abs ?? record?.absent;
+      const addsAbs = absRaw !== undefined && absRaw !== null && absRaw !== '' && Number(absRaw) > 0;
+      if (regularRows.length === 0 || addsAbs) {
+        const stage = await getPayrollStage(employeeNumber, startDate, endDate);
+        if (stage.processed) lockedPeriods.push({ employeeNumber, startDate, stage });
+      }
+    }
+    if (missingDepartment.length > 0) {
+      return res.status(404).json({
+        error: `Department not found for employee ${missingDepartment.join(', ')}. Nothing was sent to payroll.`,
+      });
+    }
+    if (lockedPeriods.length > 0) {
+      const first = lockedPeriods[0];
+      const who = lockedPeriods.map((l) => l.employeeNumber).join(', ');
+      return res.status(409).json({
+        error:
+          `${stageLockMessage(first.stage, 'send this attendance to payroll', first.startDate)} ` +
+          `(employee ${who}). Nothing was sent to payroll.`,
+      });
+    }
+
     for (const record of attendanceData) {
       const { employeeNumber, startDate, endDate } = record;
 
@@ -1036,11 +1090,12 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
 
       /**
        * abs + h/m/s from attendance_result (earnings path), not overall_attendance tardiness.
-       * - abs: SUM(unpaid_hours) / the employee's day length (HR override > officialtime > 8h)
+       * - abs: SUM(unpaid_hours) through the Working Hours Conversion tables of the employee's deduction day (6hr for Academic - 30 Hours, otherwise 8hr)
        * - h,m,s: SUM(unpaid_hours) as clock (e.g. 8.5h charged to salary → 08:30:00); 0 if fully covered by leave
        */
       let absDays = 0;
       let unpaidHoursForClock = 0;
+      const { hoursPerDay: payrollDayHours } = await resolveDeductionDayHours(employeeNumber);
       try {
         const [arRows] = await db.promise().query(
           `SELECT
@@ -1053,8 +1108,12 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
         if (arRows.length > 0 && arRows[0]) {
           const uh = Number(arRows[0].unpaid_hours_total);
           unpaidHoursForClock = Number.isFinite(uh) ? uh : 0;
-          const { hoursPerDay: payrollDayLen } = await resolveHoursPerDay(employeeNumber, startDate);
-          absDays = unpaidHoursForClock / payrollDayLen;
+          const whRates = await getWorkingHoursRates();
+          absDays = hoursToConverterDecimal(
+            unpaidHoursForClock,
+            payrollDayHours === 6 ? whRates.hours6 : whRates.hours8,
+            whRates.minutes,
+          );
         }
       } catch (e) {
         if (!String(e.message || "").includes("attendance_result")) {
@@ -1114,7 +1173,7 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
        */
       const clockHoursForInsert =
         bodyAbs !== null && Number.isFinite(Number(bodyAbs))
-          ? Math.max(0, Number(bodyAbs)) * 8
+          ? Math.max(0, Number(bodyAbs)) * payrollDayHours
           : unpaidHoursForClock;
       const { h, m, s } = decimalHoursToClockParts(clockHoursForInsert);
 
@@ -1144,10 +1203,10 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
         try {
           const coverage = await fetchPayrollCoverage(employeeNumber, startDate, endDate);
           const sent = describePayrollSend({
-            name: nameForRow, employeeNumber, startDate, absDays: absForRow, coverage,
+            name: nameForRow, employeeNumber, startDate, absDays: absForRow, coverage, dayHours: payrollDayHours,
           });
           if (sent.deduction) withDeduction++; else withoutDeduction++;
-          const deductHours = Math.max(0, Number(absForRow) || 0) * PAYROLL_HOURS_PER_DAY;
+          const deductHours = Math.max(0, Number(absForRow) || 0) * payrollDayHours;
           logAudit(req.user, 'Created payroll record', 'payroll_processing', null, employeeNumber, {
             operation: 'create',
             description: sent.text,
@@ -1155,7 +1214,7 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
             period_end: endDate,
             changes: [
               { field: 'abs', label: 'Salary deduction', old: null, new: deductHours > 0 ? `${daysText(absForRow)} (${hoursAsClock(deductHours)})` : 'None' },
-              { field: 'leave_cover', label: 'Covered by leave', old: null, new: describeLeaveCoverage(coverage) || 'None' },
+              { field: 'leave_cover', label: 'Covered by leave', old: null, new: describeLeaveCoverage(coverage, payrollDayHours) || 'None' },
               ...(coverage && coverage.totalHours > 0
                 ? [{ field: 'absences', label: 'Absences / undertime (period)', old: null, new: hoursAsClock(coverage.totalHours) }]
                 : []),
@@ -1175,7 +1234,7 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
           const addA = Number.isFinite(addAbs) ? addAbs : 0;
           if (addA > 0) {
             const newAbs = prevA + addA;
-            const totalHours = newAbs * 8;
+            const totalHours = newAbs * payrollDayHours;
             const clock = decimalHoursToClockParts(totalHours);
             await db
               .promise()
@@ -1190,15 +1249,15 @@ router.post('/add-rendered-time', authenticateToken, requireAdmin, async (req, r
               logAudit(req.user, 'Updated payroll record', 'payroll_processing', reg.id, employeeNumber, {
                 operation: 'update',
                 description:
-                  `Added ${daysText(addA)} (${hoursAsClock(addA * PAYROLL_HOURS_PER_DAY)}) salary deduction to ` +
+                  `Added ${daysText(addA)} (${hoursAsClock(addA * payrollDayHours)}) salary deduction to ` +
                   `${who}'s ${payrollPeriodText(startDate)} payroll record (now ${daysText(newAbs)})`,
                 period_start: startDate,
                 period_end: endDate,
                 changes: [{
                   field: 'abs',
                   label: 'Salary deduction',
-                  old: `${daysText(prevA)} (${hoursAsClock(prevA * PAYROLL_HOURS_PER_DAY)})`,
-                  new: `${daysText(newAbs)} (${hoursAsClock(newAbs * PAYROLL_HOURS_PER_DAY)})`,
+                  old: `${daysText(prevA)} (${hoursAsClock(prevA * payrollDayHours)})`,
+                  new: `${daysText(newAbs)} (${hoursAsClock(newAbs * payrollDayHours)})`,
                 }],
               });
             } catch (e) { console.error('Audit log error:', e); }
@@ -1282,6 +1341,46 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
   try {
     await connection.beginTransaction();
 
+    // Every row must still be Pending in Payroll Processing, appear once in the
+    // batch and not be processed / released yet. FOR UPDATE holds the rows until
+    // commit, so a double-click or a second tab waits and is then refused.
+    const problems = [];
+    const seenKeys = new Set();
+    for (const entry of payrollData) {
+      const emp = String(entry?.employeeNumber ?? '').trim();
+      const key = `${emp}|${String(entry?.startDate ?? '').slice(0, 10)}|${String(entry?.endDate ?? '').slice(0, 10)}`;
+      const who = String(entry?.name || '').trim() || `#${emp}`;
+      if (!emp || !entry?.startDate || !entry?.endDate) {
+        problems.push(`${who}: missing employee number or period`);
+        continue;
+      }
+      if (seenKeys.has(key)) {
+        problems.push(`${who}: listed more than once`);
+        continue;
+      }
+      seenKeys.add(key);
+      const [pending] = await connection.query(
+        `SELECT id, status FROM payroll_processing
+          WHERE employeeNumber = ? AND startDate = ? AND endDate = ?
+          FOR UPDATE`,
+        [entry.employeeNumber, entry.startDate, entry.endDate],
+      );
+      if (pending.length === 0) {
+        problems.push(`${who}: not in Payroll Processing`);
+        continue;
+      }
+      const stage = await getPayrollStage(entry.employeeNumber, entry.startDate, entry.endDate, connection);
+      if (stage.released) problems.push(`${who}: already released`);
+      else if (stage.processed) problems.push(`${who}: already processed`);
+    }
+    if (problems.length > 0) {
+      await connection.rollback();
+      return res.status(409).json({
+        error: `Nothing was processed. ${problems.join('; ')}.`,
+        problems,
+      });
+    }
+
     const values = payrollData.map((entry) => [
       entry.employeeNumber,
       entry.startDate,
@@ -1298,6 +1397,7 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
       entry.s ?? 0,
       entry.rh ?? 0,
       entry.netSalary,
+      entry.netAmountDue ?? null,
       entry.withholdingTax,
       entry.personalLifeRetIns,
       entry.totalGsisDeds,
@@ -1331,6 +1431,10 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
       entry.rel,
       entry.gsl,
       entry.gbk,
+      entry.gsisOthers ?? 0,
+      entry.pagibigCalLoan ?? 0,
+      entry.pagibigOthers ?? 0,
+      entry.mtslaSalaryLoan ?? 0,
       entry.PhilHealthContribution,
       entry.department,
     ]);
@@ -1340,7 +1444,7 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
         employeeNumber, startDate, endDate, name,
         rateNbc584, nbc594, rateNbc594, nbcDiffl597, grossSalary,
         abs, h, m, s,
-        rh, netSalary, withholdingTax, personalLifeRetIns,
+        rh, netSalary, netAmountDue, withholdingTax, personalLifeRetIns,
         totalGsisDeds, totalPagibigDeds, totalOtherDeds,
         totalDeductions, pay1st, pay2nd,
         pay1stCompute, pay2ndCompute, rtIns, ec, increment,
@@ -1348,7 +1452,9 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
         cpl, mpl, eal, mplLite, emergencyLoan,
         pagibigFundCont, pagibig2, multiPurpLoan,
         position, liquidatingCash, landbankSalaryLoan,
-        earistCreditCoop, feu, rel, gsl, gbk, PhilHealthContribution, department
+        earistCreditCoop, feu, rel, gsl, gbk,
+        gsisOthers, pagibigCalLoan, pagibigOthers, mtslaSalaryLoan,
+        PhilHealthContribution, department
       ) VALUES ?
     `;
 
@@ -1413,6 +1519,8 @@ router.post('/payroll-processed', authenticateToken, requireAdmin, async (req, r
 
 router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (req, res) => {
   const { id } = req.params;
+  // Why the processed payroll was deleted; kept in the audit log when given.
+  const remarks = String(req.body?.remarks || '').trim().slice(0, 500) || null;
 
   const connection = await db.promise().getConnection();
 
@@ -1420,7 +1528,7 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
     await connection.beginTransaction();
 
     const [rows] = await connection.query(
-      'SELECT * FROM payroll_processed WHERE id = ? LIMIT 1',
+      'SELECT * FROM payroll_processed WHERE id = ? LIMIT 1 FOR UPDATE',
       [id],
     );
 
@@ -1431,16 +1539,34 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
 
     const { employeeNumber, startDate, endDate } = rows[0];
 
+    // A released payroll is final: the employee already has the payslip.
+    const stage = await getPayrollStage(employeeNumber, startDate, endDate, connection);
+    if (stage.released) {
+      await connection.rollback();
+      const message = stageLockMessage(stage, 'delete this processed payroll', startDate);
+      return res.status(409).json({ message, error: message });
+    }
+
+    // Duplicate processed rows for the same period: only the last one returns
+    // the period to Pending, so the remaining copy stays consistent.
+    const [[{ others }]] = await connection.query(
+      `SELECT COUNT(*) AS others FROM payroll_processed
+        WHERE employeeNumber = ? AND startDate = ? AND endDate = ? AND id <> ?`,
+      [employeeNumber, startDate, endDate, id],
+    );
+
     // ── Delete the record ────────────────────────────────────────────────
     await connection.query('DELETE FROM payroll_processed WHERE id = ?', [id]);
 
     // ── Revert payroll_processing status ────────────────────────────────
-    await connection.query(
-      `UPDATE payroll_processing
-       SET status = 0
-       WHERE employeeNumber = ? AND startDate = ? AND endDate = ?`,
-      [employeeNumber, startDate, endDate],
-    );
+    if (Number(others) === 0) {
+      await connection.query(
+        `UPDATE payroll_processing
+         SET status = 0
+         WHERE employeeNumber = ? AND startDate = ? AND endDate = ?`,
+        [employeeNumber, startDate, endDate],
+      );
+    }
 
     await connection.commit();
 
@@ -1453,7 +1579,8 @@ router.delete('/payroll-processed/:id', authenticateToken, requireAdmin, async (
         operation: 'delete',
         description:
           `Removed ${who}'s ${payrollPeriodText(startDate)} payroll from Payroll Processed ` +
-          'and returned it to Payroll Processing',
+          `and returned it to Payroll Processing${remarks ? `. Remarks: ${remarks}` : ''}`,
+        remarks,
         period_start: startDate ? String(startDate).slice(0, 10) : null,
         period_end: endDate ? String(endDate).slice(0, 10) : null,
         changes: [PAYROLL_STATUS_CHANGE(STATUS_PROCESSED, STATUS_UNPROCESSED)],

@@ -83,6 +83,7 @@ import {
 import AccessDenied from '../AccessDenied';
 import LoadingOverlay from '../LoadingOverlay';
 import { computeAbsentDays } from './attendanceMetrics';
+import { getOfficialTimeOverlapWarning } from './officialTimeOverlap';
 import {
   buildDailyLateUndertimeRows,
   persistDailyLateUndertimeFromModule,
@@ -100,14 +101,18 @@ import {
   getApprovedHalfDayDatesSet,
   getEffectiveTardinessFromReview,
   getEffectiveTardinessFromApproved,
+  getApprovedHalfDayLateSlotSec,
   getRowHalfDayUiStatus,
   shouldZeroAmPmHalfDayColumns,
   countSuggestedHalfDays,
   hasHrHalfDayConfirmation,
   resolveEntryRenderedTotal,
   isHalfDayPendingHrReview,
+  isHalfDayCandidateRow,
+  createManualFlagEntry,
   getRowMaxRenderedTotal,
 } from '../../utils/halfDayReview';
+import HalfDayFlagCheckbox from './HalfDayFlagCheckbox';
 import HalfDayReviewDialog from './HalfDayReviewDialog';
 import HalfDayReviewActions from './HalfDayReviewActions';
 import AttendanceDateTile from './AttendanceDateTile';
@@ -260,7 +265,9 @@ const parseClockToMinuteSec = (timeStr) => {
   const mm = Number(m[2]);
   const mer = (m[4] || '').toUpperCase();
   if ([hh, mm].some(Number.isNaN)) return null;
-  if (mer) { if (hh === 12) hh = 0; if (mer === 'PM') hh += 12; }
+  // A 24-hour value that still carries a stray AM/PM ("13:00:00 PM") is
+  // already on the 24h clock — adding 12 again made the lunch break 13 hours.
+  if (mer && hh <= 12) { if (hh === 12) hh = 0; if (mer === 'PM') hh += 12; }
   return hh * 3600 + mm * 60;
 };
 
@@ -400,6 +407,20 @@ const getRejectedHalfDayLateMinuteSec = (entry) => {
   const pm = parseDurationToMinuteSec(eff.afternoon);
   if (am > 0 || pm > 0) return am + pm;
   return parseDurationToMinuteSec(eff.total);
+};
+
+/** Arrival late on an HR-approved half day (minute precision), per half worked. */
+const getApprovedHalfDayLateMinuteSlots = (row) => {
+  const { morning, afternoon } = getApprovedHalfDayLateSlotSec(row);
+  return {
+    morning: Math.floor(morning / 60) * 60,
+    afternoon: Math.floor(afternoon / 60) * 60,
+  };
+};
+
+const getApprovedHalfDayLateMinuteSec = (row) => {
+  const { morning, afternoon } = getApprovedHalfDayLateMinuteSlots(row);
+  return morning + afternoon;
 };
 
 const computeApprovedHalfDayShortfallMinuteSec = (row, entry) => {
@@ -577,7 +598,10 @@ const computeNonTeachingMinuteBuckets = (rows, reviewByDate, calendarMaps, tardO
     if (entry?.status === HALF_DAY_STATUS.APPROVED && hasHrHalfDayConfirmation(entry)) {
       halfDays += 1;
       halfDayShortfallSecTotal += computeApprovedHalfDayShortfallMinuteSec(row, entry);
-      // Half-day shortfall → Overall only; not Late Total
+      // Half-day shortfall → Overall only; arrival late still counts in Late Total
+      const halfDayLate = getApprovedHalfDayLateMinuteSec(row);
+      lateShortfallSecTotal += halfDayLate;
+      lateTotalDisplaySec += halfDayLate;
       return;
     }
 
@@ -683,7 +707,10 @@ const getRowTotalTardinessMinuteDisplay = (
     if (eff?.total) return displayDurationHhMm(eff.total);
   }
   if (entry?.status === HALF_DAY_STATUS.APPROVED && hasHrHalfDayConfirmation(entry)) {
-    return formatDurationHhMm(computeApprovedHalfDayShortfallMinuteSec(row, entry));
+    return formatDurationHhMm(
+      computeApprovedHalfDayShortfallMinuteSec(row, entry) +
+        getApprovedHalfDayLateMinuteSec(row),
+    );
   }
   return displayDurationHhMm(fallbackTotal ?? ZERO_HM);
 };
@@ -959,7 +986,17 @@ const getCellValue = (row, colKey, isFurlough = false, tardOverrides = null, rev
       if (isFurlough) return !row.formattedFacultyMaxRenderedTimeAM || row.formattedFacultyMaxRenderedTimeAM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyMaxRenderedTimeAM);
       return !row.officialTimeIN || row.formattedFacultyRenderedTimeAM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyRenderedTimeAM);
     case '_morningTardiness': {
-      if (zeroAmPmHalfDay || isFurlough) return ZERO_HM;
+      if (isFurlough) return ZERO_HM;
+      {
+        const approvedEntry = reviewByDate?.[normalizeReviewDate(row?.date)];
+        if (
+          approvedEntry?.status === HALF_DAY_STATUS.APPROVED &&
+          hasHrHalfDayConfirmation(approvedEntry)
+        ) {
+          return formatDurationHhMm(getApprovedHalfDayLateMinuteSlots(row).morning);
+        }
+      }
+      if (zeroAmPmHalfDay) return ZERO_HM;
       const d = normalizeReviewDate(row?.date);
       const entry = reviewByDate?.[d];
       if (entry?.status === HALF_DAY_STATUS.REJECTED) {
@@ -987,7 +1024,17 @@ const getCellValue = (row, colKey, isFurlough = false, tardOverrides = null, rev
       if (isFurlough) return !row.formattedFacultyMaxRenderedTimePM || row.formattedFacultyMaxRenderedTimePM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyMaxRenderedTimePM);
       return !row.officialBreaktimeOUT || !row.timeOUT || row.formattedFacultyRenderedTimePM === 'NaN:NaN:NaN' ? ZERO_HM : displayDurationHhMm(row.formattedFacultyRenderedTimePM);
     case '_afternoonTardiness': {
-      if (zeroAmPmHalfDay || isFurlough) return ZERO_HM;
+      if (isFurlough) return ZERO_HM;
+      {
+        const approvedEntry = reviewByDate?.[normalizeReviewDate(row?.date)];
+        if (
+          approvedEntry?.status === HALF_DAY_STATUS.APPROVED &&
+          hasHrHalfDayConfirmation(approvedEntry)
+        ) {
+          return formatDurationHhMm(getApprovedHalfDayLateMinuteSlots(row).afternoon);
+        }
+      }
+      if (zeroAmPmHalfDay) return ZERO_HM;
       const d = normalizeReviewDate(row?.date);
       const entry = reviewByDate?.[d];
       if (entry?.status === HALF_DAY_STATUS.REJECTED) {
@@ -1269,7 +1316,23 @@ const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, 
     info:    { icon: <InfoIcon sx={{ fontSize: 26, color: T.accent }} />,          avatarBg: T.accentFaint,          label: 'Notice',  labelColor: T.accent },
   };
   const cfg = typeConfig[type] || typeConfig.info;
-  const lines = message.split('\n').map(l => l.trim()).filter(Boolean);
+  // Lines prefixed "@kv " render as label/value rows (consecutive ones share one card);
+  // a line prefixed "@fix " renders as a highlighted "To fix" callout. Everything else is unchanged.
+  const rawLines = message.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = [];
+  rawLines.forEach((l) => {
+    if (l.startsWith('@kv ')) {
+      const [label, ...val] = l.slice(4).split('|');
+      const row = { label: label.trim(), value: val.join('|').trim() };
+      const prev = lines[lines.length - 1];
+      if (prev && prev.kvRows) prev.kvRows.push(row);
+      else lines.push({ kvRows: [row] });
+    } else if (l.startsWith('@fix ')) {
+      lines.push({ fix: l.slice(5) });
+    } else {
+      lines.push(l);
+    }
+  });
   const isListItem = (l) => l.startsWith('•') || l.startsWith('-') || /^\d{5,}/.test(l) || /^Employee\s+\d/.test(l);
   const isNote = (l) => /^(contact|please|this action|note:|important)/i.test(l);
 
@@ -1295,6 +1358,28 @@ const StyledModal = ({ open, onClose, title, message, type = 'info', onConfirm, 
       </Box>
       <Box sx={{ px: 3, py: 2.5, borderTop: `1px solid ${T.divider}`, borderBottom: `1px solid ${T.divider}` }}>
         {lines.map((line, i) => {
+          if (line.kvRows) {
+            return (
+              <Box key={i} sx={{ my: 1.5, px: 2, py: 1.25, borderRadius: '8px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, borderLeft: `4px solid ${alpha(T.accent, 0.7)}` }}>
+                {line.kvRows.map((r, j) => (
+                  <Box key={j} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, py: 0.5 }}>
+                    <Typography sx={{ fontSize: '0.84rem', color: T.muted, fontWeight: 500 }}>{r.label}</Typography>
+                    <Typography sx={{ fontSize: '0.84rem', color: T.accent, fontWeight: 800, textAlign: 'right' }}>{r.value}</Typography>
+                  </Box>
+                ))}
+              </Box>
+            );
+          }
+          if (line.fix) {
+            const [lead, ...rest] = line.fix.split('|');
+            return (
+              <Box key={i} sx={{ mt: 1.5, px: 1.75, py: 1.25, borderRadius: '8px', bgcolor: alpha('#991b1b', 0.07) }}>
+                <Typography sx={{ fontSize: '0.8rem', color: T.muted, fontWeight: 500, lineHeight: 1.6 }}>
+                  <b style={{ color: T.accent }}>{lead.trim()}</b> {rest.join('|').trim()}
+                </Typography>
+              </Box>
+            );
+          }
           if (isListItem(line)) {
             const clean = line.replace(/^[•\-]\s*/, '');
             const [empPart, ...rest] = clean.split(':');
@@ -1360,6 +1445,9 @@ const AttendanceModuleNonTeachingStaff = ({
   const [loading, setLoading]               = useState(false);
   const [saving, setSaving]                 = useState(false);
   const [error, setError]                   = useState('');
+  const [officialTimeWarning, setOfficialTimeWarning] = useState('');
+  // Biometrics-exempt employee with no official time / no records: blank DTR that can still be saved.
+  const [noOfficialTimeExempt, setNoOfficialTimeExempt] = useState(false);
   const [pageLoading, setPageLoading]       = useState(true);
   const [activeTab, setActiveTab]           = useState('regular');
   const [showScrollTop, setShowScrollTop]   = useState(false);
@@ -1496,15 +1584,19 @@ const AttendanceModuleNonTeachingStaff = ({
       return;
     }
     let cancelled = false;
-    fetchEmployeeBranch({
-      apiBaseUrl: API_BASE_URL,
-      getAuthHeaders,
-      employeeNumber: key,
-    }).then((branch) => {
-      if (!cancelled) setEmployeeBranch(branch);
-    });
+    // Debounce so typing in the field doesn't fire a /users lookup per keystroke.
+    const timer = setTimeout(() => {
+      fetchEmployeeBranch({
+        apiBaseUrl: API_BASE_URL,
+        getAuthHeaders,
+        employeeNumber: key,
+      }).then((branch) => {
+        if (!cancelled) setEmployeeBranch(branch);
+      });
+    }, 400);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [employeeNumber]);
 
@@ -1773,6 +1865,25 @@ const AttendanceModuleNonTeachingStaff = ({
 ]);
 
 const rawRows = Array.isArray(attendanceRes.data) ? attendanceRes.data : [];   // ← moved up
+setOfficialTimeWarning(getOfficialTimeOverlapWarning(rawRows));
+setNoOfficialTimeExempt(false);
+
+// Employees flagged "Exempt from biometrics" in Item Table (e.g. the President) have no
+// official time and no punches. Their DTR is legitimately blank, so let it be saved
+// as an all-zero summary instead of blocking on a missing official time.
+if (rawRows.length === 0) {
+  let isExempt = false;
+  try {
+    const exRes = await axios.get(`${API_BASE_URL}/auto-attendance/api/auto-attendance/exempt-employees`, getAuthHeaders());
+    const list = Array.isArray(exRes.data) ? exRes.data : [];
+    isExempt = list.some((e) => String(e.employeeID ?? '').trim() === String(employeeNumber).trim());
+  } catch { /* fall through to the normal "no official time" message */ }
+  if (isExempt) {
+    setAttendanceData([]); setSuspensionByDate({}); setLeaveByDate({}); setHolidayByDate({});
+    setNoOfficialTimeExempt(true);
+    return;
+  }
+}
 
 if (deviceRows.length === 0 && rawRows.length === 0) {                        // ← added `&& rawRows.length === 0`
   setAttendanceData([]); setSuspensionByDate({}); setLeaveByDate({}); setHolidayByDate({});
@@ -1959,7 +2070,17 @@ setSuspensionByDate(scopedSuspensionByDate);
   const addTimes = useCallback((a, b) => addTimeHhMmOnly(a, b), []);
 
   const totals = React.useMemo(() => {
-    if (!attendanceData.length) return {};
+    if (!attendanceData.length) {
+      return noOfficialTimeExempt
+        ? {
+            absentDays: 0, halfDays: 0, absentTime: ZERO_HM, halfDayShortfallTime: ZERO_HM, lateTotalTime: ZERO_HM,
+            overallTardiness: ZERO_HM, overallShortfallTime: ZERO_HM, rowTardinessSum: ZERO_HM,
+            morningRendered: ZERO_HM, morningTardiness: ZERO_HM, afternoonRendered: ZERO_HM, afternoonTardiness: ZERO_HM,
+            totalRendered: ZERO_HM, overallRendered: ZERO_HM, hnRendered: ZERO_HM, hnTardiness: ZERO_HM,
+            scRendered: ZERO_HM, scTardiness: ZERO_HM, otRendered: ZERO_HM, otTardiness: ZERO_HM,
+          }
+        : {};
+    }
     const calendarMaps = { suspensionByDate, holidayByDate, leaveByDate, employeeBranch };
     const ov = tardinessOverrides;
     const rv = halfDayReviewByDate;
@@ -2022,7 +2143,7 @@ setSuspensionByDate(scopedSuspensionByDate);
       otRendered,
       otTardiness,
     };
-  }, [attendanceData, sumTime, addTimes, isFurloughForDate, leaveByDate, holidayByDate, suspensionByDate, employeeBranch, tardinessOverrides, halfDayReviewByDate]);
+  }, [attendanceData, noOfficialTimeExempt, sumTime, addTimes, isFurloughForDate, leaveByDate, holidayByDate, suspensionByDate, employeeBranch, tardinessOverrides, halfDayReviewByDate]);
 
   const isAbsentAttendanceRow = useCallback((row) => {
     const d = String(row?.date ?? '').slice(0, 10);
@@ -2095,6 +2216,29 @@ setSuspensionByDate(scopedSuspensionByDate);
     setHalfDayReviewDialog({ row, mode });
   }, []);
 
+  /** Tick / untick "Half day?" on a row that only might be a half day. */
+  const toggleHalfDayFlag = useCallback(
+    (row, checked) => {
+      const d = normalizeReviewDate(row?.date);
+      if (!d) return;
+      setHalfDayReviewByDate((prev) => {
+        const next = { ...prev };
+        if (checked) next[d] = createManualFlagEntry(row, MODULE_TYPES.NON_TEACHING);
+        else delete next[d];
+        void persistHalfDayReviewDailyLate({
+          personID: employeeNumber,
+          startDate,
+          endDate,
+          moduleType: MODULE_TYPES.NON_TEACHING,
+          attendanceData,
+          reviewByDate: next,
+        });
+        return next;
+      });
+    },
+    [employeeNumber, startDate, endDate, attendanceData],
+  );
+
   /** Approve / Deny from the Unresolved Half Days modal — opens the same review dialog as the table row. */
   const reviewUnresolvedHalfDay = useCallback((date, mode) => {
     const row = attendanceData.find((r) => r.date === date);
@@ -2142,6 +2286,21 @@ setSuspensionByDate(scopedSuspensionByDate);
   }, [embedded, onSavedToSummary, employeeNumber, startDate, endDate, navigate]);
 
   const buildOverallRecordPayload = () => {
+    if (noOfficialTimeExempt && !attendanceData.length) {
+      return {
+        personID: employeeNumber, startDate, endDate,
+        totalRenderedTimeMorning: ZERO_HM, totalRenderedTimeMorningTardiness: ZERO_HM,
+        totalRenderedTimeAfternoon: ZERO_HM, totalRenderedTimeAfternoonTardiness: ZERO_HM,
+        totalRenderedHonorarium: ZERO_HM, totalRenderedHonorariumTardiness: ZERO_HM,
+        totalRenderedServiceCredit: ZERO_HM, totalRenderedServiceCreditTardiness: ZERO_HM,
+        totalRenderedOvertime: ZERO_HM, totalRenderedOvertimeTardiness: ZERO_HM,
+        overallRenderedOfficialTime: ZERO_HM, overallRenderedOfficialTimeTardiness: ZERO_HM,
+        absentDays: 0, halfDays: 0, lateTotalTime: ZERO_HM, absentTime: ZERO_HM, halfDayShortfallTime: ZERO_HM,
+        absentDates: '', halfDayDates: '', half_day_review: [],
+        daily_late_undertime: [],
+        computation_module_type: 'NON_TEACHING',
+      };
+    }
     const calendarMaps = { suspensionByDate, holidayByDate, leaveByDate, employeeBranch };
     const approvedSet = getApprovedHalfDayDatesSet(halfDayReviewByDate);
     const dailyRows = buildDailyLateUndertimeRows(
@@ -2251,7 +2410,15 @@ setSuspensionByDate(scopedSuspensionByDate);
       }
     } catch (e) {
       console.error('Duplicate-check failed:', e);
-      showModal('Verification Failed', 'Could not verify existing records. Saving has been aborted.\n\nPlease try again or contact your administrator.', 'error');
+      const conflictIds = e?.response?.data?.conflictingIds;
+      const serverMsg = e?.response?.data?.message;
+      showModal(
+        'Verification Failed',
+        conflictIds?.length
+          ? `Duplicate summary found. This record can't be updated.\n@kv Employee|${employeeNumber}\n@kv Period|${startDate} to ${endDate}\n@kv Conflicting record ID|${conflictIds.join(', ')}\n@fix To fix:|delete the duplicate in Attendance Summary, then save again.`
+          : `Could not verify existing records. Saving has been aborted.${serverMsg ? `\n\nServer says: ${serverMsg}` : ''}\n\nPlease try again or contact your administrator.`,
+        'error',
+      );
       return;
     } finally { setSaving(false); }
     setSaving(true);
@@ -2644,6 +2811,9 @@ setSuspensionByDate(scopedSuspensionByDate);
         <Collapse in={!!error}>
           <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{error}</Alert>
         </Collapse>
+        <Collapse in={!!officialTimeWarning}>
+          <Alert severity="warning" onClose={() => setOfficialTimeWarning('')} sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>{officialTimeWarning}</Alert>
+        </Collapse>
 
         {/* Two-column body: controls + results on the left, roster on the right.
             The grid opens ABOVE the filter card so the sidebar runs the full
@@ -2879,8 +3049,14 @@ setSuspensionByDate(scopedSuspensionByDate);
                                         {rowIsAbsent && (
                                           <Chip size="small" label="Absent" sx={{ fontWeight: 800, fontSize: '0.6rem', height: 16, bgcolor: alpha('#b71c1c', 0.12), color: '#b71c1c', border: `1px solid ${alpha('#b71c1c', 0.35)}` }} />
                                         )}
+                                        {!rowIsAbsent && !isFurlough && isHalfDayCandidateRow(row, halfDayReviewByDate, MODULE_TYPES.NON_TEACHING, { suspensionByDate, holidayByDate, leaveByDate, employeeBranch }) && (
+                                          <HalfDayFlagCheckbox T={T} checked={false} onChange={(c) => toggleHalfDayFlag(row, c)} />
+                                        )}
                                         {!rowIsAbsent && halfUi === 'suggested' && (
                                           <>
+                                            {halfDayReviewByDate[String(row.date).slice(0, 10)]?.manualFlag && (
+                                              <HalfDayFlagCheckbox T={T} checked onChange={(c) => toggleHalfDayFlag(row, c)} />
+                                            )}
                                             <Chip size="small" label="Half day" sx={{ fontWeight: 800, fontSize: '0.58rem', height: 16, bgcolor: T.halfDay.bg, color: T.halfDay.color, border: `1px solid ${T.halfDay.border}` }} />
                                             <HalfDayReviewActions
                                               T={T}
@@ -3100,13 +3276,21 @@ setSuspensionByDate(scopedSuspensionByDate);
           </Fade>
         )}
 
-        <FloatingTotalsBar totals={totals} visible={attendanceData.length > 0} onSave={saveOverallAttendance} saving={saving} startDate={startDate} endDate={endDate} showSaveButton
+        {noOfficialTimeExempt && attendanceData.length === 0 && (
+          <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2, fontSize: '0.82rem' }}>
+            <strong>{employeeDisplayName || employeeNumber}</strong> is exempt from biometrics and has no official time,
+            so there are no records for {startDate} → {endDate}. Saving records an all-zero attendance summary
+            (no absences, no late, no undertime) so payroll can proceed. Official time is left unchanged.
+          </Alert>
+        )}
+
+        <FloatingTotalsBar totals={totals} visible={attendanceData.length > 0 || noOfficialTimeExempt} onSave={saveOverallAttendance} saving={saving} startDate={startDate} endDate={endDate} showSaveButton
           leftActions={
             <Tooltip
               title={
                 includeBreakDeduction
-                  ? 'Missing break punches add the break time (1:00) to U-time. Click to leave it out. Also applies to the DTR.'
-                  : 'Missing break punches are not charged on U-time. Click to add the break time (1:00) back. Also applies to the DTR.'
+                  ? 'On: a day without a Break In or Break Out record adds the official break time (usually 1:00) to undertime. Click to turn this off. This setting also applies to the DTR.'
+                  : 'Off: a missing Break In or Break Out record adds nothing to undertime. Click to turn the deduction on. This setting also applies to the DTR.'
               }
               placement="top"
               arrow

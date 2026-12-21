@@ -243,17 +243,20 @@ const Wireframe = () => (
 const statusOptions = [
   { value: '0', label: 'Pending Review',                  short: 'Pending',     color: '#F57C00', bg: '#FFF3E0', icon: AccessTime  },
   { value: '1', label: 'Immediate Supervisor Approved',   short: 'Supervisor',  color: '#1565C0', bg: '#E3F2FD', icon: CheckCircle },
-  { value: '2', label: 'HR Approved',                     short: 'HR Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
+  { value: '2', label: 'Submit HR credit review',                     short: 'HR credit review', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
   { value: '3', label: 'Denied',                          short: 'Denied',      color: '#C62828', bg: '#FFEBEE', icon: Block       },
 ];
 
 const allStatusOptions = [
   { value: '0', label: 'Pending Review',                  short: 'Pending',     color: '#F57C00', bg: '#FFF3E0', icon: AccessTime  },
   { value: '1', label: 'Immediate Supervisor Approved',   short: 'Supervisor',  color: '#1565C0', bg: '#E3F2FD', icon: CheckCircle },
-  { value: '2', label: 'HR Approved',                     short: 'HR Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
+  { value: '2', label: 'President Approved',                     short: 'President Approved', color: '#2E7D32', bg: '#E8F5E9', icon: CheckCircle },
   { value: '3', label: 'Denied',                          short: 'Denied',      color: '#C62828', bg: '#FFEBEE', icon: Block       },
   { value: '4', label: 'Cancelled',                       short: 'Cancelled',   color: '#757575', bg: '#F5F5F5', icon: CancelIcon  },
 ];
+
+/** Supervisor approved and an HR credit review is already saved (older flow); the request itself is not finalized yet. */
+const HR_REVIEWED_OPT = { value: '1', label: 'HR Credit Review Saved', short: 'HR Reviewed', color: '#00796B', bg: '#E0F2F1', icon: CheckCircle };
 
 const selectSx = {
   borderRadius: '10px',
@@ -265,8 +268,9 @@ const selectSx = {
 };
 
 // ─── Status pill ───────────────────────────────────────────────────────────────
-const StatusPill = ({ status }) => {
-  const opt = allStatusOptions.find((o) => o.value === String(status)) || allStatusOptions[0];
+const StatusPill = ({ status, hrReviewed = false }) => {
+  const base = allStatusOptions.find((o) => o.value === String(status)) || allStatusOptions[0];
+  const opt = hrReviewed && String(status) === '1' ? HR_REVIEWED_OPT : base;
   const Icon = opt.icon;
   return (
     <Chip
@@ -780,6 +784,34 @@ const ModalFooter = ({ children }) => (
   <Box sx={{ px: 3, py: 1.75, bgcolor: '#fff', borderTop: `1px solid ${T.divider}`, display: 'flex', gap: 1.5, flexShrink: 0 }}>{children}</Box>
 );
 
+/** Ready-made wording HR can click to fill a required reason. Picking one fills an empty field, or adds to what is typed. */
+const FALLBACK_REASON_SUGGESTIONS = [
+  'The system is new, and the manager already approved this leave on signed paper; HR is updating the system record to match.',
+  'The supervisor’s paper approval is on file; as the system is still new, HR is finalizing it here to reflect that decision.',
+  'The department manager is on approved leave and cannot act on this request before the payroll cut-off.',
+  'The department manager is out of the office and unreachable, and this request is time-sensitive.',
+  'The manager position is currently vacant, so HR is finalizing this request.',
+  'The manager did not act on this request within the processing period, so HR is finalizing it to avoid delaying the employee\u2019s record.',
+];
+const ReasonSuggestions = ({ items, value, onPick, disabled }) => (
+  <Box sx={{ mt: 0.75 }}>
+    <Typography sx={{ fontSize: '0.64rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: T.muted, mb: 0.5 }}>
+      Suggested wording · click to use
+    </Typography>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      {items.map((t) => (
+        <Box key={t} component="button" type="button" disabled={disabled}
+          onClick={() => onPick(String(value || '').trim() ? `${String(value).trim()} ${t}` : t)}
+          sx={{ all: 'unset', boxSizing: 'border-box', cursor: disabled ? 'default' : 'pointer', px: 1.25, py: 0.6, borderRadius: '8px', fontSize: '0.74rem', lineHeight: 1.45, fontFamily: LR.font,
+            color: T.text, bgcolor: '#fff', border: `1px solid ${LR.cardLine}`, '&:hover:not(:disabled)': { borderColor: T.accent, bgcolor: T.accentFaint },
+            '&:focus-visible': { outline: `2px solid ${T.accent}`, outlineOffset: 1 } }}>
+          {t}
+        </Box>
+      ))}
+    </Box>
+  </Box>
+);
+
 /** White card with a numbered header — one card per job (read-only details vs. the inputs). */
 const StepCard = ({ step, title, right = null, children, sx = {} }) => (
   <Box sx={{ bgcolor: '#fff', border: `1px solid ${LR.cardLine}`, borderRadius: '12px', overflow: 'hidden', minWidth: 0, display: 'flex', flexDirection: 'column', ...sx }}>
@@ -855,18 +887,18 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
   const totalHours = parseFloat((hoursPerDay * duration).toFixed(3));
   const totalDays  = parseFloat((totalHours / 8).toFixed(3));
 
-  const selectedBalance = balances.find((b) => b.code === modal.chargeTo) || balances[0];
+  const selectedBalance = balances.find((b) => b.code === modal.chargeTo);
   const chargeCode      = selectedBalance?.code || allowedChargeCodes?.[0] || modal.pendingRequest?.leave_code || '—';
   const currentDays     = selectedBalance ? parseFloat((selectedBalance.totalHours / 8).toFixed(3)) : 0;
   const afterDays       = parseFloat((currentDays - totalDays).toFixed(3));
-  const isInsufficient  = totalHours > (selectedBalance?.totalHours || 0) + 1e-9;
+  const isInsufficient  = Boolean(selectedBalance) && totalHours > (selectedBalance.totalHours || 0) + 1e-9;
 
   const suggestedChargeCode = String(modal.suggestion?.recommended_charge_to || '').toUpperCase();
   const suggestedRate  = parseFloat(modal.suggestion?.recommended_rate_decimal);
   const suggestedHours = parseFloat(modal.suggestion?.recommended_hours);
   const rateChanged    = Number.isFinite(suggestedRate)  && Number.isFinite(parseFloat(modal.rateDecimal))  && Math.abs(suggestedRate  - parseFloat(modal.rateDecimal))  > 0.0001;
   const hoursChanged   = Number.isFinite(suggestedHours) && Number.isFinite(parseFloat(modal.hoursInput)) && Math.abs(suggestedHours - parseFloat(modal.hoursInput)) > 0.0001;
-  const chargeChanged  = Boolean(modal.chargeSwitchOpen) && Boolean(suggestedChargeCode) && String(modal.chargeTo || '').toUpperCase() !== suggestedChargeCode;
+  const chargeChanged  = Boolean(modal.chargeSwitchOpen) && Boolean(selectedBalance) && Boolean(suggestedChargeCode) && String(modal.chargeTo || '').toUpperCase() !== suggestedChargeCode;
   const isOverride = rateChanged || hoursChanged;
   const needsReason = isOverride || chargeChanged;
   const overrideOpen = Boolean(modal.overrideOpen) || isOverride;
@@ -921,7 +953,7 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
       <Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.6 }}>
           <Typography sx={{ fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: T.muted }}>Charge to</Typography>
-          {!isBulk && balances.length > 0 && (chargeIsAuto ? (modal.chargeSwitchOpen || balances.length > 1 ? autoChip : fixedChip) : overrideChip)}
+          {!isBulk && balances.length > 0 && selectedBalance && (chargeIsAuto ? (modal.chargeSwitchOpen || balances.length > 1 ? autoChip : fixedChip) : overrideChip)}
           {!isBulk && canSwitch && (
             <Button size="small" disabled={disabled}
               onClick={() => setModal((p) => ({
@@ -955,6 +987,7 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
         ) : (
           <FormControl fullWidth size="small">
             <Select
+              displayEmpty
               value={selectedBalance?.code || ''}
               disabled={disabled}
               onChange={(e) => setModal((p) => ({ ...p, chargeTo: e.target.value }))}
@@ -1019,15 +1052,17 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
         {!overrideOpen ? (
           <Box sx={{ bgcolor: LR.sub, borderRadius: '10px', px: 1.5, py: 1.1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
             <Box>
-              <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>Hours per day</Typography>
-              <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: T.text }}>{hoursPerDay.toFixed(2)} h</Typography>
+              <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>{modal.suggestion?.balance_type === 'day' ? 'Balance type' : 'Hours per day'}</Typography>
+              <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: T.text }}>{modal.suggestion?.balance_type === 'day' ? 'Day-based' : `${hoursPerDay.toFixed(2)} h`}</Typography>
             </Box>
             <Box>
               <Typography sx={{ fontSize: '0.72rem', color: T.muted }}>Credit per day</Typography>
               <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: T.text }}>{(hoursPerDay / 8).toFixed(3)} d</Typography>
             </Box>
             <Typography sx={{ gridColumn: '1 / -1', fontSize: '0.7rem', color: T.muted, lineHeight: 1.45 }}>
-              From the employee's official time ({scheduleHours} h workday). Leave credits count 8 hours as 1 day, so a {scheduleHours} h day uses {(scheduleHours / 8).toFixed(3)} d.
+              {modal.suggestion?.day_basis === 'fixed_day'
+                ? `Day-based balance: 1 day filed is 1 day deducted (8 ledger hours)${Number(modal.suggestion?.schedule_hours_per_day) && Number(modal.suggestion.schedule_hours_per_day) !== 8 ? `, regardless of the employee's ${modal.suggestion.schedule_hours_per_day} h official day` : ''}.`
+                : `From the employee's official time (${scheduleHours} h workday). Leave credits count 8 hours as 1 day, so a ${scheduleHours} h day uses ${(scheduleHours / 8).toFixed(3)} d.`}
             </Typography>
           </Box>
         ) : (
@@ -1096,7 +1131,13 @@ const HrDeductionPanel = ({ modal, setModal, disabled, balances, allowedChargeCo
         </Box>
       )}
 
-      {!isBulk && (
+      {!isBulk && !selectedBalance && balances.length > 0 && (
+        <Typography sx={{ fontSize: '0.78rem', color: T.muted, lineHeight: 1.55 }}>
+          Choose the balance to charge above. The deduction preview appears once you do.
+        </Typography>
+      )}
+
+      {!isBulk && selectedBalance && (
         <Box>
           <SectionTitle>Balance after deduction</SectionTitle>
           <Box sx={{ border: `1px solid ${LR.cardLine}`, borderRadius: '10px', overflow: 'hidden' }}>
@@ -1139,7 +1180,8 @@ const ViewModal = ({
   const [ctoHours,         setCtoHours]         = useState(0);
 
   useEffect(() => {
-    if (request) setLocalStatus(String(request.status));
+    // A request opened from the bulk credit review starts on "HR Approved" so the deduction form shows right away.
+    if (request) setLocalStatus(request.__hrReview ? '2' : String(request.status));
   }, [request]);
 
   // ── FIX: fetch usage transactions alongside assignments so getLeaveTypeStatsActive
@@ -1295,11 +1337,12 @@ const ViewModal = ({
   if (scHours  > 1e-6) allBalances.push({ code: 'SC',  description: 'Service Credits', totalHours: scHours,  allocatedHours: scHours,  totalDays: (scHours  / 8).toFixed(3), allocatedDays: (scHours  / 8).toFixed(3) });
   if (ctoHours > 1e-6) allBalances.push({ code: 'CTO', description: 'Comp. Time Off',  totalHours: ctoHours, allocatedHours: ctoHours, totalDays: (ctoHours / 8).toFixed(3), allocatedDays: (ctoHours / 8).toFixed(3) });
 
-  const currentOpt  = allStatusOptions.find((o) => o.value === String(request.status)) || allStatusOptions[0];
+  const hrReviewedSaved = String(request.status) === '1' && Boolean(request.hr_review_saved);
+  const currentOpt  = hrReviewedSaved ? HR_REVIEWED_OPT : (allStatusOptions.find((o) => o.value === String(request.status)) || allStatusOptions[0]);
   const CurrentIcon = currentOpt.icon;
 
   const lockedMessages = {
-    '2': { title: 'HR Approved — Record Locked',  body: 'This request has been approved by HR and is now final.', color: '#2E7D32' },
+    '2': { title: 'Finally Approved — Record Locked',  body: 'This request was approved: the President\u2019s signature was recorded by HR through the credit review, and the deduction has been applied.', color: '#2E7D32' },
     '3': { title: 'Denied — Record Locked',        body: 'This request has been denied and is now final.',        color: '#C62828' },
     '4': { title: 'Cancelled — Record Locked',     body: 'This request was cancelled by the employee.',           color: '#757575' },
   };
@@ -1312,7 +1355,9 @@ const ViewModal = ({
   const canSwitchCharge     = allBalances.length > allowedBalances.length;
   const hrBalancesForPanel  = hrApproveModal.chargeSwitchOpen && canSwitchCharge ? allBalances : allowedBalances;
   const pickedChargeTo     = hrApproveModal.chargeTo || hrApproveModal.suggestion?.recommended_charge_to || '';
-  const defaultChargeTo    = hrBalancesForPanel.some((b) => b.code === pickedChargeTo) ? pickedChargeTo : hrBalancesForPanel[0]?.code || pickedChargeTo;
+  // Only a balance HR can actually pick is selected: the recommended one when it is offered, or the single option.
+  // Otherwise nothing is selected and HR chooses (the recommendation may be salary, which cannot be approved).
+  const defaultChargeTo    = hrBalancesForPanel.some((b) => b.code === pickedChargeTo) ? pickedChargeTo : hrBalancesForPanel.length === 1 ? hrBalancesForPanel[0].code : '';
   const hrModalWithCharge  = { ...hrApproveModal, chargeTo: defaultChargeTo };
 
   const appliedHours   = parseFloat(request.deduction_applied_hours);
@@ -1347,7 +1392,7 @@ const ViewModal = ({
   const scrollSx = { '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: LR.line, borderRadius: 2 } };
 
   const confirmDays = (hoursForConfirm / 8);
-  const confirmCharge = selectedForConfirm || hrBalancesForPanel[0] || null;
+  const confirmCharge = selectedForConfirm || null;
   const confirmLeaveDate = leaveDates.length ? formatDate(leaveDates[0]) : 'This date';
 
   return (
@@ -1544,22 +1589,44 @@ const ViewModal = ({
             {isHrApprovalFlow && !hrApproveModal.loadingContext && (
               <Box sx={{ mt: 1.5, px: 2, py: 1.25, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${T.accentBorder}`, borderLeft: `3px solid ${T.accent}`, display: 'flex', gap: 1.25, alignItems: 'flex-start' }}>
                 <InfoOutlinedIcon sx={{ fontSize: 17, color: T.accent, mt: 0.2, flexShrink: 0 }} />
-                <Typography sx={{ fontSize: '0.78rem', color: T.text, lineHeight: 1.6 }}>
-                  Are you sure? <strong>{confirmDays.toFixed(3)} d</strong> will be deducted from{' '}
-                  <strong>{confirmCharge ? `${confirmCharge.description} (${confirmCharge.code})` : (leaveType?.leave_description || request.leave_code)}</strong>
-                  {' '}and <strong>{confirmLeaveDate}</strong> will be approved by HR. Only this request is affected.
-                </Typography>
+                {confirmCharge ? (
+                  <Typography sx={{ fontSize: '0.78rem', color: T.text, lineHeight: 1.6 }}>
+                    Are you sure? <strong>{confirmDays.toFixed(3)} d</strong> will be deducted from{' '}
+                    <strong>{`${confirmCharge.description} (${confirmCharge.code})`}</strong>
+                    {' '}and <strong>{confirmLeaveDate}</strong> will be approved by HR. Only this request is affected.
+                  </Typography>
+                ) : (
+                  <Typography sx={{ fontSize: '0.78rem', color: T.text, lineHeight: 1.6 }}>
+                    Choose which leave balance to deduct from. Nothing is deducted until you select one.
+                  </Typography>
+                )}
               </Box>
             )}
           </Box>
 
+          {isHrApprovalFlow && String(request.status)==='0' && (
+            <Box sx={{ mx: 2, mb: 1.5, px: 2, py: 1.5, borderRadius: '12px', bgcolor: T.accentFaint, border: `1px solid ${T.accentBorder}`, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+              <Box sx={{ flex: '1 1 260px', minWidth: 0 }}>
+                <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: T.accent, lineHeight: 1.35 }}>Step 1 · Manager approval is still pending</Typography>
+                <Typography sx={{ fontSize: '0.74rem', color: T.text, lineHeight: 1.5, mt: 0.25 }}>
+                  The HR credit review opens only after the manager has pre-approved this request. If the manager is unavailable, override the manager step first; nothing is deducted yet and your reason is recorded.
+                </Typography>
+              </Box>
+              <ModalPrimaryBtn grow={false} color={T.accent}
+                disabled={hrApproveModal.loadingContext || hrApproveModal.loading}
+                onClick={() => onConfirmHrApprove(true)}
+                icon={<CheckCircle sx={{ fontSize: 15 }} />}>
+                Override manager step
+              </ModalPrimaryBtn>
+            </Box>
+          )}
           {/* Footer */}
           <ModalFooter>
             <ModalGhostBtn onClick={onClose}>{isLocked ? 'Close' : 'Cancel'}</ModalGhostBtn>
             {!isLocked && (
               <ModalPrimaryBtn
-                onClick={() => (isHrApprovalFlow ? onConfirmHrApprove() : onStatusUpdate(request, localStatus))}
-                disabled={!statusChanged || statusUpdating || confirmBlocked || (isHrApprovalFlow && (hrApproveModal.loadingContext || hrApproveModal.loading))}
+                onClick={() => (isHrApprovalFlow ? onConfirmHrApprove(false, '', defaultChargeTo) : onStatusUpdate(request, localStatus))}
+                disabled={!statusChanged || statusUpdating || confirmBlocked || (isHrApprovalFlow && (hrApproveModal.loadingContext || hrApproveModal.loading || String(request.status) === '0'))}
                 icon={
                   statusUpdating || (isHrApprovalFlow && hrApproveModal.loading)
                     ? <CircularProgress size={14} sx={{ color: 'inherit' }} />
@@ -1568,7 +1635,7 @@ const ViewModal = ({
               >
                 {statusUpdating || (isHrApprovalFlow && hrApproveModal.loading)
                   ? 'Saving…'
-                  : isHrApprovalFlow ? `Confirm & deduct ${confirmDays.toFixed(3)} d` : 'Save Status'}
+                  : isHrApprovalFlow ? 'Submit HR credit review' : 'Save Status'}
               </ModalPrimaryBtn>
             )}
           </ModalFooter>
@@ -2175,7 +2242,15 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
   const AUDIT_PER_PAGE = TX_LOGS_PER_PAGE;
 
   // "Transaction History" tab: every logged change for ONE employee (including deletions)
-  const [rightTab,    setRightTab]    = useState('records'); // 'records' | 'history'
+  const [rightTab,    setRightTab]    = useState('records'); // 'records' | 'history' | 'employee'
+  const [ehEmp,     setEhEmp]     = useState('');
+  const [ehLogs,    setEhLogs]    = useState([]);
+  const [ehLoading, setEhLoading] = useState(false);
+  const [ehError,   setEhError]   = useState('');
+  const [ehPage,    setEhPage]    = useState(1);
+  const [ehSearch,  setEhSearch]  = useState('');
+  const [ehAction,  setEhAction]  = useState('all');
+  const [ehLeave,   setEhLeave]   = useState('all');
   const [histPage,    setHistPage]    = useState(1);
   const [histSearch,  setHistSearch]  = useState('');
   const [histAction,  setHistAction]  = useState('all');
@@ -2192,6 +2267,9 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     chargeTo: '', suggestion: null, overrideReason: '', pendingRequest: null, pendingBulkIds: [],
   });
 
+  const [hrFallback, setHrFallback] = useState({ open: false, reason: '' });
+  // Ids still waiting for their HR credit review when several requests were selected (reviewed one at a time).
+  const [hrReviewQueue, setHrReviewQueue] = useState([]);
   const showError    = (title, message, opts = {}) => setErrorModal({ open: true, title, message, iconColor: '#C62828', iconBg: '#FFEBEE', icon: ErrorOutlineIcon, ...opts });
   const closeError   = () => setErrorModal((p) => ({ ...p, open: false }));
   const showConfirm  = (opts) => setConfirmModal({ open: true, title: '', message: '', confirmLabel: 'Confirm', confirmColor: T.accent, confirmHoverColor: T.accentDark, icon: HelpOutlineIcon, iconColor: T.accent, iconBg: T.accentFaint, loading: false, onConfirm: () => {}, ...opts });
@@ -2266,7 +2344,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     } catch { return ''; }
   }, []);
 
-  const isPrivilegedRole = ['admin', 'superadmin', 'technical'].includes(userRole);
+  const isPrivilegedRole = ['admin', 'administrator', 'superadmin', 'technical'].includes(userRole);
 
   useEffect(() => { setPage(0); }, [deferredSearch, statusFilter, leaveTypeFilter, dateRangeFilter, dateFiledFilter]);
   useEffect(() => { const init = async () => { await fetchAll(); setPageLoading(false); }; init(); }, []); // eslint-disable-line
@@ -2514,7 +2592,35 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     });
   };
 
-  const confirmHrApprove = async () => {
+  // fallback === true: HR gives final approval without the manager. The reason is collected in a modal first
+  // (first call opens it, its confirm button calls back with the reason). Anything else is a normal approval.
+  const confirmHrApprove = async (fallback = false, reasonArg = '', chargeArg = undefined) => {
+    // Manager override (fallback === true): HR stands in for the manager's pre-approval. Nothing is deducted here;
+    // the request just moves on to the HR credit review below. The reason is collected in a modal first.
+    if (fallback === true) {
+      const pending = hrApproveModal.pendingRequest;
+      if (hrApproveModal.mode === 'bulk' || !pending || String(pending.status) !== '0') { showError('Open one pending request', 'The manager override is available per request awaiting its manager.'); return; }
+      if (!reasonArg) { setHrFallback({ open: true, reason: '' }); return; }
+      const why = String(reasonArg).trim();
+      if (why.length < 10 || why.length > 1000) { showError('Reason required', 'Enter 10–1000 characters explaining manager unavailability.'); return; }
+      setHrApproveModal((p) => ({ ...p, loading: true }));
+      try {
+        await axios.post(`${API_BASE_URL}/leaveRoute/workflow/${pending.id}/manager-override`, { reason: why }, getAuthHeaders());
+        setSuccessAction('manager step overridden. Now submit the HR credit review'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2500);
+        setViewRequest((v) => (v ? { ...v, status: 1 } : v));
+        setHrApproveModal((p) => ({ ...p, pendingRequest: p.pendingRequest ? { ...p.pendingRequest, status: 1 } : p.pendingRequest }));
+        fetchAll(); onChanged?.();
+      } catch (e) {
+        showError('Manager Override Failed', e.response?.data?.error || e.response?.data?.message || e.message);
+      } finally { setHrApproveModal((p) => ({ ...p, loading: false })); }
+      return;
+    }
+    // The balance HR picked in the form (chargeArg). Falls back to the stored one (bulk approval has none).
+    const chargeSel = chargeArg !== undefined ? chargeArg : hrApproveModal.chargeTo;
+    if (hrApproveModal.mode !== 'bulk' && !String(chargeSel || '').trim()) {
+      showError('Choose a balance', 'Select which leave balance this deduction will be charged to before approving.');
+      return;
+    }
     const rateDec  = parseFloat(hrApproveModal.rateDecimal);
     const hoursN   = parseFloat(hrApproveModal.hoursInput);
     if (!(Number.isFinite(rateDec) && rateDec > 0) && !(Number.isFinite(hoursN) && hoursN > 0)) {
@@ -2528,9 +2634,9 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
       (Number.isFinite(suggestedHours) && Number.isFinite(hoursN)  && Math.abs(suggestedHours - hoursN)  > 0.0001);
     const suggestedCharge = String(hrApproveModal.suggestion?.recommended_charge_to || '').toUpperCase();
     const chargeOverride  = hrApproveModal.mode !== 'bulk' && Boolean(hrApproveModal.chargeSwitchOpen) &&
-      Boolean(suggestedCharge) && String(hrApproveModal.chargeTo || '').toUpperCase() !== suggestedCharge;
+      Boolean(suggestedCharge) && String(chargeSel || '').toUpperCase() !== suggestedCharge;
     if ((isOverride || chargeOverride) && !String(hrApproveModal.overrideReason || '').trim()) {
-      showError('Override reason required', 'Please provide an override reason when changing the suggested deduction.');
+      showError('Override reason required', 'You changed the suggested deduction, so fill in the "Override reason" box on the deduction form first. It is separate from the manager-unavailable reason.');
       return;
     }
     const isBulk = hrApproveModal.mode === 'bulk';
@@ -2540,7 +2646,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
       override_reason: String(hrApproveModal.overrideReason || '').trim() || null,
       // Bulk rows can be different leave types: each row gets its own suggestion and charge on the server.
       system_recommendation: isBulk ? null : hrApproveModal.suggestion || null,
-      charge_to: isBulk ? null : hrApproveModal.chargeTo || null,
+      charge_to: isBulk ? null : chargeSel || null,
       ...(auditSource ? { audit_source: auditSource } : {}),
     };
     setHrApproveModal((p) => ({ ...p, loading: true }));
@@ -2552,7 +2658,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           deduction_hours_each: Number.isFinite(hoursN) && hoursN > 0 ? hoursN : undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('bulk'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        setSuccessAction('credit review submitted'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
         setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.(); closeHrApproveModal();
       } else {
         const base = hrApproveModal.pendingRequest;
@@ -2561,30 +2667,77 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           employeeNumber: base.employeeNumber, leave_code: base.leave_code, leave_date: base.leave_date, status: 2,
           deduction_hours: Number.isFinite(hoursN) && hoursN > 0 ? hoursN : undefined,
           rate_decimal: Number.isFinite(rateDec) && rateDec > 0 ? rateDec : undefined,
-          charge_to: hrApproveModal.chargeTo || undefined,
+          charge_to: chargeSel || undefined,
           decision_context: decisionContext,
         }, getAuthHeaders());
-        setSuccessAction('status'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
-        fetchAll(); onChanged?.(); setViewRequest(null); closeHrApproveModal();
+        setSuccessAction('credit review submitted'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2000);
+        fetchAll(); onChanged?.(); closeHrApproveModal();
+        // Selected several: move on to the next request in the queue.
+        const [nextId, ...rest] = hrReviewQueue;
+        const nextRow = nextId !== undefined ? leaveRequests.find((r) => r.id === nextId) : null;
+        if (nextRow) { setHrReviewQueue(rest); setViewRequest({ ...nextRow, __hrReview: true }); }
+        else { setHrReviewQueue([]); setViewRequest(null); setSelectedRequests([]); setSelectMode(false); }
       }
     } catch (e) {
-      showError('HR Approval Failed', e.response?.data?.error || e.response?.data?.message || e.message);
+      const msg = e.response?.data?.error || e.response?.data?.message || e.message;
+      // Bulk review can't pick a balance per row, so point HR to the single-request form where "Change balance" exists.
+      const hint = hrApproveModal.mode === 'bulk' && /salary deduction/i.test(String(msg))
+        ? ' Open each of these requests on its own and use "Change balance" to charge a leave type that has credits, or deny the request.'
+        : '';
+      showError('HR Credit Review Failed', msg + hint);
     } finally { setHrApproveModal((p) => ({ ...p, loading: false })); }
+  };
+
+  // Applies the manager override to each selected request (one call per request, same as the single override).
+  const submitBulkManagerOverride = async (ids, reason) => {
+    const why = String(reason).trim();
+    if (why.length < 10 || why.length > 1000) { showError('Reason required', 'Enter 10–1000 characters explaining manager unavailability.'); return; }
+    setBulkLoading(true);
+    const failed = [];
+    for (const id of ids) {
+      try { await axios.post(`${API_BASE_URL}/leaveRoute/workflow/${id}/manager-override`, { reason: why }, getAuthHeaders()); }
+      catch (e) { failed.push(`#${id} (${e.response?.data?.error || e.message})`); }
+    }
+    setBulkLoading(false);
+    setSelectedRequests([]); setSelectMode(false); fetchAll(); onChanged?.();
+    if (failed.length) showError('Manager Override Incomplete', `${ids.length - failed.length} of ${ids.length} request(s) overridden. Failed: ${failed.join('; ')}`);
+    else { setSuccessAction('manager step overridden. Now submit the HR credit review'); setSuccessOpen(true); setTimeout(() => setSuccessOpen(false), 2500); }
   };
 
   const handleBulkStatusUpdate = (newStatus) => {
     if (selectedRequests.length === 0) { showError('No Selection', 'Please select at least one leave request.', { icon: WarningIcon, iconColor: '#F57C00', iconBg: '#FFF3E0' }); return; }
+    // Bulk pre-approval is the manager's step; HR can only stand in for it via the manager override (reason required).
+    if (String(newStatus) === '1') {
+      const rows = selectedRequests.map((id) => leaveRequests.find((r) => r.id === id));
+      if (rows.some((r) => !r)) { showError('Bulk Override', 'Could not load selected requests.'); return; }
+      const notPending = rows.filter((r) => String(r.status) !== '0');
+      if (notPending.length > 0) {
+        showError('Manager Override Unavailable', `${notPending.length} of ${rows.length} selected request(s) are no longer awaiting the manager. Select only requests awaiting the manager.`, { icon: WarningIcon, iconColor: '#F57C00', iconBg: '#FFF3E0' });
+        return;
+      }
+      setHrFallback({ open: true, reason: '', bulkIds: rows.map((r) => r.id) });
+      return;
+    }
     if (String(newStatus) === '2') {
-      const firstId = selectedRequests[0];
-      const row     = leaveRequests.find((r) => r.id === firstId);
-      if (!row) { showError('Bulk Approve', 'Could not load selected requests.'); return; }
-      setHrApproveModal((p) => ({ ...p, open: true, mode: 'bulk', loadingContext: true, pendingRequest: null, pendingBulkIds: [...selectedRequests] }));
-      (async () => {
-        try {
-          const patch = await loadHrApproveModalData(row.employeeNumber, row.leave_code, row.leave_date);
-          setHrApproveModal((p) => ({ ...p, ...patch }));
-        } catch (e) { showError('Context Failed', e.response?.data?.error || e.message); closeHrApproveModal(); }
-      })();
+      const selectedRows = selectedRequests.map((id) => leaveRequests.find((r) => r.id === id));
+      if (selectedRows.some((r) => !r)) { showError('Bulk Approve', 'Could not load selected requests.'); return; }
+      // The HR credit review only applies once the manager has pre-approved (status 1).
+      const notReady = selectedRows.filter((r) => String(r.status) !== '1');
+      if (notReady.length > 0) {
+        const awaitingManager = notReady.filter((r) => String(r.status) === '0').length;
+        showError(
+          'Not Ready for HR Credit Review',
+          `${notReady.length} of ${selectedRows.length} selected request(s) are not manager pre-approved` +
+          `${awaitingManager ? ` (${awaitingManager} still awaiting the manager)` : ''}. ` +
+          'Select only requests with manager pre-approval, or use the manager override on each pending request first.',
+          { icon: WarningIcon, iconColor: '#F57C00', iconBg: '#FFF3E0' },
+        );
+        return;
+      }
+      // Each request can be charged to a different balance and may need an override, so they are reviewed one
+      // at a time in the normal deduction form (shows the balance to be charged, "Change balance" and the reason).
+      setHrReviewQueue(selectedRows.slice(1).map((r) => r.id));
+      setViewRequest({ ...selectedRows[0], __hrReview: true });
       return;
     }
     const label = statusOptions.find((o) => o.value === String(newStatus))?.label || 'Unknown';
@@ -2648,6 +2801,28 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
 
   useEffect(() => { if (rightTab === 'history') fetchTxLogs(); }, [rightTab]); // eslint-disable-line
   useEffect(() => { setHistPage(1); }, [histSearch, histAction, histLeave, histDate]);
+  // One employee's history: GET /leave_request/transactions/:employeeNumber (self or admin only)
+  const fetchEmployeeHistory = async (emp) => {
+    if (!emp) { setEhLogs([]); setEhError(''); return; }
+    setEhLoading(true); setEhError('');
+    try {
+      const res = await axios.get(`${API_BASE_URL}/leaveRoute/leave_request/transactions/${encodeURIComponent(emp)}`, getAuthHeaders());
+      const sorted = (Array.isArray(res.data) ? res.data : []).sort(
+        (a, b) => new Date(b.created_at || b.createdAt || b.timestamp) - new Date(a.created_at || a.createdAt || a.timestamp),
+      );
+      if (!employeeNames[emp]) {
+        const opt = employeeOptions.find((o) => String(o.employeeNumber) === String(emp));
+        const label = opt ? (opt._displayName || buildDisplayName(opt)) : '';
+        if (label) setEmployeeNames((prev) => ({ ...prev, [emp]: label }));
+      }
+      setEhLogs(sorted); setEhPage(1);
+    } catch (e) {
+      setEhError(e.response?.data?.error || 'Failed to load transaction history.'); setEhLogs([]);
+    } finally { setEhLoading(false); }
+  };
+
+  useEffect(() => { if (rightTab === 'employee') fetchEmployeeHistory(ehEmp); }, [rightTab, ehEmp]); // eslint-disable-line
+  useEffect(() => { setEhPage(1); }, [ehSearch, ehAction, ehLeave]);
 
   // DTR panel: only this employee's requests that touch the DTR period (when those scopes are on)
   const scopedRequests = useMemo(() => {
@@ -2833,7 +3008,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     submitted:           { label: 'Submitted',          color: T.accent,  bg: T.accentFaint, Icon: AddIcon      },
     pending:             { label: 'Pending',             color: '#F57C00', bg: '#FFF8E1',     Icon: AccessTime   },
     supervisor_approved: { label: 'Supervisor Approved', color: '#1565C0', bg: '#E3F2FD',     Icon: CheckCircle  },
-    hr_approved:         { label: 'HR Approved',         color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
+    hr_approved:         { label: 'President Approved',         color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
     approved:            { label: 'Approved',            color: '#2E7D32', bg: '#E8F5E9',     Icon: CheckCircle  },
     denied:              { label: 'Denied',              color: '#C62828', bg: '#FFEBEE',     Icon: Block        },
     cancelled:           { label: 'Cancelled',           color: '#757575', bg: '#F5F5F5',     Icon: CancelIcon   },
@@ -2885,6 +3060,15 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
     return c;
   }, [txLogs, histSearch, histLeave, histDate, leaveTypes, employeeNames]); // eslint-disable-line
 
+  const filteredEhLogs = useMemo(
+    () => applyTxFilters(ehLogs, ehSearch, ehAction, ehLeave),
+    [ehLogs, ehSearch, ehAction, ehLeave, leaveTypes, employeeNames], // eslint-disable-line
+  );
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(Math.max(filteredEhLogs.length, 0) / AUDIT_PER_PAGE));
+    if (ehPage > maxPage) setEhPage(maxPage);
+  }, [ehPage, filteredEhLogs.length]);
+
   useEffect(() => {
     const maxPage = Math.max(1, Math.ceil(Math.max(filteredTxLogs.length, 0) / AUDIT_PER_PAGE));
     if (auditPage > maxPage) setAuditPage(maxPage);
@@ -2909,12 +3093,12 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           : { py: { xs: 1, md: 2 }, mt: { xs: 0, md: -2 }, mb: { xs: 1, md: 2 }, width: '100vw', maxWidth: '100%', position: 'relative', left: '63%', transform: 'translateX(-61%)', px: { xs: 2, sm: 3, md: 6 } }),
         fontFamily: LR.font, '& .MuiTypography-root, & .MuiButton-root, & .MuiInputBase-root, & .MuiTab-root, & .MuiMenuItem-root': { fontFamily: 'inherit' } }}>
         <LoadingOverlay open={loading} message="Processing leave request…" />
-        <SuccessfulOverlay open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
+        <SuccessfulOverlay message={successAction==='credit review submitted'?'HR credit review submitted. Leave approved and credits deducted.':undefined} open={successOpen} action={successAction} onClose={() => setSuccessOpen(false)} />
         <ErrorModal   open={errorModal.open}   onClose={closeError}   title={errorModal.title}   message={errorModal.message}   icon={errorModal.icon}     iconColor={errorModal.iconColor}     iconBg={errorModal.iconBg} />
         <ConfirmModal open={confirmModal.open} onClose={closeConfirm} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} confirmLabel={confirmModal.confirmLabel} confirmColor={confirmModal.confirmColor} confirmHoverColor={confirmModal.confirmHoverColor} icon={confirmModal.icon} iconColor={confirmModal.iconColor} iconBg={confirmModal.iconBg} loading={confirmModal.loading} />
 
         <ViewModal
-          open={!!viewRequest} onClose={() => setViewRequest(null)}
+          open={!!viewRequest} onClose={() => { setViewRequest(null); setHrReviewQueue([]); }}
           request={viewRequest} employeeNames={employeeNames} leaveTypes={leaveTypes}
           onStatusUpdate={handleStatusUpdate} statusUpdating={statusUpdating}
           hrApproveModal={hrApproveModal} setHrApproveModal={setHrApproveModal}
@@ -2929,7 +3113,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               <ReorderIcon sx={{ fontSize: 26, color: T.accent }} />
               <Box>
-                <Typography sx={{ fontSize: '1.3rem', fontWeight: 600, color: LR.title, lineHeight: 1.25 }}>Leave Request Management</Typography>
+                <Typography sx={{ fontSize: '1.3rem', fontWeight: 600, color: LR.title, lineHeight: 1.25 }}>Leave Request Management</Typography><Button href="/staff-development-orders" size="small">SO President / HR review</Button>
                 <Typography sx={{ fontSize: '0.74rem', color: T.muted, fontWeight: 400 }}>Administrative panel · Submit and manage employee leave requests</Typography>
               </Box>
             </Box>
@@ -3160,7 +3344,11 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
               <Box sx={{ height: embedded ? 'calc(100dvh - 250px)' : 'calc(100vh - 280px)', minHeight: embedded ? 420 : undefined, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <Tabs
                   value={rightTab}
-                  onChange={(_, v) => setRightTab(v)}
+                  onChange={(_, v) => {
+                    setRightTab(v);
+                    // Open the history of the employee already chosen in the form
+                    if (v === 'employee' && !ehEmp && newRequest?.employeeNumber) setEhEmp(newRequest.employeeNumber);
+                  }}
                   sx={{
                     minHeight: 38, flexShrink: 0, borderBottom: `1px solid ${T.divider}`,
                     '& .MuiTabs-indicator': { bgcolor: T.accent, height: 2, borderRadius: '2px 2px 0 0' },
@@ -3170,6 +3358,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                 >
                   <Tab value="records" icon={<FormatListBulletedIcon sx={{ fontSize: 15 }} />} iconPosition="start" label="Leave requests" />
                   <Tab value="history" icon={<AccessTime sx={{ fontSize: 15 }} />} iconPosition="start" label="Transaction history" />
+                  <Tab value="employee" icon={<PersonIcon sx={{ fontSize: 15 }} />} iconPosition="start" label="Employee history" />
                 </Tabs>
                 {rightTab === 'history' ? (
                   <TransactionHistoryTab
@@ -3184,6 +3373,58 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                     kindMap={kindMap} getTxKind={getTxKind} renderTxSentence={renderTxSentence}
                     emptyTitle="No transactions yet"
                     emptyText="Requests, approvals, assignments, voids and deletions will appear here."
+                  />
+                ) : rightTab === 'employee' ? (
+                  <TransactionLogsSurface variant="tab"
+                    logs={filteredEhLogs} totalCount={ehLogs.length} filteredTotal={filteredEhLogs.length}
+                    loading={ehLoading} error={ehError}
+                    employeeNames={employeeNames} leaveTypes={leaveTypes}
+                    auditPage={ehPage} setAuditPage={setEhPage}
+                    searchTerm={ehSearch} setSearchTerm={setEhSearch}
+                    actionFilter={ehAction} setActionFilter={setEhAction}
+                    leaveFilter={ehLeave} setLeaveFilter={setEhLeave}
+                    kindMap={kindMap} getTxKind={getTxKind} renderTxSentence={renderTxSentence}
+                    emptyTitle={ehEmp ? 'No recorded changes for this employee.' : 'Select an employee'}
+                    emptyText={ehEmp ? 'Requests, approvals, assignments, voids and deletions will appear here.' : 'Choose a person above to see every change made on their leave.'}
+                    headerSlot={(
+                      <Box sx={{ px: 3, py: 2, borderBottom: `1px solid ${T.divider}`, display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+                        <Autocomplete
+                          value={employeeOptions.find((o) => String(o.employeeNumber) === String(ehEmp)) || null}
+                          onChange={(e, v) => { setEhEmp(v?.employeeNumber || ''); setEhSearch(''); setEhAction('all'); setEhLeave('all'); }}
+                          options={employeeOptions} autoHighlight
+                          getOptionLabel={(o) => {
+                            if (!o) return '';
+                            const label = o._displayName || buildDisplayName(o);
+                            return o.employeeNumber ? `${label} (${o.employeeNumber})` : label;
+                          }}
+                          isOptionEqualToValue={(o, v) => o.employeeNumber === v.employeeNumber}
+                          filterOptions={(options, { inputValue }) => { const s = inputValue.toLowerCase().trim(); if (!s) return options.slice(0, 80); return options.filter((o) => (o._searchKey || '').includes(s)).slice(0, 80); }}
+                          renderOption={(props, option) => {
+                            const { key, ...rest } = props;
+                            return (
+                              <li key={key} {...rest}>
+                                <EmployeeProfileRow employee={option} deptMap={deptMap} empCatMap={empCatMap} sexMap={sexMap} />
+                              </li>
+                            );
+                          }}
+                          renderInput={(params) => (
+                            <FieldInput {...params} fullWidth size="small" placeholder="Search employee name or ID to view their history…"
+                              InputProps={{ ...params.InputProps, startAdornment: (<><InputAdornment position="start"><PersonIcon sx={{ fontSize: 15, color: T.muted }} /></InputAdornment>{params.InputProps.startAdornment}</>) }}
+                            />
+                          )}
+                          sx={{ flex: 1 }}
+                          noOptionsText="No employees found"
+                        />
+                        <Tooltip title="Reload this employee's history">
+                          <span>
+                            <IconButton size="small" onClick={() => fetchEmployeeHistory(ehEmp)} disabled={!ehEmp || ehLoading}
+                              sx={{ width: 34, height: 34, borderRadius: 1.5, border: `1px solid ${T.accentBorder}`, color: T.accent }}>
+                              <RefreshIcon sx={{ fontSize: 17 }} />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                      </Box>
+                    )}
                   />
                 ) : (
               <SectionCard sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -3303,7 +3544,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                               )}
                               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><CalendarMonth sx={{ fontSize: 11, color: T.faint }} /><Typography sx={{ fontSize: '0.7rem', color: T.muted }}>{formatDateRange(req.leave_date)}</Typography></Box>
-                                <StatusPill status={req.status} />
+                                <StatusPill status={req.status} hrReviewed={Boolean(req.hr_review_saved)} />
                               </Box>
                             </Box>
                           </Grid>
@@ -3334,7 +3575,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                             <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{getType(req.leave_code).leave_description || req.leave_code}</Typography>
                             <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{formatShortDates(req.leave_date)}</Typography>
                             <Typography sx={{ fontSize: '0.78rem', color: T.text }} noWrap>{formatFiled(req)}</Typography>
-                            <Box><StatusPill status={req.status} /></Box>
+                            <Box><StatusPill status={req.status} hrReviewed={Boolean(req.hr_review_saved)} /></Box>
                           </Box>
                         );
                       })}
@@ -3351,7 +3592,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
                         <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: T.accent }}>{selectedRequests.length === 0 ? 'Select items' : `${selectedRequests.length} selected`}</Typography>
                       </Box>
                       <Box sx={{ display: 'flex', gap: 1 }}>
-                        {[{ label: 'Supervisor', status: 1, color: '#1565C0', hov: '#0D47A1', Icon: CheckCircle }, { label: 'HR Approve', status: 2, color: '#2E7D32', hov: '#1B5E20', Icon: DoneAllIcon }, { label: 'Deny', status: 3, color: '#C62828', hov: '#B71C1C', Icon: ThumbDownIcon }].map(({ label, status, color, hov, Icon }) => (
+                        {[{ label: 'Supervisor', status: 1, color: '#1565C0', hov: '#0D47A1', Icon: CheckCircle }, { label: 'HR Credit Review', status: 2, color: '#2E7D32', hov: '#1B5E20', Icon: DoneAllIcon }, { label: 'Deny', status: 3, color: '#C62828', hov: '#B71C1C', Icon: ThumbDownIcon }].map(({ label, status, color, hov, Icon }) => (
                           <AccentButton key={label} onClick={() => handleBulkStatusUpdate(status)} disabled={selectedRequests.length === 0 || bulkLoading} variant="contained" size="small"
                             startIcon={bulkLoading ? <CircularProgress size={11} /> : <Icon sx={{ fontSize: '13px !important' }} />}
                             sx={{ fontSize: '0.72rem', px: 1.25, height: 28, bgcolor: color, '&:hover': { bgcolor: hov }, '&:disabled': { bgcolor: '#ccc' } }}>
@@ -3422,6 +3663,41 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
           </Box>
         </Modal>
 
+        {/* HR final approval — manager unavailable */}
+        <Modal open={hrFallback.open} onClose={() => setHrFallback((p) => ({ ...p, open: false }))} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1700 }}>
+          <Box sx={{ ...modalPaperSx, maxWidth: 520, maxHeight: '92vh' }}>
+            <ModalHeader icon={HelpOutlineIcon} title="Manager override" subtitle="Manager unavailable · reason required"
+              onClose={() => setHrFallback((p) => ({ ...p, open: false }))} />
+            <Box sx={{ p: 2, bgcolor: LR.panelBg, overflowY: 'auto', minHeight: 0 }}>
+              <Box sx={{ px: 2, py: 1.75, borderRadius: '12px', bgcolor: '#fff', border: `1px solid ${LR.cardLine}` }}>
+                <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, color: T.text, mb: 0.5 }}>Why is the manager unavailable?</Typography>
+                <Typography sx={{ fontSize: '0.74rem', color: T.muted, mb: 1.25, lineHeight: 1.55 }}>
+                  HR will stand in for the manager&rsquo;s pre-approval so this request can move on to the HR credit review. No credits are deducted at this step. This reason and your name are recorded in the audit trail.
+                </Typography>
+                <TextField fullWidth size="small" multiline minRows={3} autoFocus value={hrFallback.reason}
+                  onChange={(e) => setHrFallback((p) => ({ ...p, reason: e.target.value }))}
+                  placeholder="State why the manager cannot act on this request."
+                  inputProps={{ maxLength: 1000 }}
+                  helperText={`${hrFallback.reason.trim().length} / 1000 characters · at least 10`}
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, fontSize: '0.85rem', bgcolor: '#fff', '& fieldset': { borderColor: LR.line }, '&:hover fieldset': { borderColor: T.accent }, '&.Mui-focused fieldset': { borderColor: T.accent } } }} />
+                <ReasonSuggestions items={FALLBACK_REASON_SUGGESTIONS} value={hrFallback.reason} onPick={(text) => setHrFallback((p) => ({ ...p, reason: text }))} />
+              </Box>
+            </Box>
+            <ModalFooter>
+              <ModalGhostBtn onClick={() => setHrFallback((p) => ({ ...p, open: false }))}>Cancel</ModalGhostBtn>
+              <ModalPrimaryBtn disabled={hrFallback.reason.trim().length < 10 || hrApproveModal.loading || bulkLoading}
+                onClick={() => {
+                  const r = hrFallback.reason.trim(); const bulkIds = hrFallback.bulkIds;
+                  setHrFallback({ open: false, reason: '' });
+                  if (bulkIds?.length) submitBulkManagerOverride(bulkIds, r); else confirmHrApprove(true, r);
+                }}
+                icon={<CheckCircle sx={{ fontSize: 15 }} />}>
+                Override manager step
+              </ModalPrimaryBtn>
+            </ModalFooter>
+          </Box>
+        </Modal>
+
         {/* HR Approve bulk modal */}
         <Modal open={hrApproveModal.open} onClose={hrApproveModal.loading ? undefined : closeHrApproveModal} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, zIndex: 1600 }}>
           <Box sx={{ ...modalPaperSx, maxWidth: 480, maxHeight: '92vh' }}>
@@ -3445,7 +3721,7 @@ const LeaveRequest = ({ embedded = false, auditSource = null, initialContext = n
             </Box>
             <ModalFooter>
               <ModalGhostBtn disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={closeHrApproveModal}>Cancel</ModalGhostBtn>
-              <ModalPrimaryBtn disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={confirmHrApprove}
+              <ModalPrimaryBtn disabled={hrApproveModal.loading || hrApproveModal.loadingContext} onClick={() => confirmHrApprove()}
                 icon={hrApproveModal.loading ? <CircularProgress size={14} sx={{ color: 'inherit' }} /> : <CheckCircle sx={{ fontSize: 15 }} />}>
                 Confirm HR approval
               </ModalPrimaryBtn>

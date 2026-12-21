@@ -1246,6 +1246,8 @@ const VoidedStatusChip = ({ size = "sm" }) => (
 
 const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurrentPeriod = false, isPeriodVoidedRow = false, onVoidLine = null, isLineLocked = null }) => {
   const [auditTrailOpen, setAuditTrailOpen] = useState(true);
+  // Clicking a transaction row focuses it and dims the others; click it again to clear.
+  const [focusedKey, setFocusedKey] = useState(null);
   // Show/hide the record table; remembered in this browser so the choice sticks across periods.
   const [recordOpen, setRecordOpen] = useState(() => {
     try { return localStorage.getItem("leaveTxnRecordOpen") !== "0"; } catch { return true; }
@@ -1290,11 +1292,11 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
   };
   const BALANCE_COLS = 5;   // Current, Deducted, Post-Deduction, Earned, Remaining
 
-  const fmtLedgerAmt = (hours, { prefix = "", voided = false, color = null } = {}) => {
+  const fmtLedgerAmt = (hours, { prefix = "", voided = false, color = null, weight = 600 } = {}) => {
     if (hours == null || !Number.isFinite(toNum(hours))) return "—";
     return (
       <Typography component="span" sx={{
-        fontSize: "0.68rem", fontWeight: 600,
+        fontSize: "0.68rem", fontWeight: weight,
         color: voided ? T.faint : (color || T.text),
         textDecoration: voided ? "line-through" : "none",
         fontFamily: T.poppins, fontVariantNumeric: "tabular-nums",
@@ -1307,14 +1309,31 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
   const renderTxnTable = (lines, { voidedSection = false } = {}) => {
     if (!lines.length) return null;
     const headers = [
-      "#", "Date", "Event",
-      LEAVE_BALANCE_LABELS.pCredit.label,
-      LEAVE_BALANCE_LABELS.deducted.label,
-      LEAVE_BALANCE_LABELS.adjusted.label,
-      LEAVE_BALANCE_LABELS.earned.label,
-      LEAVE_BALANCE_LABELS.remaining.label,
-      "Status",
+      { label: "#" }, { label: "Date" }, { label: "Event" },
+      { label: LEAVE_BALANCE_LABELS.pCredit.label, subtitle: "Opening balance" },
+      { label: LEAVE_BALANCE_LABELS.deducted.label, subtitle: LEAVE_BALANCE_LABELS.deducted.subtitle },
+      { label: LEAVE_BALANCE_LABELS.adjusted.label, subtitle: LEAVE_BALANCE_LABELS.adjusted.subtitle },
+      { label: LEAVE_BALANCE_LABELS.earned.label, subtitle: LEAVE_BALANCE_LABELS.earned.subtitle },
+      { label: LEAVE_BALANCE_LABELS.remaining.label, subtitle: LEAVE_BALANCE_LABELS.remaining.subtitle },
+      { label: "Status" },
     ];
+
+    const HALF_H = 32;
+    const PINK = "#fdecec";
+    const MINT = "#e1f0df";
+    const GREY = "#efefef";
+    // Each balance cell is split in two: the opening balance sits in the upper half;
+    // the deducted / post-deduction / earned / remaining figures sit in the lower half.
+    const BalCell = ({ top = null, bottom = null, bottomBg = "transparent", bold = false }) => (
+      <TableCell align="center" sx={{ p: "0 !important", verticalAlign: "top" }}>
+        <Box sx={{ height: HALF_H, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "#fff", borderBottom: `1px solid ${CARD.grid}` }}>
+          {top}
+        </Box>
+        <Box sx={{ height: HALF_H, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: bottomBg }}>
+          {bottom}
+        </Box>
+      </TableCell>
+    );
 
     return (
       <Box sx={{ overflowX: "auto", mb: voidedSection ? 0 : 1.5 }}>
@@ -1330,15 +1349,21 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                 const isBalance = hi >= 3 && hi < 3 + BALANCE_COLS;
                 return (
                   <TableCell
-                    key={h}
-                    align={isBalance ? "center" : "left"}
+                    key={h.label}
+                    align={isBalance || hi === 8 ? "center" : "left"}
                     sx={{
-                      fontWeight: 700, whiteSpace: "nowrap", fontSize: "0.62rem", color: "#fff",
-                      bgcolor: voidedSection ? "#8a8a8a" : isBalance ? CARD.gold : T.accent,
+                      fontWeight: 700, fontSize: "0.66rem", color: "#fff", py: 1,
+                      bgcolor: voidedSection ? "#8a8a8a" : T.accentDark,
                       borderColor: "rgba(255,255,255,0.28) !important",
+                      verticalAlign: "middle",
                     }}
                   >
-                    {h}
+                    {h.label}
+                    {h.subtitle && (
+                      <Typography component="div" sx={{ fontSize: "0.56rem", fontWeight: 400, color: "rgba(255,255,255,0.8)", fontFamily: T.poppins, lineHeight: 1.25 }}>
+                        {h.subtitle}
+                      </Typography>
+                    )}
                   </TableCell>
                 );
               })}
@@ -1349,20 +1374,33 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
               const voided = voidedSection || !!line.is_voided;
               const isEarning = line.line_type === "earning";
               const eventLabel = line.event_label || LEAVE_LEDGER_ENTRY_LABELS[line.entry_kind] || line.entry_kind || "Entry";
+              const rowKey = `${voidedSection ? "void" : "act"}-${line.id}-${idx}`;
+              const isFocused = focusedKey === rowKey;
+              const dimmed = focusedKey != null && !isFocused;
               return (
                 <TableRow
-                  key={`${voidedSection ? "void" : "act"}-${line.id}-${idx}`}
+                  key={rowKey}
+                  onClick={() => setFocusedKey(isFocused ? null : rowKey)}
                   sx={{
-                    opacity: voided ? 0.85 : 1,
+                    cursor: "pointer",
+                    opacity: dimmed ? 0.35 : voided ? 0.85 : 1,
+                    transition: "opacity 0.15s, box-shadow 0.15s",
+                    position: "relative",
+                    ...(isFocused && {
+                      zIndex: 1,
+                      outline: `2px solid ${T.accent}`,
+                      outlineOffset: -2,
+                      boxShadow: `0 4px 14px ${alpha(T.accent, 0.28)}`,
+                    }),
                     bgcolor: voided ? VOIDED_ROW.bgAlt : idx % 2 === 1 ? CARD.peach : "#fff",
-                    "& .MuiTableCell-root:nth-of-type(n+4):nth-of-type(-n+8)": { textAlign: "center" },
+                    "& .MuiTableCell-root": { verticalAlign: "middle" },
                   }}
                 >
-                  <TableCell>{idx + 1}</TableCell>
+                  <TableCell sx={{ color: T.muted }}>{idx + 1}</TableCell>
                   <TableCell sx={{ whiteSpace: "nowrap" }}>
                     {voided && line.voided_at ? formatLeaveTxnDate(line.voided_at) : formatLeaveTxnDate(line.created_at)}
                   </TableCell>
-                  <TableCell sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                  <TableCell sx={{ fontWeight: 700 }}>
                     {eventLabel}
                     {line.event_detail && (
                       <Typography sx={{ fontSize: "0.58rem", fontWeight: 400, color: T.muted, fontFamily: T.poppins, whiteSpace: "normal", maxWidth: 260 }}>
@@ -1370,28 +1408,44 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                       </Typography>
                     )}
                   </TableCell>
-                  {isEarning ? (
-                    <>
-                      <TableCell sx={{ color: T.faint }}>—</TableCell>
-                      <TableCell sx={{ color: T.faint }}>—</TableCell>
-                      <TableCell>{fmtLedgerAmt(line.post_deduction, { voided })}</TableCell>
-                      <TableCell>{fmtLedgerAmt(Math.abs(toNum(line.earnings_delta)), { prefix: toNum(line.earnings_delta) < 0 ? "−" : "+", voided, color: toNum(line.earnings_delta) < 0 ? CARD.red : CARD.green })}</TableCell>
-                      <TableCell>{fmtLedgerAmt(line.remaining_balance, { voided })}</TableCell>
-                    </>
-                  ) : (
-                    <>
-                      <TableCell>{fmtLedgerAmt(line.current_balance, { voided })}</TableCell>
-                      <TableCell>
-                        {toNum(line.deducted_delta) > 0
-                          ? fmtLedgerAmt(line.deducted_delta, { prefix: "−", voided: voided || !!line.reversed, color: CARD.red })
-                          : fmtLedgerAmt(line.deducted, { voided, color: toNum(line.deducted) > 0 ? CARD.red : null })}
-                      </TableCell>
-                      <TableCell>{fmtLedgerAmt(line.post_deduction, { voided })}</TableCell>
-                      <TableCell sx={{ color: T.faint }}>—</TableCell>
-                      <TableCell>{fmtLedgerAmt(line.remaining_balance, { voided })}</TableCell>
-                    </>
-                  )}
-                  <TableCell>
+                  {(() => {
+                    const dash = <Typography component="span" sx={{ color: T.faint, fontSize: "0.68rem", fontFamily: T.poppins }}>—</Typography>;
+                    const strong = { voided, weight: 700 };
+                    const green = { voided, weight: 700, color: CARD.green };
+                    const mint = voided ? "transparent" : MINT;
+                    if (isEarning) {
+                      const delta = toNum(line.earnings_delta);
+                      const openingBal = Number.isFinite(toNum(line.current_balance)) && line.current_balance != null
+                        ? line.current_balance
+                        : line.post_deduction;
+                      return (
+                        <>
+                          <BalCell top={fmtLedgerAmt(openingBal, strong)} />
+                          <BalCell />
+                          <BalCell />
+                          <BalCell bottom={fmtLedgerAmt(Math.abs(delta), { prefix: delta < 0 ? "−" : "+", voided, weight: 700, color: delta < 0 ? CARD.red : CARD.green })} />
+                          <BalCell bottom={fmtLedgerAmt(line.remaining_balance, green)} bottomBg={mint} />
+                        </>
+                      );
+                    }
+                    const dedAmt = toNum(line.deducted_delta) > 0 ? toNum(line.deducted_delta) : toNum(line.deducted);
+                    const hasDed = dedAmt > 0;
+                    return (
+                      <>
+                        <BalCell top={fmtLedgerAmt(line.current_balance, strong)} />
+                        <BalCell
+                          bottom={hasDed
+                            ? fmtLedgerAmt(dedAmt, { prefix: "−", voided: voided || !!line.reversed, weight: 700, color: CARD.red })
+                            : fmtLedgerAmt(line.deducted ?? 0, { voided, weight: 700, color: T.muted })}
+                          bottomBg={voided ? "transparent" : hasDed ? PINK : GREY}
+                        />
+                        <BalCell bottom={fmtLedgerAmt(line.post_deduction, green)} bottomBg={mint} />
+                        <BalCell bottom={dash} />
+                        <BalCell bottom={fmtLedgerAmt(line.remaining_balance, green)} bottomBg={mint} />
+                      </>
+                    );
+                  })()}
+                  <TableCell align="center">
                     {voided ? (
                       <Chip label="Voided" size="small" sx={{ height: 18, fontSize: "0.58rem", bgcolor: VOIDED_ROW.bg, color: T.faint, fontFamily: T.poppins }} />
                     ) : line.reversed ? (
@@ -1415,7 +1469,7 @@ const LeavePeriodHistoryPanel = ({ history, unit, loading, error = null, isCurre
                             <Button
                               size="small"
                               disabled={!!isLineLocked?.(line)}
-                              onClick={() => onVoidLine(line)}
+                              onClick={(e) => { e.stopPropagation(); onVoidLine(line); }}
                               startIcon={<BlockIcon sx={{ fontSize: "12px !important" }} />}
                               sx={{ textTransform: "none", minWidth: 0, height: 18, px: 0.7, fontSize: "0.58rem", fontWeight: 600, fontFamily: T.poppins, color: "#c62828", border: "1px solid rgba(198,40,40,0.35)", borderRadius: "4px", "&:hover": { bgcolor: "rgba(198,40,40,0.06)" } }}
                             >

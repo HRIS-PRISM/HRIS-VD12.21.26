@@ -122,16 +122,19 @@ const DEDUCTION_GROUPS = [
   ['Government &amp; Tax', [
     ['Withholding Tax', 'withholdingTax'], ['PhilHealth', 'PhilHealthContribution'], ['Pag-IBIG', 'pagibigFundCont'],
     ['SSS', 'sss'], ['ECC', 'ecc'], ['To Be Refunded', 'toBeRefunded'], ['FEU', 'feu'], ['Pag-IBIG MPL', 'multiPurpLoan'],
+    ['Pag-IBIG Calamity Loan', 'pagibigCalLoan'], ['Pag-IBIG Others', 'pagibigOthers'],
   ]],
   ['GSIS Loans', [
     ['GSIS Salary Loan', 'gsisSalaryLoan'], ['GSIS Policy Loan', 'gsisPolicyLoan'], ['GSIS Housing Loan', 'rel'],
     ['GSIS Arrears', 'gsisArrears'], ['GFAL', 'gfal'], ['CPL', 'cpl'], ['MPL', 'mpl'], ['MPL Lite', 'mplLite'],
     ['Emergency Loan', 'emergencyLoan'], ['EAL', 'eal'], ['GSL (Solar)', 'gsl'], ['GBK (Bicycle)', 'gbk'],
+    ['GSIS Others', 'gsisOthers'],
   ]],
   ['Other Deductions', [
     ['Life & Retirement', 'personalLifeRetIns'], ['PhilHealth Diff', 'philhealthDiff'], ['Pag-IBIG 2', 'pagibig2'],
     ['LBP Loan', 'landbankSalaryLoan'], ['MTSLAI', 'mtslai'], ['ESLAI', 'eslai'], ['ABS', 'abs'], ['ELA', 'ela'],
     ['EARIST Coop', 'earistCreditCoop'], ['Liquidating Cash', 'liquidatingCash'],
+    ['MTSLA Salary Loan', 'mtslaSalaryLoan'],
   ]],
 ];
 

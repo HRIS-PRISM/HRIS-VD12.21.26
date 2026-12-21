@@ -12,6 +12,7 @@ import useAttendanceRealtimeRefresh from '../../hooks/useAttendanceRealtimeRefre
 import useAttendanceWorkflow from '../../hooks/useAttendanceWorkflow';
 import AttendanceWorkflowNav from './AttendanceWorkflowNav';
 import { navigateAttendanceWorkflow } from '../../utils/attendanceWorkflow';
+import { ATTENDANCE_REASON_GROUPS, applyReasonPreset, findLeadingReasonPreset } from '../../utils/attendanceReasonPresets';
 import axios from 'axios';
 import {
   Box,
@@ -25,6 +26,7 @@ import {
   InputLabel,
   Select,
   MenuItem,
+  Autocomplete,
   Snackbar,
   alpha,
   styled,
@@ -1614,6 +1616,49 @@ const EmployeeProfileCard = ({
 };
 
 
+const REASON_PRESET_OPTIONS = ATTENDANCE_REASON_GROUPS.flatMap(({ group, reasons }) =>
+  reasons.map((label) => ({ group, label })),
+);
+
+/** Quick-pick reason search box; the textarea stays free-form for extra detail. */
+const ReasonPresetPicker = ({ value, onChange }) => {
+  const leading = findLeadingReasonPreset(value);
+  const selected = REASON_PRESET_OPTIONS.find((o) => o.label === leading) || null;
+  return (
+    <Autocomplete
+      size="small"
+      fullWidth
+      options={REASON_PRESET_OPTIONS}
+      groupBy={(o) => o.group}
+      getOptionLabel={(o) => o.label}
+      isOptionEqualToValue={(a, b) => a.label === b.label}
+      value={selected}
+      onChange={(_, opt) => { if (opt) onChange(applyReasonPreset(value, opt.label)); }}
+      disableClearable
+      autoHighlight
+      noOptionsText="No match — type your own reason below"
+      slotProps={{ paper: { sx: { fontFamily: T.font } } }}
+      ListboxProps={{ sx: { maxHeight: 280, fontFamily: T.font, fontSize: '0.8rem' } }}
+      renderGroup={(params) => (
+        <li key={params.key}>
+          <Box sx={{ position: 'sticky', top: -8, px: 2, py: 0.5, bgcolor: '#fff', zIndex: 1, fontFamily: T.font, fontSize: '0.65rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: T.faint }}>
+            {params.group}
+          </Box>
+          <ul style={{ padding: 0 }}>{params.children}</ul>
+        </li>
+      )}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          placeholder="Search or choose a common reason (optional)…"
+          sx={{ '& .MuiInputBase-root': { fontFamily: T.font, fontSize: '0.8rem', bgcolor: '#fff', borderRadius: '8px' } }}
+        />
+      )}
+      sx={{ mb: 1 }}
+    />
+  );
+};
+
 // ─── Remarks Dialog (for auto-fill) ────────────────────────────────────────
 const RemarksDialog = ({ open, onClose, onConfirm, date, isNew, bulkCount = 0 }) => {
   const [remarks, setRemarks] = useState('');
@@ -1646,6 +1691,7 @@ const RemarksDialog = ({ open, onClose, onConfirm, date, isNew, bulkCount = 0 })
           <ModalFieldLabel icon={NotesIcon} active={!!remarks.trim()}>
             REASON / REMARKS <span style={{ color: '#C62828' }}>*</span>
           </ModalFieldLabel>
+          <ReasonPresetPicker value={remarks} onChange={setRemarks} />
           <Box
             component="textarea"
             value={remarks}
@@ -1808,6 +1854,7 @@ const AuthorizationDialog = ({
               ? <span style={{ color: '#C62828' }}>*</span>
               : <span style={{ color: T.faint, fontWeight: 500, letterSpacing: 0 }}>(optional — auto-fill notes already recorded)</span>}
           </ModalFieldLabel>
+          <ReasonPresetPicker value={remarks} onChange={setRemarks} />
           <Box
             component="textarea"
             value={remarks}

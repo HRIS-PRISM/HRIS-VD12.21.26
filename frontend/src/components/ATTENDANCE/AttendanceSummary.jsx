@@ -2246,43 +2246,31 @@ const OverallAttendance = () => {
                     sx={{ ...filterCompactSelectSx, mb: 1.25 }}
                   >
                     <MenuItem value="" sx={{ fontSize: '0.78rem', fontWeight: 600 }}>All employment categories</MenuItem>
-                    {categoryGroups.map(g => (
-                      <React.Fragment key={g.token}>
-                        <ListSubheader
-                          sx={{
-                            bgcolor: 'transparent',
-                            lineHeight: '28px',
-                            fontSize: '0.6rem',
-                            fontWeight: 800,
-                            letterSpacing: '0.07em',
-                            textTransform: 'uppercase',
-                            color: T.muted,
-                            borderTop: `1px solid ${T.divider}`,
-                            py: 0,
-                          }}
-                        >
-                          {g.label}
-                        </ListSubheader>
-                        <MenuItem value={g.token} sx={{ fontSize: '0.78rem', fontWeight: 700, minHeight: 32 }}>
+                    {/* MUI Select ignores Fragment children, so items are returned as a flat array. */}
+                    {categoryGroups.flatMap(g => [
+                      <MenuItem
+                        key={g.token}
+                        value={g.token}
+                        sx={{ fontSize: '0.78rem', fontWeight: 700, minHeight: 34, borderTop: `1px solid ${T.divider}`, bgcolor: T.accentFaint }}
+                      >
+                        <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1 }}>
+                          <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: '0.78rem', fontWeight: 700 }}>
+                            {g.label}
+                          </Typography>
+                          <CategoryCount count={g.count} />
+                        </Box>
+                      </MenuItem>,
+                      ...g.categories.map(c => (
+                        <MenuItem key={c.token} value={c.token} sx={{ fontSize: '0.76rem', pl: 3.5, minHeight: 30 }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1 }}>
-                            <Typography sx={{ flex: 1, minWidth: 0, fontSize: '0.78rem', fontWeight: 700, noWrap: true }}>
-                              {g.label}
+                            <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: '0.76rem' }}>
+                              {c.label}
                             </Typography>
-                            <CategoryCount count={g.count} />
+                            <CategoryCount count={c.count} />
                           </Box>
                         </MenuItem>
-                        {g.categories.map(c => (
-                          <MenuItem key={c.token} value={c.token} sx={{ fontSize: '0.76rem', pl: 3.5, minHeight: 30 }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', width: '100%', gap: 1 }}>
-                              <Typography sx={{ flex: 1, minWidth: 0, fontSize: '0.76rem', noWrap: true }}>
-                                {c.label}
-                              </Typography>
-                              <CategoryCount count={c.count} />
-                            </Box>
-                          </MenuItem>
-                        ))}
-                      </React.Fragment>
-                    ))}
+                      )),
+                    ])}
                   </Select>
                 </Box>
 
@@ -2831,6 +2819,7 @@ const OverallAttendance = () => {
                                           hoverBg={T.accentFaint}
                                           onClick={() => requestEditRecord(record)}
                                         />
+                                        {/* Delete hidden for now — only Edit is offered.
                                         <IconAction
                                           icon={<DeleteIcon sx={{ fontSize: 13 }} />}
                                           label="Delete"
@@ -2838,6 +2827,7 @@ const OverallAttendance = () => {
                                           hoverBg="rgba(153,27,27,0.07)"
                                           onClick={() => deleteRecord(record.id, record.personID, record)}
                                         />
+                                        */}
                                       </>
                                     )}
                                   </Box>

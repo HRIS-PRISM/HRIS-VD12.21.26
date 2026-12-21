@@ -38,7 +38,7 @@ const authHeaders = () => ({
  * @param {*} refreshKey  change to reload (pass the loaded assignments)
  * @param {() => void} onChanged  called after a row is removed so the page reloads
  */
-export default function DuplicateAssignmentsWarning({ refreshKey, onChanged }) {
+export default function DuplicateAssignmentsWarning({ refreshKey, onChanged, compact = false }) {
   const [state, setState] = useState({ loading: false, duplicates: [], extraRows: 0, error: '' });
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(null); // row id or `all:<employee>`
@@ -82,10 +82,40 @@ export default function DuplicateAssignmentsWarning({ refreshKey, onChanged }) {
 
   return (
     <>
-      {/* Banner */}
+      {/* Compact notice (assign card footer) or full banner */}
+      {compact ? (
+        <Box
+          sx={{
+            mb: 1.25, px: 1.5, py: 1, borderRadius: 1.25,
+            border: `1px solid ${T.warnBorder}`, bgcolor: T.warnBg,
+            display: 'flex', alignItems: 'center', gap: 1,
+          }}
+        >
+          <WarningIcon sx={{ fontSize: 18, color: T.warn, flexShrink: 0 }} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography sx={{ fontSize: '0.74rem', fontWeight: 800, color: T.warn, lineHeight: 1.3 }}>
+              {duplicates.length} employee{duplicates.length === 1 ? ' has' : 's have'} duplicate assignments
+            </Typography>
+            <Typography sx={{ fontSize: '0.66rem', color: T.muted, lineHeight: 1.35 }}>
+              {extraRows} extra {extraRows === 1 ? 'entry' : 'entries'} can show the wrong department or list an employee twice in payroll.
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            variant="contained"
+            onClick={() => setOpen(true)}
+            sx={{
+              textTransform: 'none', fontWeight: 700, fontSize: '0.72rem', borderRadius: '8px', flexShrink: 0,
+              bgcolor: T.warn, boxShadow: 'none', '&:hover': { bgcolor: '#7a5200', boxShadow: 'none' },
+            }}
+          >
+            Review
+          </Button>
+        </Box>
+      ) : (
       <Box
         sx={{
-          mb: 2, px: 2, py: 1.25, borderRadius: '12px',
+          px: 2, py: 1.25, borderRadius: '12px',
           border: `1px solid ${T.warnBorder}`, bgcolor: T.warnBg,
           display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap',
         }}
@@ -113,6 +143,7 @@ export default function DuplicateAssignmentsWarning({ refreshKey, onChanged }) {
           Review duplicates
         </Button>
       </Box>
+      )}
 
       {/* Review dialog */}
       <Dialog open={open} onClose={() => !removing && setOpen(false)} maxWidth="md" fullWidth

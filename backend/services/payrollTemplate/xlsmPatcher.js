@@ -227,6 +227,18 @@ class Sheet {
     return r ? r.cell(col) : null;
   }
 
+  /**
+   * Collapses rows fromNum..toNum (inclusive) the way Excel's "Hide" does. The rows,
+   * their formulas and every reference to them stay exactly where they are, so SUM
+   * ranges and cross-sheet links keep working; the rows just stop showing and printing.
+   */
+  hideRows(fromNum, toNum) {
+    for (let num = fromNum; num <= toNum; num += 1) {
+      const row = this.ensureRow(num);
+      row.attrs = setAttr(row.attrs, 'hidden', '1');
+    }
+  }
+
   /** @returns {string|null} formula body of a cell, shared groups already expanded */
   formulaAt(ref) {
     const c = this.cell(ref);
@@ -368,6 +380,52 @@ class Sheet {
         cell.setFormula(body);
       }
     }
+  }
+
+  /**
+   * Widens columns so numbers fit. A column only ever grows: one that is already wide
+   * enough is left exactly as the template has it, and the rest of a shared column
+   * definition (<col min="8" max="12">) keeps its own width.
+   * @param {Map<number, number>} minWidths 1-based column number -> width in characters
+   * @returns {number} how many columns were widened
+   */
+  widenColumns(minWidths) {
+    const block = /<cols>([\s\S]*?)<\/cols>/.exec(this.head);
+    if (!block) return 0;
+    const defaultWidth = Number(getAttr(/<sheetFormatPr\b[^>]*>/.exec(this.head)?.[0] || '', 'defaultColWidth')) || 9.14;
+
+    let defs = [...block[1].matchAll(/<col\b([^>]*?)\/>/g)].map((m) => ({
+      min: Number(getAttr(m[1], 'min')),
+      max: Number(getAttr(m[1], 'max')),
+      attrs: m[1],
+    }));
+    let widened = 0;
+
+    for (const [col, width] of [...minWidths].sort((a, b) => a[0] - b[0])) {
+      const at = defs.findIndex((d) => col >= d.min && col <= d.max);
+      const def = at === -1 ? null : defs[at];
+      const current = def ? Number(getAttr(def.attrs, 'width')) || defaultWidth : defaultWidth;
+      if (current >= width) continue;
+
+      const base = def ? def.attrs : '';
+      const own = (min, max) => setAttr(setAttr(base, 'min', min), 'max', max);
+      const widenedAttrs = setAttr(
+        setAttr(setAttr(own(col, col), 'width', width), 'customWidth', '1'),
+        'bestFit',
+        null,
+      );
+      const pieces = [];
+      if (def && def.min < col) pieces.push({ min: def.min, max: col - 1, attrs: own(def.min, col - 1) });
+      pieces.push({ min: col, max: col, attrs: widenedAttrs });
+      if (def && def.max > col) pieces.push({ min: col + 1, max: def.max, attrs: own(col + 1, def.max) });
+      defs = at === -1 ? [...defs, ...pieces] : [...defs.slice(0, at), ...pieces, ...defs.slice(at + 1)];
+      defs.sort((a, b) => a.min - b.min);
+      widened += 1;
+    }
+
+    if (widened === 0) return 0;
+    this.head = this.head.replace(block[0], `<cols>${defs.map((d) => `<col${d.attrs}/>`).join('')}</cols>`);
+    return widened;
   }
 
   toXml() {
@@ -596,6 +654,55 @@ class XlsmPackage {
     this.sheetPaths = this.readSheetIndex();
     this.cloneDefinedNames(sourceName, newName);
     return true;
+  }
+
+  /**
+   * Renames a tab and re-points everything that referred to the old name: formulas
+   * on every sheet (SUMMARY rows read each block's PAY / DEDS), Print_Area /
+   * Print_Titles and other defined names. Cached sheet edits are flushed first so
+   * none are lost when the sheet XML is rewritten.
+   *
+   * The caller validates the new name (see applyEdits.js).
+   */
+  renameSheet(oldName, newName) {
+    if (!this.sheetPaths.has(oldName)) throw new Error(`No such sheet: ${oldName}`);
+    if (oldName === newName) return;
+
+    for (const [name, sheet] of this.sheets) {
+      this.writeText(this.sheetPaths.get(name), sheet.toXml());
+    }
+    this.sheets.clear();
+
+    for (const path of new Set(this.sheetPaths.values())) {
+      this.writeText(path, retargetSheetRef(this.text(path), oldName, newName));
+    }
+
+    const wbPath = 'xl/workbook.xml';
+    let wb = this.text(wbPath);
+    wb = wb.replace(
+      /<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g,
+      (full, attrs, body) => `<definedName${attrs}>${retargetSheetRef(body, oldName, newName)}</definedName>`,
+    );
+    wb = wb.replace(/<sheet\b[^>]*\/>/g, (tag) => (
+      getAttr(tag, 'name') === escapeXml(oldName)
+        ? tag.replace(/\bname="[^"]*"/, `name="${escapeXml(newName)}"`)
+        : tag
+    ));
+    this.writeText(wbPath, wb);
+
+    // The document-properties title list is cosmetic; keep it in step when present.
+    const appPath = 'docProps/app.xml';
+    if (this.entries[appPath]) {
+      this.writeText(
+        appPath,
+        this.text(appPath).replace(
+          `<vt:lpstr>${escapeXml(oldName)}</vt:lpstr>`,
+          `<vt:lpstr>${escapeXml(newName)}</vt:lpstr>`,
+        ),
+      );
+    }
+
+    this.sheetPaths = this.readSheetIndex();
   }
 
   /**

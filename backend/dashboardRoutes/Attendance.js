@@ -7,6 +7,7 @@
   } = require('../socket/attendanceRecordInfoSocketApi');
   const { logAudit, authenticateToken, requireAdmin, requireSupervisorModuleAccess } = require('../middleware/auth');
   const { requireEmployeeAccess } = require('../utils/employeeAccess');
+  const { punchSource } = require('../services/mobilePunchSource');
   const { auditDiff, fetchAuditRow } = require('../utils/auditChanges');
 
   /** Overall attendance totals worth showing before → after (the big JSON columns are left out). */
@@ -313,12 +314,12 @@
 
   const MODIFIER_NAME_JOINS = `
     LEFT JOIN person_table modp
-      ON CAST(ar.modified_by AS CHAR) = CAST(modp.agencyEmployeeNum AS CHAR)
+      ON CAST(ar.modified_by AS CHAR) COLLATE utf8mb4_general_ci = CAST(modp.agencyEmployeeNum AS CHAR) COLLATE utf8mb4_general_ci
     LEFT JOIN users modu
-      ON CAST(ar.modified_by AS CHAR) = CAST(modu.employeeNumber AS CHAR)
-      OR ar.modified_by = modu.username
+      ON CAST(ar.modified_by AS CHAR) COLLATE utf8mb4_general_ci = CAST(modu.employeeNumber AS CHAR) COLLATE utf8mb4_general_ci
+      OR CAST(ar.modified_by AS CHAR) COLLATE utf8mb4_general_ci = CAST(modu.username AS CHAR) COLLATE utf8mb4_general_ci
     LEFT JOIN person_table modu_p
-      ON modu.employeeNumber = modu_p.agencyEmployeeNum`;
+      ON CAST(modu.employeeNumber AS CHAR) COLLATE utf8mb4_general_ci = CAST(modu_p.agencyEmployeeNum AS CHAR) COLLATE utf8mb4_general_ci`;
 
   /**
    * Fill Leave: attendancerecord.leave_fill only stores the leave_request id (plus the
@@ -570,12 +571,26 @@
     const { personId, startDate, endDate } = req.query;
     const sql = `
       SELECT DISTINCT attendancerecord.*, users.employeeNumber, users.username,
-      users.employmentCategory, officialtime.*
+      users.employmentCategory, officialtime.*,
+      (
+        SELECT COUNT(*)
+        FROM officialtime ot3
+        WHERE ot3.employeeID = attendancerecord.personID
+          AND ot3.day = attendancerecord.Day
+          AND attendancerecord.date BETWEEN ot3.startDate AND ot3.endDate
+      ) AS officialTimeOverlapCount
       FROM attendancerecord
       JOIN users ON attendancerecord.personID = users.employeeNumber
       JOIN officialtime ON attendancerecord.Day = officialtime.day
         AND attendancerecord.personID = officialtime.employeeID
         AND attendancerecord.date BETWEEN officialtime.startDate AND officialtime.endDate
+        AND officialtime.id = (
+          SELECT MAX(ot2.id)
+          FROM officialtime ot2
+          WHERE ot2.employeeID = attendancerecord.personID
+            AND ot2.day = attendancerecord.Day
+            AND attendancerecord.date BETWEEN ot2.startDate AND ot2.endDate
+        )
       WHERE attendancerecord.personID = ?
       AND attendancerecord.date BETWEEN ? AND ?
     `;
@@ -872,7 +887,7 @@
    * administrative endpoint retain its current employee-selection rules while
    * the personal endpoint always supplies the verified session identity.
    */
-  function handleRawAttendanceRequest(
+  async function handleRawAttendanceRequest(
     req,
     res,
     personID,
@@ -894,21 +909,22 @@
       ? manilaDayRangeMs(startDate, endDate)
       : { startTimestamp: new Date(startDate).getTime(), endTimestamp: new Date(endDate).getTime() };
 
+    const source = await punchSource(personID, req.body?.includeMobile === true);
     const where = 'WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?';
     const query = `
       SELECT PersonID, AttendanceDateTime, AttendanceState, DeviceName
-      FROM AttendanceRecordInfo
+      FROM ${source.from}
       ${where}${paged ? ` ORDER BY AttendanceDateTime ${sortDir} LIMIT ? OFFSET ?` : ''}`;
     const params = paged
-      ? [personID, startTimestamp, endTimestamp, pageSize, (page - 1) * pageSize]
-      : [personID, startTimestamp, endTimestamp];
+      ? [...source.params, personID, startTimestamp, endTimestamp, pageSize, (page - 1) * pageSize]
+      : [...source.params, personID, startTimestamp, endTimestamp];
 
     // Paged: count the whole range at the same time as the page is read
     const countPromise = paged
       ? new Promise((resolve, reject) => {
         db.query(
-          `SELECT COUNT(*) AS total FROM AttendanceRecordInfo ${where}`,
-          [personID, startTimestamp, endTimestamp],
+          `SELECT COUNT(*) AS total FROM ${source.from} ${where}`,
+          [...source.params, personID, startTimestamp, endTimestamp],
           (countErr, countRows) => (countErr ? reject(countErr) : resolve(Number(countRows?.[0]?.total || 0))),
         );
       })
@@ -941,7 +957,8 @@
           AttendanceDateTime: record.AttendanceDateTime,
           // Where the punch was recorded — lets the employee check it is theirs
           DeviceName: record.DeviceName || null,
-          Branch: deviceBranchCode(record.DeviceName),
+          // A phone is not a campus device, so it has no branch
+          Branch: record.DeviceName === 'Mobile' ? null : deviceBranchCode(record.DeviceName),
         };
       });
 
@@ -1332,9 +1349,8 @@
   });
 
   // Fetch records
-  router.post('/api/view-attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), (req, res) => {
-    const { personID, startDate, endDate } = req.body;
-
+  // One reader for the web DTR and the employee mobile PDF.
+  async function readDtrRecords(personID, startDate, endDate) {
     const query = `
       SELECT
         ar.personID,
@@ -1362,7 +1378,8 @@
           ELSE 0
         END AS manualEntry
       FROM attendancerecord ar
-      INNER JOIN person_table p ON ar.personID = p.agencyEmployeeNum
+      INNER JOIN person_table p
+        ON ar.personID COLLATE utf8mb4_general_ci = p.agencyEmployeeNum COLLATE utf8mb4_general_ci
       LEFT JOIN (
         SELECT
           PersonID,
@@ -1371,25 +1388,31 @@
         WHERE PersonID = ?
           AND AttendanceDateTime BETWEEN ? AND ?
         GROUP BY PersonID, attDate
-      ) ari_daily ON ari_daily.PersonID = ar.personID AND ari_daily.attDate = ar.date             
+        ) ari_daily ON ari_daily.PersonID COLLATE utf8mb4_general_ci = ar.personID COLLATE utf8mb4_general_ci
+          AND ari_daily.attDate = ar.date
       ${MODIFIER_NAME_JOINS}
       ${LEAVE_FILL_JOINS}
       LEFT JOIN officialtime ot ON DAYNAME(ar.date) = ot.day
-        AND ar.personID = ot.employeeID
+        AND ar.personID COLLATE utf8mb4_general_ci = ot.employeeID COLLATE utf8mb4_general_ci
         AND ar.date BETWEEN ot.startDate AND ot.endDate
       WHERE ar.personID = ? AND ar.date BETWEEN ? AND ?
       ORDER BY ar.date ASC;
     `;
 
     const { startTimestamp: ariStartMs, endTimestamp: ariEndMs } = manilaDayRangeMs(startDate, endDate);
-    db.query(query, [personID, ariStartMs, ariEndMs, personID, startDate, endDate], (err, results) => {
-      if (err) {
-        console.error('view-attendance error:', err.message || err);
-        return res.status(500).json({ error: err.message || 'Failed to fetch attendance records' });
-      }
-      withOfficialTimeOverrides(results, personID, startDate, endDate)
-        .then((withOverrides) => res.send(withOverrides));
-    });
+    return new Promise((resolve, reject) => {
+      db.query(query, [personID, ariStartMs, ariEndMs, personID, startDate, endDate], (err, results) => err ? reject(err) : resolve(results));
+    }).then((results) => withOfficialTimeOverrides(results, personID, startDate, endDate));
+  }
+  router.readDtrRecords = readDtrRecords;
+
+  router.post('/api/view-attendance', authenticateToken, requireEmployeeAccess((req) => req.body.personID), async (req, res) => {
+    try {
+      res.send(await readDtrRecords(req.body.personID, req.body.startDate, req.body.endDate));
+    } catch (err) {
+      console.error('view-attendance error:', err.message || err);
+      res.status(500).json({ error: err.message || 'Failed to fetch attendance records' });
+    }
   });
 
   // ─── OPTIMIZED: Lightweight employee list for instant table render ────────────
@@ -2221,7 +2244,8 @@
               personID, startDate, endDate,
               daily_late_undertime, computation_module_type, halfDayDates, half_day_review
             ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [pid, sd, ed, json, modType, halfDates, reviewJson],
+            // halfDayDates is NOT NULL in overall_attendance_record
+            [pid, sd, ed, json, modType, halfDates ?? '', reviewJson],
             (err, result) => {
               if (err) reject(err);
               else resolve(result);
@@ -2518,7 +2542,7 @@
             halfDayShortfallTime ?? null,
             lateTotalTime ?? null,
             absentDates ?? null,
-            halfDayDates ?? null,
+            halfDayDates ?? '',
             dailyJson,
             computation_module_type ?? null,
             reviewJson,
@@ -2676,7 +2700,8 @@
               JOIN department_assignment supervisorScope
                 ON supervisorScope.employeeNumber = oar.personID
               WHERE sa.supervisorEmployeeNumber = ?
-                AND sa.departmentCode = supervisorScope.code
+                AND (sa.departmentCode = supervisorScope.code
+                  OR sa.departmentCode = supervisorScope.designatedOfficeCode)
             )
           )
         ORDER BY
@@ -2853,7 +2878,7 @@
       // (which reads Late) can never disagree with the saved total. Module re-saves are untouched.
       if (remark) {
         const toSec = (v) => {
-          const m = String(v ?? '').trim().match(/^(d{1,3}):(d{2})(?::(d{2}))?$/);
+          const m = String(v ?? '').trim().match(/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/);
           return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) : 0;
         };
         const total = toSec(lateTotalTime) + toSec(absentTime) + toSec(halfDayShortfallTime);
@@ -2887,6 +2912,7 @@
           if (checkResults.length > 0) {
             return res.status(400).json({
               message: 'Duplicate record found with the same personID, startDate, and endDate',
+              conflictingIds: checkResults.map((r) => r.id),
             });
           }
 
@@ -3292,7 +3318,7 @@
       FROM (
         SELECT
           PersonID,
-          PersonName,
+          MAX(PersonName) AS PersonName,
           ${manilaYmdSql()} AS dt,
           MAX(CASE WHEN AttendanceState = 1 THEN 1 ELSE 0 END) AS has_t1,
           MAX(CASE WHEN AttendanceState = 2 THEN 1 ELSE 0 END) AS has_t2,
@@ -3300,7 +3326,7 @@
           MAX(CASE WHEN AttendanceState = 4 THEN 1 ELSE 0 END) AS has_t4
         FROM AttendanceRecordInfo
         WHERE AttendanceDateTime BETWEEN ? AND ?
-        GROUP BY PersonID, PersonName, dt
+        GROUP BY PersonID, dt
       ) daily
       GROUP BY PersonID
       ORDER BY PersonName ASC
@@ -3452,7 +3478,7 @@
       FROM (
         SELECT
           PersonID,
-          PersonName,
+          MAX(PersonName) AS PersonName,
           ${manilaYmdSql()} AS dt,
           MAX(CASE WHEN AttendanceState = 1 THEN 1 ELSE 0 END) AS has_t1,
           MAX(CASE WHEN AttendanceState = 2 THEN 1 ELSE 0 END) AS has_t2,
@@ -3460,7 +3486,7 @@
           MAX(CASE WHEN AttendanceState = 4 THEN 1 ELSE 0 END) AS has_t4
         FROM AttendanceRecordInfo
         WHERE AttendanceDateTime BETWEEN ? AND ?
-        GROUP BY PersonID, PersonName, dt
+        GROUP BY PersonID, dt
       ) daily
       GROUP BY PersonID
       ORDER BY PersonName ASC
@@ -3664,7 +3690,7 @@
 
     const query = `
       SELECT
-        PersonID, PersonName,
+        PersonID, MAX(PersonName) AS PersonName,
         ${manilaYmdSql()} AS Date,
         MIN(CASE WHEN AttendanceState = 1 THEN AttendanceDateTime END) AS Time1,
         MIN(CASE WHEN AttendanceState = 2 THEN AttendanceDateTime END) AS Time2,
@@ -3674,7 +3700,7 @@
         MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
       FROM AttendanceRecordInfo
       WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?
-      GROUP BY Date, PersonID, PersonName
+      GROUP BY Date, PersonID
       HAVING Date BETWEEN ? AND ?
       ORDER BY Date ASC
     `;
@@ -3902,7 +3928,7 @@
         db.query(
           `
             SELECT
-              PersonID, PersonName,
+              PersonID, MAX(PersonName) AS PersonName,
               ${manilaYmdSql()} AS Date,
               MIN(CASE WHEN AttendanceState = 1 THEN AttendanceDateTime END) AS Time1,
               MIN(CASE WHEN AttendanceState = 2 THEN AttendanceDateTime END) AS Time2,
@@ -3912,7 +3938,7 @@
               MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
             FROM AttendanceRecordInfo
             WHERE AttendanceDateTime BETWEEN ? AND ?${personIds ? ' AND PersonID IN (?)' : ''}
-            GROUP BY Date, PersonID, PersonName
+            GROUP BY Date, PersonID
             HAVING Date BETWEEN ? AND ?
           `,
           personIds
@@ -3939,7 +3965,11 @@
         getDayOfWeek,
         determineSpecialType,
         safeSpecialTypeForDb,
-        toManilaTime: convertToManilaTime,
+        // Same converter as the single-employee sync and the per-day restore
+        // (coerces the BIGINT millis with Number() and rejects invalid dates);
+        // the local helper used `new Date(value)` which yields "Invalid Date"
+        // — and therefore blank punches — when MySQL returns the millis as a string.
+        toManilaTime: convertDeviceMillisToManila,
       });
 
       const savedCount = syncStats.saved;
@@ -4721,7 +4751,7 @@
 
     const deviceQuery = `
       SELECT
-        PersonID, PersonName,
+        PersonID, MAX(PersonName) AS PersonName,
         ${manilaYmdSql()} AS Date,
         MIN(CASE WHEN AttendanceState = 1 THEN AttendanceDateTime END) AS Time1,
         MIN(CASE WHEN AttendanceState = 2 THEN AttendanceDateTime END) AS Time2,
@@ -4731,7 +4761,7 @@
         MAX(CASE WHEN AttendanceState = 6 THEN AttendanceDateTime END) AS Time6
       FROM AttendanceRecordInfo
       WHERE PersonID = ? AND AttendanceDateTime BETWEEN ? AND ?
-      GROUP BY Date, PersonID, PersonName
+      GROUP BY Date, PersonID
       HAVING Date = ?
       LIMIT 1
     `;
